@@ -39,6 +39,7 @@ class TornadoExecutor {
 
     private final List<ImmutableTaskGraph> immutableTaskGraphList;
     private List<ImmutableTaskGraph> subgraphList;
+    private boolean cudaGraph;
 
     TornadoExecutor(ImmutableTaskGraph... immutableTaskGraphs) {
         immutableTaskGraphList = new ArrayList<>();
@@ -63,6 +64,7 @@ class TornadoExecutor {
     public void withCUDAGraph() {
         refuseDeviceViews("withCUDAGraph");
         immutableTaskGraphList.forEach(ImmutableTaskGraph::withCUDAGraph);
+        cudaGraph = true;
     }
 
     /**
@@ -98,6 +100,10 @@ class TornadoExecutor {
     }
 
     void execute(ExecutorFrame executionPackage) {
+        if (canWaitOnce(executionPackage)) {
+            executeWaitingOnce(executionPackage);
+            return;
+        }
         for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
             immutableTaskGraph.execute(executionPackage);
             // The next graph's consumeFromDevice without a producer name imports from the graph
@@ -107,6 +113,61 @@ class TornadoExecutor {
             if (immutableTaskGraphList.size() > 1) {
                 immutableTaskGraphList.forEach(other -> other.setLastExecutedTaskGraph(immutableTaskGraph));
             }
+        }
+    }
+
+    /**
+     * Whether the plan can wait for the device once, after its last task-graph: several task-graphs
+     * replayed as CUDA graphs, all on the same CUDA device, with the profiler off. One device's
+     * stream then orders every graph after the previous one. Graphs on different devices need the
+     * host to wait between them, and the profiler's totals need each graph to have finished.
+     */
+    private boolean canWaitOnce(ExecutorFrame executionPackage) {
+        if (!cudaGraph || immutableTaskGraphList.size() < 2 || executionPackage.getProfilerMode() != null) {
+            return false;
+        }
+        TornadoDevice device = immutableTaskGraphList.get(0).getDevice();
+        if (device == null || device.getTornadoVMBackend() != TornadoVMBackendType.CUDA) {
+            return false;
+        }
+        for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+            if (!device.equals(immutableTaskGraph.getDevice())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Runs a plan of several task-graphs replayed as CUDA graphs on one CUDA device, waiting for the
+     * device once at the end instead of after every graph. The graphs share the device's stream for
+     * the plan, which orders them, so the host has no reason to wait between them: each wait left the
+     * device idle for a launch latency per graph (3 graphs per call for a batch-1 ResNet-50 in
+     * jitNN). A graph that copies to the host still waits for its copies when it is launched, and a
+     * graph that cannot leave the device running (see
+     * {@link TornadoTaskGraphInterface#executeDeferringWait}) waits as usual.
+     */
+    private void executeWaitingOnce(ExecutorFrame executionPackage) {
+        List<TornadoTaskGraphInterface> launched = new ArrayList<>(immutableTaskGraphList.size());
+        try {
+            for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+                launched.add(immutableTaskGraph.executeWithoutWaiting(executionPackage));
+                immutableTaskGraphList.forEach(other -> other.setLastExecutedTaskGraph(immutableTaskGraph));
+            }
+        } catch (RuntimeException failure) {
+            // leave nothing running on the device behind the exception
+            for (TornadoTaskGraphInterface graph : launched) {
+                try {
+                    graph.waitOn();
+                } catch (RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+            }
+            throw failure;
+        }
+        // the first wait drains the shared stream; the others return at once
+        for (TornadoTaskGraphInterface graph : launched) {
+            graph.waitOn();
         }
     }
 

@@ -2277,6 +2277,32 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     }
 
+    /**
+     * Leaves the device running only for a task-graph replayed as a CUDA graph on one CUDA device,
+     * with the profiler off, from its second execution on: its single stream orders the next
+     * task-graph of the plan after it, and the profiler's totals need the device to have finished.
+     * The first execution, which compiles and captures the graph and assigns its devices, and any
+     * other task-graph wait for the device before returning, as {@link #execute(ExecutorFrame)} does.
+     */
+    @Override
+    public TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executorFrame) {
+        boolean defer = executorFrame.getProfilerMode() == null //
+                && executionContext.isExecutionGraphEnabled() //
+                && !executionContext.isIntraPlanConcurrencyEnabled() //
+                && !TornadoOptions.VM_USE_DEPS //
+                && executionContext.getValidContextSize() == 1 //
+                && getDevice().getTornadoVMBackend() == TornadoVMBackendType.CUDA;
+        if (!defer) {
+            return execute(executorFrame);
+        }
+        executionContext.setDeviceWaitDeferred(true);
+        try {
+            return execute(executorFrame);
+        } finally {
+            executionContext.setDeviceWaitDeferred(false);
+        }
+    }
+
     private boolean isTaskNamePresent(String qualifiedTaskName) {
         // Compare in place instead of building "<graph>.<task>" for every task on every call.
         final int prefixLength = taskGraphName.length();
