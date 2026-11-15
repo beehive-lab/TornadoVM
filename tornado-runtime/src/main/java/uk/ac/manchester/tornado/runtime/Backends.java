@@ -21,13 +21,17 @@
 package uk.ac.manchester.tornado.runtime;
 
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
+import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 /**
  * The backends TornadoVM can use: the installed providers that {@code -Dtornado.enabled.backends}
@@ -57,7 +61,12 @@ final class Backends {
      */
     Backends(List<TornadoBackendProvider> installed, String enabled, Function<TornadoBackendProvider, TornadoAcceleratorBackend> factory) {
         this.factory = factory;
-        List<TornadoBackendProvider> ordered = installed.stream().sorted().toList();
+        // Priority first (highest is backend 0), then the backend's name: CUDA, HIP and Metal all
+        // default to priority 0, and without the second key their order -- and so every device index
+        // after OpenCL -- would follow ServiceLoader discovery, which differs between a named main
+        // module (tornado-test) and the class path (tornado --devices).
+        List<TornadoBackendProvider> ordered = installed.stream().sorted(Comparator.<TornadoBackendProvider> naturalOrder().thenComparing(p -> p.getDevicePriority().name()))
+                .toList();
         Set<String> names = enabled == null || enabled.isBlank() ? null : Arrays.stream(enabled.split(",")).map(n -> n.trim().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
         slots = ordered.stream().filter(provider -> names == null || names.contains(name(provider))).map(Slot::new).toArray(Slot[]::new);
         if (slots.length == 0 && !ordered.isEmpty()) {
@@ -129,6 +138,23 @@ final class Backends {
             this.provider = provider;
         }
 
+        /**
+         * An installed backend this host cannot run, standing in with no devices so that walking
+         * every backend works on a host that lacks one vendor's runtime or GPUs.
+         */
+        private TornadoAcceleratorBackend unavailable(String reason) {
+            TornadoVMBackendType type;
+            try {
+                type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                type = TornadoVMBackendType.VIRTUAL;
+            }
+            if (TornadoOptions.FULL_DEBUG) {
+                System.out.println("[INFO] TornadoVM backend " + provider.getName() + " unavailable: " + reason);
+            }
+            return new UnavailableBackend(provider.getName(), type, reason);
+        }
+
         TornadoAcceleratorBackend backend(Function<TornadoBackendProvider, TornadoAcceleratorBackend> factory) {
             TornadoAcceleratorBackend backend = created;
             if (backend != null) {
@@ -142,8 +168,16 @@ final class Backends {
                             throw new TornadoBackendNotFound(provider.getName() + " did not create a backend");
                         }
                         created = backend;
+                    } catch (TornadoBailoutRuntimeException e) {
+                        // the vendor runtime is installed but finds no platform (no GPU of this vendor)
+                        created = unavailable(e.getMessage());
                     } catch (RuntimeException e) {
                         failure = e;
+                    } catch (LinkageError e) {
+                        // The vendor runtime is not installed: the driver's static initialiser fails
+                        // (ExceptionInInitializerError, then NoClassDefFoundError on every later touch).
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        created = unavailable(cause.getMessage());
                     }
                 }
                 if (failure != null) {

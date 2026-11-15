@@ -51,10 +51,16 @@ public class TestRuntimeAPI extends TornadoTestBase {
         var numBackends = runtime.getNumBackends();
         assertTrue(numBackends >= 1);
 
-        // At least one device should be available per backend.
+        // Every installed backend answers, and some backend has a device. An installed backend whose
+        // vendor runtime or GPU this host lacks (HIP on an NVIDIA machine, say) reports none.
+        int withDevices = 0;
         for (int i = 0; i < numBackends; i++) {
             backend = runtime.getBackend(i);
-            assertTrue(backend.getNumDevices() >= 1);
+            assertTrue(backend.getNumDevices() >= 0);
+            if (backend.getNumDevices() > 0) {
+                withDevices++;
+            }
         }
+        assertTrue(withDevices >= 1);
     }
 }
