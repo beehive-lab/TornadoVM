@@ -44,12 +44,19 @@ public final class LibraryRegistry {
 
     private static volatile List<TornadoLibraryProvider> providers;
 
-    private record ContextKey(String libraryName, TornadoXPUDevice device, long executionPlanId) {
+    /** One context per provider: a library may have several providers on one device, one per set of functions. */
+    private record ContextKey(TornadoLibraryProvider provider, TornadoXPUDevice device, long executionPlanId) {
     }
 
     private static final Map<ContextKey, LibraryContext> CONTEXTS = new ConcurrentHashMap<>();
 
     private LibraryRegistry() {
+    }
+
+    /** Tests only: replaces the discovered providers (null discovers them again) and drops every context. */
+    static synchronized void useProviders(List<TornadoLibraryProvider> testProviders) {
+        CONTEXTS.clear();
+        providers = testProviders == null ? null : List.copyOf(testProviders);
     }
 
     private static List<TornadoLibraryProvider> getProviders() {
@@ -68,14 +75,27 @@ public final class LibraryRegistry {
     }
 
     public static TornadoLibraryProvider findProvider(String libraryName, TornadoXPUDevice device) {
+        return findProvider(libraryName, null, device);
+    }
+
+    /**
+     * The provider that runs {@code functionName} of {@code libraryName} on {@code device}: the first,
+     * in discovery order, that can handle the device and {@link TornadoLibraryProvider#supports
+     * supports} the function. With a null {@code functionName}, the first that can handle the device.
+     */
+    public static TornadoLibraryProvider findProvider(String libraryName, String functionName, TornadoXPUDevice device) {
         TornadoLibraryProvider match = null;
         for (TornadoLibraryProvider provider : getProviders()) {
             if (provider.libraryName().equals(libraryName)) {
                 match = provider;
-                if (provider.canHandle(device)) {
+                if (provider.canHandle(device) && (functionName == null || provider.supports(functionName))) {
                     return provider;
                 }
             }
+        }
+        if (match != null && functionName != null) {
+            throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` has no provider for " + functionName + " on device: " + device
+                    + ". Select a compatible backend/device for this library task.");
         }
         if (match != null) {
             throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` is not supported on device: " + device + ". Select a compatible backend/device for this library task.");
@@ -85,13 +105,48 @@ public final class LibraryRegistry {
     }
 
     /**
+     * Whether a provider of {@code libraryName} can run on {@code device}: the question
+     * {@link #findProvider} answers by throwing, asked without the exception, so that a caller can
+     * choose between a library task and another implementation before it builds a task graph.
+     * Device-neutral: it asks the providers, never the backend.
+     *
+     * @param libraryName
+     *     e.g. {@code "rapids/cudf"}, as {@code LibraryTaskDescriptor#getLibraryName()} returns.
+     * @param device
+     *     a device from {@code TornadoExecutionPlan.getDevice} or {@code TornadoRuntime}.
+     */
+    public static boolean isSupported(String libraryName, uk.ac.manchester.tornado.api.common.TornadoDevice device) {
+        if (!(device instanceof TornadoXPUDevice xpu)) {
+            return false;
+        }
+        return isSupported(libraryName, null, device);
+    }
+
+    /**
+     * {@link #isSupported(String, uk.ac.manchester.tornado.api.common.TornadoDevice)} for one function:
+     * whether some provider of {@code libraryName} runs {@code functionName} on {@code device}. With a
+     * null {@code functionName}, whether some provider can handle the device at all.
+     */
+    public static boolean isSupported(String libraryName, String functionName, uk.ac.manchester.tornado.api.common.TornadoDevice device) {
+        if (!(device instanceof TornadoXPUDevice xpu)) {
+            return false;
+        }
+        for (TornadoLibraryProvider provider : getProviders()) {
+            if (provider.libraryName().equals(libraryName) && provider.canHandle(xpu) && (functionName == null || provider.supports(functionName))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns the native context of a library for the given device and plan, creating it on first
      * use. The device's native context is made current first, so both the creation and the
      * {@code prepare}/{@code dispatch} calls that follow target that device.
      */
     public static LibraryContext getOrCreateContext(TornadoLibraryProvider provider, TornadoXPUDevice device, long executionPlanId) {
         makeCurrent(device);
-        return CONTEXTS.computeIfAbsent(new ContextKey(provider.libraryName(), device, executionPlanId), key -> provider.createContext(device, executionPlanId));
+        return CONTEXTS.computeIfAbsent(new ContextKey(provider, device, executionPlanId), key -> provider.createContext(device, executionPlanId));
     }
 
     /**
@@ -102,14 +157,9 @@ public final class LibraryRegistry {
         while (iterator.hasNext()) {
             Map.Entry<ContextKey, LibraryContext> entry = iterator.next();
             if (entry.getKey().executionPlanId() == executionPlanId) {
-                // The provider that created the context: one library may have a provider per backend.
-                for (TornadoLibraryProvider provider : getProviders()) {
-                    if (provider.libraryName().equals(entry.getKey().libraryName()) && provider.canHandle(entry.getKey().device())) {
-                        makeCurrent(entry.getKey().device());
-                        provider.destroyContext(entry.getValue());
-                        break;
-                    }
-                }
+                // The provider that created the context
+                makeCurrent(entry.getKey().device());
+                entry.getKey().provider().destroyContext(entry.getValue());
                 iterator.remove();
             }
         }
