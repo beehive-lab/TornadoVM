@@ -17,6 +17,8 @@ name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
 # Scope per event (see the plan job, which computes all of it):
 #   pull request to develop   fast tests (--quickPass) on the default device, Linux and macOS,
 #                             all backends, jdk21 SDK on JDK 21 and jdk22plus SDK on JDK 25.
+#                             HIP runs too, on the amd-builder runner, when that runner is online
+#                             (see the plan job).
 #                             Skipped when the change touches documentation or non-CI workflows only.
 #   schedule (nightly)        the same legs against develop, but the full test suite on EVERY
 #                             device each backend reports. 00:00 UTC.
@@ -52,6 +54,7 @@ on:
       - '.github/workflows/gpu-ci.yml'
       - '.github/workflows/gpu-ci-platform.yml'
       - '.github/workflows/no-gpu-tests.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
     inputs:
       full:
@@ -112,13 +115,50 @@ jobs:
       test_linux: ${{ steps.matrices.outputs.test_linux }}
       build_macos: ${{ steps.matrices.outputs.build_macos }}
       test_macos: ${{ steps.matrices.outputs.test_macos }}
+      build_linux_hip: ${{ steps.matrices.outputs.build_linux_hip }}
+      test_linux_hip: ${{ steps.matrices.outputs.test_linux_hip }}
+      hip: ${{ steps.amd-builder.outputs.online }}
       test_scope: ${{ steps.matrices.outputs.test_scope }}
       ref: ${{ steps.matrices.outputs.ref }}
     steps:
+      - name: Check for an online amd-builder runner
+        # The HIP legs need ROCm and an AMD GPU, which only the runner labelled amd-builder has, and
+        # that is a single machine that is not always on. A job whose runs-on matches no online
+        # runner sits queued for up to 24 hours instead of failing, which would leave the checks
+        # of every pull request unresolved; so the HIP chain is planned only when the runner is
+        # online now, and otherwise skipped with a warning.
+        # GITHUB_TOKEN cannot list runners: RUNNER_STATUS_TOKEN (the secret the HIP release build
+        # uses) must be able to read this repository's or the organisation's self-hosted runners.
+        # Secrets are not passed to pull requests from forks, so those skip HIP; the nightly and
+        # dispatched runs still cover it.
+        id: amd-builder
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: |
+          set -uo pipefail
+          ONLINE=false
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RUNNER_STATUS_TOKEN is not available to this run, so the amd-builder runner cannot be looked up. Skipping the HIP legs."
+          else
+            query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder")) | .name'
+            online=$( {
+              gh api "repos/${{ github.repository }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
+              gh api "orgs/${{ github.repository_owner }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
+            } | sort -u )
+            if [ -n "$online" ]; then
+              echo "amd-builder runner(s) online: $(echo $online)"
+              ONLINE=true
+            else
+              echo "::warning::No amd-builder runner is online. Skipping the HIP legs."
+            fi
+          fi
+          echo "online=$ONLINE" >> "$GITHUB_OUTPUT"
+
       - id: matrices
         env:
           FULL: ${{ inputs.full }}
           REF: ${{ env.CHECKOUT_REF }}
+          HIP: ${{ steps.amd-builder.outputs.online }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os
@@ -140,12 +180,28 @@ jobs:
           # OpenCL and Metal need no pin -- they link the stable libOpenCL.so.1 ICD soname --
           # though it does mean an OpenCL leg may land on either Linux box, so its pass counts
           # vary with the GPU it happens to get.
+          #
+          # HIP runs on the amd-builder runner, which is its own chain (linux-hip): it shares no GPU
+          # with the other Linux boxes, so it must not wait for their builds. It asks for that label
+          # ALONE, as the HIP release build does: the runner is registered with
+          # --no-default-labels, so no [self-hosted, Linux, x64] job lands on it, and it must not
+          # carry sdk-builder either, or the CUDA pin above would stop holding. Its host is not
+          # provisioned like the Jenkins boxes (no /opt/jenkins), which `host` tells
+          # gpu-ci-platform.yml.
+          #
+          # (chain, OS, backend, runner labels, host)
           targets = [
-              ("linux", "opencl", ["self-hosted", "Linux", "x64"]),
-              ("linux", "cuda",   ["self-hosted", "Linux", "x64", "sdk-builder"]),
-              ("macos", "opencl", ["self-hosted", "macOS", "arm64"]),
-              ("macos", "metal",  ["self-hosted", "macOS", "arm64"]),
+              ("linux",     "linux", "opencl", ["self-hosted", "Linux", "x64"], "jenkins"),
+              ("linux",     "linux", "cuda",   ["self-hosted", "Linux", "x64", "sdk-builder"], "jenkins"),
+              ("macos",     "macos", "opencl", ["self-hosted", "macOS", "arm64"], "jenkins"),
+              ("macos",     "macos", "metal",  ["self-hosted", "macOS", "arm64"], "jenkins"),
+              ("linux_hip", "linux", "hip",    ["amd-builder"], "amd-builder"),
           ]
+          if os.environ.get("HIP") != "true":
+              targets = [t for t in targets if t[2] != "hip"]
+          # The HIP build also compiles the Composable Kernel libraries (ck-hip), for the runner's
+          # GPU only (see gpu-ci-platform.yml), which takes well over the default 40 minutes.
+          build_timeout = {"hip": 120}
           # The nightly run takes the full scope; a manual dispatch decides for itself; a pull
           # request gets the fast tests. The legs are the same either way -- what changes is the
           # suite and the devices it runs on (see the test step in gpu-ci-platform.yml).
@@ -155,19 +211,23 @@ jobs:
           else:
               full = event == "schedule"
 
-          # Emitted per platform so each one's tests can start behind its own builds only.
-          build = {"linux": [], "macos": []}
-          test = {"linux": [], "macos": []}
-          for platform, backend, runner in targets:
+          # Emitted per chain so each one's tests can start behind its own builds only.
+          chains = ("linux", "macos", "linux_hip")
+          build = {c: [] for c in chains}
+          test = {c: [] for c in chains}
+          for chain, platform, backend, runner, host in targets:
               for sdk, jdk in (("jdk21", "jdk21"), ("jdk22plus", "jdk25")):
-                  build[platform].append(dict(platform=platform, backend=backend,
-                                              runner=runner, sdk=sdk))
-                  test[platform].append(dict(platform=platform, backend=backend,
-                                             runner=runner, sdk=sdk, jdk=jdk))
+                  leg = dict(platform=platform, backend=backend, runner=runner, host=host, sdk=sdk)
+                  if backend in build_timeout:
+                      leg["build_timeout"] = build_timeout[backend]
+                  build[chain].append(leg)
+                  test[chain].append(dict(leg, jdk=jdk))
 
-          for platform in ("linux", "macos"):
-              print(f"build_{platform}=" + json.dumps({"include": build[platform]}))
-              print(f"test_{platform}=" + json.dumps({"include": test[platform]}))
+          # An empty chain (HIP while amd-builder is offline) still prints a matrix; its caller
+          # job is skipped on plan.outputs.hip, since an empty matrix is an error.
+          for chain in chains:
+              print(f"build_{chain}=" + json.dumps({"include": build[chain]}))
+              print(f"test_{chain}=" + json.dumps({"include": test[chain]}))
           print("test_scope=" + ("full" if full else "fast"))
           print("ref=" + os.environ.get("REF", ""))
           EOF
@@ -197,5 +257,18 @@ jobs:
       platform: macos
       build_matrix: ${{ needs.plan.outputs.build_macos }}
       test_matrix: ${{ needs.plan.outputs.test_macos }}
+      test_scope: ${{ needs.plan.outputs.test_scope }}
+      ref: ${{ needs.plan.outputs.ref }}
+
+  # HIP on the amd-builder runner: a machine of its own, so a chain of its own. Skipped (not
+  # failed) when the plan found that runner offline.
+  linux-hip:
+    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.hip == 'true'
+    needs: [code-quality, plan]
+    uses: ./.github/workflows/gpu-ci-platform.yml
+    with:
+      platform: linux-hip
+      build_matrix: ${{ needs.plan.outputs.build_linux_hip }}
+      test_matrix: ${{ needs.plan.outputs.test_linux_hip }}
       test_scope: ${{ needs.plan.outputs.test_scope }}
       ref: ${{ needs.plan.outputs.ref }}
