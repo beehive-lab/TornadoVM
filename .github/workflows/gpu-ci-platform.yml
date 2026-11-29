@@ -87,6 +87,7 @@ jobs:
             else
               JH="${JDK22PLUS_BUILD_JAVA_HOME_AMD:-$(.github/scripts/resolve-jdk.sh 25)}" || exit 1
             fi
+            [ -x "$JH/bin/java" ] || { echo "::error::build JDK $JH has no bin/java (check the AMD_BUILDER_JDK*_HOME variables)"; exit 1; }
             echo "JAVA_HOME=$JH" >> "$GITHUB_ENV"
             MH="$(JAVA_HOME="$JH" ./mvnw -v | sed -n 's/^Maven home: //p')"
             [ -n "$MH" ] || { echo "::error::./mvnw did not report a Maven home"; exit 1; }
@@ -150,7 +151,13 @@ jobs:
           # pinned commit on the runner instead, retried, and point the build at it.
           COMMIT="$(sed -n 's/^set(CK_COMMIT \([0-9a-f]*\)).*/\1/p' tornado-native-libs/ck-hip/src/main/cpp/CMakeLists.txt)"
           [ -n "$COMMIT" ] || { echo "::error::could not read CK_COMMIT from ck-hip's CMakeLists.txt"; exit 1; }
-          CK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tornadovm/composable_kernel-$COMMIT"
+          CK_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tornadovm"
+          CK_DIR="$CK_CACHE/composable_kernel-$COMMIT"
+          mkdir -p "$CK_CACHE"
+          # Held to the end of the step, so two jobs on this machine cannot replace the checkout
+          # under each other (one runner process today, but nothing enforces that).
+          exec 9>"$CK_CACHE/.lock"
+          flock 9
           if [ ! -f "$CK_DIR/.complete" ]; then
             ok=""
             for attempt in 1 2 3; do
@@ -167,10 +174,16 @@ jobs:
                 ok=1; break
               fi
               echo "::warning::fetching Composable Kernel $COMMIT failed (attempt $attempt)"
-              rm -rf "$tmp"; sleep $((attempt * 20))
+              rm -rf "$tmp"
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
             done
             [ -n "$ok" ] || { echo "::error::could not fetch Composable Kernel $COMMIT"; exit 1; }
           fi
+          # Mark this checkout as used, and drop those of commits no build has used for two weeks
+          # (a CK bump leaves the old one behind otherwise).
+          touch "$CK_DIR"
+          find "$CK_CACHE" -mindepth 1 -maxdepth 1 -name 'composable_kernel-*' \
+               ! -name "composable_kernel-$COMMIT" -mtime +14 -exec rm -rf {} +
           echo "TORNADO_CK_SOURCE_DIR=$CK_DIR" >> "$GITHUB_ENV"
           echo "CK sources: $CK_DIR"
 
@@ -221,7 +234,9 @@ jobs:
     # If a machine is ever given several runner processes, serialise with a distinct label.
     env:
       VENV_PATH: ${{ github.workspace }}/venv-test-${{ matrix.backend }}-${{ matrix.jdk }}
-      JAVAFX_SDK: ${{ matrix.host == 'amd-builder' && vars.AMD_BUILDER_JAVAFX_SDK || '/opt/jenkins/javafx-sdk-21.0.11' }}
+      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
+      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
+      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -338,10 +353,15 @@ jobs:
       - name: Build & run TornadoVM-Ray-Tracer (regression)
         timeout-minutes: 15
         run: |
-          if [ ! -d "$JAVAFX_SDK/lib" ]; then
+          # -z first: an empty JAVAFX_SDK would make "$JAVAFX_SDK/lib" the system's /lib.
+          if [ -z "$JAVAFX_SDK" ] || [ ! -d "$JAVAFX_SDK/lib" ]; then
             if [ "${{ matrix.host }}" = "amd-builder" ]; then
               # Not provisioned there unless the AMD_BUILDER_JAVAFX_SDK variable names an SDK.
-              echo "::warning::No JavaFX SDK on this runner (AMD_BUILDER_JAVAFX_SDK='${JAVAFX_SDK}'); skipping the Ray-Tracer."
+              if [ -z "$JAVAFX_SDK" ]; then
+                echo "::warning::AMD_BUILDER_JAVAFX_SDK is not set; skipping the Ray-Tracer."
+              else
+                echo "::warning::AMD_BUILDER_JAVAFX_SDK=$JAVAFX_SDK has no lib/; skipping the Ray-Tracer."
+              fi
               exit 0
             fi
             echo "::error::No JavaFX SDK at $JAVAFX_SDK"

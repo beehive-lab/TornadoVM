@@ -22,8 +22,12 @@ ROOTS="${JDK_SEARCH_ROOTS:-/opt/jenkins/jdks $HOME/.sdkman/candidates/java /opt/
 searched=""
 for root in $ROOTS; do
   [ -d "$root" ] || continue
-  for c in $root/*$FEATURE*/Contents/Home $root/*/*$FEATURE*/Contents/Home \
-           $root/*$FEATURE* $root/*/*$FEATURE*; do
+  # One `ls -d` over all four patterns, as the workflows' inline lookup did: ls sorts the matches
+  # of a root together, so the same JDK wins as before when a root holds several of one release
+  # (e.g. jdk-21.0.8 next to graal-23.1.0/jdk-21.0.3).
+  candidates="$(ls -d $root/*$FEATURE*/Contents/Home $root/*/*$FEATURE*/Contents/Home \
+                      $root/*$FEATURE* $root/*/*$FEATURE* 2>/dev/null || true)"
+  for c in $candidates; do
     c="${c%/}"
     [ -x "$c/bin/java" ] || continue
     searched="$searched $c"

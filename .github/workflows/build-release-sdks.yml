@@ -144,12 +144,20 @@ jobs:
               INCLUDE="false"
             else
               query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder") and any(.labels[]; .name == "sdk-builder")) | .name'
-              # Either lookup may be refused (e.g. a token with no organisation permission); the step
-              # runs under bash -e, so each must not fail it, and an empty result means "none online".
-              online=$( {
-                gh api "repos/${{ github.repository }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
-                gh api "orgs/${{ github.repository_owner }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
-              } | sort -u )
+              # `gh api` writes the error body of a refused lookup to stdout and -q does not filter it,
+              # so a lookup's output counts only when gh succeeded; otherwise "Bad credentials" would
+              # read as a runner name. Either lookup may be refused (a token with no organisation
+              # permission), and an empty result means "none online".
+              lookup() {
+                local out
+                if out=$(gh api "$1" --paginate -q "$query" 2>/dev/null); then
+                  printf '%s\n' "$out"
+                else
+                  echo "runner lookup $1 was refused or failed; ignoring it" >&2
+                fi
+              }
+              online=$( { lookup "repos/${{ github.repository }}/actions/runners"
+                          lookup "orgs/${{ github.repository_owner }}/actions/runners"; } | sed '/^$/d' | sort -u )
               if [ -n "$online" ]; then
                 echo "amd-builder sdk-builder runner(s) online: $(echo $online)"
               else

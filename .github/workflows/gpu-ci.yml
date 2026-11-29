@@ -141,10 +141,20 @@ jobs:
             echo "::warning::RUNNER_STATUS_TOKEN is not available to this run, so the amd-builder runner cannot be looked up. Skipping the HIP legs."
           else
             query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder")) | .name'
-            online=$( {
-              gh api "repos/${{ github.repository }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
-              gh api "orgs/${{ github.repository_owner }}/actions/runners" --paginate -q "$query" 2>/dev/null || true
-            } | sort -u )
+            # `gh api` writes the error body of a refused lookup to stdout and -q does not filter it,
+            # so a lookup's output counts only when gh succeeded; otherwise "Bad credentials" would
+            # read as a runner name. Either lookup may be refused (a token with no organisation
+            # permission), and an empty result means "none online".
+            lookup() {
+              local out
+              if out=$(gh api "$1" --paginate -q "$query" 2>/dev/null); then
+                printf '%s\n' "$out"
+              else
+                echo "runner lookup $1 was refused or failed; ignoring it" >&2
+              fi
+            }
+            online=$( { lookup "repos/${{ github.repository }}/actions/runners"
+                        lookup "orgs/${{ github.repository_owner }}/actions/runners"; } | sed '/^$/d' | sort -u )
             if [ -n "$online" ]; then
               echo "amd-builder runner(s) online: $(echo $online)"
               ONLINE=true
@@ -183,9 +193,10 @@ jobs:
           #
           # HIP runs on the amd-builder runner, which is its own chain (linux-hip): it shares no GPU
           # with the other Linux boxes, so it must not wait for their builds. It asks for that label
-          # ALONE, as the HIP release build does: the runner is registered with
-          # --no-default-labels, so no [self-hosted, Linux, x64] job lands on it, and it must not
-          # carry sdk-builder either, or the CUDA pin above would stop holding. Its host is not
+          # ALONE, so CI does not depend on the release label (sdk-builder) that runner also carries
+          # for the HIP release build. It is registered with --no-default-labels, so neither a
+          # [self-hosted, Linux, x64] job nor the CUDA legs' [..., sdk-builder] can land on it, and
+          # the CUDA pin above still holds. It must never be given the default labels. Its host is not
           # provisioned like the Jenkins boxes (no /opt/jenkins), which `host` tells
           # gpu-ci-platform.yml.
           #
