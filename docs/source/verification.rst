@@ -61,8 +61,8 @@ Source checks cannot establish device behaviour, so every GPU CI SDK leg also
 runs ``tornado-selftest --require --group java,strict-fp`` on every device that
 backend exposes. These JVM-oracle kernels compare the generated code with the
 same Java methods over division/overflow/shift boundaries, conversion and
-``min``/``max`` edge cases, private-array initialization, denormals, NaNs and
-signed zeros. ``--require`` turns a skipped or unsupported semantic check into
+``min``/``max`` edge cases, raw float bits (including NaN payloads), private-array
+initialization, denormals, NaNs and signed zeros. ``--require`` turns a skipped or unsupported semantic check into
 a CI failure. A backend without a CI device still receives the headless
 all-dialect code-generation checks; it needs a device runner before it can make
 the stronger runtime-equivalence claim.

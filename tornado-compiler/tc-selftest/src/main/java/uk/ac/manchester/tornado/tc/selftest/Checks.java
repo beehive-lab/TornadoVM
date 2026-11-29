@@ -70,6 +70,7 @@ final class Checks {
                 // ---- Java semantics where C differs
                 Check.of("java", "integers", "MIN_VALUE / -1, remainders, shifts and overflow as Java defines them", Checks::integers),
                 Check.of("java", "conversions", "float to int/long: NaN is 0, out-of-range values saturate", Checks::conversions),
+                Check.of("java", "float-bits", "Float raw-bit casts preserve signed zero, infinities and NaN payloads", Checks::floatBits),
                 Check.of("java", "min-max", "Math.min/max with NaN and signed zeros", Checks::minMax),
                 Check.of("java", "private-arrays", "new int[] in a loop starts from zero on every iteration", Checks::privateArrays),
                 // ---- strict floating point
@@ -356,6 +357,24 @@ final class Checks {
             same((long) (EDGES[i] * 4.0e9f), longs.get(i), "(long) " + EDGES[i] + " * 4e9");
         }
         return EDGES.length + " edge values";
+    }
+
+    private static String floatBits(TornadoDevice device, TargetCaps caps) throws Exception {
+        int[] raw = { 0x00000000, 0x80000000, 0x7f800000, 0xff800000, 0x3f800000, 0xbf800000, 0x7f800001, 0x7fc01234, 0xffc00000 };
+        var in = new FloatArray(raw.length);
+        for (int i = 0; i < raw.length; i++) {
+            in.set(i, Float.intBitsToFloat(raw[i]));
+        }
+        var bits = new IntArray(raw.length);
+        var negated = new FloatArray(raw.length);
+        var graph = new TaskGraph("floatBits").transferToDevice(DataTransferMode.EVERY_EXECUTION, in).task("t", Kernels::floatBits, in, bits, negated)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, bits, negated);
+        run(device, graph, null, false);
+        for (int i = 0; i < raw.length; i++) {
+            same(raw[i], bits.get(i), "raw bits at " + i);
+            same(raw[i] ^ 0x80000000, Float.floatToRawIntBits(negated.get(i)), "sign-flipped bits at " + i);
+        }
+        return raw.length + " values (zero signs, infinities, NaN payloads)";
     }
 
     /**

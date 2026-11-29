@@ -137,7 +137,7 @@ Device 1:0: NVIDIA GeForce RTX 4090 (CUDA)
 | `backend` | Kernels written in TC's IR (`tc-selftest/src/main/resources/selftest`), compiled for the device and run through the prebuilt-task path. The bytecode frontend is not involved. |
 | `core` | `@Parallel` loops (1-D grid-stride, 2-D with scalar bounds), divergent control flow, KernelContext local memory and barriers, `@Reduce`, atomics. |
 | `types` | `long` arithmetic, `double`, `HalfFloat`. |
-| `java` | Where Java and C differ: `MIN_VALUE / -1`, remainders and shifts, float-to-int saturation, `Math.min/max` with NaN and signed zeros, `new` arrays zeroed in loops. |
+| `java` | Where Java and C differ: `MIN_VALUE / -1`, remainders and shifts, float-to-int saturation, float raw-bit casts, `Math.min/max` with NaN and signed zeros, `new` arrays zeroed in loops. |
 | `strict-fp` | A plan with `withStrictFloatingPoint()`: denormals, NaN and signed zeros as on the JVM. |
 | `device`, `tensor-cores` | 32-lane warp sums, device-side launches, F16 and FP8 tensor-core GEMMs, on devices that have them. |
 

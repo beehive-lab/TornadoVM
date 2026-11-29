@@ -146,6 +146,15 @@ public final class Kernels {
         }
     }
 
+    /** Raw float bit reinterpretation must preserve every bit, including zero signs and NaN payloads. */
+    public static void floatBits(FloatArray in, IntArray bits, FloatArray negated) {
+        for (@Parallel int i = 0; i < in.getSize(); i++) {
+            int raw = Float.floatToRawIntBits(in.get(i));
+            bits.set(i, raw);
+            negated.set(i, Float.intBitsToFloat(raw ^ 0x80000000));
+        }
+    }
+
     /** Math.min/max: NaN wins, and -0.0 is smaller than +0.0. */
     public static void minMax(FloatArray a, FloatArray b, FloatArray min, FloatArray max) {
         for (@Parallel int i = 0; i < a.getSize(); i++) {
