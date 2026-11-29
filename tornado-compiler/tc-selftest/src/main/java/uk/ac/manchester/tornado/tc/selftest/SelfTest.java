@@ -72,6 +72,7 @@ public final class SelfTest {
                                   Default: every device.
               -g, --group G       run only the checks of group G (backend, core, types, java, strict-fp,
                                   device, tensor-cores); repeatable, or a comma-separated list
+              --require           fail unless every selected check runs and passes
               --list              list the checks and exit
               --json FILE         also write the report as JSON
               -v, --verbose       print the full exception of a failing check
@@ -86,12 +87,14 @@ public final class SelfTest {
         var groups = new ArrayList<String>();
         Path json = null;
         boolean verbose = false;
+        boolean require = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "-d", "--device" -> devices.add(value(args, ++i));
                 case "-g", "--group" -> groups.addAll(List.of(value(args, ++i).split(",")));
                 case "--json" -> json = Path.of(value(args, ++i));
                 case "-v", "--verbose" -> verbose = true;
+                case "--require" -> require = true;
                 case "--list" -> {
                     Checks.all().forEach(c -> System.out.printf("%-28s %s%s%n", c.id(), c.description(), c.requirement().isEmpty() ? "" : " [needs " + c.requirement() + "]"));
                     return;
@@ -122,13 +125,21 @@ public final class SelfTest {
             usage(devices.isEmpty() ? "TornadoVM found no device" : "no device " + devices + " (see tornado --devices)");
         }
         long failed = reports.stream().flatMap(r -> r.results().stream()).filter(r -> r.status() == Status.FAIL).count();
+        long unavailable = reports.stream().flatMap(r -> r.results().stream()).filter(r -> r.status() == Status.SKIP || r.status() == Status.UNSUPPORTED).count();
+        boolean passed = failed == 0 && (!require || unavailable == 0);
         System.out.println();
-        System.out.println(failed == 0 ? "tornado-selftest: all checks passed on " + reports.size() + " device(s)" : "tornado-selftest: " + failed + " check(s) FAILED");
+        if (passed) {
+            System.out.println("tornado-selftest: all checks passed on " + reports.size() + " device(s)");
+        } else if (failed != 0) {
+            System.out.println("tornado-selftest: " + failed + " check(s) FAILED");
+        } else {
+            System.out.println("tornado-selftest: " + unavailable + " selected check(s) did not run (--require)");
+        }
         if (json != null) {
             Files.writeString(json, Json.of(reports));
             System.out.println("report written to " + json.toAbsolutePath());
         }
-        System.exit(failed == 0 ? 0 : 1);
+        System.exit(passed ? 0 : 1);
     }
 
     private static DeviceReport check(String id, TornadoDevice device, List<Check> checks, boolean verbose) {

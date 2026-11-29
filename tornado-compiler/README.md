@@ -115,6 +115,7 @@ takes a few seconds and needs no test framework, so it works from any SDK instal
 
 ```bash
 tornado-selftest                       # every device
+tornado-selftest --require -g java,strict-fp # require JVM-oracle Java-semantics checks to run and pass
 tornado-selftest -d 1:0 -g tensor-cores # one device (as in tornado --devices), one group
 tornado-selftest --list                # the checks, and what each needs
 tornado-selftest --json report.json    # also write the report as JSON
@@ -143,7 +144,9 @@ Device 1:0: NVIDIA GeForce RTX 4090 (CUDA)
 Each check reports **PASS**; **FAIL** with the first element that differs (expected and actual, with
 the float bits); **SKIP** when the device lacks what the check needs; or **UNSUPPORTED** when the
 runtime refuses the kernel for this device (a `TornadoDevice*NotSupported` exception). The exit status
-is 0 when nothing fails, 1 when a check fails, 2 on a usage error.
+is 0 when nothing fails, 1 when a check fails, 2 on a usage error. `--require` also returns 1 for a
+selected **SKIP** or **UNSUPPORTED** result; GPU CI uses it for the `java` and `strict-fp` groups,
+so an installed backend cannot silently lose JVM-oracle semantic coverage.
 
 Reading a failure: if `core` fails and `backend` passes, suspect the bytecode frontend; if both fail,
 suspect code generation, the device compiler or the kernel ABI. `-v` prints the full exception of

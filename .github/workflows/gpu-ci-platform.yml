@@ -205,6 +205,14 @@ jobs:
           java -version
           tornado --devices
 
+      # Run independently of the quick/full unit-test choice. Every SDK artifact must prove that
+      # its installed backend agrees with a JVM oracle for Java/C semantic gaps and strict IEEE
+      # edge cases. `--require` rejects skipped or unsupported selected checks.
+      - name: Check Java semantics on every ${{ matrix.backend }} device
+        run: |
+          source $VENV_PATH/bin/activate
+          tornado-selftest --require --group java,strict-fp
+
       - name: Run ${{ matrix.backend }} ${{ inputs.test_scope }} unit tests
         env:
           TEST_SCOPE: ${{ inputs.test_scope }}

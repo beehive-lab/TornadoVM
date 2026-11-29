@@ -47,6 +47,26 @@ The proof files and contributor guidance are in
 ``tornado-compiler/verification``. The GitHub ``No-GPU tests`` workflow runs
 the command on every relevant pull request.
 
+Backend code generation
+------------------------
+
+The no-GPU TC code-generation lit suite emits and source-checks the same Java
+semantics corpus for CUDA, OpenCL, Metal and HIP. It checks that each dialect
+uses the required wrapping arithmetic, masked shifts, Java division/remainder
+helpers, saturating conversions, NaN-aware comparisons and Java ``min``/``max``
+helpers. Where the target compiler is installed, the emitted source is compiled
+too.
+
+Source checks cannot establish device behaviour, so every GPU CI SDK leg also
+runs ``tornado-selftest --require --group java,strict-fp`` on every device that
+backend exposes. These JVM-oracle kernels compare the generated code with the
+same Java methods over division/overflow/shift boundaries, conversion and
+``min``/``max`` edge cases, private-array initialization, denormals, NaNs and
+signed zeros. ``--require`` turns a skipped or unsupported semantic check into
+a CI failure. A backend without a CI device still receives the headless
+all-dialect code-generation checks; it needs a device runner before it can make
+the stronger runtime-equivalence claim.
+
 Scope and non-goals
 -------------------
 
