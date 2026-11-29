@@ -126,12 +126,15 @@ public final class SelfTest {
         }
         long failed = reports.stream().flatMap(r -> r.results().stream()).filter(r -> r.status() == Status.FAIL).count();
         long unavailable = reports.stream().flatMap(r -> r.results().stream()).filter(r -> r.status() == Status.SKIP || r.status() == Status.UNSUPPORTED).count();
-        boolean passed = failed == 0 && (!require || unavailable == 0);
+        long noTarget = reports.stream().filter(r -> r.caps() == null).count();
+        boolean passed = failed == 0 && (!require || unavailable == 0 && noTarget == 0);
         System.out.println();
         if (passed) {
             System.out.println("tornado-selftest: all checks passed on " + reports.size() + " device(s)");
         } else if (failed != 0) {
             System.out.println("tornado-selftest: " + failed + " check(s) FAILED");
+        } else if (noTarget != 0) {
+            System.out.println("tornado-selftest: " + noTarget + " selected device(s) have no TC target (--require)");
         } else {
             System.out.println("tornado-selftest: " + unavailable + " selected check(s) did not run (--require)");
         }
