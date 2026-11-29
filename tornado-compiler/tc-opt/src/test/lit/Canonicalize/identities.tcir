@@ -1,11 +1,14 @@
-; Only exact identities: x+0, x*1, x&-1, x|0, x<<32 (masked to 0), x*1.0, x+(-0.0), ptr+0 fold;
-; x+0.0 does not (it turns -0.0 into +0.0), and x*0 on floats does not (NaN, -0.0).
+; Integer and pointer identities fold. Floating arithmetic deliberately does not,
+; even apparent identities such as x*1 and x+(-0.0): a signalling NaN is quietened
+; by the Java operation and Float.floatToRawIntBits can observe that change.
 ; RUN: tc-opt --passes=canonicalize --no-loc %s | FileCheck %s
 
 ; CHECK-LABEL: device @ids(%x: i32, %f: f32, %p: ptr<global>) -> f32 {
 ; CHECK-NOT:   add %x
 ; CHECK-NOT:   mul %x
-; CHECK:       %keepPlusZero = fadd %f, %pz : f32
+; CHECK:       %g = fmul %f, %fone : f32
+; CHECK-NEXT:  %h = fadd %g, %nz : f32
+; CHECK-NEXT:  %keepPlusZero = fadd %h, %pz : f32
 ; CHECK-NEXT:  %keepTimesZero = fmul %keepPlusZero, %pz : f32
 ; CHECK:       %v = load %p : f32
 ; CHECK:       store %p, %x

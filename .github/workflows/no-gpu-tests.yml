@@ -45,6 +45,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  tc-semantics:
+    # The proof files are independent of a particular JDK, so run them once
+    # rather than repeating them across the host-JDK compatibility matrix.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+
+      - name: Prove TC optimisation identities
+        run: scripts/verify-tc-smt.py
+
   no-gpu-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 40

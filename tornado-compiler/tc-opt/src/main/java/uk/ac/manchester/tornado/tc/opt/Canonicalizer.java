@@ -38,9 +38,9 @@ import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
  * semantics (JLS §15, §5.1): integer arithmetic wraps, division truncates toward zero and
  * {@code MIN_VALUE / -1 == MIN_VALUE}, shift counts are masked to the width, float-to-integer
  * conversion saturates with NaN becoming 0, and floating-point folding uses Java's own IEEE
- * arithmetic. Only exact identities are applied: {@code x + 0.0} is not folded because
- * {@code -0.0 + 0.0 == +0.0}, while {@code x + (-0.0)} is. Division by a constant zero is left alone
- * (Java throws).
+ * arithmetic. Floating-point identities are deliberately not applied: an arithmetic operation can
+ * quiet a signalling NaN, and {@code Float.floatToRawIntBits} or {@code Double.doubleToRawLongBits}
+ * can observe that difference. Division by a constant zero is left alone (Java throws).
  */
 public final class Canonicalizer implements Pass {
 
@@ -217,24 +217,8 @@ public final class Canonicalizer implements Pass {
             case AND -> cb.isPresent() && ib == -1 ? Optional.of(a) : ca.isPresent() && ia == -1 ? Optional.of(b) : Optional.empty();
             case OR, XOR -> cb.isPresent() && ib == 0 ? Optional.of(a) : ca.isPresent() && ia == 0 ? Optional.of(b) : Optional.empty();
             case SHL, SHR, USHR -> cb.isPresent() && (ib & mask) == 0 ? Optional.of(a) : Optional.empty();
-            case FMUL -> isExactly(cb, 1.0) ? Optional.of(a) : isExactly(ca, 1.0) ? Optional.of(b) : Optional.empty();
-            case FADD -> isNegativeZero(cb) ? Optional.of(a) : isNegativeZero(ca) ? Optional.of(b) : Optional.empty();
-            case FSUB -> isPositiveZero(cb) ? Optional.of(a) : Optional.empty();
-            case FDIV -> isExactly(cb, 1.0) ? Optional.of(a) : Optional.empty();
             default -> Optional.empty();
         };
-    }
-
-    private static boolean isExactly(Optional<Number> c, double v) {
-        return c.isPresent() && c.get() instanceof Double d && d == v;
-    }
-
-    private static boolean isNegativeZero(Optional<Number> c) {
-        return c.isPresent() && c.get() instanceof Double d && Double.doubleToRawLongBits(d) == Double.doubleToRawLongBits(-0.0);
-    }
-
-    private static boolean isPositiveZero(Optional<Number> c) {
-        return c.isPresent() && c.get() instanceof Double d && Double.doubleToRawLongBits(d) == 0L;
     }
 
     private static Optional<Number> fold(BinaryOp op, Type type, Number x, Number y) {

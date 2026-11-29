@@ -86,6 +86,7 @@ Beyond JIT-compiling Java bytecode to each backend, TornadoVM's runtime provides
    developer-guidelines
    ide-integration
    build-documentation
+   verification
 
 .. toctree::
    :caption: Resources
