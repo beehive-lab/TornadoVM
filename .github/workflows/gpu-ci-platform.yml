@@ -15,7 +15,7 @@ on:
   workflow_call:
     inputs:
       platform:
-        description: "linux or macos (used only for job naming)"
+        description: "linux, linux-hip or macos (used only for job naming; the matrix carries the OS)"
         required: true
         type: string
       build_matrix:
@@ -48,6 +48,12 @@ env:
   JDK22PLUS_BUILD_JAVA_HOME_MACOS: /opt/jenkins/jdks/jdk-25.0.2.jdk/Contents/Home
   JDK21_BUILD_JAVA_HOME_LINUX: /opt/jenkins/jdks/graal-23.1.0/jdk-21.0.3
   JDK21_BUILD_JAVA_HOME_MACOS: /opt/jenkins/jdks/graalvm-community-openjdk-21.0.1+12.1/Contents/Home
+  # The amd-builder runner (the HIP legs, matrix.host == amd-builder) is not provisioned like the
+  # Jenkins boxes above: there is no /opt/jenkins. Its JDKs come from these repository variables,
+  # the same ones the HIP release build reads, else from .github/scripts/resolve-jdk.sh (sdkman,
+  # /opt/jdks, /usr/lib/jvm); its Maven is the one ./mvnw provisions.
+  JDK21_BUILD_JAVA_HOME_AMD: ${{ vars.AMD_BUILDER_JDK21_HOME }}
+  JDK22PLUS_BUILD_JAVA_HOME_AMD: ${{ vars.AMD_BUILDER_JDK22PLUS_HOME }}
 
 jobs:
   build:
@@ -57,7 +63,8 @@ jobs:
     # distinguish a job -- which SDK, and for a test which JDK it runs on -- means the run can be
     # read without opening this file.
     name: build-${{ matrix.sdk }}-${{ matrix.backend }}
-    timeout-minutes: 40
+    # HIP also compiles the Composable Kernel libraries (ck-hip); the plan sets a longer limit.
+    timeout-minutes: ${{ matrix.build_timeout || 40 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.build_matrix) }}
@@ -74,7 +81,19 @@ jobs:
 
       - name: Resolve build environment
         run: |
-          if [ "${{ matrix.platform }}" = "linux" ]; then
+          if [ "${{ matrix.host }}" = "amd-builder" ]; then
+            if [ "${{ matrix.sdk }}" = "jdk21" ]; then
+              JH="${JDK21_BUILD_JAVA_HOME_AMD:-$(.github/scripts/resolve-jdk.sh 21)}" || exit 1
+            else
+              JH="${JDK22PLUS_BUILD_JAVA_HOME_AMD:-$(.github/scripts/resolve-jdk.sh 25)}" || exit 1
+            fi
+            [ -x "$JH/bin/java" ] || { echo "::error::build JDK $JH has no bin/java (check the AMD_BUILDER_JDK*_HOME variables)"; exit 1; }
+            echo "JAVA_HOME=$JH" >> "$GITHUB_ENV"
+            MH="$(JAVA_HOME="$JH" ./mvnw -v | sed -n 's/^Maven home: //p')"
+            [ -n "$MH" ] || { echo "::error::./mvnw did not report a Maven home"; exit 1; }
+            echo "MAVEN_HOME=$MH" >> "$GITHUB_ENV"
+            echo "Build JDK $JH, Maven $MH"
+          elif [ "${{ matrix.platform }}" = "linux" ]; then
             echo "CMAKE_ROOT=/opt/jenkins/cmake-3.25.2-linux-x86_64" >> "$GITHUB_ENV"
             echo "MAVEN_HOME=/opt/maven" >> "$GITHUB_ENV"
             [ "${{ matrix.sdk }}" = "jdk21" ] \
@@ -93,6 +112,80 @@ jobs:
           echo "$JAVA_HOME/bin" >> $GITHUB_PATH
           echo "$MAVEN_HOME/bin" >> $GITHUB_PATH
           echo "${{ github.workspace }}/bin" >> $GITHUB_PATH
+
+      - name: Prepare ROCm and Composable Kernel (HIP)
+        if: matrix.backend == 'hip'
+        env:
+          GPU_TARGETS: ${{ vars.AMD_BUILDER_GPU_TARGETS }}
+        run: |
+          # ROCM_PATH comes from the runner's environment (its .env file); /opt/rocm otherwise.
+          ROCM="${ROCM_PATH:-/opt/rocm}"
+          if [ ! -d "$ROCM" ]; then
+            echo "::error::No ROCm at ${ROCM}. Set ROCM_PATH in the amd-builder runner's .env."
+            exit 1
+          fi
+          echo "ROCM_PATH=$ROCM" >> "$GITHUB_ENV"
+
+          # Build the CK kernels for this runner's GPU only: by default ck-hip compiles every
+          # translation unit for nine GPU targets, which is a release's job, not a pull request's.
+          # AMD_BUILDER_GPU_TARGETS (e.g. gfx1151) overrides the detection.
+          if [ -z "$GPU_TARGETS" ]; then
+            for tool in "$ROCM/bin/amdgpu-arch" "$ROCM/lib/llvm/bin/amdgpu-arch" "$ROCM/llvm/bin/amdgpu-arch" \
+                        "$ROCM/bin/rocm_agent_enumerator"; do
+              [ -x "$tool" ] || continue
+              GPU_TARGETS="$("$tool" 2>/dev/null | grep -o 'gfx[0-9a-f]*' | grep -v '^gfx000$' | sort -u | paste -sd ',' -)"
+              [ -n "$GPU_TARGETS" ] && break
+            done
+          fi
+          if [ -n "$GPU_TARGETS" ]; then
+            echo "TORNADO_CK_GPU_TARGETS=$GPU_TARGETS" >> "$GITHUB_ENV"
+            echo "CK GPU targets: $GPU_TARGETS"
+          else
+            echo "::warning::Could not detect the runner's GPU architecture; building CK for every target (slow). Set the AMD_BUILDER_GPU_TARGETS variable."
+          fi
+          # Fail the build instead of shipping a test SDK without libtornado-ck.
+          echo "TORNADO_CK_REQUIRED=1" >> "$GITHUB_ENV"
+
+          # The CK sources are fetched from GitHub at configure time, into target/, so every
+          # build re-downloads them and a stalled fetch silently drops CK. Keep one checkout per
+          # pinned commit on the runner instead, retried, and point the build at it.
+          COMMIT="$(sed -n 's/^set(CK_COMMIT \([0-9a-f]*\)).*/\1/p' tornado-native-libs/ck-hip/src/main/cpp/CMakeLists.txt)"
+          [ -n "$COMMIT" ] || { echo "::error::could not read CK_COMMIT from ck-hip's CMakeLists.txt"; exit 1; }
+          CK_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tornadovm"
+          CK_DIR="$CK_CACHE/composable_kernel-$COMMIT"
+          mkdir -p "$CK_CACHE"
+          # Held to the end of the step, so two jobs on this machine cannot replace the checkout
+          # under each other (one runner process today, but nothing enforces that).
+          exec 9>"$CK_CACHE/.lock"
+          flock 9
+          if [ ! -f "$CK_DIR/.complete" ]; then
+            ok=""
+            for attempt in 1 2 3; do
+              tmp="$CK_DIR.tmp.$$"
+              rm -rf "$tmp" && mkdir -p "$tmp"
+              if git -C "$tmp" init -q \
+                 && git -C "$tmp" remote add origin https://github.com/ROCm/composable_kernel.git \
+                 && git -C "$tmp" sparse-checkout init --cone \
+                 && git -C "$tmp" sparse-checkout set include example/ck_tile/01_fmha \
+                 && timeout 600 git -C "$tmp" fetch -q --depth 1 origin "$COMMIT" \
+                 && git -C "$tmp" checkout -q FETCH_HEAD; then
+                touch "$tmp/.complete"
+                rm -rf "$CK_DIR" && mv "$tmp" "$CK_DIR"
+                ok=1; break
+              fi
+              echo "::warning::fetching Composable Kernel $COMMIT failed (attempt $attempt)"
+              rm -rf "$tmp"
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
+            done
+            [ -n "$ok" ] || { echo "::error::could not fetch Composable Kernel $COMMIT"; exit 1; }
+          fi
+          # Mark this checkout as used, and drop those of commits no build has used for two weeks
+          # (a CK bump leaves the old one behind otherwise).
+          touch "$CK_DIR"
+          find "$CK_CACHE" -mindepth 1 -maxdepth 1 -name 'composable_kernel-*' \
+               ! -name "composable_kernel-$COMMIT" -mtime +14 -exec rm -rf {} +
+          echo "TORNADO_CK_SOURCE_DIR=$CK_DIR" >> "$GITHUB_ENV"
+          echo "CK sources: $CK_DIR"
 
       - name: Setup Python venv
         run: |
@@ -141,7 +234,9 @@ jobs:
     # If a machine is ever given several runner processes, serialise with a distinct label.
     env:
       VENV_PATH: ${{ github.workspace }}/venv-test-${{ matrix.backend }}-${{ matrix.jdk }}
-      JAVAFX_SDK: /opt/jenkins/javafx-sdk-21.0.11
+      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
+      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
+      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,32 +245,20 @@ jobs:
       - name: Resolve runtime JDK (${{ matrix.jdk }})
         run: |
           # Discovered rather than hardcoded: this job only needs a JDK to RUN on, nothing is
-          # compiled against it, and the exact patch level is irrelevant. Searching and then
-          # verifying with `java -version` means a JDK upgrade (26.0.1 -> 26.0.2) needs no
-          # workflow edit, and a loose glob cannot silently select the wrong feature release.
-          FEATURE="${{ matrix.jdk }}"; FEATURE="${FEATURE#jdk}"
-          if [ "${{ matrix.platform }}" = "linux" ]; then
+          # compiled against it, and the exact patch level is irrelevant (see resolve-jdk.sh).
+          # The Jenkins boxes resolve from /opt/jenkins/jdks, which the script searches first.
+          FOUND="$(.github/scripts/resolve-jdk.sh "${{ matrix.jdk }}")" || exit 1
+          echo "Resolved ${{ matrix.jdk }} -> $FOUND"
+          echo "JAVA_HOME=$FOUND" >> "$GITHUB_ENV"
+          if [ "${{ matrix.host }}" = "amd-builder" ]; then
+            MH="$(JAVA_HOME="$FOUND" ./mvnw -v | sed -n 's/^Maven home: //p')"
+            [ -n "$MH" ] || { echo "::error::./mvnw did not report a Maven home"; exit 1; }
+            echo "MAVEN_HOME=$MH" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.platform }}" = "linux" ]; then
             echo "MAVEN_HOME=/opt/maven" >> "$GITHUB_ENV"
           else
             echo "MAVEN_HOME=/opt/homebrew/bin/mvn" >> "$GITHUB_ENV"
           fi
-          ROOT=/opt/jenkins/jdks
-          CANDIDATES="$(ls -d $ROOT/*$FEATURE*/Contents/Home $ROOT/*/*$FEATURE*/Contents/Home \
-                              $ROOT/*$FEATURE* $ROOT/*/*$FEATURE* 2>/dev/null || true)"
-          FOUND=""
-          for c in $CANDIDATES; do
-            c="${c%/}"
-            [ -x "$c/bin/java" ] || continue
-            V="$("$c/bin/java" -version 2>&1 | head -1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p')"
-            if [ "$V" = "$FEATURE" ]; then FOUND="$c"; break; fi
-          done
-          if [ -z "$FOUND" ]; then
-            echo "::error::no JDK $FEATURE found under $ROOT"
-            echo "searched:"; echo "$CANDIDATES" | sed 's/^/  /'
-            exit 1
-          fi
-          echo "Resolved JDK $FEATURE -> $FOUND"
-          echo "JAVA_HOME=$FOUND" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@v4
         with:
@@ -270,6 +353,20 @@ jobs:
       - name: Build & run TornadoVM-Ray-Tracer (regression)
         timeout-minutes: 15
         run: |
+          # -z first: an empty JAVAFX_SDK would make "$JAVAFX_SDK/lib" the system's /lib.
+          if [ -z "$JAVAFX_SDK" ] || [ ! -d "$JAVAFX_SDK/lib" ]; then
+            if [ "${{ matrix.host }}" = "amd-builder" ]; then
+              # Not provisioned there unless the AMD_BUILDER_JAVAFX_SDK variable names an SDK.
+              if [ -z "$JAVAFX_SDK" ]; then
+                echo "::warning::AMD_BUILDER_JAVAFX_SDK is not set; skipping the Ray-Tracer."
+              else
+                echo "::warning::AMD_BUILDER_JAVAFX_SDK=$JAVAFX_SDK has no lib/; skipping the Ray-Tracer."
+              fi
+              exit 0
+            fi
+            echo "::error::No JavaFX SDK at $JAVAFX_SDK"
+            exit 1
+          fi
           source $VENV_PATH/bin/activate
           rm -rf TornadoVM-Ray-Tracer
           git clone --depth 1 --branch master https://github.com/beehive-lab/TornadoVM-Ray-Tracer.git
