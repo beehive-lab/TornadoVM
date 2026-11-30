@@ -159,11 +159,24 @@
                 <include>io.github.beehive-lab:tornado-mlx</include>
                 <include>io.github.beehive-lab:tornado-nccl</include>
                 <include>io.github.beehive-lab:tornado-portable</include>
+                <include>io.github.beehive-lab:tornado-portable-parquet</include>
                 <include>io.github.beehive-lab:tc-selftest</include>
             </includes>
             <binaries>
                 <outputDirectory>share/java/tornado</outputDirectory>
                 <unpack>false</unpack>
+                <!-- parquet-java and its libraries are shaded and relocated into tornado-portable-parquet
+                     (its jars split packages, which the module path refuses, and unrelocated copies would
+                     clash with an application's own), and Hadoop is a compile-time API only -->
+                <excludes>
+                    <exclude>org.apache.parquet:*</exclude>
+                    <exclude>org.apache.hadoop:*</exclude>
+                    <exclude>io.airlift:aircompressor</exclude>
+                    <exclude>commons-pool:commons-pool</exclude>
+                    <exclude>org.slf4j:slf4j-api</exclude>
+                    <exclude>org.locationtech.jts:jts-core</exclude>
+                    <exclude>javax.annotation:javax.annotation-api</exclude>
+                </excludes>
             </binaries>
         </moduleSet>
     </moduleSets>

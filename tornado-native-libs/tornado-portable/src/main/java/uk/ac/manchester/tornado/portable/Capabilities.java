@@ -42,7 +42,11 @@ public final class Capabilities {
         /** The native library through a TornadoVM provider: RAPIDS on CUDA, ROCm-DS on HIP. */
         NATIVE,
         /** {@link PortableCudf} / {@link PortableCuVS}: KernelContext kernels, any device. */
-        PORTABLE
+        PORTABLE,
+        /** Tier C: on the host, then uploaded (the Parquet reads and writes, tornado-portable-parquet). */
+        HOST,
+        /** Nothing serves it on this device. */
+        NONE
     }
 
     /** Library name of the cuDF tasks ({@code Cudf.LIBRARY_NAME}), repeated so this class does not need the module. */
@@ -68,12 +72,31 @@ public final class Capabilities {
     }
 
     /**
-     * cuDF tier. Asks the native provider itself rather than the registry: the portable provider
-     * registers under the same library name for the compute functions, and is not the native library.
+     * cuDF tier. Asks the native provider itself rather than the registry: tier C registers under
+     * the same library name for the Parquet functions, and is not the native library.
      * {@code -Dtornado.lib.tier=portable} forces {@link Tier#PORTABLE}.
      */
     public static Tier cudf(TornadoDevice device) {
         return !forcedPortable() && nativeCudf(device) ? Tier.NATIVE : Tier.PORTABLE;
+    }
+
+    /**
+     * Where a cuDF Parquet read or write runs on {@code device}: the native shim, tier C on the host
+     * (tornado-portable-parquet, on CUDA and HIP devices), or nowhere.
+     */
+    public static Tier parquet(TornadoDevice device) {
+        if (!forcedPortable() && nativeCudf(device)) {
+            return Tier.NATIVE;
+        }
+        boolean hostTier;
+        try {
+            Class.forName("uk.ac.manchester.tornado.portable.parquet.HostParquetProvider");
+            // per function: tier B serves rapids/cudf on the same devices, but no Parquet function
+            hostTier = LibraryRegistry.isSupported(CUDF, "readParquetColumns", device);
+        } catch (ClassNotFoundException | LinkageError e) {
+            hostTier = false;
+        }
+        return hostTier ? Tier.HOST : Tier.NONE;
     }
 
     /** Whether {@code -Dtornado.lib.tier=portable} asks for the portable tiers everywhere. */
@@ -157,6 +180,6 @@ public final class Capabilities {
     public static String describe(TornadoDevice device) {
         TargetCaps caps = target(device);
         return device.getDeviceName() + " [" + device.getTornadoVMBackend() + (caps != null && caps.arch() != null ? " " + caps.arch() : "") + "] cudf=" + cudf(device) + " cuvs="
-                + cuvs(device) + " subgroup=" + subgroupWidth(device) + " mma=" + matrixUnits(device) + " deviceLaunch=" + deviceLaunch(device);
+                + cuvs(device) + " parquet=" + parquet(device) + " subgroup=" + subgroupWidth(device) + " mma=" + matrixUnits(device) + " deviceLaunch=" + deviceLaunch(device);
     }
 }
