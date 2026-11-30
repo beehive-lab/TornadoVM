@@ -146,17 +146,23 @@ jobs:
               query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder") and any(.labels[]; .name == "sdk-builder")) | .name'
               # `gh api` writes the error body of a refused lookup to stdout and -q does not filter it,
               # so a lookup's output counts only when gh succeeded; otherwise "Bad credentials" would
-              # read as a runner name. Either lookup may be refused (a token with no organisation
-              # permission), and an empty result means "none online".
+              # read as a runner name. An empty result means "none online".
+              # gh's own message (e.g. "HTTP 403: Resource not accessible by personal access token") is
+              # logged, so a token without permission to list runners can be told from an offline runner.
+              # The repository lookup is the one that must work, so its refusal is also a warning; the
+              # organisation one is refused for any token scoped to the repository alone.
               lookup() {
-                local out
-                if out=$(gh api "$1" --paginate -q "$query" 2>/dev/null); then
+                local out err
+                err=$(mktemp)
+                if out=$(gh api "$1" --paginate -q "$query" 2>"$err"); then
                   printf '%s\n' "$out"
                 else
-                  echo "runner lookup $1 was refused or failed; ignoring it" >&2
+                  msg="runner lookup $1 was refused or failed: $(head -c 300 "$err" | tr '\n' ' ')"
+                  if [ "${2:-}" = "required" ]; then echo "::warning::$msg" >&2; else echo "$msg" >&2; fi
                 fi
+                rm -f "$err"
               }
-              online=$( { lookup "repos/${{ github.repository }}/actions/runners"
+              online=$( { lookup "repos/${{ github.repository }}/actions/runners" required
                           lookup "orgs/${{ github.repository_owner }}/actions/runners"; } | sed '/^$/d' | sort -u )
               if [ -n "$online" ]; then
                 echo "amd-builder sdk-builder runner(s) online: $(echo $online)"
