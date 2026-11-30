@@ -1,1 +1,2 @@
+uk.ac.manchester.tornado.portable.parquet.GpuParquetProvider
 uk.ac.manchester.tornado.portable.parquet.HostParquetProvider

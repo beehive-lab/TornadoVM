@@ -218,6 +218,27 @@ public class TestPortableParquet extends TestCudfColumns {
     }
 
     /**
+     * A read hinted ahead of time (CudfPrefetch, as a table scan would for its batches) gives back
+     * exactly what an unhinted read does, under each codec; a hint for a read nobody makes is
+     * harmless.
+     */
+    @Test
+    public void testHintedReadMatchesUnhinted() throws TornadoExecutionPlanException, IOException {
+        Source source = new Source();
+        int[] columns = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        int[] kinds = java.util.Arrays.stream(READ).mapToInt(CudfType::code).toArray();
+        for (int compression = 0; compression <= 2; compression++) {
+            Path path = Files.createTempFile("tornado-tierc-hint-" + compression, ".parquet");
+            path.toFile().deleteOnExit();
+            write(source, path, compression, 97);
+            assertSame(source, read(path), "codec " + compression + ", unhinted");
+            uk.ac.manchester.tornado.cudf.CudfPrefetch.parquet(path.toString(), 0, 0, columns, kinds, N, true);
+            uk.ac.manchester.tornado.cudf.CudfPrefetch.parquet(path.toString() + ".never-read", 0, 0, columns, kinds, N, true);
+            assertSame(source, read(path), "codec " + compression + ", hinted");
+        }
+    }
+
+    /**
      * Every type the writer takes, every one of them optional with nulls, under each codec, in row
      * groups of 97 rows: written and read back through tier C, with the footer to match.
      */
