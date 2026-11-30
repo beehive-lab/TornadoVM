@@ -36,6 +36,7 @@
         <module>tornado-cuvs</module>
         <module>tornado-mlx</module>
         <module>tornado-nccl</module>
+        <module>tornado-portable</module>
     </modules>
 
     <profiles>
