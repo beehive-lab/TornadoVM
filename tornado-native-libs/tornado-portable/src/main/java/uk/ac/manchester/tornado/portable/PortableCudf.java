@@ -183,21 +183,21 @@ public final class PortableCudf {
         LongArray lk = longKeys != null ? longKeys : pg.scratchLong(1);
         IntArray oik = outIntKeys != null ? outIntKeys : pg.scratchInt(1);
         LongArray olk = outLongKeys != null ? outLongKeys : pg.scratchLong(1);
-        int B = PortableGraph.B;
-        int rangeBlocks = Math.max(1, Math.min(PortableKernels.RANGE_WORKGROUPS, PortableGraph.padded(capacity) / B));
+        int blockSize = PortableGraph.B;
+        int rangeBlocks = Math.max(1, Math.min(PortableKernels.RANGE_WORKGROUPS, PortableGraph.padded(capacity) / blockSize));
         LongArray rangePartials = pg.scratchLong(2 * rangeBlocks);
         int slots = PortableKernels.DENSE_SLOTS;
         DoubleArray partials = pg.scratchDouble(PortableKernels.DENSE_WORKGROUPS * slots * columns);
         IntArray counts = pg.scratchInt(PortableKernels.DENSE_WORKGROUPS * slots);
         DoubleArray slotResults = pg.scratchDouble(columns * slots);
         IntArray slotCounts = pg.scratchInt(slots);
-        pg.graph().task(pg.nextTask(rangeBlocks * B), PortableKernels::keyRangeBlocks, pg.context(), ik, lk, rangePartials, meta, useLongKeys, rangeBlocks * B);
-        pg.graph().task(pg.nextTask(B), PortableKernels::keyRangeFinal, pg.context(), rangePartials, range, meta, rangeBlocks, slots);
-        pg.graph().task(pg.nextTask(PortableKernels.DENSE_WORKGROUPS * B), PortableKernels::denseTiles, pg.context(), ik, lk, values, range, partials, counts, meta, columns,
+        pg.graph().task(pg.nextTask(rangeBlocks * blockSize), PortableKernels::keyRangeBlocks, pg.context(), ik, lk, rangePartials, meta, useLongKeys, rangeBlocks * blockSize);
+        pg.graph().task(pg.nextTask(blockSize), PortableKernels::keyRangeFinal, pg.context(), rangePartials, range, meta, rangeBlocks, slots);
+        pg.graph().task(pg.nextTask(PortableKernels.DENSE_WORKGROUPS * blockSize), PortableKernels::denseTiles, pg.context(), ik, lk, values, range, partials, counts, meta, columns,
                 aggregation, stride, useLongKeys);
         pg.graph().task(pg.nextTask(PortableGraph.padded(slots * columns)), PortableKernels::denseCombine, pg.context(), partials, counts, range, slotResults, slotCounts,
                 columns, aggregation);
-        pg.graph().task(pg.nextTask(B), PortableKernels::denseCompact, pg.context(), slotResults, slotCounts, range, oik, olk, outResults, outGroups, columns, aggregation,
+        pg.graph().task(pg.nextTask(blockSize), PortableKernels::denseCompact, pg.context(), slotResults, slotCounts, range, oik, olk, outResults, outGroups, columns, aggregation,
                 stride, useLongKeys);
     }
 
