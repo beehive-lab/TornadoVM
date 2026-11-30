@@ -118,6 +118,11 @@ public final class MIOpenLibraryProvider implements TornadoLibraryProvider {
                     "cudnnConv2dBackwardFilterFP16" -> getOrCreateConvPlan((MIOpenContext) context, (int) p[3], (int) p[4], (int) p[5], (int) p[6], (int) p[7], (int) p[8], (int) p[9], (int) p[10],
                             (int) p[11], descriptor.getFunctionName().endsWith("FP16"), descriptor.getFunctionName().contains("NHWC"), direction(descriptor.getFunctionName()));
             case "sdpaForward", "sdpaForwardPackedQkv" -> checkSdpaAvailable(descriptor.getFunctionName());
+            // cuDNN's fused channels-last convolution (bias, residual and ReLU epilogue) has no MIOpen
+            // counterpart here yet: report it as unsupported before the plan runs, rather than
+            // failing the dispatch below.
+            case "cudnnConv2dNHWCFused", "cudnnConv2dNHWCFusedFP16" -> throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] " + descriptor.getFunctionName()
+                    + " on HIP devices: the fused convolution epilogue is implemented for cuDNN only");
             default -> {
                 // simple ops have no per-shape native state
             }
