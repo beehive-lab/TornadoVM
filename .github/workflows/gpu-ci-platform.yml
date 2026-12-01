@@ -282,9 +282,55 @@ jobs:
             echo "MAVEN_HOME=/opt/homebrew/bin/mvn" >> "$GITHUB_ENV"
           fi
 
-      - uses: actions/download-artifact@v4
+      # On a congested uplink download-artifact can stop part-way and still report success,
+      # leaving a truncated sdk.tgz ("gzip: unexpected end of file"). Each attempt is checked
+      # with gzip -t; a broken archive is deleted and downloaded again, up to three attempts.
+      - id: download1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
+
+      - id: check1
+        name: Check the downloaded SDK
+        run: |
+          if [ -f sdk.tgz ] && gzip -t sdk.tgz 2>/dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::sdk.tgz is missing or truncated after download attempt 1; downloading it again."
+            rm -f sdk.tgz
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: download2
+        if: steps.check1.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
+
+      - id: check2
+        if: steps.check1.outputs.ok != 'true'
+        name: Check the downloaded SDK (attempt 2)
+        run: |
+          if [ -f sdk.tgz ] && gzip -t sdk.tgz 2>/dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::sdk.tgz is missing or truncated after download attempt 2; downloading it again."
+            rm -f sdk.tgz
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: download3
+        if: steps.check1.outputs.ok != 'true' && steps.check2.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
+
+      - name: Check the downloaded SDK (attempt 3)
+        if: steps.check1.outputs.ok != 'true' && steps.check2.outputs.ok != 'true'
+        run: |
+          [ -f sdk.tgz ] && gzip -t sdk.tgz || { echo "::error::sdk.tgz is missing or truncated after three download attempts"; exit 1; }
 
       - name: Unpack the SDK and point the environment at it
         run: |
