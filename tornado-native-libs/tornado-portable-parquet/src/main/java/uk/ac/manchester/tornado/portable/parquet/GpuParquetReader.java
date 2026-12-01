@@ -76,7 +76,10 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
  * INT32, INT64, FLOAT and DOUBLE columns, in data pages v1 and v2 with PLAIN or dictionary values
  * and RLE levels, Snappy, ZSTD, GZIP or uncompressed. Anything else -- and every case in which tier C
  * refuses the call -- is a {@link Fallback}, raised before the device is touched, and the caller
- * hands the call to tier C, which reads it or refuses it with the shim's status.
+ * hands the call to tier C, which reads it or refuses it with the shim's status. Pages that turn out
+ * malformed on the device (levels, values or runs past a page's end, a dictionary index outside its
+ * dictionary) are a {@link Fallback} too, raised before or right after the decode; tier C then
+ * rewrites every output.
  */
 final class GpuParquetReader {
 
@@ -325,11 +328,14 @@ final class GpuParquetReader {
             throw new Fallback("argument cases are tier C's");
         }
         String key = ParquetPrefetcher.key(path, rowGroupStart, rowGroupCount, columns, kinds, rows, nullable);
-        Prepared prefetched = ParquetPrefetcher.take(key);
+        Prepared prefetched = ParquetPrefetcher.take(key, path, context.device);
         if (prefetched != null) {
             if (GpuDecompress.forBackend(context.device.getTornadoVMBackend()) == null) {
                 readHost(context, stream, prefetched.tasks(), prefetched.specs(), columns, kinds, rows, stride, outInt32, outInt64, outFp64, outValid, nullable, prefetched);
                 return "prefetched parallel host decompress, device parse";
+            }
+            if (VERBOSE) {
+                System.err.println("[tornado-parquet] prefetch of " + path + " not used: pages are decompressed on the device");
             }
             prefetched.release().run();
         }
@@ -417,8 +423,10 @@ final class GpuParquetReader {
                             vmapPos += page.vmap.length;
                         }
                         long p = (long) pageIndex * GpuParquetKernels.PAGE_INTS;
+                        int width = specs[c].width;
+                        int dictValues = chunk.dictionary == null ? 0 : chunk.dictionary.length / width;
                         int[] entry = { page.rowStart, page.rows, page.encoding, valuesOffset, dictOffset, page.bitWidth, runStart, page.runs.length / GpuParquetKernels.RUN_INTS,
-                                vmapOffset, valuesOffset, 0, page.runs.length / GpuParquetKernels.RUN_INTS };
+                                vmapOffset, valuesOffset, 0, page.runs.length / GpuParquetKernels.RUN_INTS, valuesOffset + page.values.length, dictValues, width };
                         for (int e = 0; e < entry.length; e++) {
                             pages.setAtIndex(ValueLayout.JAVA_INT, p + e, entry[e]);
                         }
@@ -813,7 +821,7 @@ final class GpuParquetReader {
     static final long WORD_SLACK = 16;
 
     private record Multi(TornadoExecutionPlan plan, ByteArray data, IntArray words, IntArray pages, IntArray runs, IntArray vmap, IntArray table, IntArray ints, LongArray longs,
-            DoubleArray doubles, ByteArray valid) {
+            DoubleArray doubles, ByteArray valid, IntArray status) {
     }
 
     /**
@@ -868,8 +876,13 @@ final class GpuParquetReader {
         for (int i = 0; i < decoded * GpuParquetKernels.COL_INTS; i++) {
             m.table.set(GpuParquetKernels.TABLE_HEADER + i, cols[i]);
         }
+        m.status.set(0, 0);
         m.plan.execute();
         context.device.sync(m.plan.getId());
+        if (m.status.get(0) != 0) {
+            // the outputs are rewritten by the host path that takes over
+            throw new Fallback("a dictionary index lies outside its dictionary");
+        }
     }
 
     /** Binds a view to its output buffer, or to the 64-byte dummy when the read has no column of that kind. */
@@ -894,8 +907,10 @@ final class GpuParquetReader {
         ByteArray valid = ByteArray.deviceView((int) Math.max(64, columnCount * stride));
         KernelContext kc = new KernelContext();
         String name = "gpqall" + (context.graphs++);
-        TaskGraph graph = new TaskGraph(name).transferToDevice(DataTransferMode.EVERY_EXECUTION, table) //
-                .task("d", GpuParquetKernels::decodeColumns, kc, words, pages, runs, vmap, table, ints, longs, doubles, valid);
+        IntArray status = new IntArray(1);
+        TaskGraph graph = new TaskGraph(name).transferToDevice(DataTransferMode.EVERY_EXECUTION, table, status) //
+                .task("d", GpuParquetKernels::decodeColumns, kc, words, pages, runs, vmap, table, ints, longs, doubles, valid, status) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, status);
         int perGroup = GpuParquetKernels.DECODE_BLOCK * GpuParquetKernels.ROWS_PER_THREAD;
         int groups = (int) ((stride + perGroup - 1) / perGroup);
         WorkerGrid2D worker = new WorkerGrid2D(Math.max(1, groups) * GpuParquetKernels.DECODE_BLOCK, decoded);
@@ -904,7 +919,7 @@ final class GpuParquetReader {
         grid.addWorkerGrid(name + ".d", worker);
         TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot());
         plan.withDevice(context.device).withGridScheduler(grid);
-        return new Multi(plan, data, words, pages, runs, vmap, table, ints, longs, doubles, valid);
+        return new Multi(plan, data, words, pages, runs, vmap, table, ints, longs, doubles, valid, status);
     }
 
     /** Decodes one column on the device, through a nested plan over views of the staging and output buffers. */
@@ -1452,11 +1467,14 @@ final class GpuParquetReader {
                     continue;
                 }
                 int dictOffset = -1;
+                int dictValues = 0;
                 int row = tasks.get(t).rowStart();
                 for (int i = 0; i < chunks[t].pages().size(); i++) {
                     RawPage page = chunks[t].pages().get(i);
                     if (page.kind() == 0) {
                         dictOffset = outOffset[t][i];
+                        // the values the dictionary page holds, never more than its bytes allow
+                        dictValues = Math.min(page.values(), page.outSize() / specs[c].width);
                         continue;
                     }
                     if (page.encoding() == 1 && dictOffset < 0) {
@@ -1464,7 +1482,7 @@ final class GpuParquetReader {
                     }
                     int capacity = page.encoding() == 1 ? page.values() / 8 + 2 : 0;
                     int[] entry = { row, page.values(), page.encoding(), outOffset[t][i], Math.max(dictOffset, 0), 0, runSlot, 0, -1, outOffset[t][i], page.levelMode(),
-                            capacity };
+                            capacity, outOffset[t][i] + page.outSize(), dictValues, specs[c].width };
                     long p = (long) pageIndex * GpuParquetKernels.PAGE_INTS;
                     for (int e = 0; e < entry.length; e++) {
                         pages.setAtIndex(ValueLayout.JAVA_INT, p + e, entry[e]);
@@ -1487,7 +1505,7 @@ final class GpuParquetReader {
         copy.synchronize(stream);
         for (int i = 0; i < pageCount; i++) {
             if (pages.getAtIndex(ValueLayout.JAVA_INT, (long) i * GpuParquetKernels.PAGE_INTS + 7) < 0) {
-                throw new Fallback("page " + i + ": dictionary runs did not parse");
+                throw new Fallback("page " + i + ": levels, values or dictionary runs out of the page's bounds");
             }
         }
 

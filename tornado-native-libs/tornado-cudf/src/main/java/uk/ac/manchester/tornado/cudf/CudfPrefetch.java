@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.cudf;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 /**
  * Hints of reads a framework will make, so the provider serving {@link Cudf#readParquetColumns}
  * can do their host work ahead of time. A hint names a read exactly as the library task will
@@ -36,6 +38,8 @@ public final class CudfPrefetch {
     }
 
     private static volatile Handler handler;
+
+    private static final AtomicLong PREPARED_READS = new AtomicLong();
 
     private CudfPrefetch() {
     }
@@ -61,5 +65,15 @@ public final class CudfPrefetch {
         }
         h.parquet(path, rowGroupStart, rowGroupCount, columns, kinds, rows, nullable);
         return true;
+    }
+
+    /** How many reads found their host stage prepared by a hint, since start-up: for tests and diagnostics. */
+    public static long preparedReads() {
+        return PREPARED_READS.get();
+    }
+
+    /** Called by a provider when a read uses the host stage a hint prepared. */
+    public static void countPreparedRead() {
+        PREPARED_READS.incrementAndGet();
     }
 }

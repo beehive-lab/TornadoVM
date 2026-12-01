@@ -143,5 +143,7 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
     @Override
     public void destroyContext(LibraryContext context) {
         ((Context) context).gpu.close();
+        // idle staging and device buffers of the prefetcher go with the reader's contexts
+        ParquetPrefetcher.releaseIdle();
     }
 }

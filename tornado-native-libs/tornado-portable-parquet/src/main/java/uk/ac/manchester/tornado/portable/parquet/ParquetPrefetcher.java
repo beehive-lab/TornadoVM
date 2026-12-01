@@ -17,8 +17,12 @@
  */
 package uk.ac.manchester.tornado.portable.parquet;
 
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -27,6 +31,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
@@ -42,6 +47,12 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * <p>At most {@link #MAX_READY} prepared or running reads are held (their staging is pinned host
  * memory); further hints wait, oldest first. A read requested before its host stage started is
  * done inline as before. {@code -Dtornado.parquet.prefetch=0} turns prefetching off.
+ *
+ * <p>A prepared read is used only by the device it was prepared for (its pinned staging and device
+ * buffer belong to that device's context) and only when its files are unchanged since the hint
+ * (size, modification time and file key); otherwise it is released and the read is done inline.
+ * Idle pinned staging and device buffers are pooled up to a bound, freed beyond it, and freed
+ * entirely when the GPU reader's contexts are destroyed.
  */
 final class ParquetPrefetcher {
 
@@ -54,12 +65,15 @@ final class ParquetPrefetcher {
     private static final class Entry {
         final String key;
         final Runnable job;
+        /** The files' state when the hint came; the read must find them unchanged. */
+        final String version;
         CompletableFuture<GpuParquetReader.Prepared> future;
         long doneAt;
 
-        Entry(String key, Runnable job) {
+        Entry(String key, Runnable job, String version) {
             this.key = key;
             this.job = job;
+            this.version = version;
         }
     }
 
@@ -71,22 +85,31 @@ final class ParquetPrefetcher {
 
     /**
      * Whether a prepared read is also uploaded ahead, into a device buffer of the prefetcher's, on
-     * its own stream ({@code -Dtornado.parquet.prefetchUpload=false}: the read uploads it).
+     * its own stream ({@code -Dtornado.parquet.prefetchUpload=false}: the read uploads it). Read at
+     * every hint.
      */
-    static final boolean UPLOAD_AHEAD = !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.prefetchUpload", "true"));
+    static boolean uploadAhead() {
+        return !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.prefetchUpload", "true"));
+    }
 
     /** A copy stream for each prefetch thread. */
     private static final ThreadLocal<long[]> STREAM = new ThreadLocal<>();
 
     /** Free device buffers by capacity (each allocated with {@link GpuParquetReader#WORD_SLACK} bytes more). */
     private static final Map<Long, ArrayDeque<Long>> DEVICE_POOL = new HashMap<>();
+    private static int deviceIdle;
     private static final ArrayDeque<MemorySegment> POOL = new ArrayDeque<>();
-    /** Each pooled segment by its base address, so a slice handed out finds its whole segment again. */
+    /** Each pinned segment by its base address, so a slice handed out finds its whole segment again. */
     private static final Map<Long, MemorySegment> BY_ADDRESS = new HashMap<>();
+    /** The arena of each pinned segment, so that one can be freed on its own. */
+    private static final Map<Long, Arena> ARENAS = new HashMap<>();
+
+    /** Idle buffers kept for reuse: device buffers, and pinned host segments; more are freed. */
+    private static final int IDLE_DEVICE = Math.max(1, MAX_READY);
+    private static final int IDLE_HOST = Math.max(2, 2 * MAX_READY);
 
     /** A prepared read nobody took within this long (a query that changed or stopped) is freed. */
     private static final long STALE_NANOS = 5_000_000_000L;
-    private static final Arena POOL_ARENA = Arena.ofShared();
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(Math.max(1, MAX_READY), r -> {
         Thread t = new Thread(r, "tornado-parquet-prefetch");
         t.setDaemon(true);
@@ -127,14 +150,19 @@ final class ParquetPrefetcher {
                 dropOldestPending();
             }
             Entry[] self = new Entry[1];
+            boolean upload = uploadAhead();
             self[0] = new Entry(key, () -> {
                 GpuParquetReader.Prepared prepared = null;
                 try {
+                    if (device instanceof TornadoNativeStreamSupport nativeDevice) {
+                        // registering pinned memory and uploading need the device's context (CUDA)
+                        nativeDevice.makeNativeContextCurrent();
+                    }
                     GpuParquetReader.Prepared host = GpuParquetReader.prefetch(path, rowGroupStart, rowGroupCount, cols, ks, rows, nullable, ParquetPrefetcher::acquire,
                             ParquetPrefetcher::giveBack, () -> {
                             });
                     if (host != null) {
-                        if (UPLOAD_AHEAD && device instanceof TornadoNativeStreamSupport) {
+                        if (upload && device instanceof TornadoNativeStreamSupport) {
                             try {
                                 prepared = upload(host);
                             } finally {
@@ -149,9 +177,15 @@ final class ParquetPrefetcher {
                             });
                         }
                     }
+                    if (host == null && GpuParquetReader.VERBOSE) {
+                        System.err.println("[tornado-parquet] prefetch: " + path + " is not a read the host stage prepares; it is done inline");
+                    }
                 } catch (Throwable t) {
                     // the read does it inline and reports what goes wrong
                     prepared = null;
+                    if (GpuParquetReader.VERBOSE) {
+                        System.err.println("[tornado-parquet] prefetch of " + path + " failed (" + t + "); the read is done inline");
+                    }
                 }
                 synchronized (ParquetPrefetcher.class) {
                     self[0].doneAt = System.nanoTime();
@@ -160,7 +194,7 @@ final class ParquetPrefetcher {
                 if (prepared == null) {
                     slotFreed();
                 }
-            });
+            }, version(path));
             ENTRIES.put(key, self[0]);
             PENDING.add(self[0]);
             schedule();
@@ -169,10 +203,11 @@ final class ParquetPrefetcher {
 
     /**
      * The read's prepared host stage, waiting for it when it is running; null when it was never
-     * hinted, has not started (the caller reads inline) or could not be prepared. The caller runs
+     * hinted, has not started (the caller reads inline), could not be prepared, was prepared for
+     * another device, or its files changed since the hint. The caller runs
      * {@link GpuParquetReader.Prepared#release()} when done with it.
      */
-    static GpuParquetReader.Prepared take(String key) {
+    static GpuParquetReader.Prepared take(String key, String path, TornadoXPUDevice consumer) {
         Entry entry;
         synchronized (ParquetPrefetcher.class) {
             entry = ENTRIES.remove(key);
@@ -185,11 +220,75 @@ final class ParquetPrefetcher {
             }
         }
         GpuParquetReader.Prepared prepared = entry.future.join();
-        if (prepared != null) {
-            // its slot frees when the staging goes back to the pool
-            return prepared;
+        if (prepared == null) {
+            return null;
         }
-        return null;
+        // the runtime may hand out another object for the same device: CUDA and HIP devices define equals
+        boolean sameDevice = device != null && device.equals(consumer);
+        if (!sameDevice || !entry.version.equals(version(path))) {
+            // another device's buffers, or data a write has replaced: read inline
+            if (GpuParquetReader.VERBOSE) {
+                System.err.println("[tornado-parquet] prefetch of " + path + " not used: " + (sameDevice ? "the files changed since the hint" : "prepared for another device"));
+            }
+            prepared.release().run();
+            return null;
+        }
+        uk.ac.manchester.tornado.cudf.CudfPrefetch.countPreparedRead();
+        // its slot frees when the staging goes back to the pool
+        return prepared;
+    }
+
+    /** Size, modification time and file key of each file of a read; a missing file is its own state. */
+    static String version(String path) {
+        StringBuilder version = new StringBuilder();
+        for (String file : HostColumns.paths(path)) {
+            try {
+                BasicFileAttributes attributes = Files.readAttributes(Path.of(file), BasicFileAttributes.class);
+                version.append(attributes.size()).append('@').append(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS)).append('#').append(attributes.fileKey()).append(';');
+            } catch (IOException | RuntimeException e) {
+                version.append("missing;");
+            }
+        }
+        return version.toString();
+    }
+
+    /** Frees every idle device buffer and pinned segment: the GPU reader's contexts are being destroyed. */
+    static void releaseIdle() {
+        DeviceCopy c;
+        synchronized (ParquetPrefetcher.class) {
+            c = copy;
+        }
+        if (c == null) {
+            return;
+        }
+        synchronized (DEVICE_POOL) {
+            for (ArrayDeque<Long> free : DEVICE_POOL.values()) {
+                for (Long buffer : free) {
+                    c.free(buffer);
+                }
+            }
+            DEVICE_POOL.clear();
+            deviceIdle = 0;
+        }
+        synchronized (POOL) {
+            for (MemorySegment segment : POOL) {
+                freeSegment(c, segment);
+            }
+            POOL.clear();
+        }
+    }
+
+    /** Unregisters a pinned segment and frees its memory. Holds the pool lock. */
+    private static void freeSegment(DeviceCopy c, MemorySegment segment) {
+        try {
+            c.unregister(segment);
+        } finally {
+            BY_ADDRESS.remove(segment.address());
+            Arena arena = ARENAS.remove(segment.address());
+            if (arena != null) {
+                arena.close();
+            }
+        }
     }
 
     private static void dropOldestPending() {
@@ -243,6 +342,9 @@ final class ParquetPrefetcher {
         synchronized (DEVICE_POOL) {
             ArrayDeque<Long> free = DEVICE_POOL.get(cap);
             ptr = free == null || free.isEmpty() ? 0 : free.pollFirst();
+            if (ptr != 0) {
+                deviceIdle--;
+            }
         }
         if (ptr == 0) {
             ptr = copy.allocate(cap + GpuParquetReader.WORD_SLACK);
@@ -250,9 +352,18 @@ final class ParquetPrefetcher {
         copy.toDevice(stream[0], ptr, host.data(), host.dataBytes());
         copy.synchronize(stream[0]);
         long buffer = ptr;
+        DeviceCopy owner = copy;
         return host.onDevice(buffer, cap, () -> {
+            boolean keep;
             synchronized (DEVICE_POOL) {
-                DEVICE_POOL.computeIfAbsent(cap, k -> new ArrayDeque<>()).add(buffer);
+                keep = deviceIdle < IDLE_DEVICE;
+                if (keep) {
+                    DEVICE_POOL.computeIfAbsent(cap, k -> new ArrayDeque<>()).add(buffer);
+                    deviceIdle++;
+                }
+            }
+            if (!keep) {
+                owner.free(buffer);
             }
             slotFreed();
         });
@@ -270,24 +381,32 @@ final class ParquetPrefetcher {
             }
         }
         long size = Long.highestOneBit(Math.max(bytes, 1L << 20) - 1) << 1;
-        MemorySegment segment;
-        synchronized (POOL_ARENA) {
-            segment = POOL_ARENA.allocate(size, 4096);
+        Arena arena = Arena.ofShared();
+        MemorySegment segment = arena.allocate(size, 4096);
+        try {
+            copy.register(segment);
+        } catch (RuntimeException | Error e) {
+            arena.close();
+            throw e;
         }
-        copy.register(segment);
         synchronized (POOL) {
             BY_ADDRESS.put(segment.address(), segment);
+            ARENAS.put(segment.address(), arena);
         }
         return segment.asSlice(0, bytes);
     }
 
-    /** Returns staging to the pool. */
+    /** Returns staging to the pool, or frees it when the pool already holds enough. */
     private static void giveBack(MemorySegment slice) {
         if (slice != null) {
             synchronized (POOL) {
                 MemorySegment whole = BY_ADDRESS.get(slice.address());
                 if (whole != null) {
-                    POOL.add(whole);
+                    if (POOL.size() < IDLE_HOST) {
+                        POOL.add(whole);
+                    } else {
+                        freeSegment(copy, whole);
+                    }
                 }
             }
         }
