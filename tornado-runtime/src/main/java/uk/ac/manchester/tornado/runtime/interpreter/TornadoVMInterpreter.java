@@ -260,7 +260,7 @@ public class TornadoVMInterpreter {
             assert contextIndex == 0 : "context slot " + contextIndex + " in a single-context bytecode";
             logger.debug("loading context %s", interpreterDevice.toString());
             final long t0 = System.nanoTime();
-            interpreterDevice.ensureLoaded(graphExecutionContext.getExecutionPlanId());
+            interpreterDevice.ensureLoaded(planId());
             final long t1 = System.nanoTime();
             logger.debug("loaded in %.9f s", (t1 - t0) * 1e-9);
             op = bytecodeResult.get();
@@ -277,7 +277,7 @@ public class TornadoVMInterpreter {
 
     public void clearProfiles() {
         for (final SchedulableTask task : taskExecutionContexts) {
-            task.meta().getProfiles(graphExecutionContext.getExecutionPlanId()).clear();
+            task.meta().getProfiles(planId()).clear();
         }
     }
 
@@ -287,14 +287,14 @@ public class TornadoVMInterpreter {
             return;
         }
 
-        interpreterDevice.dumpEvents(graphExecutionContext.getExecutionPlanId());
+        interpreterDevice.dumpEvents(planId());
     }
 
     private void dumpEventProfiled(TornadoEvents eventSet, TaskDataContext meta) {
         final BitSet profiles = eventSet.getProfiles();
         for (int i = profiles.nextSetBit(0); i != -1; i = profiles.nextSetBit(i + 1)) {
             if (eventSet.getDevice() instanceof TornadoXPUDevice device) {
-                final Event profile = device.resolveEvent(graphExecutionContext.getExecutionPlanId(), i);
+                final Event profile = device.resolveEvent(planId(), i);
                 if (profile.getStatus() == COMPLETE) {
                     System.out.printf("task: %s %s %9d %9d %9d %9d %9d%n", device.getDeviceName(), meta.getId(), profile.getElapsedTime(), profile.getQueuedTime(), profile.getSubmitTime(), profile
                             .getStartTime(), profile.getEndTime());
@@ -308,7 +308,7 @@ public class TornadoVMInterpreter {
     public void dumpProfiles() {
         for (final SchedulableTask task : taskExecutionContexts) {
             final TaskDataContext meta = (TaskDataContext) task.meta();
-            meta.getProfiles(graphExecutionContext.getExecutionPlanId()).forEach(eventSet -> dumpEventProfiled(eventSet, meta));
+            meta.getProfiles(planId()).forEach(eventSet -> dumpEventProfiled(eventSet, meta));
         }
     }
 
@@ -341,7 +341,7 @@ public class TornadoVMInterpreter {
 
         // Push the per-plan intra-plan-concurrency setting to the backend before issuing any
         // bytecode, so transfer/launch routing (single- vs multi-stream) is decided per plan.
-        interpreterDevice.setIntraPlanConcurrency(graphExecutionContext.getExecutionPlanId(), isIntraPlanConcurrencyActive());
+        interpreterDevice.setIntraPlanConcurrency(planId(), isIntraPlanConcurrencyActive());
 
         // Push the staged-transfer setting before the plan's ALLOCs: it also decides whether a
         // staged buffer skips the whole-segment host pin, which is settled at allocation time.
@@ -429,16 +429,16 @@ public class TornadoVMInterpreter {
         Event barrier = EMPTY_EVENT;
         if (!isWarmup) {
             if (useDependencies) {
-                final int event = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId());
-                barrier = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), event);
+                final int event = interpreterDevice.enqueueMarker(planId());
+                barrier = interpreterDevice.resolveEvent(planId(), event);
             }
 
             if (transfersOnly) {
                 // The uploads are the whole point of this pass, so wait for them: the caller is
                 // entitled to assume the data is on the device once the call returns.
-                interpreterDevice.sync(graphExecutionContext.getExecutionPlanId());
+                interpreterDevice.sync(planId());
             } else if (TornadoOptions.USE_VM_FLUSH) {
-                interpreterDevice.flush(graphExecutionContext.getExecutionPlanId());
+                interpreterDevice.flush(planId());
             }
         }
 
@@ -576,32 +576,25 @@ public class TornadoVMInterpreter {
                             "execution graphs: " + interpreterDevice.getDeviceName());
         }
         if (TornadoOptions.LOG_BYTECODES()) {
-            logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
-                    "EXECUTION_GRAPH_BEGIN_CAPTURE")).append(" graphId=").append(graphId).append("\n");
+            logGraphBytecode(logBuilder, "EXECUTION_GRAPH_BEGIN_CAPTURE", graphId);
         }
-        interpreterDevice.beginExecutionGraphCapture(graphExecutionContext.getExecutionPlanId());
+        interpreterDevice.beginExecutionGraphCapture(planId());
     }
 
     private void executeGraphEndCapture(StringBuilder logBuilder, int graphId) {
         if (TornadoOptions.LOG_BYTECODES()) {
-            logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
-                    "EXECUTION_GRAPH_END_CAPTURE")).append(" graphId=").append(graphId).append("\n");
+            logGraphBytecode(logBuilder, "EXECUTION_GRAPH_END_CAPTURE", graphId);
         }
         long handle = interpreterDevice.endExecutionGraphCaptureAndInstantiate(
-                graphExecutionContext.getExecutionPlanId());
+                planId());
         executionGraphHandles.put(graphId, handle);
     }
 
     private int executeGraphLaunch(StringBuilder logBuilder, int graphId) {
         if (TornadoOptions.LOG_BYTECODES()) {
-            logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
-                    "EXECUTION_GRAPH_LAUNCH")).append(" graphId=").append(graphId).append("\n");
+            logGraphBytecode(logBuilder, "EXECUTION_GRAPH_LAUNCH", graphId);
         }
-        int event = interpreterDevice.launchExecutionGraph(
-                graphExecutionContext.getExecutionPlanId(),
-                executionGraphHandles.get(graphId));
-
-        return event;
+        return interpreterDevice.launchExecutionGraph(planId(), executionGraphHandles.get(graphId));
     }
 
     private int handleAlloc(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
@@ -642,7 +635,7 @@ public class TornadoVMInterpreter {
         final int eventId = bytecodeResult.getInt();
         final long offset = bytecodeResult.getLong();
         final long sizeBatch = bytecodeResult.getLong();
-        final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
+        final int[] waitList = readWaitList(eventId);
         if (isWarmup) {
             return lastEvent;
         }
@@ -654,7 +647,7 @@ public class TornadoVMInterpreter {
         final int eventId = bytecodeResult.getInt();
         final long offset = bytecodeResult.getLong();
         final long sizeBatch = bytecodeResult.getLong();
-        final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
+        final int[] waitList = readWaitList(eventId);
         if (isWarmup) {
             return lastEvent;
         }
@@ -666,7 +659,7 @@ public class TornadoVMInterpreter {
         final int eventId = bytecodeResult.getInt();
         final long offset = bytecodeResult.getLong();
         final long sizeBatch = bytecodeResult.getLong();
-        final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
+        final int[] waitList = readWaitList(eventId);
         if (isWarmup) {
             return lastEvent;
         }
@@ -678,7 +671,7 @@ public class TornadoVMInterpreter {
         final int eventId = bytecodeResult.getInt();
         final long offset = bytecodeResult.getLong();
         final long sizeBatch = bytecodeResult.getLong();
-        final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
+        final int[] waitList = readWaitList(eventId);
         if (isWarmup) {
             return lastEvent;
         }
@@ -786,11 +779,92 @@ public class TornadoVMInterpreter {
         if (handle != null) {
             interpreterDevice.destroyExecutionGraph(handle);
             if (TornadoOptions.LOG_BYTECODES()) {
-                logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
-                        "EXECUTION_GRAPH_DESTROY")).append(" graphId=").append(graphId).append("\n");
+                logGraphBytecode(logBuilder, "EXECUTION_GRAPH_DESTROY", graphId);
             }
         }
         return lastEvent;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Profiler bookkeeping. Every helper is a no-op unless the profiler is on, and none of them
+    // runs inside a CUDA-graph capture: waiting on an event there would invalidate the capture.
+    // ---------------------------------------------------------------------------------------
+
+    private boolean isProfiling() {
+        return TornadoOptions.isProfilerEnabled() && !insideCaptureRegion;
+    }
+
+    /** Resolves a device event and waits for it, so that its timestamps can be read. */
+    private Event awaitEvent(int eventId) {
+        final Event event = interpreterDevice.resolveEvent(planId(), eventId);
+        event.waitForEvents(planId());
+        return event;
+    }
+
+    private void addToTimer(ProfilerType type, long nanoseconds) {
+        timeProfiler.setTimer(type, timeProfiler.getTimer(type) + nanoseconds);
+    }
+
+    /** Copy-in time, bytes and driver dispatch time of a host-to-device transfer. */
+    private void accountCopyIn(List<Integer> transferEvents, XPUDeviceBufferState objectState) {
+        if (!isProfiling() || transferEvents == null) {
+            return;
+        }
+        for (int transferEvent : transferEvents) {
+            final Event event = awaitEvent(transferEvent);
+            addToTimer(ProfilerType.COPY_IN_TIME, event.getElapsedTime());
+            timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_IN_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
+            addToTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, event.getDriverDispatchTime());
+        }
+    }
+
+    /**
+     * Copy-out bytes, time and driver dispatch time of a device-to-host transfer. The size is
+     * known whether or not the copy produced an event to time: a copy-out issued without
+     * dependency tracking returns -1 ({@code XPUBuffer.read} ends in
+     * {@code useDeps ? returnEvent : -1}), and skipping the accounting for it left
+     * {@code getTotalBytesCopyOut()} reporting 0 for transfers that demonstrably happened.
+     */
+    private void accountCopyOut(int readEvent, XPUDeviceBufferState objectState) {
+        if (!isProfiling()) {
+            return;
+        }
+        timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
+        if (readEvent != -1) {
+            final Event event = awaitEvent(readEvent);
+            addToTimer(ProfilerType.COPY_OUT_TIME, event.getElapsedTime());
+            addToTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, event.getDriverDispatchTime());
+        }
+    }
+
+    /** Backend, device id and device name of a task, for the profiler's per-task report. */
+    private void registerTaskWithProfiler(SchedulableTask task) {
+        if (timeProfiler instanceof TimeProfiler) {
+            timeProfiler.registerBackend(task.getId(), task.getDevice().getTornadoVMBackend().name());
+            timeProfiler.registerDeviceID(task.getId(), task.meta().getBackendIndex() + ":" + task.meta().getDeviceIndex());
+            timeProfiler.registerDeviceName(task.getId(), task.getDevice().getPhysicalDevice().getDeviceName());
+        }
+    }
+
+    /** The event of the last transfer in a list, or -1 when there is none. */
+    private static int lastEventOf(List<Integer> transferEvents) {
+        return (transferEvents == null || transferEvents.isEmpty()) ? -1 : transferEvents.getLast();
+    }
+
+    private long planId() {
+        return graphExecutionContext.getExecutionPlanId();
+    }
+
+    /**
+     * The wait-list for a dependency slot when dependencies are tracked, or {@code null}: no
+     * events to wait on. {@link #waitListFor} already maps -1 and unused slots to {@code null}.
+     */
+    private int[] readWaitList(int eventId) {
+        return useDependencies ? waitListFor(eventId) : null;
+    }
+
+    private static void logGraphBytecode(StringBuilder logBuilder, String bytecode, int graphId) {
+        logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(bytecode)).append(" graphId=").append(graphId).append("\n");
     }
 
     private void initWaitEventList() {
@@ -1040,9 +1114,9 @@ public class TornadoVMInterpreter {
         // We need to stream-in when using batches, because the whole data is not copied
         List<Integer> allEvents;
         if (sizeBatch > 0) {
-            allEvents = interpreterDevice.streamIn(graphExecutionContext.getExecutionPlanId(), object, sizeBatch, offset, objectState, eventWaitList);
+            allEvents = interpreterDevice.streamIn(planId(), object, sizeBatch, offset, objectState, eventWaitList);
         } else {
-            allEvents = interpreterDevice.ensurePresent(graphExecutionContext.getExecutionPlanId(), object, objectState, eventWaitList, sizeBatch, offset);
+            allEvents = interpreterDevice.ensurePresent(planId(), object, objectState, eventWaitList, sizeBatch, offset);
         }
         resetEventIndexes(eventId);
 
@@ -1052,25 +1126,8 @@ public class TornadoVMInterpreter {
             DebugInterpreter.logTransferToDeviceOnce(allEvents, object, interpreterDevice, sizeObject, sizeBatch, offset, eventId, logBuilder);
         }
 
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion && allEvents != null) {
-            for (Integer e : allEvents) {
-                Event event = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), e);
-                event.waitForEvents(graphExecutionContext.getExecutionPlanId());
-                long copyInTimer = timeProfiler.getTimer(ProfilerType.COPY_IN_TIME);
-                copyInTimer += event.getElapsedTime();
-                timeProfiler.setTimer(ProfilerType.COPY_IN_TIME, copyInTimer);
-                timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_IN_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
-                long dispatchValue = timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME);
-                dispatchValue += event.getDriverDispatchTime();
-                timeProfiler.setTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, dispatchValue);
-            }
-        }
-
-        // return the eventId of the transfer event
-        if (allEvents != null && !allEvents.isEmpty()) {
-            return allEvents.getLast();
-        }
-        return -1;
+        accountCopyIn(allEvents, objectState);
+        return lastEventOf(allEvents);
     }
 
     private int transferHostToDeviceAlways(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
@@ -1081,7 +1138,7 @@ public class TornadoVMInterpreter {
         }
 
         final XPUDeviceBufferState objectState = resolveObjectState(objectIndex);
-        List<Integer> allEvents = interpreterDevice.streamIn(graphExecutionContext.getExecutionPlanId(), object, sizeBatch, offset, objectState, eventWaitList);
+        List<Integer> allEvents = interpreterDevice.streamIn(planId(), object, sizeBatch, offset, objectState, eventWaitList);
 
         resetEventIndexes(eventId);
 
@@ -1091,27 +1148,8 @@ public class TornadoVMInterpreter {
             DebugInterpreter.logTransferToDeviceAlways(object, interpreterDevice, sizeObject, sizeBatch, offset, eventId, logBuilder);
         }
 
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion && allEvents != null) {
-            for (Integer e : allEvents) {
-                Event event = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), e);
-                event.waitForEvents(graphExecutionContext.getExecutionPlanId());
-                long copyInTimer = timeProfiler.getTimer(ProfilerType.COPY_IN_TIME);
-                copyInTimer += event.getElapsedTime();
-                timeProfiler.setTimer(ProfilerType.COPY_IN_TIME, copyInTimer);
-
-                timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_IN_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
-
-                long dispatchValue = timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME);
-                dispatchValue += event.getDriverDispatchTime();
-                timeProfiler.setTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, dispatchValue);
-            }
-        }
-
-        // return the eventId of the transfer event
-        if (allEvents != null && !allEvents.isEmpty()) {
-            return allEvents.getLast();
-        }
-        return -1;
+        accountCopyIn(allEvents, objectState);
+        return lastEventOf(allEvents);
     }
 
     private int transferDeviceToHost(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
@@ -1141,30 +1179,11 @@ public class TornadoVMInterpreter {
                 && sizeBatch <= 0;
 
         int readEvent = canReadAsync
-                ? interpreterDevice.streamOut(graphExecutionContext.getExecutionPlanId(), object, offset, objectState, eventWaitList)
-                : interpreterDevice.streamOutBlocking(graphExecutionContext.getExecutionPlanId(), object, offset, objectState, eventWaitList);
+                ? interpreterDevice.streamOut(planId(), object, offset, objectState, eventWaitList)
+                : interpreterDevice.streamOutBlocking(planId(), object, offset, objectState, eventWaitList);
 
         resetEventIndexes(eventId);
-
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion) {
-            // The size is known whether or not the copy produced an event to time: a copy-out
-            // issued without dependency tracking returns -1 (XPUBuffer.read ends in
-            // `useDeps ? returnEvent : -1`), which used to skip this accounting entirely and left
-            // getTotalBytesCopyOut() reporting 0 for transfers that demonstrably happened.
-            timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
-        }
-
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion && readEvent != -1) {
-            Event event = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), readEvent);
-            event.waitForEvents(graphExecutionContext.getExecutionPlanId());
-            long value = timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME);
-            value += event.getElapsedTime();
-            timeProfiler.setTimer(ProfilerType.COPY_OUT_TIME, value);
-
-            long dispatchValue = timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME);
-            dispatchValue += event.getDriverDispatchTime();
-            timeProfiler.setTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, dispatchValue);
-        }
+        accountCopyOut(readEvent, objectState);
         return readEvent;
     }
 
@@ -1182,27 +1201,8 @@ public class TornadoVMInterpreter {
             logBuilder.append(captureIndent());
             DebugInterpreter.logTransferToHostAlwaysBlocking(object, interpreterDevice, logBuilder, sizeOfObject, sizeBatch, offset, eventId);
         }
-        final int readEvent = interpreterDevice.streamOutBlocking(graphExecutionContext.getExecutionPlanId(), object, offset, objectState, eventWaitList);
-
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion) {
-            // The size is known whether or not the copy produced an event to time: a copy-out
-            // issued without dependency tracking returns -1 (XPUBuffer.read ends in
-            // `useDeps ? returnEvent : -1`), which used to skip this accounting entirely and left
-            // getTotalBytesCopyOut() reporting 0 for transfers that demonstrably happened.
-            timeProfiler.addValueToMetric(ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
-        }
-
-        if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion && readEvent != -1) {
-            Event event = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), readEvent);
-            event.waitForEvents(graphExecutionContext.getExecutionPlanId());
-            long value = timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME);
-            value += event.getElapsedTime();
-            timeProfiler.setTimer(ProfilerType.COPY_OUT_TIME, value);
-
-            long dispatchValue = timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME);
-            dispatchValue += event.getDriverDispatchTime();
-            timeProfiler.setTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, dispatchValue);
-        }
+        final int readEvent = interpreterDevice.streamOutBlocking(planId(), object, offset, objectState, eventWaitList);
+        accountCopyOut(readEvent, objectState);
         resetEventIndexes(eventId);
     }
 
@@ -1251,13 +1251,13 @@ public class TornadoVMInterpreter {
 
     private XPUExecutionFrame compileTaskFromBytecodeToBinary(final int callWrapperIndex, final int numArgs, final int eventId, final int taskIndex, final long batchThreads) {
 
-        if (interpreterDevice.getDeviceContext().wasReset(graphExecutionContext.getExecutionPlanId()) && finishedWarmup) {
+        if (interpreterDevice.getDeviceContext().wasReset(planId()) && finishedWarmup) {
             throw new TornadoFailureException("[ERROR] reset() was called after warmup() on device: " + interpreterDevice + "!");
         }
 
         boolean redeployOnDevice = graphExecutionContext.redeployOnDevice();
 
-        final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
+        final int[] waitList = readWaitList(eventId);
         final SchedulableTask task = taskExecutionContexts.get(taskIndex);
 
         if (task instanceof LibraryTask libraryTask) {
@@ -1269,15 +1269,11 @@ public class TornadoVMInterpreter {
             // device memory, which is illegal inside a capture region.
             final LibraryTaskDescriptor descriptor = libraryTask.getDescriptor();
             final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), interpreterDevice);
-            LibraryContext preparedContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, graphExecutionContext.getExecutionPlanId());
+            LibraryContext preparedContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, planId());
             // Let the provider create per-shape native plans (which may allocate
             // device memory) before any CUDA graph capture starts
             provider.prepare(descriptor, preparedContext);
-            if (timeProfiler instanceof TimeProfiler) {
-                timeProfiler.registerBackend(task.getId(), task.getDevice().getTornadoVMBackend().name());
-                timeProfiler.registerDeviceID(task.getId(), task.meta().getBackendIndex() + ":" + task.meta().getDeviceIndex());
-                timeProfiler.registerDeviceName(task.getId(), task.getDevice().getPhysicalDevice().getDeviceName());
-            }
+            registerTaskWithProfiler(task);
             return new XPUExecutionFrame(null, waitList);
         }
 
@@ -1305,12 +1301,7 @@ public class TornadoVMInterpreter {
             task.setGridScheduler(gridScheduler);
         }
 
-        if (timeProfiler instanceof TimeProfiler) {
-            // Register the backends only when the profiler is enabled
-            timeProfiler.registerBackend(task.getId(), task.getDevice().getTornadoVMBackend().name());
-            timeProfiler.registerDeviceID(task.getId(), task.meta().getBackendIndex() + ":" + task.meta().getDeviceIndex());
-            timeProfiler.registerDeviceName(task.getId(), task.getDevice().getPhysicalDevice().getDeviceName());
-        }
+        registerTaskWithProfiler(task);
 
         if (shouldCompile(installedCodes[globalToLocalTaskIndex(taskIndex)])) {
             task.setDevice(interpreterDevice);
@@ -1322,7 +1313,7 @@ public class TornadoVMInterpreter {
                     task.forceCompilation();
                 }
 
-                installedCodes[globalToLocalTaskIndex(taskIndex)] = interpreterDevice.installCode(graphExecutionContext.getExecutionPlanId(), task);
+                installedCodes[globalToLocalTaskIndex(taskIndex)] = interpreterDevice.installCode(planId(), task);
                 profilerUpdateForPreCompiledTask(task);
                 // After the compilation has been completed, increment
                 // the batch number of the task and update it.
@@ -1362,7 +1353,7 @@ public class TornadoVMInterpreter {
         if (installedCodes[globalToLocalTaskIndex(taskIndex)] == null) {
             // After warming-up, it is possible to get a null pointer in the task-cache due
             // to lazy compilation. In that case, we check again the code cache.
-            installedCodes[globalToLocalTaskIndex(taskIndex)] = interpreterDevice.getCodeFromCache(graphExecutionContext.getExecutionPlanId(), task);
+            installedCodes[globalToLocalTaskIndex(taskIndex)] = interpreterDevice.getCodeFromCache(planId(), task);
         }
 
         final TornadoInstalledCode installedCode = installedCodes[globalToLocalTaskIndex(taskIndex)];
@@ -1424,14 +1415,10 @@ public class TornadoVMInterpreter {
 
         if (atomicsArray != null) {
             bufferAtomics = interpreterDevice.createOrReuseAtomicsBuffer(atomicsArray, Access.READ_WRITE);
-            List<Integer> allEvents = bufferAtomics.enqueueWrite(graphExecutionContext.getExecutionPlanId(), null, 0, 0, null, false);
-            if (TornadoOptions.isProfilerEnabled() && !insideCaptureRegion) {
-                for (Integer e : allEvents) {
-                    Event event = interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), e);
-                    event.waitForEvents(graphExecutionContext.getExecutionPlanId());
-                    long value = timeProfiler.getTimer(ProfilerType.COPY_IN_TIME);
-                    value += event.getElapsedTime();
-                    timeProfiler.setTimer(ProfilerType.COPY_IN_TIME, value);
+            List<Integer> allEvents = bufferAtomics.enqueueWrite(planId(), null, 0, 0, null, false);
+            if (isProfiling()) {
+                for (int e : allEvents) {
+                    addToTimer(ProfilerType.COPY_IN_TIME, awaitEvent(e).getElapsedTime());
                 }
             }
             if (TornadoOptions.LOG_BYTECODES()) {
@@ -1455,8 +1442,8 @@ public class TornadoVMInterpreter {
 
             try {
                 int lastEvent = useDependencies
-                        ? installedCode.launchWithDependencies(graphExecutionContext.getExecutionPlanId(), stackFrame, bufferAtomics, dataContext, batchThreads, waitList)
-                        : installedCode.launchWithoutDependencies(graphExecutionContext.getExecutionPlanId(), stackFrame, bufferAtomics, dataContext, batchThreads);
+                        ? installedCode.launchWithDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads, waitList)
+                        : installedCode.launchWithoutDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads);
 
                 resetEventIndexes(eventId);
                 return lastEvent;
@@ -1509,12 +1496,12 @@ public class TornadoVMInterpreter {
             // enqueued. Work on the same in-order stream is already ordered, so
             // during CUDA graph capture (single in-order stream) this is skipped
             // - waiting on pre-capture events would invalidate the capture.
-            interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId(), waitList);
+            interpreterDevice.enqueueMarker(planId(), waitList);
         }
 
         final LibraryTaskDescriptor descriptor = task.getDescriptor();
         final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), interpreterDevice);
-        final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, graphExecutionContext.getExecutionPlanId());
+        final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, planId());
 
         if (TornadoOptions.LOG_BYTECODES()) {
             logBuilder.append(captureIndent());
@@ -1525,11 +1512,11 @@ public class TornadoVMInterpreter {
         // library call is timed on the host, bounded by stream markers so the
         // measurement covers exactly this call's device work. Disabled while
         // capturing into a CUDA graph: synchronising invalidates the capture.
-        final boolean profileCall = TornadoOptions.isProfilerEnabled() && !insideCaptureRegion;
+        final boolean profileCall = isProfiling();
         long profilerStartTime = 0;
         if (profileCall) {
-            int preEvent = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId());
-            interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), preEvent).waitForEvents(graphExecutionContext.getExecutionPlanId());
+            int preEvent = interpreterDevice.enqueueMarker(planId());
+            interpreterDevice.resolveEvent(planId(), preEvent).waitForEvents(planId());
             profilerStartTime = System.nanoTime();
         }
 
@@ -1542,20 +1529,20 @@ public class TornadoVMInterpreter {
         }
         try {
             provider.dispatch(descriptor.getFunctionName(), new LibraryInvocation(callArgs, devicePointers, nativeBuffers, nativeOffsets, isReference, interpreterDevice,
-                    graphExecutionContext.getExecutionPlanId(), libraryContext, descriptor.getTuning(), insideCaptureRegion));
+                    planId(), libraryContext, descriptor.getTuning(), insideCaptureRegion));
         } finally {
             if (nvtxDevice != null) {
                 nvtxDevice.nvtxRangePop();
             }
         }
 
-        int lastEvent = ((useDependencies && !insideCaptureRegion) || profileCall) ? interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId()) : -1;
+        int lastEvent = ((useDependencies && !insideCaptureRegion) || profileCall) ? interpreterDevice.enqueueMarker(planId()) : -1;
 
         if (profileCall) {
-            interpreterDevice.resolveEvent(graphExecutionContext.getExecutionPlanId(), lastEvent).waitForEvents(graphExecutionContext.getExecutionPlanId());
+            interpreterDevice.resolveEvent(planId(), lastEvent).waitForEvents(planId());
             long elapsed = System.nanoTime() - profilerStartTime;
             timeProfiler.setTaskTimer(ProfilerType.TASK_KERNEL_TIME, task.getId(), elapsed);
-            timeProfiler.setTimer(ProfilerType.TOTAL_KERNEL_TIME, timeProfiler.getTimer(ProfilerType.TOTAL_KERNEL_TIME) + elapsed);
+            addToTimer(ProfilerType.TOTAL_KERNEL_TIME, elapsed);
         }
 
         resetEventIndexes(eventId);
@@ -1601,7 +1588,7 @@ public class TornadoVMInterpreter {
         // A marker without a wait-list: events created during a CUDA-graph capture are invalid
         // for host synchronisation, and cuStreamSynchronize after cuGraphLaunch already waits
         // for the graph to complete. The wait-list is still decoded by handleBarrier.
-        final int lastEvent = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId());
+        final int lastEvent = interpreterDevice.enqueueMarker(planId());
         resetEventIndexes(eventId);
         return lastEvent;
     }
@@ -1670,7 +1657,7 @@ public class TornadoVMInterpreter {
             logger.debug("Recompiling task on device " + device);
         }
         if (kernelStackFrame[index] == null || !kernelStackFrame[index].isValid() || redeployOnDevice) {
-            kernelStackFrame[index] = device.createKernelStackFrame(graphExecutionContext.getExecutionPlanId(), numArgs, Access.NONE);
+            kernelStackFrame[index] = device.createKernelStackFrame(planId(), numArgs, Access.NONE);
         }
         return kernelStackFrame[index];
     }
@@ -1730,7 +1717,7 @@ public class TornadoVMInterpreter {
         if (usesDeviceViews) {
             // Here rather than in flush() or sync(): those depend on options and on batching, and the
             // device's queues are per thread, so this has to run on the thread that launched the work.
-            interpreterDevice.finishDeviceViewWork(graphExecutionContext.getExecutionPlanId());
+            interpreterDevice.finishDeviceViewWork(planId());
         }
         return barrier;
     }
@@ -1747,7 +1734,7 @@ public class TornadoVMInterpreter {
         }
         bytecodeResult.reset();
         try {
-            interpreterDevice.finishDeviceViewWork(graphExecutionContext.getExecutionPlanId());
+            interpreterDevice.finishDeviceViewWork(planId());
         } catch (RuntimeException | Error cleanupFailure) {
             failure.addSuppressed(cleanupFailure);
         }
@@ -1765,7 +1752,7 @@ public class TornadoVMInterpreter {
         }
         insideCaptureRegion = false;
         try {
-            interpreterDevice.abortExecutionGraphCapture(graphExecutionContext.getExecutionPlanId());
+            interpreterDevice.abortExecutionGraphCapture(planId());
         } catch (RuntimeException | Error cleanupFailure) {
             failure.addSuppressed(cleanupFailure);
         }
