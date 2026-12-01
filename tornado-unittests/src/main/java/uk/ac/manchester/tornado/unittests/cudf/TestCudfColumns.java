@@ -90,6 +90,16 @@ public class TestCudfColumns extends TornadoTestBase {
 
     @BeforeEach
     public void cudfMustBeAvailable() throws IOException {
+        requireProvider();
+        loadFixture();
+    }
+
+    /**
+     * Refuses the test, as unsupported, when no provider serves it here. A subclass that runs the
+     * same tests through another provider -- tier C, which reads and writes Parquet on the host --
+     * overrides this.
+     */
+    protected void requireProvider() {
         if (!CudfLibraryProvider.isAvailable() || !Cudf.isColumnsAvailable() || !Cudf.isWriterAvailable() || !Cudf.isSortKeysAvailable()) {
             throw new TornadoVMCUDANotSupported("the cuDF shim (libtornado-cudf.so, or libtornado-hipdf.so for HIP) with readParquetColumns is not built on this host");
         }
@@ -104,6 +114,24 @@ public class TestCudfColumns extends TornadoTestBase {
                 default -> throw new TornadoVMCUDANotSupported(message);
             }
         }
+    }
+
+    /** Whether the provider reads STRING columns (the shim's export, or a subclass's provider). */
+    protected boolean stringColumnsAvailable() {
+        return Cudf.isStringColumnsAvailable();
+    }
+
+    /** Whether the provider writes Parquet. */
+    protected boolean writerAvailable() {
+        return Cudf.isWriterAvailable();
+    }
+
+    /** The mixed-types fixture, materialised once per run. */
+    protected static Path fixture() {
+        return fixture;
+    }
+
+    private static void loadFixture() throws IOException {
         if (fixture == null) {
             // cuDF reads a path, not a stream, so the resource is materialised once per run.
             Path file = Files.createTempFile("tornado-cudf-mixed-types", ".parquet");
@@ -671,7 +699,7 @@ public class TestCudfColumns extends TornadoTestBase {
      */
     @Test
     public void testReadParquetStringColumnsTwoFiles() throws TornadoExecutionPlanException, IOException {
-        assumeTrue(Cudf.isStringColumnsAvailable());
+        assumeTrue(stringColumnsAvailable());
         Path strings = Files.createTempFile("tornado-cudf-strings", ".parquet");
         strings.toFile().deleteOnExit();
         try (InputStream in = TestCudfColumns.class.getResourceAsStream("strings.parquet")) {
@@ -713,7 +741,7 @@ public class TestCudfColumns extends TornadoTestBase {
      */
     @Test
     public void testWriteParquetColumnsWithStringsGathered() throws TornadoExecutionPlanException, IOException {
-        assumeTrue(Cudf.isStringColumnsAvailable() && Cudf.isWriterAvailable());
+        assumeTrue(stringColumnsAvailable() && writerAvailable());
         Path strings = Files.createTempFile("tornado-cudf-strings", ".parquet");
         strings.toFile().deleteOnExit();
         try (InputStream in = TestCudfColumns.class.getResourceAsStream("strings.parquet")) {
@@ -783,7 +811,7 @@ public class TestCudfColumns extends TornadoTestBase {
     /** Group-by on two INT64 key columns: sums and counts per (a, b) pair match the host's. */
     @Test
     public void testGroupAggregateLongsTwoKeys() throws TornadoExecutionPlanException {
-        assumeTrue(Cudf.isStringColumnsAvailable());
+        assumeTrue(stringColumnsAvailable());
         Random random = new Random(9);
         int stride = 50_000;
         int n = 40_000;

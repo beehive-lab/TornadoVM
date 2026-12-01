@@ -37,6 +37,7 @@
         <module>tornado-mlx</module>
         <module>tornado-nccl</module>
         <module>tornado-portable</module>
+        <module>tornado-portable-parquet</module>
     </modules>
 
     <profiles>
