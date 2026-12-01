@@ -393,11 +393,8 @@ public class TornadoVMInterpreter {
         bytecodeLoop: while (bytecodeResult.hasRemaining()) {
             final byte op = bytecodeResult.get();
             final TornadoVMBytecodes bytecode = TornadoVMBytecodes.fromValue(op);
-            if (bytecode == null) {
-                throwErrorInterpreter(op);
-            }
             if (transfersOnly && SKIPPED_IN_TRANSFERS_ONLY.contains(bytecode)) {
-                skipBytecodeOperands(op);
+                InterpreterUtilities.skipOperands(bytecodeResult, bytecode);
                 continue;
             }
             switch (bytecode) {
@@ -422,7 +419,7 @@ public class TornadoVMInterpreter {
                     }
                     break bytecodeLoop;
                 }
-                default -> throwErrorInterpreter(op);
+                case null, default -> throwErrorInterpreter(op);
             }
         }
 
@@ -469,29 +466,26 @@ public class TornadoVMInterpreter {
     private void preCompileLaunchesInCaptureRegion() {
         int savedPosition = bytecodeResult.position();
 
-        while (bytecodeResult.hasRemaining()) {
+        captureRegion: while (bytecodeResult.hasRemaining()) {
             final byte op = bytecodeResult.get();
-
-            if (op == TornadoVMBytecodes.CUDA_GRAPH_END_CAPTURE.value()) {
-                bytecodeResult.getInt();
-                break;
-            } else if (op == TornadoVMBytecodes.LAUNCH.value()) {
-                final int callWrapperIndex = bytecodeResult.getInt();
-                final int taskIndex = bytecodeResult.getInt();
-                final int numArgs = bytecodeResult.getInt();
-                final int eventId = bytecodeResult.getInt();
-                final long offset = bytecodeResult.getLong();
-                final long batchThreads = bytecodeResult.getLong();
-
-                compileTaskFromBytecodeToBinary(callWrapperIndex, numArgs,
-                        eventId, taskIndex, batchThreads);
-
-                for (int i = 0; i < numArgs; i++) {
-                    bytecodeResult.get();
-                    bytecodeResult.getInt();
+            final TornadoVMBytecodes bytecode = TornadoVMBytecodes.fromValue(op);
+            switch (bytecode) {
+                case CUDA_GRAPH_END_CAPTURE -> {
+                    bytecodeResult.getInt(); // graphId
+                    break captureRegion;
                 }
-            } else {
-                skipBytecodeOperands(op);
+                case LAUNCH -> {
+                    final int callWrapperIndex = bytecodeResult.getInt();
+                    final int taskIndex = bytecodeResult.getInt();
+                    final int numArgs = bytecodeResult.getInt();
+                    final int eventId = bytecodeResult.getInt();
+                    bytecodeResult.getLong(); // offset
+                    final long batchThreads = bytecodeResult.getLong();
+                    compileTaskFromBytecodeToBinary(callWrapperIndex, numArgs, eventId, taskIndex, batchThreads);
+                    popArgumentsFromCall(numArgs);
+                }
+                case null -> throwErrorInterpreter(op);
+                default -> InterpreterUtilities.skipOperands(bytecodeResult, bytecode);
             }
         }
 
@@ -501,13 +495,15 @@ public class TornadoVMInterpreter {
     private void skipToAfterEndCapture(int graphId) {
         while (bytecodeResult.hasRemaining()) {
             final byte op = bytecodeResult.get();
-            if (op == TornadoVMBytecodes.CUDA_GRAPH_END_CAPTURE.value()) {
-                int endGraphId = bytecodeResult.getInt();
-                if (endGraphId == graphId) {
-                    return;
+            final TornadoVMBytecodes bytecode = TornadoVMBytecodes.fromValue(op);
+            switch (bytecode) {
+                case CUDA_GRAPH_END_CAPTURE -> {
+                    if (bytecodeResult.getInt() == graphId) {
+                        return;
+                    }
                 }
-            } else {
-                skipBytecodeOperands(op);
+                case null -> throwErrorInterpreter(op);
+                default -> InterpreterUtilities.skipOperands(bytecodeResult, bytecode);
             }
         }
     }
@@ -517,56 +513,6 @@ public class TornadoVMInterpreter {
             interpreterDevice.destroyExecutionGraph(entry.getValue());
         }
         executionGraphHandles.clear();
-    }
-
-    private void skipBytecodeOperands(byte op) {
-        if (op == TornadoVMBytecodes.ALLOC.value()) {
-            bytecodeResult.getLong();  // sizeBatch
-            int argSize = bytecodeResult.getInt();
-            for (int i = 0; i < argSize; i++) {
-                bytecodeResult.getInt();
-            }
-        } else if (op == TornadoVMBytecodes.DEALLOC.value()) {
-            bytecodeResult.getInt();  // objectIndex
-        } else if (op == TornadoVMBytecodes.TRANSFER_HOST_TO_DEVICE_ONCE.value()
-                || op == TornadoVMBytecodes.TRANSFER_HOST_TO_DEVICE_ALWAYS.value()
-                || op == TornadoVMBytecodes.TRANSFER_DEVICE_TO_HOST_ALWAYS.value()
-                || op == TornadoVMBytecodes.TRANSFER_DEVICE_TO_HOST_ALWAYS_BLOCKING.value()) {
-            bytecodeResult.getInt();   // objectIndex
-            bytecodeResult.getInt();   // eventId
-            bytecodeResult.getLong();  // offset
-            bytecodeResult.getLong();  // sizeBatch
-        } else if (op == TornadoVMBytecodes.LAUNCH.value()) {
-            bytecodeResult.getInt();   // callWrapperIndex
-            bytecodeResult.getInt();   // taskIndex
-            int numArgs = bytecodeResult.getInt();
-            bytecodeResult.getInt();   // eventId
-            bytecodeResult.getLong();  // offset
-            bytecodeResult.getLong();  // batchThreads
-            for (int i = 0; i < numArgs; i++) {
-                bytecodeResult.get();      // PUSH_CONSTANT or PUSH_REFERENCE opcode
-                bytecodeResult.getInt();   // argIndex
-            }
-        } else if (op == TornadoVMBytecodes.ADD_DEPENDENCY.value()
-                || op == TornadoVMBytecodes.BARRIER.value()
-                || op == TornadoVMBytecodes.CONTEXT.value()) {
-            bytecodeResult.getInt();
-        } else if (op == TornadoVMBytecodes.ON_DEVICE.value()
-                || op == TornadoVMBytecodes.PERSIST.value()) {
-            bytecodeResult.getInt();
-            bytecodeResult.getInt();
-        } else if (op == TornadoVMBytecodes.CUDA_GRAPH_BEGIN_CAPTURE.value()
-                || op == TornadoVMBytecodes.CUDA_GRAPH_END_CAPTURE.value()
-                || op == TornadoVMBytecodes.CUDA_GRAPH_LAUNCH.value()
-                || op == TornadoVMBytecodes.CUDA_GRAPH_DESTROY.value()) {
-            bytecodeResult.getInt();  // graphId
-        } else if (op == TornadoVMBytecodes.BEGIN.value()
-                || op == TornadoVMBytecodes.END.value()) {
-            // no operands
-        } else if (op == TornadoVMBytecodes.PUSH_CONSTANT_ARGUMENT.value()
-                || op == TornadoVMBytecodes.PUSH_REFERENCE_ARGUMENT.value()) {
-            bytecodeResult.getInt();
-        }
     }
 
     private void executeGraphBeginCapture(StringBuilder logBuilder, int graphId) {
@@ -1332,11 +1278,9 @@ public class TornadoVMInterpreter {
         return new XPUExecutionFrame(kernelStackFrame, waitList);
     }
 
+    /** Skips the arguments of a LAUNCH: one (PUSH_*_ARGUMENT opcode, index) pair each. */
     private void popArgumentsFromCall(int numArgs) {
-        for (int i = 0; i < numArgs; i++) {
-            bytecodeResult.get();
-            bytecodeResult.getInt();
-        }
+        bytecodeResult.position(bytecodeResult.position() + numArgs * InterpreterUtilities.ARGUMENT_BYTES);
     }
 
     private int executeLaunch(StringBuilder logBuilder, final int numArgs, final int eventId, final int taskIndex, final long batchThreads, final long offset, XPUExecutionFrame executionFrame) {

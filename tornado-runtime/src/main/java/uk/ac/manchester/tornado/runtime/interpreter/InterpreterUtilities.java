@@ -23,10 +23,50 @@ package uk.ac.manchester.tornado.runtime.interpreter;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.graph.TornadoVMBytecodeResult;
+import uk.ac.manchester.tornado.runtime.graph.TornadoVMBytecodes;
 
 public class InterpreterUtilities {
 
+    /** Bytes of one LAUNCH argument: its PUSH_*_ARGUMENT opcode and its index. */
+    static final int ARGUMENT_BYTES = Byte.BYTES + Integer.BYTES;
+
     public InterpreterUtilities() {
+    }
+
+    /**
+     * Moves past the operands of a bytecode whose opcode has just been read. This is the
+     * interpreter's single description of the operand layout written by
+     * {@code TornadoVMBytecodeBuilder}; the switch is exhaustive, so a new bytecode does not
+     * compile until its layout is described here.
+     *
+     * @param code
+     *     the bytecode, positioned just after the opcode
+     * @param bytecode
+     *     the opcode that was read
+     */
+    public static void skipOperands(TornadoVMBytecodeResult code, TornadoVMBytecodes bytecode) {
+        final int operandBytes = switch (bytecode) {
+            case BEGIN, END -> 0;
+            case ADD_DEPENDENCY, BARRIER, CONTEXT, DEALLOC, PUSH_CONSTANT_ARGUMENT, PUSH_REFERENCE_ARGUMENT, //
+                    CUDA_GRAPH_BEGIN_CAPTURE, CUDA_GRAPH_END_CAPTURE, CUDA_GRAPH_LAUNCH, CUDA_GRAPH_DESTROY -> Integer.BYTES;
+            case ON_DEVICE, PERSIST -> 2 * Integer.BYTES; // object, dependency
+            case INIT -> 3 * Integer.BYTES; // contexts, stacks, dependency lists
+            // object, dependency, offset, size
+            case TRANSFER_HOST_TO_DEVICE_ONCE, TRANSFER_HOST_TO_DEVICE_ALWAYS, TRANSFER_DEVICE_TO_HOST_ALWAYS, TRANSFER_DEVICE_TO_HOST_ALWAYS_BLOCKING -> 2 * Integer.BYTES + 2 * Long.BYTES;
+            case ALLOC -> {
+                code.getLong(); // batch size
+                yield code.getInt() * Integer.BYTES; // the objects
+            }
+            case LAUNCH -> {
+                code.getInt(); // stack frame index
+                code.getInt(); // task index
+                final int numArgs = code.getInt();
+                // dependency, offset, batch threads, then the arguments
+                yield Integer.BYTES + 2 * Long.BYTES + numArgs * ARGUMENT_BYTES;
+            }
+        };
+        code.position(code.position() + operandBytes);
     }
 
     static String debugHighLightBC(String bc) {
