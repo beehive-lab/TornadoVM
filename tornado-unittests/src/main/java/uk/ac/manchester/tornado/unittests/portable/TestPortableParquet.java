@@ -218,6 +218,95 @@ public class TestPortableParquet extends TestCudfColumns {
     }
 
     /**
+     * A read hinted ahead of time (CudfPrefetch, as a table scan would for its batches) gives back
+     * exactly what an unhinted read does, under each codec; a hint for a read nobody makes is
+     * harmless.
+     */
+    @Test
+    public void testHintedReadMatchesUnhinted() throws TornadoExecutionPlanException, IOException {
+        Source source = new Source();
+        int[] columns = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        int[] kinds = java.util.Arrays.stream(READ).mapToInt(CudfType::code).toArray();
+        for (int compression = 0; compression <= 2; compression++) {
+            Path path = Files.createTempFile("tornado-tierc-hint-" + compression, ".parquet");
+            path.toFile().deleteOnExit();
+            write(source, path, compression, 97);
+            assertSame(source, read(path), "codec " + compression + ", unhinted");
+            uk.ac.manchester.tornado.cudf.CudfPrefetch.parquet(path.toString(), 0, 0, columns, kinds, N, true);
+            uk.ac.manchester.tornado.cudf.CudfPrefetch.parquet(path.toString() + ".never-read", 0, 0, columns, kinds, N, true);
+            assertSame(source, read(path), "codec " + compression + ", hinted");
+        }
+    }
+
+    /**
+     * A hinted read of null-free columns (the ones the device reader prepares ahead) uses the
+     * prepared host stage, with the upload ahead on and off, under each codec, and returns exactly
+     * the values written. The count of prepared reads is asserted where a provider takes hints (the
+     * device reader is on).
+     */
+    @Test
+    public void testHintedReadUsesThePreparedRead() throws TornadoExecutionPlanException, IOException {
+        int n = 4096;
+        IntArray keys = new IntArray(n);
+        DoubleArray values = new DoubleArray(n);
+        for (int i = 0; i < n; i++) {
+            keys.set(i, 3 * i - 7);
+            values.set(i, i * 0.75);
+        }
+        int[] columns = { 0, 1 };
+        CudfType[] types = { CudfType.INT32, CudfType.FLOAT64 };
+        int[] kinds = java.util.Arrays.stream(types).mapToInt(CudfType::code).toArray();
+        String previous = System.getProperty("tornado.parquet.prefetchUpload");
+        try {
+            for (String upload : new String[] { "true", "false" }) {
+                System.setProperty("tornado.parquet.prefetchUpload", upload);
+                for (int compression = 0; compression <= 2; compression++) {
+                    String what = "upload ahead " + upload + ", codec " + compression;
+                    Path path = Files.createTempFile("tornado-tierc-prepared-" + compression, ".parquet");
+                    path.toFile().deleteOnExit();
+                    TaskGraph write = new TaskGraph("write") //
+                            .transferToDevice(DataTransferMode.EVERY_EXECUTION, keys, values) //
+                            .libraryTask("write", Cudf::writeParquetColumns, new StringBuilder(path.toString()), "k\nv", new int[] { -1, -1 },
+                                    new ParquetColumnType[] { ParquetColumnType.INT32, ParquetColumnType.FLOAT64 }, new boolean[2], new long[] { n }, new IntArray(1), n, keys,
+                                    new LongArray(1), values, new ByteArray(1), compression, 1024);
+                    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(write.snapshot())) {
+                        plan.execute();
+                    }
+                    readNullFree(path, columns, types, n, keys, values, what + ", unhinted");
+                    long before = uk.ac.manchester.tornado.cudf.CudfPrefetch.preparedReads();
+                    boolean taken = uk.ac.manchester.tornado.cudf.CudfPrefetch.parquet(path.toString(), 0, 0, columns, kinds, n, false);
+                    readNullFree(path, columns, types, n, keys, values, what + ", hinted");
+                    if (taken) {
+                        assertEquals(before + 1, uk.ac.manchester.tornado.cudf.CudfPrefetch.preparedReads(), what + ": the hinted read used its prepared host stage");
+                    }
+                }
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty("tornado.parquet.prefetchUpload");
+            } else {
+                System.setProperty("tornado.parquet.prefetchUpload", previous);
+            }
+        }
+    }
+
+    private static void readNullFree(Path path, int[] columns, CudfType[] types, int n, IntArray keys, DoubleArray values, String what) throws TornadoExecutionPlanException {
+        IntArray ints = new IntArray(n);
+        DoubleArray doubles = new DoubleArray(n);
+        TaskGraph read = new TaskGraph("read") //
+                .libraryTask("read", Cudf::readParquetColumns, new StringBuilder(path.toString()), 0, 0, columns, types, new long[] { n }, n, ints, new LongArray(1), doubles,
+                        new ByteArray(2 * n), false) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, ints, doubles);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(read.snapshot())) {
+            plan.execute();
+        }
+        for (int i = 0; i < n; i++) {
+            assertEquals(keys.get(i), ints.get(i), what + ": key " + i);
+            assertEquals(values.get(i), doubles.get(i), 0.0, what + ": value " + i);
+        }
+    }
+
+    /**
      * Every type the writer takes, every one of them optional with nulls, under each codec, in row
      * groups of 97 rows: written and read back through tier C, with the footer to match.
      */
