@@ -61,7 +61,7 @@ make BACKEND=cuda
 source setvars.sh
 
 # Unit tests (skip automatically without CUDA backend / libtornado-cudnn)
-tornado-test -V uk.ac.manchester.tornado.unittests.cudnn.TestCuDnn
+tornado-test -V uk.ac.manchester.tornado.unittests.dnn.TestCuDnn
 
 # Benchmark: TornadoVM JIT direct convolution vs cuDNN (ResNet-style 3x3 layer)
 tornado -m tornado.cudnn/uk.ac.manchester.tornado.cudnn.tests.BenchmarkConv2d 8 64 56 64 50

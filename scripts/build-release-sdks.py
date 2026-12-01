@@ -987,7 +987,7 @@ def validate_sdk(archive_path, jdk_home, skip_windows_executables=False, test_hy
         if tornado_test_cmd is not None:
             for test_class in (
                 "uk.ac.manchester.tornado.unittests.cublas.TestCuBlas",
-                "uk.ac.manchester.tornado.unittests.cudnn.TestCuDnn",
+                "uk.ac.manchester.tornado.unittests.dnn.TestCuDnn",
                 "uk.ac.manchester.tornado.unittests.cufft.TestCuFft",
             ):
                 checks.append(
