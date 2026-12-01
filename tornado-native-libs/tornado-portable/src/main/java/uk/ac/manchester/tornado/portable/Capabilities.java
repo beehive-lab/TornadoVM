@@ -21,6 +21,7 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 
 /**
@@ -111,7 +112,8 @@ public final class Capabilities {
                 return false;
             }
             boolean hipdf = Boolean.TRUE.equals(provider.getMethod("isHipdf").invoke(null));
-            return device.getTornadoVMBackend() == (hipdf ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA);
+            return device.getTornadoVMBackend() == (hipdf ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA)
+                    && Boolean.TRUE.equals(provider.getMethod("runsOnArchitecture", String.class).invoke(null, architecture(device)));
         } catch (ReflectiveOperationException | LinkageError e) {
             return false;
         }
@@ -132,6 +134,11 @@ public final class Capabilities {
         } catch (ReflectiveOperationException | LinkageError e) {
             return Tier.PORTABLE;
         }
+    }
+
+    /** The architecture a native library must have code for (HIP: {@code gcnArchName}), or {@code null}. */
+    private static String architecture(TornadoDevice device) {
+        return device instanceof TornadoNativeStreamSupport stream ? stream.getNativeArchitecture() : null;
     }
 
     /** The compiler's view of the device, or {@code null} for a device TC does not target. */

@@ -68,4 +68,15 @@ public interface TornadoNativeStreamSupport {
      */
     default void nvtxRangePop() {
     }
+
+    /**
+     * The GPU architecture the device's native code must be compiled for, where a library built for
+     * a fixed list of them may lack it: the {@code gcnArchName} of an AMD GPU on HIP
+     * ({@code gfx942:sramecc+:xnack-}). Null where the backend does not need the distinction.
+     *
+     * @return the architecture, or {@code null}
+     */
+    default String getNativeArchitecture() {
+        return null;
+    }
 }
