@@ -119,6 +119,25 @@ public class TestPortableCuVS extends TornadoTestBase {
     }
 
     @Test
+    public void testLargestFiniteDistanceIsANeighbour() throws TornadoExecutionPlanException {
+        // an empty top-k slot is +inf, so a distance of Float.MAX_VALUE still enters the result
+        FloatArray data = new FloatArray(1);
+        data.set(0, Float.MAX_VALUE);
+        FloatArray query = new FloatArray(1);
+        LongArray ids = new LongArray(1);
+        FloatArray dists = new FloatArray(1);
+        TaskGraph g = new TaskGraph("p").transferToDevice(DataTransferMode.EVERY_EXECUTION, data, query);
+        GridScheduler grid = new GridScheduler();
+        PortableCuVS.bruteForceKnn(new PortableGraph(g, grid, "knn"), data, 1, 1, query, 1, 1, 3, ids, dists);
+        g.transferToHost(DataTransferMode.EVERY_EXECUTION, ids, dists);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
+            plan.withGridScheduler(grid).execute();
+        }
+        assertEquals(0L, ids.get(0));
+        assertEquals(Float.MAX_VALUE, dists.get(0));
+    }
+
+    @Test
     public void testL2Expanded() throws TornadoExecutionPlanException {
         check(0);
     }

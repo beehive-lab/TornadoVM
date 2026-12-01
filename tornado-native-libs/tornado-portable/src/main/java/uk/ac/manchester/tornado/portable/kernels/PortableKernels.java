@@ -66,6 +66,13 @@ public final class PortableKernels {
         dst.set(ctx.globalIdx, src.get(ctx.globalIdx));
     }
 
+    /** {@code dst[0] = src[0]}: a count read back on its own. */
+    public static void copyFirstInt(KernelContext ctx, IntArray src, IntArray dst) {
+        if (ctx.globalIdx == 0) {
+            dst.set(0, src.get(0));
+        }
+    }
+
     public static void copyLong(KernelContext ctx, LongArray src, LongArray dst, IntArray meta) {
         int i = ctx.globalIdx;
         if (i < meta.get(0)) {
@@ -648,9 +655,9 @@ public final class PortableKernels {
     private static double reduceRange(DoubleArray values, IntArray perm, int base, int start, int end, int aggregation) {
         double acc = 0.0;
         if (aggregation == 1) {
-            acc = Double.MAX_VALUE;
+            acc = Double.POSITIVE_INFINITY;
         } else if (aggregation == 2) {
-            acc = -Double.MAX_VALUE;
+            acc = Double.NEGATIVE_INFINITY;
         }
         for (int k = start; k < end; k++) {
             double v = values.get(base + perm.get(k));
@@ -808,6 +815,10 @@ public final class PortableKernels {
                     }
                     slot = (int) (k - min);
                 }
+                // the slots' partials and counts are global: order their initialisation and the
+                // previous tile's updates before this tile reads them (OpenCL's local barrier
+                // fences local memory only)
+                ctx.globalBarrier();
                 ctx.localBarrier();
                 sorted[tid] = (slot << 8) | tid;
                 for (int size = 2; size <= BLOCK; size <<= 1) {
@@ -1020,9 +1031,9 @@ public final class PortableKernels {
     private static double identity(int operation) {
         double r = 0.0;
         if (operation == 1) {
-            r = Double.MAX_VALUE;
+            r = Double.POSITIVE_INFINITY;
         } else if (operation == 2) {
-            r = -Double.MAX_VALUE;
+            r = Double.NEGATIVE_INFINITY;
         }
         return r;
     }

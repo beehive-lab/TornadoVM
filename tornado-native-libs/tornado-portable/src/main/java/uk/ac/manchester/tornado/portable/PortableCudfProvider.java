@@ -37,6 +37,7 @@ import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.portable.kernels.PortableKernels;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
@@ -60,9 +61,10 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * Those two synchronisations are the cost of a call beyond the kernels themselves, and the reason a
  * call cannot be recorded in a graph capture, which it refuses.
  *
- * <p>Differences from the native tasks are those of {@link PortableCudf}: groups come out in key
- * order, {@code selectedIndices} beyond its capacity reports the full count after writing the
- * first {@code capacity} positions, and {@code reduce} and {@code runningSum} agree to rounding.
+ * <p>Differences from the native tasks: groups come out in key order, and {@code reduce} and
+ * {@code runningSum} agree to rounding. A {@code selectedIndices} result larger than its capacity
+ * fails, as the native task does ({@link PortableCudf#selectedIndices} itself writes the first
+ * {@code capacity} positions and reports the full count).
  */
 public final class PortableCudfProvider implements TornadoLibraryProvider {
 
@@ -87,12 +89,15 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         private final IntArray meta;
         /** For the sort-free group-by: the key range it found, copied back each run (see PortableCudf#groupAggregateDense). */
         private final LongArray range;
+        /** For selectedIndices: the count it found, copied back each run so that an overflow fails. */
+        private final IntArray selected;
 
-        private Nested(TornadoExecutionPlan plan, TornadoNativeArray[] views, IntArray meta, LongArray range) {
+        private Nested(TornadoExecutionPlan plan, TornadoNativeArray[] views, IntArray meta, LongArray range, IntArray selected) {
             this.plan = plan;
             this.views = views;
             this.meta = meta;
             this.range = range;
+            this.selected = selected;
         }
     }
 
@@ -191,6 +196,10 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         }
         Nested nested = context.plans.computeIfAbsent(call.key(), key -> build(context, call, false));
         run(nested, call, invocation, device, functionName);
+        if (nested.selected != null && nested.selected.get(0) > call.fixed()[0]) {
+            // the native task's contract: a filter larger than its capacity fails rather than truncating
+            throw new TornadoRuntimeException("[ERROR] cuDF selectedIndices (tier B) kept " + nested.selected.get(0) + " rows but capacity is " + call.fixed()[0]);
+        }
     }
 
     /** Functions whose call over zero rows writes nothing at all. */
@@ -375,8 +384,9 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
             ImmutableTaskGraph snapshot = graph.snapshot();
             TornadoExecutionPlan plan = new TornadoExecutionPlan(snapshot);
             plan.withDevice(context.device).withGridScheduler(grid);
-            return new Nested(plan, views, meta, range);
+            return new Nested(plan, views, meta, range, null);
         }
+        IntArray selected = null;
         switch (call.function()) {
             case "sortedOrder" -> PortableCudf.sortedOrder(pg, meta, v[1].getSize(), (IntArray) v[1], (IntArray) v[2]);
             case "sortedOrderMulti" -> PortableCudf.sortedOrderMulti(pg, meta, v[3].getSize(), x[0], x[1], (IntArray) v[3], x[2], (IntArray) v[4]);
@@ -396,7 +406,12 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
                     (DoubleArray) v[6], (IntArray) v[7]);
             case "runningSum" -> PortableCudf.runningSum(pg, meta, v[1].getSize(), (DoubleArray) v[1], (DoubleArray) v[2]);
             case "reduce" -> PortableCudf.reduce(pg, meta, v[2].getSize(), x[0], (DoubleArray) v[2], (DoubleArray) v[3]);
-            case "selectedIndices" -> PortableCudf.selectedIndices(pg, meta, v[2].getSize(), x[0], (ByteArray) v[2], (IntArray) v[3], (IntArray) v[4]);
+            case "selectedIndices" -> {
+                PortableCudf.selectedIndices(pg, meta, v[2].getSize(), x[0], (ByteArray) v[2], (IntArray) v[3], (IntArray) v[4]);
+                selected = new IntArray(1);
+                graph.task(pg.nextTask(PortableGraph.B), PortableKernels::copyFirstInt, pg.context(), (IntArray) v[4], selected);
+                graph.transferToHost(DataTransferMode.EVERY_EXECUTION, selected);
+            }
             case "containedIn" -> {
                 if (x[0] == TYPE_INT32) {
                     PortableCudf.containedIn(pg, meta, v[1].getSize(), v[2].getSize(), (IntArray) v[1], (IntArray) v[2], (ByteArray) v[3]);
@@ -409,7 +424,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         ImmutableTaskGraph snapshot = graph.snapshot();
         TornadoExecutionPlan plan = new TornadoExecutionPlan(snapshot);
         plan.withDevice(context.device).withGridScheduler(grid);
-        return new Nested(plan, views, meta, null);
+        return new Nested(plan, views, meta, null, selected);
     }
 
     @Override

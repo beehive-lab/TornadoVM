@@ -19,6 +19,8 @@ package uk.ac.manchester.tornado.unittests.portable;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -280,6 +282,64 @@ public class TestPortableCudfTasks extends TornadoTestBase {
                     assertEquals(expected.get(key), outResults.get(gIndex), 1e-9, "group " + key);
                 }
             }
+        }
+    }
+
+    @Test
+    public void testSelectedIndicesOverCapacityFails() {
+        requireTierB("selectedIndices");
+        ByteArray mask = new ByteArray(N);
+        mask.init((byte) 1);
+        int capacity = N / 2;
+        IntArray indices = new IntArray(capacity);
+        IntArray count = new IntArray(1);
+        TaskGraph g = new TaskGraph("over").transferToDevice(DataTransferMode.EVERY_EXECUTION, mask) //
+                .libraryTask("s", Cudf::selectedIndices, N, capacity, mask, indices, count) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, indices, count);
+        // the native task's contract: a filter larger than its capacity fails rather than truncating
+        Exception failure = assertThrows(Exception.class, () -> {
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
+                plan.execute();
+            }
+        });
+        String messages = "";
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            messages += t.getMessage() + "\n";
+        }
+        assertTrue(messages.contains("capacity is " + capacity), messages);
+    }
+
+    @Test
+    public void testMinAndMaxOfInfinities() throws TornadoExecutionPlanException {
+        requireTierB("reduce");
+        requireTierB("groupAggregate");
+        // the seeds of MIN and MAX are neutral: +inf and -inf, not the largest finite doubles
+        DoubleArray plus = new DoubleArray(N);
+        DoubleArray minus = new DoubleArray(N);
+        plus.init(Double.POSITIVE_INFINITY);
+        minus.init(Double.NEGATIVE_INFINITY);
+        IntArray keys = new IntArray(N);
+        for (int i = 0; i < N; i++) {
+            keys.set(i, i % 7);
+        }
+        DoubleArray min = new DoubleArray(1);
+        DoubleArray max = new DoubleArray(1);
+        IntArray outKeys = new IntArray(N);
+        DoubleArray groupMin = new DoubleArray(N);
+        IntArray outGroups = new IntArray(1);
+        TaskGraph g = new TaskGraph("inf").transferToDevice(DataTransferMode.EVERY_EXECUTION, plus, minus, keys) //
+                .libraryTask("mn", Cudf::reduce, N, CudfAggregation.MIN.code(), plus, min) //
+                .libraryTask("mx", Cudf::reduce, N, CudfAggregation.MAX.code(), minus, max) //
+                .libraryTask("g", Cudf::groupAggregate, N, 1, CudfAggregation.MIN.code(), keys, plus, outKeys, groupMin, outGroups) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, min, max, groupMin, outGroups);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
+            plan.execute();
+        }
+        assertEquals(Double.POSITIVE_INFINITY, min.get(0));
+        assertEquals(Double.NEGATIVE_INFINITY, max.get(0));
+        assertEquals(7, outGroups.get(0));
+        for (int i = 0; i < 7; i++) {
+            assertEquals(Double.POSITIVE_INFINITY, groupMin.get(i), "group " + i);
         }
     }
 

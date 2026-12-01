@@ -43,7 +43,7 @@ public final class PortableVectorKernels {
             int out = q * k;
             for (int s = 0; s < k; s++) {
                 neighbors.set(out + s, -1L);
-                distances.set(out + s, Float.MAX_VALUE);
+                distances.set(out + s, Float.POSITIVE_INFINITY);
             }
             int qBase = q * dim;
             float qNorm = 0.0f;
