@@ -391,8 +391,8 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaPairHigh([" + half + ")[" + half, new Intrinsic("tornado.mma.pair_high", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".loadLocalFloat4([FI)L" + VECTOR_PACKAGE + "Float4;", new Intrinsic("tornado.local.load_float4", new Type.VectorType(Type.F32, 4)));
         // cp.async: global to shared copies of one packed b32 slot (4 bytes) or four of them (16 bytes).
-        for (var source : List.of("HalfFloatArray", "FP8Array", "ByteArray")) {
-            var bytes = source.equals("HalfFloatArray") ? 2 : 1;
+        for (var source : List.of("HalfFloatArray", "ShortArray", "FP8Array", "ByteArray")) {
+            var bytes = source.equals("HalfFloatArray") || source.equals("ShortArray") ? 2 : 1;
             METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", bytes)));
             if (!source.equals("FP8Array")) {
                 METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", bytes)));

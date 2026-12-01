@@ -27,6 +27,7 @@ import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Float;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Half;
 import uk.ac.manchester.tornado.api.types.vectors.Float4;
@@ -1480,6 +1481,26 @@ public class KernelContext implements ExecutionContext {
         int lo = src.get(srcIndex).getHalfFloatValue() & 0xFFFF;
         int hi = src.get(srcIndex + 1).getHalfFloatValue() & 0xFFFF;
         dstTile[dstIndex] = lo | (hi << 16);
+    }
+
+    /**
+     * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
+     * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        dstTile[dstIndex] = (src.get(srcIndex) & 0xFFFF) | (src.get(srcIndex + 1) << 16);
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of eight adjacent 16-bit values into
+     * {@code dstTile[dstIndex .. dstIndex + 3]} (CUDA {@code cp.async.cg}); {@code dstIndex} a multiple of
+     * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
+     */
+    public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        for (int i = 0; i < 4; i++) {
+            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + 2 * i);
+        }
     }
 
     /**
