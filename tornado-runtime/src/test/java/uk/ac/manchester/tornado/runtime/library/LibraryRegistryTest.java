@@ -137,6 +137,31 @@ public class LibraryRegistryTest {
         assertTrue(LibraryRegistry.isSupported(LIBRARY, "anything", DEVICE));
     }
 
+    /**
+     * No provider of the library runs on the device (a CUDA library on Metal, say): that is a device
+     * the library does not support, whatever the function, and the error must say so rather than
+     * suggest that only this function is missing.
+     */
+    @Test
+    public void testNoProviderHandlesTheDevice() {
+        LibraryRegistry.useProviders(List.of(new Provider("cuda-only", false, null), new Provider("cuda-reads", false, Set.of("read"))));
+        String message = assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.findProvider(LIBRARY, "read", DEVICE)).getMessage();
+        assertTrue(message.contains("is not supported on device"), message);
+        message = assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.findProvider(LIBRARY, DEVICE)).getMessage();
+        assertTrue(message.contains("is not supported on device"), message);
+    }
+
+    /**
+     * Some provider runs on the device but none serves this function: the device is supported, the
+     * function is not.
+     */
+    @Test
+    public void testNoProviderServesTheFunctionOnTheDevice() {
+        LibraryRegistry.useProviders(List.of(new Provider("elsewhere", false, null), new Provider("reads", true, Set.of("read"))));
+        String message = assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.findProvider(LIBRARY, "join", DEVICE)).getMessage();
+        assertTrue(message.contains("has no provider for join on device"), message);
+    }
+
     @Test
     public void testNoProviderOfTheLibrary() {
         LibraryRegistry.useProviders(List.of());
