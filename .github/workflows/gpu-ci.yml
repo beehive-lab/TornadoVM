@@ -17,8 +17,8 @@ name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
 # Scope per event (see the plan job, which computes all of it):
 #   pull request to develop   fast tests (--quickPass) on the default device, Linux and macOS,
 #                             all backends, jdk21 SDK on JDK 21 and jdk22plus SDK on JDK 25.
-#                             HIP runs too, on the amd-builder runner, when that runner is online
-#                             (see the plan job).
+#                             HIP runs too, on the amd-builder runner: whenever that runner is
+#                             online, and always for pull requests from forks (see the plan job).
 #                             Skipped when the change touches documentation or non-CI workflows only.
 #   schedule (nightly)        the same legs against develop, but the full test suite on EVERY
 #                             device each backend reports. 00:00 UTC.
@@ -129,15 +129,23 @@ jobs:
         # online now, and otherwise skipped with a warning.
         # GITHUB_TOKEN cannot list runners: RUNNER_STATUS_TOKEN (the secret the HIP release build
         # uses) must be able to read this repository's or the organisation's self-hosted runners.
-        # Secrets are not passed to pull requests from forks, so those skip HIP; the nightly and
-        # dispatched runs still cover it.
+        # Secrets are not passed to pull requests from forks, so there the lookup cannot run. Those
+        # pull requests plan the HIP chain anyway rather than skip it, since most pull requests come
+        # from forks and amd-builder is a dedicated CI machine that is normally online. The cost:
+        # if it is offline, that pull request's HIP checks stay queued until it returns (GitHub
+        # cancels a job left queued for 24 hours), and a new push cancels them with the rest of
+        # the run.
         id: amd-builder
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -uo pipefail
           ONLINE=false
-          if [ -z "$GH_TOKEN" ]; then
+          if [ "$FROM_FORK" = "true" ]; then
+            echo "::notice::A pull request from a fork gets no secrets, so the amd-builder runner cannot be looked up. Planning the HIP legs anyway; they wait for amd-builder if it is offline."
+            ONLINE=true
+          elif [ -z "$GH_TOKEN" ]; then
             echo "::warning::RUNNER_STATUS_TOKEN is not available to this run, so the amd-builder runner cannot be looked up. Skipping the HIP legs."
           else
             query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder")) | .name'
@@ -278,7 +286,8 @@ jobs:
       ref: ${{ needs.plan.outputs.ref }}
 
   # HIP on the amd-builder runner: a machine of its own, so a chain of its own. Skipped (not
-  # failed) when the plan found that runner offline.
+  # failed) when the plan found that runner offline; never skipped for a pull request from a fork,
+  # which cannot look the runner up (see the plan job).
   linux-hip:
     if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.hip == 'true'
     needs: [code-quality, plan]
