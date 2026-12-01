@@ -138,10 +138,15 @@ public final class GpuCodeObjects {
             return lines.map(line -> {
                 int slash = line.indexOf('/');
                 return slash < 0 ? null : line.substring(slash);
-            }).filter(p -> p != null && Path.of(p).getFileName().toString().equals(libraryFileName)).findFirst().map(Path::of).orElse(null);
+            }).filter(p -> p != null && isLibrary(Path.of(p).getFileName().toString(), libraryFileName)).findFirst().map(Path::of).orElse(null);
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    /** {@code libcudf.so} names the loaded file {@code libcudf.so.26} as well: the maps hold the resolved name. */
+    static boolean isLibrary(String fileName, String libraryFileName) {
+        return fileName.equals(libraryFileName) || (fileName.startsWith(libraryFileName + ".") && fileName.substring(libraryFileName.length() + 1).matches("[0-9.]+"));
     }
 
     /** The AMD architectures of the first offload bundle in {@code .hip_fatbin}; empty if unreadable. */
@@ -151,34 +156,60 @@ public final class GpuCodeObjects {
             if (section < 0) {
                 return Set.of();
             }
-            ByteBuffer header = read(file, section, 4096);
-            byte[] magic = new byte[BUNDLE_MAGIC.length()];
-            header.get(0, magic);
-            if (!BUNDLE_MAGIC.equals(new String(magic, StandardCharsets.US_ASCII))) {
-                return Set.of(); // compressed (CCOB) or another format
-            }
-            long entries = header.getLong(24);
-            int at = 32;
-            Set<String> targets = new LinkedHashSet<>();
-            for (long i = 0; i < entries && at + 24 <= header.limit(); i++) {
-                long idLength = header.getLong(at + 16);
-                at += 24;
-                if (idLength <= 0 || at + idLength > header.limit()) {
-                    break;
-                }
-                byte[] id = new byte[(int) idLength];
-                header.get(at, id);
-                at += (int) idLength;
-                String entry = new String(id, StandardCharsets.US_ASCII);
-                int amdgcn = entry.indexOf(AMDGCN_PREFIX);
-                if (amdgcn >= 0) {
-                    targets.add(entry.substring(amdgcn + AMDGCN_PREFIX.length()));
+            // Most headers fit in 4 KB; a build for many processor/feature combinations may not.
+            for (int length : new int[] { 4096, MAX_HEADER }) {
+                Set<String> targets = parseHeader(read(file, section, length));
+                if (targets != null) {
+                    return targets;
                 }
             }
-            return Collections.unmodifiableSet(targets);
+            return Set.of();
         } catch (IOException | RuntimeException e) {
             return Set.of();
         }
+    }
+
+    /** The largest bundle header read: far beyond any real list of targets. */
+    private static final int MAX_HEADER = 1 << 20;
+
+    /**
+     * The AMD architectures listed by the bundle header at the start of {@code header}; empty when
+     * it is not an uncompressed bundle, null when an entry runs past the bytes read (read more).
+     */
+    static Set<String> parseHeader(ByteBuffer header) {
+        byte[] magic = new byte[BUNDLE_MAGIC.length()];
+        if (header.limit() < 32) {
+            return Set.of();
+        }
+        header.get(0, magic);
+        if (!BUNDLE_MAGIC.equals(new String(magic, StandardCharsets.US_ASCII))) {
+            return Set.of(); // compressed (CCOB) or another format: unknown
+        }
+        long entries = header.getLong(24);
+        long at = 32;
+        Set<String> targets = new LinkedHashSet<>();
+        for (long i = 0; i < entries; i++) {
+            if (at + 24 > header.limit()) {
+                return null;
+            }
+            long idLength = header.getLong((int) at + 16);
+            at += 24;
+            if (idLength <= 0 || idLength > MAX_HEADER) {
+                return Set.of(); // malformed: unknown
+            }
+            if (at + idLength > header.limit()) {
+                return null;
+            }
+            byte[] id = new byte[(int) idLength];
+            header.get((int) at, id);
+            at += idLength;
+            String entry = new String(id, StandardCharsets.US_ASCII);
+            int amdgcn = entry.indexOf(AMDGCN_PREFIX);
+            if (amdgcn >= 0) {
+                targets.add(entry.substring(amdgcn + AMDGCN_PREFIX.length()));
+            }
+        }
+        return Collections.unmodifiableSet(targets);
     }
 
     /** File offset of the {@code .hip_fatbin} section of a 64-bit little-endian ELF file; -1 if none. */

@@ -127,26 +127,14 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         if (backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) {
             return false;
         }
-        return Capabilities.forcedPortable() || !nativeServes(backend);
+        // Capabilities.cudf asks the native provider itself (CudfLibraryProvider#canHandle), so a
+        // GPU the loaded hipDF has no code for comes here rather than to no provider
+        return Capabilities.cudf(device) == Capabilities.Tier.PORTABLE;
     }
 
     @Override
     public boolean supports(String functionName) {
         return FUNCTIONS.contains(functionName);
-    }
-
-    /** Whether the native cuDF shim serves this backend: RAPIDS on CUDA, hipDF on HIP. */
-    static boolean nativeServes(TornadoVMBackendType backend) {
-        try {
-            Class<?> provider = Class.forName("uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider");
-            if (!Boolean.TRUE.equals(provider.getMethod("isAvailable").invoke(null))) {
-                return false;
-            }
-            boolean hipdf = Boolean.TRUE.equals(provider.getMethod("isHipdf").invoke(null));
-            return backend == (hipdf ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA);
-        } catch (ReflectiveOperationException | LinkageError e) {
-            return false;
-        }
     }
 
     @Override

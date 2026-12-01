@@ -133,6 +133,8 @@ final class CuVSNativeLib {
     private static final MethodHandle RMM_FREE;
     private static final MethodHandle STREAM_SYNC;
     private static final MethodHandle HIP_MEMCPY;
+    /** {@code hipGetDevice}: the calling thread's current HIP device, on which a host call creates its resources. */
+    private static final MethodHandle HIP_GET_DEVICE;
 
     static {
         if (LIBCUVS == null || !HIPVS) {
@@ -140,12 +142,27 @@ final class CuVSNativeLib {
             RMM_FREE = null;
             STREAM_SYNC = null;
             HIP_MEMCPY = null;
+            HIP_GET_DEVICE = null;
         } else {
             RMM_ALLOC = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER, C_LONG), "cuvsRMMAlloc");
             RMM_FREE = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG), "cuvsRMMFree");
             STREAM_SYNC = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG), "cuvsStreamSync");
             SymbolLookup hip = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
             HIP_MEMCPY = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG, C_LONG, C_INT), "hipMemcpy");
+            HIP_GET_DEVICE = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_POINTER), "hipGetDevice");
+        }
+    }
+
+    /** The calling thread's current HIP device ordinal, or -1 when it cannot be asked (not hipVS, no HIP runtime). */
+    static int currentHipDevice() {
+        if (HIP_GET_DEVICE == null) {
+            return -1;
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment device = arena.allocate(C_INT);
+            return (int) HIP_GET_DEVICE.invokeExact(device) == 0 ? device.get(C_INT, 0) : -1;
+        } catch (Throwable e) {
+            return -1;
         }
     }
 

@@ -79,6 +79,36 @@ class GpuCodeObjectsTest {
     }
 
     @Test
+    void readsAHeaderLongerThanTheFirstRead() throws IOException {
+        // many processor/feature combinations: the header outgrows 4 KB, and the last target still counts
+        String[] ids = new String[202];
+        ids[0] = "host-x86_64-unknown-linux-gnu-";
+        for (int i = 1; i < 201; i++) {
+            ids[i] = "hipv4-amdgcn-amd-amdhsa--gfx90a:sramecc+:xnack" + (i % 2 == 0 ? "+" : "-") + ":feature" + i;
+        }
+        ids[201] = "hipv4-amdgcn-amd-amdhsa--gfx1201";
+        Set<String> targets = GpuCodeObjects.readTargets(elf(bundle(65536, ids)));
+        assertEquals(201, targets.size());
+        assertTrue(GpuCodeObjects.covers(targets, "gfx1201"));
+    }
+
+    @Test
+    void aTruncatedHeaderIsUnknown() throws IOException {
+        byte[] full = bundle("host-x86_64-unknown-linux-gnu-", "hipv4-amdgcn-amd-amdhsa--gfx942");
+        byte[] cut = java.util.Arrays.copyOf(full, 40); // the entry count promises more than the section holds
+        assertTrue(GpuCodeObjects.readTargets(elf(cut)).isEmpty());
+    }
+
+    @Test
+    void versionedLibraryNames() {
+        assertTrue(GpuCodeObjects.isLibrary("libcudf.so", "libcudf.so"));
+        assertTrue(GpuCodeObjects.isLibrary("libcudf.so.26", "libcudf.so"));
+        assertTrue(GpuCodeObjects.isLibrary("libcuvs.so.26.02.00", "libcuvs.so"));
+        assertFalse(GpuCodeObjects.isLibrary("libcudf.so.backup", "libcudf.so"));
+        assertFalse(GpuCodeObjects.isLibrary("libcudf_kafka.so", "libcudf.so"));
+    }
+
+    @Test
     void matchesProcessorsIgnoringFeatures() {
         Set<String> cdna = Set.of("gfx90a", "gfx942", "gfx950");
         assertTrue(GpuCodeObjects.covers(cdna, "gfx942:sramecc+:xnack-"));
@@ -117,7 +147,11 @@ class GpuCodeObjectsTest {
 
     /** One offload bundle: magic, entry count, then (offset, size, id length, id) per entry. */
     private static byte[] bundle(String... ids) {
-        ByteBuffer b = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN);
+        return bundle(4096, ids);
+    }
+
+    private static byte[] bundle(int size, String... ids) {
+        ByteBuffer b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
         b.put("__CLANG_OFFLOAD_BUNDLE__".getBytes(StandardCharsets.US_ASCII));
         b.putLong(ids.length);
         long offset = 4096;
