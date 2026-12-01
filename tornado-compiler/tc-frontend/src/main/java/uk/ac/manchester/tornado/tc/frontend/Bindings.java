@@ -377,6 +377,12 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E4M3([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e4m3", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E5M2([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e5m2", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaBF16([" + half + "[" + half + "[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k16_bf16", vecC));
+        // TF32 (m16n8k8): A four and B two 32-bit registers, each one value rounded to TF32.
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32([FII)[F", new Intrinsic("tornado.mma.load_a_tf32", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadBTF32([FII)[F", new Intrinsic("tornado.mma.load_b_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentATF32(FFFF)[F", new Intrinsic("tornado.mma.fragment_a_tf32", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaTF32([F[F[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k8_tf32", vecC));
         // cp.async: global to shared copies of one packed b32 slot (4 bytes) or four of them (16 bytes).
         for (var source : List.of("HalfFloatArray", "FP8Array", "ByteArray")) {
             var bytes = source.equals("HalfFloatArray") ? 2 : 1;
@@ -385,6 +391,8 @@ final class Bindings {
                 METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", bytes)));
             }
         }
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", 4)));
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyCommit()V", new Intrinsic("tornado.async_copy.commit", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyWaitGroup(I)V", new Intrinsic("tornado.async_copy.wait", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".mmaStoreInt([IL" + ARRAYS + "IntArray;III)V", new Intrinsic("tornado.mma.store_int", Type.VOID));

@@ -194,6 +194,17 @@ Both barriers synchronise a work-group (a CUDA block), not the whole grid.
 accesses visible to the rest of the block, so it is the correct mapping for
 ``globalBarrier()`` as well.
 
+On the CUDA backend, local arrays that add up to more than 48 KB per work-group
+are placed in dynamic shared memory: the kernel is compiled with one
+``extern __shared__`` buffer, opted in to the larger limit, and launched with
+the bytes it needs. The Java kernel does not change. The largest amount is the
+device's opt-in limit (99 KB on sm_86 and sm_89, 163 KB on sm_80, 227 KB on
+sm_90); a kernel that needs more is refused with an error naming the bytes
+requested and the limit. A larger block shrinks the L1 cache on GPUs that share
+the two, so it pays off mainly when the kernel reads global memory through
+``asyncCopyToLocal`` rather than through the cache. Kernels launched from the
+device keep static shared memory and the 48 KB limit.
+
 Backend support for the advanced operations
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -217,7 +228,7 @@ fallback, which would run without complaint and produce a wrong result.
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``allocateHalf2LocalArray``                                     | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
-| ``mma*`` Tensor Core ops (FP16/BF16/INT8/FP8)                   | yes        | no     | no    |
+| ``mma*`` Tensor Core ops (FP16/BF16/TF32/INT8/FP8)              | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``asyncCopyToLocal`` and friends (``cp.async``, Ampere+)        | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
@@ -290,6 +301,32 @@ order in ``float``:
   the magnitudes of the products. Its 16-bit forms behave like RDNA4.
 
 Compare MMA results with a relative tolerance rather than for bit equality.
+
+``mmaTF32`` has no AMD matrix instruction behind it: on HIP it multiplies the
+TF32-rounded operands in single precision, without matrix cores.
+
+TF32 Tensor Core MMA
+^^^^^^^^^^^^^^^^^^^^
+
+``mmaTF32`` (``MMAShape.M16N8K8``, compute capability 8.0+) multiplies FP32
+data on Tensor Cores with a 10-bit mantissa and accumulates in FP32. The A and B
+fragments are rounded to TF32 (to nearest, ties away from zero) when they are
+made:
+
+- ``mmaLoadATF32(float[] tile, int tileK, int byteOffset)`` reads a 16x8 A
+  fragment from a row-major local ``float`` tile with ``ldmatrix``. ``tileK``
+  is only the row stride, so a padded tile (for example ``tileK = BK + 4``)
+  avoids bank conflicts.
+- ``mmaLoadBTF32(float[] tile, int tileK, int byteOffset)`` reads an 8x8 B
+  fragment from a tile that holds B column by column.
+- ``mmaFragmentATF32(a0, a1, a2, a3)`` and ``mmaFragmentBTF32(b0, b1)`` build the
+  fragments from values each lane holds, for example to read a row-major B tile
+  directly: lane ``L`` passes ``B[L % 4][L / 4]`` and ``B[L % 4 + 4][L / 4]``.
+
+``asyncCopyToLocal`` and ``asyncCopyToLocal16`` also copy from a ``FloatArray``
+into a ``float[]`` local array (one or four floats per copy), to stage FP32 tiles
+with ``cp.async``. The accumulator is an ordinary ``mmaFragment`` and is stored
+with ``mmaStore``.
 
 Launching kernels from the device (CUDA Dynamic Parallelism)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
