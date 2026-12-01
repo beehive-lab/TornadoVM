@@ -30,6 +30,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,6 +87,12 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
  * including GPUs and multicore processors that adhere to any of the
  * supported programming models. Additionally, it features a Just-In-Time (JIT)
  * compiler that compiles Java bytecode to OpenCL and CUDA.
+ *
+ * <p>
+ * {@link #execute(boolean)} is a {@code switch} over {@link TornadoVMBytecodes} that hands each
+ * bytecode to its own {@code handleXxx} method. Operands are read positionally from the
+ * bytecode buffer, so every handler must consume all of its operands, even when it decides to do
+ * nothing (warm-up, transfers-only passes, captured execution graphs).
  */
 public class TornadoVMInterpreter {
     private static final Event EMPTY_EVENT = new EmptyEvent();
@@ -93,7 +100,7 @@ public class TornadoVMInterpreter {
     private static final int MAX_EVENTS = TornadoOptions.MAX_EVENTS;
     private boolean useDependencies;
 
-    private final HashMap<Object, Access> objectAccesses;
+    private final Map<Object, Access> objectAccesses;
     private final List<Object> objects;
 
     private final DataObjectState[] dataObjectStates;
@@ -124,9 +131,9 @@ public class TornadoVMInterpreter {
 
     private GridScheduler gridScheduler;
 
-    private HashMap<Object, Integer> currentBatchNumberPerObject = new HashMap<>();
-    private HashMap<Object, Integer> totalEvenBatchesPerObject = new HashMap<>();
-    private final HashMap<Integer, Long> executionGraphHandles = new HashMap<>();
+    private final Map<Object, Integer> currentBatchNumberPerObject = new HashMap<>();
+    private final Map<Object, Integer> totalEvenBatchesPerObject = new HashMap<>();
+    private final Map<Integer, Long> executionGraphHandles = new HashMap<>();
     private boolean insideCaptureRegion = false;
 
     /**
@@ -147,9 +154,8 @@ public class TornadoVMInterpreter {
 
     /** Whether this interpreter's task graph has met a device view; once set, it stays set. */
     private boolean usesDeviceViews = false;
-    private boolean executionGraphEnabled = true;
 
-    private TornadoLogger logger = new TornadoLogger(this.getClass());
+    private final TornadoLogger logger = new TornadoLogger(this.getClass());
 
     /** Tasks already warned about running a {@link KernelContext} kernel without a worker grid. */
     private static final Set<String> KERNEL_CONTEXT_WITHOUT_GRID = ConcurrentHashMap.newKeySet();
@@ -171,8 +177,7 @@ public class TornadoVMInterpreter {
         this.timeProfiler = timeProfiler;
         this.bytecodeResult = bytecodeResult;
 
-        assert device != null;
-        this.interpreterDevice = device;
+        this.interpreterDevice = Objects.requireNonNull(device, "TornadoVMInterpreter needs a device");
 
         // NOTE: useDependencies is (re)computed at the start of execute() rather than latched here,
         // because plan-level withIntraPlanConcurrency() is applied after this interpreter is built.
@@ -599,199 +604,192 @@ public class TornadoVMInterpreter {
         return event;
     }
 
-    // One method per bytecode. The dispatch used to be a 24-arm if/else chain inside a 245-line
-    // execute(): every arm decoded its own operands and repeated the skip conditions, so adding an
-    // execution mode meant editing every one of them. The operand decoding stays inside each
-    // handler - it has to, the reads are positional - but the dispatch is now a switch over the
-    // opcode enum and each behaviour is a named method.
-
     private int handleAlloc(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final long sizeBatch = bytecodeResult.getLong();
-            final int argSize = bytecodeResult.getInt();
-            final int[] args = new int[argSize];
-            for (int i = 0; i < argSize; i++) {
-                args[i] = bytecodeResult.getInt();
-            }
-            if (isWarmup || !executionGraphHandles.isEmpty()) {
-                return lastEvent;
-            }
-            return executeAlloc(logBuilder, args, sizeBatch);
+        final long sizeBatch = bytecodeResult.getLong();
+        final int argSize = bytecodeResult.getInt();
+        final int[] args = new int[argSize];
+        for (int i = 0; i < argSize; i++) {
+            args[i] = bytecodeResult.getInt();
+        }
+        if (isWarmup || !executionGraphHandles.isEmpty()) {
+            return lastEvent;
+        }
+        return executeAlloc(logBuilder, args, sizeBatch);
     }
 
     // DEALLOC runs in a transfers-only pass too: it is a no-op for the locked buffers that hold the
     // uploaded data, and skipping it would let every task-graph of a plan hold its buffers at once -
     // enough to exhaust the device on a plan of many graphs.
     private int handleDealloc(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
+        final int objectIndex = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        if (!executionGraphHandles.isEmpty()) {
+            if (TornadoOptions.LOG_BYTECODES()) {
+                Object object = objects.get(objectIndex);
+                logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightNonExecBC(
+                                "DEALLOC")).append(" [SKIPPED - execution graph active] ")
+                        .append(object).append("\n");
             }
-            if (!executionGraphHandles.isEmpty()) {
-                if (TornadoOptions.LOG_BYTECODES()) {
-                    Object object = objects.get(objectIndex);
-                    logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightNonExecBC(
-                                    "DEALLOC")).append(" [SKIPPED - execution graph active] ")
-                            .append(object).append("\n");
-                }
-                return lastEvent;
-            }
-            return executeDeAlloc(logBuilder, objectIndex);
+            return lastEvent;
+        }
+        return executeDeAlloc(logBuilder, objectIndex);
     }
 
     private int handleTransferHostToDeviceOnce(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            final long offset = bytecodeResult.getLong();
-            final long sizeBatch = bytecodeResult.getLong();
-            final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return transferHostToDeviceOnce(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        final long offset = bytecodeResult.getLong();
+        final long sizeBatch = bytecodeResult.getLong();
+        final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return transferHostToDeviceOnce(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
     }
 
     private int handleTransferHostToDeviceAlways(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            final long offset = bytecodeResult.getLong();
-            final long sizeBatch = bytecodeResult.getLong();
-            final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return transferHostToDeviceAlways(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        final long offset = bytecodeResult.getLong();
+        final long sizeBatch = bytecodeResult.getLong();
+        final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return transferHostToDeviceAlways(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
     }
 
     private int handleTransferDeviceToHostAlways(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            final long offset = bytecodeResult.getLong();
-            final long sizeBatch = bytecodeResult.getLong();
-            final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return transferDeviceToHost(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        final long offset = bytecodeResult.getLong();
+        final long sizeBatch = bytecodeResult.getLong();
+        final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return transferDeviceToHost(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
     }
 
     private int handleTransferDeviceToHostAlwaysBlocking(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            final long offset = bytecodeResult.getLong();
-            final long sizeBatch = bytecodeResult.getLong();
-            final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
-            if (isWarmup) {
-                return lastEvent;
-            }
-            transferDeviceToHostBlocking(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        final long offset = bytecodeResult.getLong();
+        final long sizeBatch = bytecodeResult.getLong();
+        final int[] waitList = (useDependencies) ? waitListFor(eventId) : null;
+        if (isWarmup) {
+            return lastEvent;
+        }
+        transferDeviceToHostBlocking(logBuilder, objectIndex, offset, eventId, sizeBatch, waitList);
         return lastEvent;
     }
 
     private int handleLaunch(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int callWrapperIndex = bytecodeResult.getInt();
-            final int taskIndex = bytecodeResult.getInt();
-            final int numArgs = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            final long offset = bytecodeResult.getLong();
-            final long batchThreads = bytecodeResult.getLong();
-            XPUExecutionFrame executionFrame = compileTaskFromBytecodeToBinary(callWrapperIndex, numArgs, eventId, taskIndex, batchThreads);
-            if (isWarmup) {
-                popArgumentsFromCall(numArgs);
-                return lastEvent;
-            }
-            return executeLaunch(logBuilder, numArgs, eventId, taskIndex, batchThreads, offset, executionFrame);
+        final int callWrapperIndex = bytecodeResult.getInt();
+        final int taskIndex = bytecodeResult.getInt();
+        final int numArgs = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        final long offset = bytecodeResult.getLong();
+        final long batchThreads = bytecodeResult.getLong();
+        XPUExecutionFrame executionFrame = compileTaskFromBytecodeToBinary(callWrapperIndex, numArgs, eventId, taskIndex, batchThreads);
+        if (isWarmup) {
+            popArgumentsFromCall(numArgs);
+            return lastEvent;
+        }
+        return executeLaunch(logBuilder, numArgs, eventId, taskIndex, batchThreads, offset, executionFrame);
     }
 
     private int handleAddDependency(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int eventList = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            executeDependency(logBuilder, lastEvent, eventList);
+        final int eventList = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        executeDependency(logBuilder, lastEvent, eventList);
         return lastEvent;
     }
 
     private int handleOnDevice(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return executeOnDevice(logBuilder, objectIndex, eventId);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return executeOnDevice(logBuilder, objectIndex, eventId);
     }
 
     private int handlePersist(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int objectIndex = bytecodeResult.getInt();
-            final int eventId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return executePersist(logBuilder, objectIndex, eventId);
+        final int objectIndex = bytecodeResult.getInt();
+        final int eventId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return executePersist(logBuilder, objectIndex, eventId);
     }
 
     private int handleBarrier(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int eventId = bytecodeResult.getInt();
-            final int[] waitList = (useDependencies && eventId != -1) ? waitListFor(eventId) : null;
-            if (isWarmup) {
-                return lastEvent;
-            }
-            return executeBarrier(logBuilder, eventId, waitList);
+        final int eventId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        return executeBarrier(logBuilder, eventId);
     }
 
     private int handleCudaGraphLaunch(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int graphId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            if (executionGraphHandles.containsKey(graphId)) {
-                return executeGraphLaunch(logBuilder, graphId);
-            }
+        final int graphId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        if (executionGraphHandles.containsKey(graphId)) {
+            return executeGraphLaunch(logBuilder, graphId);
+        }
         return lastEvent;
     }
 
     private int handleCudaGraphBeginCapture(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int graphId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            if (executionGraphHandles.containsKey(graphId)) {
-                // Graph already captured: skip entire capture region
-                skipToAfterEndCapture(graphId);
-            } else {
-                // First execution: force all lazy allocations, then capture
-                preCompileLaunchesInCaptureRegion();
-                executeGraphBeginCapture(logBuilder, graphId);
-                insideCaptureRegion = true;
-            }
+        final int graphId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        if (executionGraphHandles.containsKey(graphId)) {
+            // Graph already captured: skip entire capture region
+            skipToAfterEndCapture(graphId);
+        } else {
+            // First execution: force all lazy allocations, then capture
+            preCompileLaunchesInCaptureRegion();
+            executeGraphBeginCapture(logBuilder, graphId);
+            insideCaptureRegion = true;
+        }
 
         return lastEvent;
     }
 
     private int handleCudaGraphEndCapture(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int graphId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
-            }
-            // Still inside the region until the graph is instantiated: if that fails, the failure
-            // handler abandons the capture and drops its deferred writes.
-            executeGraphEndCapture(logBuilder, graphId);
-            insideCaptureRegion = false;
+        final int graphId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        // Still inside the region until the graph is instantiated: if that fails, the failure
+        // handler abandons the capture and drops its deferred writes.
+        executeGraphEndCapture(logBuilder, graphId);
+        insideCaptureRegion = false;
         return lastEvent;
     }
 
     private int handleCudaGraphDestroy(StringBuilder logBuilder, int lastEvent, boolean isWarmup) {
-            final int graphId = bytecodeResult.getInt();
-            if (isWarmup) {
-                return lastEvent;
+        final int graphId = bytecodeResult.getInt();
+        if (isWarmup) {
+            return lastEvent;
+        }
+        Long handle = executionGraphHandles.remove(graphId);
+        if (handle != null) {
+            interpreterDevice.destroyExecutionGraph(handle);
+            if (TornadoOptions.LOG_BYTECODES()) {
+                logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
+                        "EXECUTION_GRAPH_DESTROY")).append(" graphId=").append(graphId).append("\n");
             }
-            Long handle = executionGraphHandles.remove(graphId);
-            if (handle != null) {
-                interpreterDevice.destroyExecutionGraph(handle);
-                if (TornadoOptions.LOG_BYTECODES()) {
-                    logBuilder.append("bc: ").append(InterpreterUtilities.debugHighLightBC(
-                            "EXECUTION_GRAPH_DESTROY")).append(" graphId=").append(graphId).append("\n");
-                }
-            }
+        }
         return lastEvent;
     }
 
@@ -830,14 +828,6 @@ public class TornadoVMInterpreter {
         return waitList;
     }
 
-    /**
-     * Checks if the given object exists in the persistent task objects map in
-     * order to prevent excess allocations.
-     *
-     * @param object
-     *     The object to search for in the persistent tasks
-     * @return true if the object is found in any persistent task, otherwise false
-     */
     /** Whether the object already has a device buffer in this interpreter's object state. */
     private boolean hasDeviceBuffer(int arg) {
         XPUDeviceBufferState state = resolveObjectState(arg);
@@ -889,9 +879,9 @@ public class TornadoVMInterpreter {
         // Extract the counting and classification of objects into a separate method
         ObjectAllocationInfo allocationInfo = countAndClassifyObjects(args);
 
-        Object[] objects = new Object[allocationInfo.objectsToAlloc];
-        Access[] accesses = new Access[allocationInfo.objectsToAlloc];
-        XPUDeviceBufferState[] objectStates = new XPUDeviceBufferState[allocationInfo.objectsToAlloc];
+        Object[] objects = new Object[allocationInfo.objectsToAlloc()];
+        Access[] accesses = new Access[allocationInfo.objectsToAlloc()];
+        XPUDeviceBufferState[] objectStates = new XPUDeviceBufferState[allocationInfo.objectsToAlloc()];
 
         int allocCounter = 0;
         long preAllocatedSizes = 0L;
@@ -1363,11 +1353,11 @@ public class TornadoVMInterpreter {
         final SchedulableTask task = taskExecutionContexts.get(taskIndex);
 
         if (task instanceof LibraryTask libraryTask) {
-            return executeLibraryLaunch(logBuilder, libraryTask, numArgs, eventId, batchThreads, executionFrame.waitList);
+            return executeLibraryLaunch(logBuilder, libraryTask, numArgs, eventId, batchThreads, executionFrame.waitList());
         }
 
-        KernelStackFrame stackFrame = executionFrame.stackFrame;
-        int[] waitList = executionFrame.waitList;
+        final KernelStackFrame stackFrame = executionFrame.stackFrame();
+        final int[] waitList = executionFrame.waitList();
 
         if (installedCodes[globalToLocalTaskIndex(taskIndex)] == null) {
             // After warming-up, it is possible to get a null pointer in the task-cache due
@@ -1546,7 +1536,7 @@ public class TornadoVMInterpreter {
         // Wrap the native library call in an NVTX range so it shows up as a named
         // span (e.g. "cutlassHgemm") on the Nsight Systems timeline, alongside the
         // backend's own kernel/transfer ranges. No-op without a profiler attached.
-        TornadoNativeStreamSupport nvtxDevice = (interpreterDevice instanceof TornadoNativeStreamSupport) ? (TornadoNativeStreamSupport) interpreterDevice : null;
+        final TornadoNativeStreamSupport nvtxDevice = interpreterDevice instanceof TornadoNativeStreamSupport streamSupport ? streamSupport : null;
         if (nvtxDevice != null) {
             nvtxDevice.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
         }
@@ -1603,20 +1593,15 @@ public class TornadoVMInterpreter {
         }
     }
 
-    private int executeBarrier(StringBuilder logBuilder, int eventId, int[] waitList) {
+    private int executeBarrier(StringBuilder logBuilder, int eventId) {
         if (TornadoOptions.LOG_BYTECODES()) {
             DebugInterpreter.logBarrier(eventId, logBuilder);
         }
 
-        int lastEvent;
-        if (executionGraphEnabled) {
-            // Events created during graph capture are invalid for host sync.
-            // cuStreamSynchronize after cuGraphLaunch waits for graph completion.
-            lastEvent = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId());
-        } else {
-            lastEvent = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId(), waitList);
-        }
-
+        // A marker without a wait-list: events created during a CUDA-graph capture are invalid
+        // for host synchronisation, and cuStreamSynchronize after cuGraphLaunch already waits
+        // for the graph to complete. The wait-list is still decoded by handleBarrier.
+        final int lastEvent = interpreterDevice.enqueueMarker(graphExecutionContext.getExecutionPlanId());
         resetEventIndexes(eventId);
         return lastEvent;
     }
@@ -1695,15 +1680,9 @@ public class TornadoVMInterpreter {
     }
 
     /**
-     * Converts a global task index to a corresponding local task index within the local task list. This is inorder to preserve the original task list.
-     *
-     * @param taskIndex
-     *     The global task index to convert.
-     * @return The corresponding local task index, or 0 if the task is not found in the local task list.
-     */
-    /**
-     * Maps a task's index in the graph to its index among this device's tasks. Called several times per launch, so
-     * the linear {@code indexOf} runs once per task: with hundreds of tasks it was quadratic in the plan size.
+     * Maps a task's index in the graph to its index among this device's tasks, or 0 when the task
+     * is not one of them. Called several times per launch, so the linear {@code indexOf} runs once
+     * per task: with hundreds of tasks it was quadratic in the plan size.
      */
     private int globalToLocalTaskIndex(int taskIndex) {
         int[] map = globalToLocal;
@@ -1828,16 +1807,13 @@ public class TornadoVMInterpreter {
      * @param objectsToAlloc
      *     Number of objects that need to be allocated
      */
-    public record ObjectAllocationInfo(int persistentObjectCount, int objectsToAlloc) {
+    private record ObjectAllocationInfo(int persistentObjectCount, int objectsToAlloc) {
     }
 
-    private static class XPUExecutionFrame {
-        private KernelStackFrame stackFrame;
-        private int[] waitList;
-
-        XPUExecutionFrame(KernelStackFrame callWrapper, int[] waitList) {
-            this.stackFrame = callWrapper;
-            this.waitList = waitList;
-        }
+    /**
+     * What a LAUNCH needs from its compile step: the kernel's stack frame ({@code null} for a
+     * library task) and the wait-list of its dependency slot.
+     */
+    private record XPUExecutionFrame(KernelStackFrame stackFrame, int[] waitList) {
     }
 }
