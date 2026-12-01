@@ -43,6 +43,7 @@ import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsAlgo;
 import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsOptions;
 import uk.ac.manchester.tornado.cuvs.CuVSDistance;
 import uk.ac.manchester.tornado.cuvs.provider.CuVSLibraryProvider;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.unittests.common.LibraryStreamPerThread;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
@@ -80,6 +81,9 @@ public class TestCuVS extends TornadoTestBase {
         }
         if (!CuVSLibraryProvider.isAvailable()) {
             throw new TornadoVMCUDANotSupported("cuVS (libcuvs_c) is not available on this host");
+        }
+        if (getTornadoRuntime().getDefaultDevice() instanceof TornadoNativeStreamSupport stream && !CuVSLibraryProvider.runsOnArchitecture(stream.getNativeArchitecture())) {
+            throw new TornadoVMHIPNotSupported("hipVS has no code for " + stream.getNativeArchitecture());
         }
     }
 

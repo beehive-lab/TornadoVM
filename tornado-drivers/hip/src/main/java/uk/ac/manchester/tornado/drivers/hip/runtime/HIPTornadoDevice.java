@@ -233,6 +233,12 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         return TcKernels.compile(executable, tcTarget(), deviceContext, (entry, source) -> deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), entry, source));
     }
 
+    /** The AMD GPU architecture ({@code gcnArchName}), which a native library must have code for. */
+    @Override
+    public String getNativeArchitecture() {
+        return getDeviceContext().getDevice() instanceof HIPDevice d ? d.getArchitecture() : null;
+    }
+
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
     @Override
     public TargetCaps tcTarget() {

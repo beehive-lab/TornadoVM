@@ -21,6 +21,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.cudf.Cudf;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.library.spi.GpuCodeObjects;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
@@ -60,6 +61,15 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         return Cudf.LIBRARY_NAME;
     }
 
+    /**
+     * Whether the loaded cuDF has code for this GPU architecture. hipDF is built for a fixed list of
+     * AMD GPUs (the CDNA ones); on others it loads but has nothing to run, so the device is left to
+     * another provider. Always true for RAPIDS libcudf and when the architecture is unknown.
+     */
+    public static boolean runsOnArchitecture(String architecture) {
+        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn("cudf", "libcudf.so", architecture);
+    }
+
     /** Whether the shim is the hipDF build, whose tasks run on HIP devices rather than CUDA ones. */
     public static boolean isHipdf() {
         return CudfNativeLib.isHipdf();
@@ -74,7 +84,8 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         if ("portable".equalsIgnoreCase(System.getProperty("tornado.lib.tier", ""))) {
             return false;
         }
-        return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport && CudfNativeLib.isAvailable();
+        return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && CudfNativeLib.isAvailable()
+                && runsOnArchitecture(stream.getNativeArchitecture());
     }
 
     @Override
