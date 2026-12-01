@@ -1174,6 +1174,37 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
+     * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
+     * multiple of four. A kernel that rounds each value of a staged tile once can then read its TF32
+     * fragments with {@link #mmaLoadATF32Unrounded(float[], int, int)} and
+     * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
+     */
+    public void roundLocalTF32(float[] tile, int index) {
+        for (int i = 0; i < 4; i++) {
+            int bits = Float.floatToRawIntBits(tile[index + i]);
+            if ((bits & 0x7f800000) != 0x7f800000) {
+                tile[index + i] = Float.intBitsToFloat((bits + 0x1000) & 0xffffe000);
+            }
+        }
+    }
+
+    /** {@link #mmaLoadATF32(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32Unrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[4]; // CPU fallback
+    }
+
+    /** {@link #mmaLoadATF32Swizzled(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32SwizzledUnrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[4]; // CPU fallback
+    }
+
+    /** {@link #mmaFragmentBTF32(float, float)} for values already rounded to TF32: no rounding. */
+    public float[] mmaFragmentBTF32Unrounded(float b0, float b1) {
+        return new float[] { b0, b1 }; // CPU fallback
+    }
+
+    /**
      * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
      * {@code tile[index + 3]}. {@code index} must be a multiple of four.
      *

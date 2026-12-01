@@ -384,6 +384,11 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".mmaTF32([F[F[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k8_tf32", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32Swizzled([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.swizzled", new Type.VectorType(Type.I32, 4)));
+        // Operands already rounded in local memory (roundLocalTF32): fragments without a second rounding.
+        METHODS.put(KERNEL_CONTEXT + ".roundLocalTF32([FI)V", new Intrinsic("tornado.mma.round_local_tf32", Type.VOID));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32Unrounded([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.unrounded", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32SwizzledUnrounded([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.unrounded.swizzled", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32Unrounded(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32.unrounded", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadASwizzled([III)[" + half, new Intrinsic("tornado.mma.load_a.swizzled", new Type.VectorType(Type.I32, 4)));
         // Two B fragments from one ldmatrix.x4.trans, and the halves of that pair.
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPair([III)[" + half, new Intrinsic("tornado.mma.load_b.pair", new Type.VectorType(Type.I32, 4)));

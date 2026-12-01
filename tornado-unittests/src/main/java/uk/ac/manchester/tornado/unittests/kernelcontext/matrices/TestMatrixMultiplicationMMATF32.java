@@ -87,6 +87,40 @@ public class TestMatrixMultiplicationMMATF32 extends TornadoTestBase {
         }
     }
 
+    /** As {@link #gemmLoadA}, rounding each staged value once in local memory and loading the fragments unrounded. */
+    public static void gemmRoundOnce(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c, int dimM, int dimN, int dimK) {
+        int warp = ctx.groupIdx;
+        int lane = ctx.localIdx;
+        int tilesN = dimN / 8;
+        int row0 = (warp / tilesN) * 16;
+        int col0 = (warp % tilesN) * 8;
+        float[] aTile = ctx.allocateFloatLocalArray(16 * A_STRIDE);
+        float[] bTile = ctx.allocateFloatLocalArray(64);
+        if (row0 < dimM) {
+            float[] acc = ctx.mmaFragment(0.0f);
+            for (int k0 = 0; k0 < dimK; k0 += 8) {
+                int r = lane / 2;
+                int q = lane % 2;
+                ctx.asyncCopyToLocal16(aTile, r * A_STRIDE + q * 4, a, (row0 + r) * dimK + k0 + q * 4);
+                if (lane < 16) {
+                    ctx.asyncCopyToLocal16(bTile, r * 8 + q * 4, b, (k0 + r) * dimN + col0 + q * 4);
+                }
+                ctx.asyncCopyCommit();
+                ctx.asyncCopyWaitGroup(0);
+                ctx.roundLocalTF32(aTile, r * A_STRIDE + q * 4);
+                if (lane < 16) {
+                    ctx.roundLocalTF32(bTile, r * 8 + q * 4);
+                }
+                ctx.localBarrier();
+                float[] fa = ctx.mmaLoadATF32Unrounded(aTile, A_STRIDE, 0);
+                float[] fb = ctx.mmaFragmentBTF32Unrounded(bTile[(lane % 4) * 8 + lane / 4], bTile[(lane % 4 + 4) * 8 + lane / 4]);
+                acc = ctx.mmaTF32(fa, fb, acc, MMAShape.M16N8K8);
+                ctx.localBarrier();
+            }
+            ctx.mmaStore(acc, c, row0, col0, dimN);
+        }
+    }
+
     public static void gemmLoadB(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c, int dimM, int dimN, int dimK) {
         int warp = ctx.groupIdx;
         int lane = ctx.localIdx;
@@ -154,13 +188,17 @@ public class TestMatrixMultiplicationMMATF32 extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.METAL);
     }
 
+    private boolean roundOnce;
+
     private void run(boolean loadA, FloatArray a, FloatArray b, FloatArray expected, int dimM, int dimN, int dimK, float tolerance) throws TornadoExecutionPlanException {
         FloatArray c = new FloatArray(dimM * dimN);
         WorkerGrid1D worker = new WorkerGrid1D((dimM / 16) * (dimN / 8) * WARP_SIZE);
         worker.setLocalWork(WARP_SIZE, 1, 1);
         GridScheduler scheduler = new GridScheduler("tf32.gemm", worker);
         TaskGraph graph = new TaskGraph("tf32").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b);
-        if (loadA) {
+        if (roundOnce) {
+            graph.task("gemm", TestMatrixMultiplicationMMATF32::gemmRoundOnce, new KernelContext(), a, b, c, dimM, dimN, dimK);
+        } else if (loadA) {
             graph.task("gemm", TestMatrixMultiplicationMMATF32::gemmLoadA, new KernelContext(), a, b, c, dimM, dimN, dimK);
         } else {
             graph.task("gemm", TestMatrixMultiplicationMMATF32::gemmLoadB, new KernelContext(), a, b, c, dimM, dimN, dimK);
@@ -222,6 +260,17 @@ public class TestMatrixMultiplicationMMATF32 extends TornadoTestBase {
         FloatArray expected = new FloatArray(m * n);
         expected.init(1.0f);
         run(loadA, a, b, expected, m, n, k, 0.0f);
+    }
+
+    @Test
+    public void testRoundOnceInLocalMemory() throws TornadoExecutionPlanException {
+        roundOnce = true;
+        try {
+            runRandom(true, 64, 64, 128);
+            runRounding(true);
+        } finally {
+            roundOnce = false;
+        }
     }
 
     @Test

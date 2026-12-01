@@ -42,14 +42,20 @@ final class Helpers {
      * Rounds a float to TF32 for the TF32 MMA operands: to nearest, ties away from zero, as
      * {@code cvt.rna.tf32.f32}. A finite value gets half a TF32 unit in the last place added; mma.sync
      * ignores the low 13 bits of a .tf32 register, so it multiplies the rounded value. Infinities and
-     * NaNs pass unchanged. Two instructions on sm_80, where cvt.rna.tf32 takes about four. Guarded:
-     * several helpers use it.
+     * NaNs pass unchanged. The add is predicated in place (one FSETP and one IADD on sm_80, where
+     * cvt.rna.tf32 takes about four). tc_tf32_exact also clears the low bits, for values stored back to
+     * memory. Guarded: several helpers use them.
      */
     private static final String TF32_COMMON_CUDA = """
                     #ifndef TC_TF32_COMMON
                     #define TC_TF32_COMMON
                     __device__ static inline int tc_tf32(float x) {
-                      return (int) (__float_as_uint(x) + (fabsf(x) < __int_as_float(0x7f800000) ? 0x1000u : 0u));
+                      unsigned u = __float_as_uint(x);
+                      asm("{ .reg .pred p; .reg .f32 ax; abs.f32 ax, %1; setp.lt.f32 p, ax, 0f7F800000; @p add.u32 %0, %0, 4096; }" : "+r"(u) : "f"(x));
+                      return (int) u;
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x) & 0xffffe000u);
                     }
                     #endif
                     """;
@@ -61,6 +67,9 @@ final class Helpers {
                     __device__ static inline int tc_tf32(float x) {
                       unsigned u = __float_as_uint(x);
                       return (u & 0x7f800000u) == 0x7f800000u ? (int) u : (int) ((u + 0x1000u) & 0xffffe000u);
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x));
                     }
                     #endif
                     """;
@@ -325,6 +334,25 @@ final class Helpers {
                       asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
                                    : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
                       return b;
+                    }
+                    """),
+            // Rounds four floats of a local array to TF32 in place (one 16-byte load and store).
+            Map.entry("tc_round_local_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      float4 v = *(float4 *) p;
+                      *(float4 *) p = make_float4(tc_tf32_exact(v.x), tc_tf32_exact(v.y), tc_tf32_exact(v.z), tc_tf32_exact(v.w));
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return a;
                     }
                     """),
             Map.entry("tc_mma_m16n8k8_tf32", """
@@ -822,6 +850,23 @@ final class Helpers {
                         v[j] = tc_tf32(*(const float *) ((const char *) tile + o));
                       }
                       return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                        v[j] = *(const int *) ((const char *) tile + o);
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_round_local_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      for (int lane4 = 0; lane4 < 4; lane4++) p[lane4] = tc_tf32_exact(p[lane4]);
                     }
                     """),
             Map.entry("tc_mma_load_b_pair_swz", """

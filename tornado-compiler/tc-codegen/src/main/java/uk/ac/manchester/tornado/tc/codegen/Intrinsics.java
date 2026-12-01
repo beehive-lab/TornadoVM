@@ -110,6 +110,10 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.fragment_a_tf32", Dialect.CUDA, ""), Spelling.withHelper("make_int4(tc_tf32($0), tc_tf32($1), tc_tf32($2), tc_tf32($3))", "tc_tf32"));
         TABLE.put(new Key("tornado.mma.fragment_b_tf32", Dialect.CUDA, ""), Spelling.withHelper("make_int2(tc_tf32($0), tc_tf32($1))", "tc_tf32"));
         TABLE.put(new Key("tornado.mma.m16n8k8_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k8_tf32($0, $1, $2)", "tc_mma_m16n8k8_tf32"));
+        TABLE.put(new Key("tornado.mma.round_local_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_round_local_tf32((float *) $0 + $1)", "tc_round_local_tf32"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 0)", "tc_mma_load_a_tf32_raw"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 1)", "tc_mma_load_a_tf32_raw"));
+        TABLE.put(new Key("tornado.mma.fragment_b_tf32.unrounded", Dialect.CUDA, ""), Spelling.of("make_int2(__float_as_int($0), __float_as_int($1))"));
         TABLE.put(new Key("tornado.mma.load_a.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_a_swz"));
         TABLE.put(new Key("tornado.mma.load_a_tf32.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_swz((const int *) $0, $2, $1 * 4)", "tc_mma_load_a_tf32_swz"));
         TABLE.put(new Key("tornado.mma.load_b.pair", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_b_pair"));
