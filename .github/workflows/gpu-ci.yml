@@ -5,7 +5,8 @@ name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
 # This replaces the old "build+test per (backend, JDK)" matrix. That shape could never prove
 # what we now claim -- that an SDK built once runs on any JDK from its floor upwards -- because
 # every leg rebuilt under the JDK it then tested on, so it only ever verified "built on N, runs
-# on N". Here the build jobs publish an SDK artifact and the test jobs consume it unchanged.
+# on N". Here each leg builds an SDK with a pinned build JDK and then tests that same SDK,
+# unchanged, on a separately resolved runtime JDK (see gpu-ci-platform.yml).
 #
 # Two SDKs exist, and they are not interchangeable:
 #   jdk21      compiled with enable-preview (FFM was a preview API before 22), which pins the
@@ -111,12 +112,9 @@ jobs:
     runs-on: [self-hosted, Linux, x64]
     timeout-minutes: 2
     outputs:
-      build_linux: ${{ steps.matrices.outputs.build_linux }}
-      test_linux: ${{ steps.matrices.outputs.test_linux }}
-      build_macos: ${{ steps.matrices.outputs.build_macos }}
-      test_macos: ${{ steps.matrices.outputs.test_macos }}
-      build_linux_hip: ${{ steps.matrices.outputs.build_linux_hip }}
-      test_linux_hip: ${{ steps.matrices.outputs.test_linux_hip }}
+      legs_linux: ${{ steps.matrices.outputs.legs_linux }}
+      legs_macos: ${{ steps.matrices.outputs.legs_macos }}
+      legs_linux_hip: ${{ steps.matrices.outputs.legs_linux_hip }}
       hip: ${{ steps.amd-builder.outputs.online }}
       test_scope: ${{ steps.matrices.outputs.test_scope }}
       ref: ${{ steps.matrices.outputs.ref }}
@@ -187,26 +185,24 @@ jobs:
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os
 
-          # The CUDA legs are pinned to one machine, and both the build and the test of a chain
-          # take their runner from the same entry here, so they cannot land on different boxes.
-          # The CUDA backend itself no longer constrains this: it reaches libcuda and NVRTC through
-          # java.lang.foreign and resolves the NVRTC soname at run time, so its class files are
-          # toolkit-independent. What still is: the library-task modules (cublas/cufft/cudnn/
-          # cusparse/cutlass) are JNI and link the toolkit that built them, so a SDK built against
-          # one toolkit will not load them on a runner with another.
+          # The CUDA legs are pinned to one machine. A leg builds and tests in one job, so its SDK
+          # never leaves the box it was built on; the pin decides which box that is. The CUDA
+          # backend itself does not need it: it reaches libcuda and NVRTC through java.lang.foreign
+          # and resolves the NVRTC soname at run time. The library-task modules (cublas/cufft/
+          # cudnn/cusparse/cutlass) do: they are JNI, link the toolkit that builds them, and
+          # CUTLASS needs a newer toolkit than some boxes have.
           #
           # The label used is sdk-builder, carried today only by the runner named cyclone, which is
           # also the box with the newer toolkit (12.0 vs thunder's 11.5, too old for CUTLASS). NOTE
-          # that this is a ROLE label rather than a machine one: the pin holds only while exactly
-          # one runner carries it, and would silently stop co-locating if a second sdk-builder were
-          # added. A machine-unique label would state the intent directly.
+          # that this is a ROLE label rather than a machine one: a second sdk-builder would also
+          # receive CUDA legs, so it must have a toolkit new enough for CUTLASS.
           #
           # OpenCL and Metal need no pin -- they link the stable libOpenCL.so.1 ICD soname --
-          # though it does mean an OpenCL leg may land on either Linux box, so its pass counts
-          # vary with the GPU it happens to get.
+          # so an OpenCL leg may land on either Linux box, and its pass counts vary with the GPU
+          # it happens to get.
           #
           # HIP runs on the amd-builder runner, which is its own chain (linux-hip): it shares no GPU
-          # with the other Linux boxes, so it must not wait for their builds. It asks for that label
+          # with the other Linux boxes, so it must not wait behind their jobs. It asks for that label
           # ALONE, so CI does not depend on the release label (sdk-builder) that runner also carries
           # for the HIP release build. It is registered with --no-default-labels, so neither a
           # [self-hosted, Linux, x64] job nor the CUDA legs' [..., sdk-builder] can land on it, and
@@ -224,9 +220,6 @@ jobs:
           ]
           if os.environ.get("HIP") != "true":
               targets = [t for t in targets if t[2] != "hip"]
-          # The HIP build also compiles the Composable Kernel libraries (ck-hip), for the runner's
-          # GPU only (see gpu-ci-platform.yml), which takes well over the default 40 minutes.
-          build_timeout = {"hip": 120}
           # The nightly run takes the full scope; a manual dispatch decides for itself; a pull
           # request gets the fast tests. The legs are the same either way -- what changes is the
           # suite and the devices it runs on (see the test step in gpu-ci-platform.yml).
@@ -236,31 +229,34 @@ jobs:
           else:
               full = event == "schedule"
 
-          # Emitted per chain so each one's tests can start behind its own builds only.
+          # A leg builds and then tests, so its limit is the build's plus the tests'. The HIP
+          # build also compiles the Composable Kernel libraries (ck-hip), for the runner's GPU
+          # only (see gpu-ci-platform.yml), which takes well over the default 40 minutes; the full
+          # suite runs once per device, so a nightly leg's tests take several times a PR's.
+          build_minutes = {"hip": 120}
+          test_minutes = 240 if full else 60
+
+          # Emitted per chain: each chain is its own machine (or pair of machines), and a chain
+          # with no legs (HIP while amd-builder is offline) is skipped by its caller.
           chains = ("linux", "macos", "linux_hip")
-          build = {c: [] for c in chains}
-          test = {c: [] for c in chains}
+          legs = {c: [] for c in chains}
           for chain, platform, backend, runner, host in targets:
               for sdk, jdk in (("jdk21", "jdk21"), ("jdk22plus", "jdk25")):
-                  leg = dict(platform=platform, backend=backend, runner=runner, host=host, sdk=sdk)
-                  if backend in build_timeout:
-                      leg["build_timeout"] = build_timeout[backend]
-                  build[chain].append(leg)
-                  test[chain].append(dict(leg, jdk=jdk))
+                  legs[chain].append(dict(platform=platform, backend=backend, runner=runner,
+                                          host=host, sdk=sdk, jdk=jdk,
+                                          timeout=build_minutes.get(backend, 40) + test_minutes))
 
-          # An empty chain (HIP while amd-builder is offline) still prints a matrix; its caller
-          # job is skipped on plan.outputs.hip, since an empty matrix is an error.
+          # An empty chain still prints a matrix; its caller job is skipped on plan.outputs.hip,
+          # since an empty matrix is an error.
           for chain in chains:
-              print(f"build_{chain}=" + json.dumps({"include": build[chain]}))
-              print(f"test_{chain}=" + json.dumps({"include": test[chain]}))
+              print(f"legs_{chain}=" + json.dumps({"include": legs[chain]}))
           print("test_scope=" + ("full" if full else "fast"))
           print("ref=" + os.environ.get("REF", ""))
           EOF
 
-  # One chain per platform. They run concurrently, and each platform's tests begin as soon as that
-  # platform's builds are done rather than waiting for the other machine.
+  # One chain per platform. They run concurrently, and no chain waits for another machine.
   #
-  # macOS has ONE runner for its eight jobs per run, strictly serialised, so with several pull
+  # macOS has ONE runner for its four jobs per run, strictly serialised, so with several pull
   # requests open its checks queue behind each other. That wait is accepted: Metal and the macOS
   # OpenCL driver get device coverage on every pull request.
   linux:
@@ -269,8 +265,7 @@ jobs:
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
       platform: linux
-      build_matrix: ${{ needs.plan.outputs.build_linux }}
-      test_matrix: ${{ needs.plan.outputs.test_linux }}
+      matrix: ${{ needs.plan.outputs.legs_linux }}
       test_scope: ${{ needs.plan.outputs.test_scope }}
       ref: ${{ needs.plan.outputs.ref }}
 
@@ -280,8 +275,7 @@ jobs:
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
       platform: macos
-      build_matrix: ${{ needs.plan.outputs.build_macos }}
-      test_matrix: ${{ needs.plan.outputs.test_macos }}
+      matrix: ${{ needs.plan.outputs.legs_macos }}
       test_scope: ${{ needs.plan.outputs.test_scope }}
       ref: ${{ needs.plan.outputs.ref }}
 
@@ -294,7 +288,6 @@ jobs:
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
       platform: linux-hip
-      build_matrix: ${{ needs.plan.outputs.build_linux_hip }}
-      test_matrix: ${{ needs.plan.outputs.test_linux_hip }}
+      matrix: ${{ needs.plan.outputs.legs_linux_hip }}
       test_scope: ${{ needs.plan.outputs.test_scope }}
       ref: ${{ needs.plan.outputs.ref }}
