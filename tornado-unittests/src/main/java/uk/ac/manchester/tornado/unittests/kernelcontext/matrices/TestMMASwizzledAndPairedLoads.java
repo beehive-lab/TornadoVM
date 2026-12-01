@@ -41,7 +41,8 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 /**
  * {@code loadLocalFloat4} with {@code FloatArray.setFloat4}, {@code mmaLoadBPair} and {@code mmaLoadBPairSwizzled} with
  * {@code mmaPairLow}/{@code mmaPairHigh}, and the
- * XOR-swizzled A loads {@code mmaLoadASwizzled} and {@code mmaLoadATF32Swizzled}, each in a one-warp
+ * XOR-swizzled A loads {@code mmaLoadASwizzled} and {@code mmaLoadATF32Swizzled}, and TF32 B pairs from a transposed
+ * B tile with {@code mmaPairLowTF32}/{@code mmaPairHighTF32}, each in a one-warp
  * GEMM checked against the CPU.
  *
  * <p>
@@ -174,6 +175,35 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
         }
     }
 
+    /**
+     * C (16x16) = A (16x8) x B^T in TF32, one warp, with B stored transposed (16 n by 8 k). The B tile swaps
+     * bit 3 of the row with bit 0 of the 16-byte chunk, so one mmaLoadATF32 yields the B fragments of both n tiles.
+     */
+    public static void gemmTF32TransposedPair(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c) {
+        int lane = ctx.localIdx;
+        float[] aTile = ctx.allocateFloatLocalArray(16 * 8);
+        float[] bTile = ctx.allocateFloatLocalArray(16 * 8);
+        if (lane < WARP) {
+            for (int i = lane; i < 16 * 8; i += WARP) {
+                aTile[i] = a.get(i);
+                int n = i / 8;
+                int chunk = (i % 8) / 4;
+                int row = (n & ~8) | ((chunk & 1) << 3);
+                int col = (chunk & ~1) | ((n >> 3) & 1);
+                bTile[row * 8 + col * 4 + i % 4] = b.get(i);
+            }
+        }
+        ctx.localBarrier();
+        if (lane < WARP) {
+            float[] fa = ctx.mmaLoadATF32(aTile, 8, 0);
+            float[] pair = ctx.mmaLoadATF32(bTile, 8, 0);
+            float[] c0 = ctx.mmaTF32(fa, ctx.mmaPairLowTF32(pair), ctx.mmaFragment(0.0f), MMAShape.M16N8K8);
+            float[] c1 = ctx.mmaTF32(fa, ctx.mmaPairHighTF32(pair), ctx.mmaFragment(0.0f), MMAShape.M16N8K8);
+            ctx.mmaStore(c0, c, 0, 0, 16);
+            ctx.mmaStore(c1, c, 0, 8, 16);
+        }
+    }
+
     private void assumeCuda() {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
@@ -290,6 +320,34 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
                     sum += (double) TestMatrixMultiplicationMMATF32.tf32(a.get(i * 16 + k)) * TestMatrixMultiplicationMMATF32.tf32(b.get(k * 8 + j));
                 }
                 assertEquals((float) sum, c.get(i * 8 + j), 1e-4f, "C[" + i + "][" + j + "]");
+            }
+        }
+    }
+
+    @Test
+    public void testTF32TransposedBPairs() throws TornadoExecutionPlanException {
+        assumeCuda();
+        Random r = new Random(6);
+        FloatArray a = new FloatArray(16 * 8);
+        FloatArray b = new FloatArray(16 * 8);
+        for (int i = 0; i < a.getSize(); i++) {
+            a.set(i, r.nextFloat() * 2 - 1);
+            b.set(i, r.nextFloat() * 2 - 1);
+        }
+        FloatArray c = new FloatArray(16 * 16);
+        TaskGraph graph = new TaskGraph("tt").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b)
+                .task("t", TestMMASwizzledAndPairedLoads::gemmTF32TransposedPair, new KernelContext(), a, b, c)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(oneGroup("tt.t", WARP)).execute();
+        }
+        for (int i = 0; i < 16; i++) {
+            for (int j = 0; j < 16; j++) {
+                double sum = 0;
+                for (int k = 0; k < 8; k++) {
+                    sum += (double) TestMatrixMultiplicationMMATF32.tf32(a.get(i * 8 + k)) * TestMatrixMultiplicationMMATF32.tf32(b.get(j * 8 + k));
+                }
+                assertEquals((float) sum, c.get(i * 16 + j), 1e-4f, "C[" + i + "][" + j + "]");
             }
         }
     }

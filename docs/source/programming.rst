@@ -322,6 +322,11 @@ made:
 - ``mmaFragmentATF32(a0, a1, a2, a3)`` and ``mmaFragmentBTF32(b0, b1)`` build the
   fragments from values each lane holds, for example to read a row-major B tile
   directly: lane ``L`` passes ``B[L % 4][L / 4]`` and ``B[L % 4 + 4][L / 4]``.
+- ``mmaPairLowTF32(pair)`` and ``mmaPairHighTF32(pair)`` split a four-register
+  result into two B fragments. For ``A x B^T`` with B stored transposed (rows of
+  k), store the B tile like an A tile with bit 3 of the row swapped with bit 0
+  of the 16-byte chunk: ``mmaLoadATF32`` on it then returns the B fragments of
+  two adjacent n tiles in one ``ldmatrix.x4``.
 
 ``asyncCopyToLocal`` and ``asyncCopyToLocal16`` also copy from a ``FloatArray``
 into a ``float[]`` local array (one or four floats per copy), to stage FP32 tiles

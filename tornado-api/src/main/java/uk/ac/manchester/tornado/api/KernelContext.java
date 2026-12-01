@@ -1254,6 +1254,22 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * The first of two m16n8k8 TF32 B fragments held in one four-register result: registers 0 and 1.
+     * {@link #mmaLoadATF32(float[], int, int)} returns such a pair when it reads a transposed B tile (rows of
+     * k, one per n) whose row bit 3 and 16-byte chunk bit 0 are swapped: its four 8x8 matrices are then
+     * (n 0-7, k 0-3), (n 0-7, k 4-7), (n 8-15, k 0-3), (n 8-15, k 4-7), so one {@code ldmatrix.x4} loads the
+     * B fragments of two adjacent n tiles.
+     */
+    public float[] mmaPairLowTF32(float[] pair) {
+        return new float[2]; // CPU fallback
+    }
+
+    /** The second of two TF32 B fragments held in one four-register result: registers 2 and 3. See {@link #mmaPairLowTF32(float[])}. */
+    public float[] mmaPairHighTF32(float[] pair) {
+        return new float[2]; // CPU fallback
+    }
+
+    /**
      * {@link #mmaLoadA(int[], int, int)} from a tile stored with a 128-byte XOR swizzle: the 16-byte
      * chunk at byte offset {@code o} (counted from the start of {@code aTile}) is stored at
      * {@code o ^ (((o >> 7) & 7) << 4)}. With rows of 32, 64 or 128 bytes the eight rows an
