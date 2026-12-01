@@ -1278,7 +1278,7 @@ public class TornadoVMInterpreter {
             // CUDA graph capture starts, and native handle creation allocates
             // device memory, which is illegal inside a capture region.
             final LibraryTaskDescriptor descriptor = libraryTask.getDescriptor();
-            final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), interpreterDevice);
+            final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), interpreterDevice);
             LibraryContext preparedContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, graphExecutionContext.getExecutionPlanId());
             // Let the provider create per-shape native plans (which may allocate
             // device memory) before any CUDA graph capture starts
@@ -1523,7 +1523,7 @@ public class TornadoVMInterpreter {
         }
 
         final LibraryTaskDescriptor descriptor = task.getDescriptor();
-        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), interpreterDevice);
+        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), interpreterDevice);
         final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, interpreterDevice, graphExecutionContext.getExecutionPlanId());
 
         if (TornadoOptions.LOG_BYTECODES()) {

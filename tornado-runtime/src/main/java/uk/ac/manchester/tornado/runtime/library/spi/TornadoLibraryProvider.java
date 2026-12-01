@@ -52,6 +52,19 @@ public interface TornadoLibraryProvider {
     boolean canHandle(TornadoXPUDevice device);
 
     /**
+     * Whether this provider implements {@code functionName} of its library. Several providers may
+     * serve one library on one device, each for some of its functions; the registry picks, per
+     * library task, the first provider (in discovery order) that can handle the device and supports
+     * the function. A provider that implements its whole library keeps this default.
+     *
+     * @param functionName
+     *     as {@link uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor#getFunctionName()} returns
+     */
+    default boolean supports(String functionName) {
+        return true;
+    }
+
+    /**
      * Creates the native execution context for the given device and execution
      * plan (e.g., creates a cuBLAS handle and binds it to the device's stream).
      */
