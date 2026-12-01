@@ -70,6 +70,10 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         // CUDA devices, or HIP devices with the hipDF build: the Metal backend also implements
         // TornadoNativeStreamSupport
         TornadoVMBackendType backend = CudfNativeLib.isHipdf() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
+        // -Dtornado.lib.tier=portable hands the library to the portable tiers on every device
+        if ("portable".equalsIgnoreCase(System.getProperty("tornado.lib.tier", ""))) {
+            return false;
+        }
         return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport && CudfNativeLib.isAvailable();
     }
 
