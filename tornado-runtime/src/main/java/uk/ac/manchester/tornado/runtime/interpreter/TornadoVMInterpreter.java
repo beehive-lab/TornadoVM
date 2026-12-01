@@ -456,7 +456,7 @@ public class TornadoVMInterpreter {
 
         bytecodeResult.reset();
 
-        if (TornadoOptions.PRINT_BYTECODES) {
+        if (TornadoOptions.PRINT_BYTECODES && logBuilder != null) {
             System.out.println(logBuilder);
         }
 
@@ -1014,7 +1014,7 @@ public class TornadoVMInterpreter {
             return -1;
         }
 
-        if (!currentBatchNumberPerObject.isEmpty() && !currentBatchNumberPerObject.isEmpty()) {
+        if (!currentBatchNumberPerObject.isEmpty() && !totalEvenBatchesPerObject.isEmpty()) {
             int currentBatchNumber = currentBatchNumberPerObject.get(object);
             int totalNumberOfBatches = totalEvenBatchesPerObject.get(object);
 
@@ -1045,7 +1045,7 @@ public class TornadoVMInterpreter {
 
     private int executePersist(StringBuilder logBuilder, final int objectIndex, final int eventId) {
         Object object = objects.get(objectIndex);
-        if (TornadoOptions.PRINT_BYTECODES) {
+        if (TornadoOptions.LOG_BYTECODES()) {
             DebugInterpreter.logPersistedObject(object, interpreterDevice, logBuilder);
         }
         resetEventIndexes(eventId);
@@ -1106,7 +1106,7 @@ public class TornadoVMInterpreter {
         Object object = objects.get(objectIndex);
 
         if (isHostOnlyContext(object)) {
-            return 0;
+            return -1;
         }
 
         final XPUDeviceBufferState objectState = resolveObjectState(objectIndex);
