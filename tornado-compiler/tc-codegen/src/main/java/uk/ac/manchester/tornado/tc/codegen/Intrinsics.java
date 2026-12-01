@@ -113,6 +113,7 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.load_a.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_a_swz"));
         TABLE.put(new Key("tornado.mma.load_a_tf32.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_swz((const int *) $0, $2, $1 * 4)", "tc_mma_load_a_tf32_swz"));
         TABLE.put(new Key("tornado.mma.load_b.pair", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_b_pair"));
+        TABLE.put(new Key("tornado.mma.load_b.pair.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_b_pair_swz"));
         TABLE.put(new Key("tornado.mma.pair_low", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
         TABLE.put(new Key("tornado.mma.pair_high", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.CUDA, ""), Spelling.of("(*(const float4 *) ((const float *) ($0) + ($1)))"));

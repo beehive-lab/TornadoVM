@@ -38,14 +38,18 @@ final class Helpers {
         return CUDA.keySet();
     }
 
-    /** Rounds a float to TF32 (nearest, ties away from zero), as the TF32 MMA operands need. Guarded: several helpers use it. */
+    /**
+     * Rounds a float to TF32 for the TF32 MMA operands: to nearest, ties away from zero, as
+     * {@code cvt.rna.tf32.f32}. A finite value gets half a TF32 unit in the last place added; mma.sync
+     * ignores the low 13 bits of a .tf32 register, so it multiplies the rounded value. Infinities and
+     * NaNs pass unchanged. Two instructions on sm_80, where cvt.rna.tf32 takes about four. Guarded:
+     * several helpers use it.
+     */
     private static final String TF32_COMMON_CUDA = """
                     #ifndef TC_TF32_COMMON
                     #define TC_TF32_COMMON
                     __device__ static inline int tc_tf32(float x) {
-                      unsigned r;
-                      asm("cvt.rna.tf32.f32 %0, %1;" : "=r"(r) : "f"(x));
-                      return (int) r;
+                      return (int) (__float_as_uint(x) + (fabsf(x) < __int_as_float(0x7f800000) ? 0x1000u : 0u));
                     }
                     #endif
                     """;
@@ -294,6 +298,21 @@ final class Helpers {
                       asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
                                    : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
                       return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
+                    }
+                    """),
+            // Two B fragments from a row-major k x n tile (rows of rowBytes), 16-byte chunks XOR-permuted by the row:
+            // chunk c of row r sits at chunk c ^ (r & 7). Lanes 0-15 read rows 0-15 of the chunk at byteOffset, lanes
+            // 16-31 those of the next chunk.
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned o = (unsigned) byteOffset + (lane & 15u) * (unsigned) rowBytes + ((lane >> 4) << 4);
+                      o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
+                      return b;
                     }
                     """),
             // Two B fragments: lanes 0-15 address the 16 rows of the first k x 8 sub-tile, lanes 16-31 those of the second.
@@ -801,6 +820,26 @@ final class Helpers {
                         unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
                         o ^= ((o >> 7) & 7u) << 4;
                         v[j] = tc_tf32(*(const float *) ((const char *) tile + o));
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    // As the CUDA helper, without ldmatrix: fragment f (chunk f), register j holds column g of rows 8j + 2t and
+                    // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned f = 0; f < 2u; f++) {
+                        for (unsigned j = 0; j < 2u; j++) {
+                          unsigned short h[2];
+                          for (unsigned e = 0; e < 2u; e++) {
+                            unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + e) * (unsigned) rowBytes + 16u * f;
+                            o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
+                            h[e] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
+                          }
+                          v[2 * f + j] = (int) (h[0] | ((unsigned) h[1] << 16));
+                        }
                       }
                       return make_int4(v[0], v[1], v[2], v[3]);
                     }

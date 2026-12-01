@@ -387,6 +387,7 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadASwizzled([III)[" + half, new Intrinsic("tornado.mma.load_a.swizzled", new Type.VectorType(Type.I32, 4)));
         // Two B fragments from one ldmatrix.x4.trans, and the halves of that pair.
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPair([III)[" + half, new Intrinsic("tornado.mma.load_b.pair", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPairSwizzled([III)[" + half, new Intrinsic("tornado.mma.load_b.pair.swizzled", new Type.VectorType(Type.I32, 4)));
         METHODS.put(KERNEL_CONTEXT + ".mmaPairLow([" + half + ")[" + half, new Intrinsic("tornado.mma.pair_low", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".mmaPairHigh([" + half + ")[" + half, new Intrinsic("tornado.mma.pair_high", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".loadLocalFloat4([FI)L" + VECTOR_PACKAGE + "Float4;", new Intrinsic("tornado.local.load_float4", new Type.VectorType(Type.F32, 4)));

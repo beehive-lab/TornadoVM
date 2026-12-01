@@ -39,7 +39,8 @@ import uk.ac.manchester.tornado.api.types.vectors.Float4;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * {@code loadLocalFloat4}, {@code mmaLoadBPair} with {@code mmaPairLow}/{@code mmaPairHigh}, and the
+ * {@code loadLocalFloat4}, {@code mmaLoadBPair} and {@code mmaLoadBPairSwizzled} with
+ * {@code mmaPairLow}/{@code mmaPairHigh}, and the
  * XOR-swizzled A loads {@code mmaLoadASwizzled} and {@code mmaLoadATF32Swizzled}, each in a one-warp
  * GEMM checked against the CPU.
  *
@@ -116,6 +117,41 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
             }
             ctx.mmaStore(c0, c, 0, 0, 16);
             ctx.mmaStore(c1, c, 0, 8, 16);
+        }
+    }
+
+    /**
+     * C (16x64) = A (16x16) x B (16x64), one warp. B is a row-major local tile (rows of 128 bytes) whose
+     * 16-byte chunks are XOR-permuted by the row, read as four pairs of fragments.
+     */
+    public static void gemmRowSwizzledB(KernelContext ctx, HalfFloatArray a, HalfFloatArray b, FloatArray c) {
+        int lane = ctx.localIdx;
+        int[] aTile = ctx.allocateIntLocalArray(16 * 16 / 2);
+        int[] bTile = ctx.allocateIntLocalArray(16 * 64 / 2);
+        if (lane < WARP) {
+            for (int i = lane; i < 16 * 16 / 2; i += WARP) {
+                int lo = a.get(2 * i).getHalfFloatValue() & 0xFFFF;
+                int hi = a.get(2 * i + 1).getHalfFloatValue() & 0xFFFF;
+                aTile[i] = lo | (hi << 16);
+            }
+            for (int i = lane; i < 16 * 64 / 2; i += WARP) {
+                int k = i / 32;
+                int lo = b.get(2 * i).getHalfFloatValue() & 0xFFFF;
+                int hi = b.get(2 * i + 1).getHalfFloatValue() & 0xFFFF;
+                int o = i * 4;
+                bTile[(o ^ ((k & 7) << 4)) / 4] = lo | (hi << 16);
+            }
+        }
+        ctx.localBarrier();
+        if (lane < WARP) {
+            HalfFloat[] fa = ctx.mmaLoadA(aTile, 16, 0);
+            for (int j = 0; j < 4; j++) {
+                HalfFloat[] pair = ctx.mmaLoadBPairSwizzled(bTile, 64, j * 32);
+                float[] lo = ctx.mma(fa, ctx.mmaPairLow(pair), ctx.mmaFragment(0.0f), MMAShape.M16N8K16);
+                float[] hi = ctx.mma(fa, ctx.mmaPairHigh(pair), ctx.mmaFragment(0.0f), MMAShape.M16N8K16);
+                ctx.mmaStore(lo, c, 0, j * 16, 64);
+                ctx.mmaStore(hi, c, 0, j * 16 + 8, 64);
+            }
         }
     }
 
@@ -198,6 +234,36 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
                     sum += a.get(i * 32 + k).getFloat32() * b.get(k * 16 + j).getFloat32();
                 }
                 assertEquals(sum, c.get(i * 16 + j), 1e-3f, "C[" + i + "][" + j + "]");
+            }
+        }
+    }
+
+    @Test
+    public void testRowSwizzledBPairs() throws TornadoExecutionPlanException {
+        assumeCuda();
+        Random r = new Random(11);
+        HalfFloatArray a = new HalfFloatArray(16 * 16);
+        HalfFloatArray b = new HalfFloatArray(16 * 64);
+        for (int i = 0; i < a.getSize(); i++) {
+            a.set(i, new HalfFloat(r.nextFloat() * 2 - 1));
+        }
+        for (int i = 0; i < b.getSize(); i++) {
+            b.set(i, new HalfFloat(r.nextFloat() * 2 - 1));
+        }
+        FloatArray c = new FloatArray(16 * 64);
+        TaskGraph graph = new TaskGraph("rb").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b)
+                .task("t", TestMMASwizzledAndPairedLoads::gemmRowSwizzledB, new KernelContext(), a, b, c)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(oneGroup("rb.t", WARP)).execute();
+        }
+        for (int i = 0; i < 16; i++) {
+            for (int j = 0; j < 64; j++) {
+                float sum = 0;
+                for (int k = 0; k < 16; k++) {
+                    sum += a.get(i * 16 + k).getFloat32() * b.get(k * 64 + j).getFloat32();
+                }
+                assertEquals(sum, c.get(i * 64 + j), 1e-3f, "C[" + i + "][" + j + "]");
             }
         }
     }

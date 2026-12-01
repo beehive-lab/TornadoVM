@@ -1196,6 +1196,22 @@ public class KernelContext implements ExecutionContext {
         return new HalfFloat[8]; // CPU fallback
     }
 
+    /**
+     * Loads two adjacent m16n8k16 B fragments (16 k by 16 n) from a row-major local tile of B, one row
+     * of {@code tileN} halves per k, with one {@code ldmatrix.x4.trans}. The 16-byte chunks of each row
+     * are XOR-permuted by the row: chunk {@code c} of row {@code r} is stored at chunk {@code c ^ (r & 7)}
+     * (with offsets counted from the start of {@code bTile}), which keeps both the copies that fill the
+     * tile and the eight rows each {@code ldmatrix} phase reads in different banks. {@code byteOffset}
+     * addresses the first fragment's chunk in row {@code k0}; the second fragment is the next chunk.
+     * {@code tileN} must be a power of two of at least 64. Take the fragments with
+     * {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadBPairSwizzled(int[] bTile, int tileN, int byteOffset) {
+        return new HalfFloat[8]; // CPU fallback
+    }
+
     /** The first B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
     public HalfFloat[] mmaPairLow(HalfFloat[] pair) {
         return new HalfFloat[4]; // CPU fallback
