@@ -245,7 +245,7 @@ public class TornadoVMInterpreter {
         for (int i = 0; i < objects.size(); i++) {
             final Object object = objects.get(i);
             final Access access = objectAccesses.get(object);
-            TornadoInternalError.guarantee(object != null, "null object found in TornadoVM");
+            TornadoInternalError.guarantee(object != null, "object %d of the task-graph is null", i);
             dataObjectStates[i] = graphExecutionContext.getLocalStateObject(object, access).getDataObjectState();
         }
     }
@@ -253,7 +253,8 @@ public class TornadoVMInterpreter {
     private void rewindBufferToBegin() {
         byte op = bytecodeResult.get();
         while (op != TornadoVMBytecodes.BEGIN.value()) {
-            TornadoInternalError.guarantee(op == TornadoVMBytecodes.CONTEXT.value(), "invalid code: 0x%x", op);
+            TornadoInternalError.guarantee(op == TornadoVMBytecodes.CONTEXT.value(), "malformed bytecode header: expected CONTEXT (0x%02x) or BEGIN (0x%02x), found 0x%02x", //
+                    TornadoVMBytecodes.CONTEXT.value(), TornadoVMBytecodes.BEGIN.value(), op);
             // Each device runs its own bytecode, which opens a single context: slot 0. It is not
             // the device's index in its backend, which is non-zero for every device but the first.
             final int contextIndex = bytecodeResult.getInt();
@@ -300,7 +301,7 @@ public class TornadoVMInterpreter {
                             .getStartTime(), profile.getEndTime());
                 }
             } else {
-                throw new TornadoRuntimeException("TornadoDevice not found");
+                throw new TornadoRuntimeException("Cannot dump the profiled events of task %s: its device %s is not a TornadoXPUDevice".formatted(meta.getId(), eventSet.getDevice()));
             }
         }
     }
@@ -367,7 +368,10 @@ public class TornadoVMInterpreter {
         }
 
         if (isMemoryLimitEnabled() && graphExecutionContext.doesExceedExecutionPlanLimit()) {
-            throw new TornadoMemoryException("OutofMemoryException due to executionPlan.withMemoryLimit of " + graphExecutionContext.getExecutionPlanMemoryLimit());
+            throw new TornadoMemoryException("""
+                    The data of this execution plan does not fit in its memory limit of %s, set with \
+                    TornadoExecutionPlan.withMemoryLimit(). Raise the limit, or split the data with withBatch().""" //
+                    .formatted(RuntimeUtilities.humanReadableByteCount(graphExecutionContext.getExecutionPlanMemoryLimit(), false)));
         }
 
         final long t0 = System.nanoTime();
@@ -419,7 +423,7 @@ public class TornadoVMInterpreter {
                     }
                     break bytecodeLoop;
                 }
-                case null, default -> throwErrorInterpreter(op);
+                case null, default -> throw invalidBytecode(op);
             }
         }
 
@@ -484,7 +488,7 @@ public class TornadoVMInterpreter {
                     compileTaskFromBytecodeToBinary(callWrapperIndex, numArgs, eventId, taskIndex, batchThreads);
                     popArgumentsFromCall(numArgs);
                 }
-                case null -> throwErrorInterpreter(op);
+                case null -> throw invalidBytecode(op);
                 default -> InterpreterUtilities.skipOperands(bytecodeResult, bytecode);
             }
         }
@@ -502,7 +506,7 @@ public class TornadoVMInterpreter {
                         return;
                     }
                 }
-                case null -> throwErrorInterpreter(op);
+                case null -> throw invalidBytecode(op);
                 default -> InterpreterUtilities.skipOperands(bytecodeResult, bytecode);
             }
         }
@@ -1198,7 +1202,7 @@ public class TornadoVMInterpreter {
     private XPUExecutionFrame compileTaskFromBytecodeToBinary(final int callWrapperIndex, final int numArgs, final int eventId, final int taskIndex, final long batchThreads) {
 
         if (interpreterDevice.getDeviceContext().wasReset(planId()) && finishedWarmup) {
-            throw new TornadoFailureException("[ERROR] reset() was called after warmup() on device: " + interpreterDevice + "!");
+            throw new TornadoFailureException("reset() was called after warmup() on device %s (plan %d): warm the plan up again after resetting the device".formatted(interpreterDevice, planId()));
         }
 
         boolean redeployOnDevice = graphExecutionContext.redeployOnDevice();
@@ -1267,12 +1271,15 @@ public class TornadoVMInterpreter {
                     task.setBatchNumber(++currentBatch);
                 }
             } catch (TornadoBailoutRuntimeException e) {
-                throw new TornadoBailoutRuntimeException("Unable to compile " + task.getFullName() + "\n" + "The internal error is: " + e.getMessage() + "\n" + "Stacktrace: " + Arrays.toString(e
-                        .getStackTrace()), e);
+                throw new TornadoBailoutRuntimeException("Unable to compile task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e.getMessage()), e);
             } catch (TornadoDeviceFP64NotSupported e) {
                 throw e;
             } catch (InternalError e) {
-                throw new TornadoBailoutRuntimeException("[Internal Error] Unable to compile " + task.getFullName() + "\n" + Arrays.toString(e.getStackTrace()));
+                // The bailout's constructor takes an Exception: attach the Error with initCause.
+                final TornadoBailoutRuntimeException bailout = new TornadoBailoutRuntimeException("Internal error while compiling task %s for %s: %s".formatted(task.getFullName(),
+                        interpreterDevice, e));
+                bailout.initCause(e);
+                throw bailout;
             }
         }
         return new XPUExecutionFrame(kernelStackFrame, waitList);
@@ -1303,7 +1310,9 @@ public class TornadoVMInterpreter {
         final TornadoInstalledCode installedCode = installedCodes[globalToLocalTaskIndex(taskIndex)];
 
         if (installedCode == null) {
-            throw new TornadoBailoutRuntimeException("Code generator Failed");
+            throw new TornadoBailoutRuntimeException("""
+                    No compiled code for task %s on %s: the code generator produced none and the code cache has no entry \
+                    for it. Run with --debug to see why the compilation produced nothing.""".formatted(task.getId(), interpreterDevice));
         }
 
         int[] atomicsArray;
@@ -1353,7 +1362,7 @@ public class TornadoVMInterpreter {
                 }
 
             } else {
-                TornadoInternalError.shouldNotReachHere();
+                throw invalidArgument(task, i, argType);
             }
         }
 
@@ -1396,17 +1405,17 @@ public class TornadoVMInterpreter {
                 if (TornadoOptions.DEBUG) {
                     e.printStackTrace();
                 }
-                throw new TornadoBailoutRuntimeException("Bailout from LAUNCH Bytecode: \nReason: " + e, e);
+                throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e);
             }
         } else {
-            throw new TornadoRuntimeException("task.meta is not instanceof TaskDataContext");
+            throw new TornadoRuntimeException("Cannot launch task %s: its metadata is a %s, not a TaskDataContext".formatted(task.getId(), task.meta().getClass().getName()));
         }
     }
 
     private int executeLibraryLaunch(StringBuilder logBuilder, LibraryTask task, final int numArgs, final int eventId, final long batchThreads, int[] waitList) {
 
         if (batchThreads != 0) {
-            throw new TornadoRuntimeException("[ERROR] Batch processing is not supported for library tasks (task: " + task.getId() + ")");
+            throw new TornadoRuntimeException("Batch processing (withBatch) is not supported for library task %s".formatted(task.getId()));
         }
 
         final Object[] callArgs = new Object[numArgs];
@@ -1431,7 +1440,7 @@ public class TornadoVMInterpreter {
                 nativeOffsets[i] = buffer.libraryOffset();
                 isReference[i] = true;
             } else {
-                TornadoInternalError.shouldNotReachHere();
+                throw invalidArgument(task, i, argType);
             }
         }
 
@@ -1515,7 +1524,7 @@ public class TornadoVMInterpreter {
             }
             final int[] waitList = waitListForWrite(eventId);
             final int index = eventsIndexes[eventId];
-            TornadoInternalError.guarantee(index < waitList.length, "event list is too small");
+            TornadoInternalError.guarantee(index < waitList.length, "dependency list %d is full (%d events): raise the limit with -Dtornado.max.events=<n>", eventId, waitList.length);
             waitList[index] = lastEvent;
             eventsIndexes[eventId] = index + 1;
             if (index >= eventsWrittenPrefix[eventId]) {
@@ -1537,11 +1546,25 @@ public class TornadoVMInterpreter {
         return lastEvent;
     }
 
-    private void throwErrorInterpreter(byte op) {
-        if (graphExecutionContext.meta().isDebug()) {
-            logger.debug("bc: invalid op 0x%x(%d)", op, op);
-        }
-        throw new TornadoRuntimeException("[ERROR] TornadoVM Bytecode not recognized");
+    /**
+     * The failure for an opcode the interpreter cannot run where it stands: not a
+     * {@link TornadoVMBytecodes} value at all (corrupt bytecode, or written by a different
+     * version of the graph compiler), or a known one that only appears elsewhere, such as an
+     * argument opcode outside a LAUNCH. Returned rather than thrown, so that call sites read
+     * {@code throw invalidBytecode(op)}.
+     */
+    private TornadoRuntimeException invalidBytecode(byte op) {
+        // The opcode has already been read.
+        final int offset = bytecodeResult.position() - 1;
+        final TornadoVMBytecodes known = TornadoVMBytecodes.fromValue(op);
+        final String what = known == null ? "Unknown TornadoVM bytecode 0x%02x".formatted(op) : "Unexpected TornadoVM bytecode %s (0x%02x)".formatted(known, op);
+        return new TornadoRuntimeException("%s at offset %d (device %s, plan %d)".formatted(what, offset, interpreterDevice, planId()));
+    }
+
+    /** The failure for a LAUNCH argument that is neither a constant nor a reference. */
+    private static RuntimeException invalidArgument(SchedulableTask task, int position, byte argType) {
+        return TornadoInternalError.shouldNotReachHere("argument %d of task %s has opcode 0x%02x; expected PUSH_CONSTANT_ARGUMENT (0x%02x) or PUSH_REFERENCE_ARGUMENT (0x%02x)", position, task
+                .getId(), argType, TornadoVMBytecodes.PUSH_CONSTANT_ARGUMENT.value(), TornadoVMBytecodes.PUSH_REFERENCE_ARGUMENT.value());
     }
 
     private XPUDeviceBufferState resolveObjectState(int index) {
