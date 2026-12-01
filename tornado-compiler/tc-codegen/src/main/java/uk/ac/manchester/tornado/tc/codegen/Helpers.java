@@ -825,20 +825,20 @@ final class Helpers {
                     }
                     """),
             Map.entry("tc_mma_load_b_pair_swz", """
-                    // As the CUDA helper, without ldmatrix: fragment f (chunk f), register j holds column g of rows 8j + 2t and
+                    // As the CUDA helper, without ldmatrix: fragment frag (chunk frag), register j holds column g of rows 8j + 2t and
                     // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
                     __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
                       unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
                       int v[4];
-                      for (unsigned f = 0; f < 2u; f++) {
+                      for (unsigned frag = 0; frag < 2u; frag++) {
                         for (unsigned j = 0; j < 2u; j++) {
-                          unsigned short h[2];
-                          for (unsigned e = 0; e < 2u; e++) {
-                            unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + e) * (unsigned) rowBytes + 16u * f;
+                          unsigned short half16[2];
+                          for (unsigned elem = 0; elem < 2u; elem++) {
+                            unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + elem) * (unsigned) rowBytes + 16u * frag;
                             o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
-                            h[e] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
+                            half16[elem] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
                           }
-                          v[2 * f + j] = (int) (h[0] | ((unsigned) h[1] << 16));
+                          v[2 * frag + j] = (int) (half16[0] | ((unsigned) half16[1] << 16));
                         }
                       }
                       return make_int4(v[0], v[1], v[2], v[3]);
