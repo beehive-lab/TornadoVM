@@ -209,11 +209,15 @@ jobs:
 
       # On a congested uplink from the self-hosted runners, upload-artifact gives up
       # after five minutes without progress ("Upload progress stalled") although the SDK built.
-      # One retry rides out a short stall; if it also fails, the build fails, since the test jobs
-      # need this artifact. overwrite replaces whatever the first attempt left behind.
+      # It counts progress only per 8 MiB block, and the SDK is about one block, so any line slower
+      # than ~28 KB/s fails every attempt. ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS raises that limit to
+      # 30 minutes. One retry rides out a dropped connection; if it also fails, the build fails,
+      # since the test jobs need this artifact. overwrite replaces whatever the first attempt left.
       - id: upload
         uses: actions/upload-artifact@v4
         continue-on-error: true
+        env:
+          ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS: "1800000"
         with:
           name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
           path: sdk.tgz
@@ -223,6 +227,8 @@ jobs:
       - name: Retry the SDK upload
         if: steps.upload.outcome == 'failure'
         uses: actions/upload-artifact@v4
+        env:
+          ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS: "1800000"
         with:
           name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
           path: sdk.tgz
