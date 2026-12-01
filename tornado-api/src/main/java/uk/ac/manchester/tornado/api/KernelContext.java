@@ -29,6 +29,7 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Float;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Half;
+import uk.ac.manchester.tornado.api.types.vectors.Float4;
 import uk.ac.manchester.tornado.api.types.vectors.Half2;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1169,6 +1170,61 @@ public class KernelContext implements ExecutionContext {
      */
     public float[] mmaBF16(HalfFloat[] fragA, HalfFloat[] fragB, float[] fragC, MMAShape mmaShape) {
         return fragC; // CPU fallback: accumulator unchanged
+    }
+
+    /**
+     * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
+     * {@code tile[index + 3]}. {@code index} must be a multiple of four.
+     *
+     * <p>CUDA equivalent: {@code *(const float4 *) (tile + index)} ({@code LDS.128}).
+     */
+    public Float4 loadLocalFloat4(float[] tile, int index) {
+        return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
+    }
+
+    /**
+     * Loads the m16n8k16 B fragments of two 16x8 sub-tiles with one {@code ldmatrix.x4.trans}. Each
+     * sub-tile is laid out as {@link #mmaLoadB(int[], int, int)} reads it (16 rows of 16 bytes); the
+     * first starts {@code byteOffset} bytes into {@code bTile}, the second {@code secondOffset} bytes
+     * after the first. Take the two fragments with {@link #mmaPairLow(HalfFloat[])} and
+     * {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16
+     */
+    public HalfFloat[] mmaLoadBPair(int[] bTile, int secondOffset, int byteOffset) {
+        return new HalfFloat[8]; // CPU fallback
+    }
+
+    /** The first B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairLow(HalfFloat[] pair) {
+        return new HalfFloat[4]; // CPU fallback
+    }
+
+    /** The second B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairHigh(HalfFloat[] pair) {
+        return new HalfFloat[4]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadA(int[], int, int)} from a tile stored with a 128-byte XOR swizzle: the 16-byte
+     * chunk at byte offset {@code o} (counted from the start of {@code aTile}) is stored at
+     * {@code o ^ (((o >> 7) & 7) << 4)}. With rows of 32, 64 or 128 bytes the eight rows an
+     * {@code ldmatrix} reads then fall in different banks, without padding the rows. Store the tile
+     * with the same permutation, for example by applying it to the destination of
+     * {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)} (in bytes, then divided by four).
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadASwizzled(int[] aTile, int tileK, int byteOffset) {
+        return new HalfFloat[4]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadATF32(float[], int, int)} from a tile stored with the 128-byte XOR swizzle of
+     * {@link #mmaLoadASwizzled(int[], int, int)}.
+     */
+    public float[] mmaLoadATF32Swizzled(float[] aTile, int tileK, int byteOffset) {
+        return new float[4]; // CPU fallback
     }
 
     /**
