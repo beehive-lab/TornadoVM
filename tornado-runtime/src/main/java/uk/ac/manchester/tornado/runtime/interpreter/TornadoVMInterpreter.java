@@ -1589,6 +1589,10 @@ public class TornadoVMInterpreter {
      * of them and leaves the rest of its output untouched, with no error. This is almost always a
      * grid missing from the execution plan's {@link GridScheduler}, often a task added or renamed
      * after the grids were set up, so it is reported once a task.
+     *
+     * <p>
+     * Printed rather than sent to {@link TornadoLogger}: the logger is silent unless the debug
+     * mode is on ({@code --debug}), and this warning is the only sign of results that are wrong.
      */
     private static void warnKernelContextWithoutGrid(String taskId) {
         if (KERNEL_CONTEXT_WITHOUT_GRID.add(taskId)) {
