@@ -39,7 +39,7 @@ import uk.ac.manchester.tornado.api.types.vectors.Float4;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * {@code loadLocalFloat4}, {@code mmaLoadBPair} and {@code mmaLoadBPairSwizzled} with
+ * {@code loadLocalFloat4} with {@code FloatArray.setFloat4}, {@code mmaLoadBPair} and {@code mmaLoadBPairSwizzled} with
  * {@code mmaPairLow}/{@code mmaPairHigh}, and the
  * XOR-swizzled A loads {@code mmaLoadASwizzled} and {@code mmaLoadATF32Swizzled}, each in a one-warp
  * GEMM checked against the CPU.
@@ -60,7 +60,7 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
         return byteOffset ^ (((byteOffset >> 7) & 7) << 4);
     }
 
-    /** Each thread stores four floats, then every thread reads its neighbour's four with one 16-byte load. */
+    /** Each thread stores four floats, then every thread reads its neighbour's four with one 16-byte load and writes them with one 16-byte store. */
     public static void float4Rotate(KernelContext ctx, FloatArray in, FloatArray out) {
         int tid = ctx.localIdx;
         float[] tile = ctx.allocateFloatLocalArray(4 * 64);
@@ -71,11 +71,7 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
         }
         ctx.localBarrier();
         if (tid < 64) {
-            Float4 v = ctx.loadLocalFloat4(tile, ((tid + 1) % 64) * 4);
-            out.set(tid * 4, v.getX());
-            out.set(tid * 4 + 1, v.getY());
-            out.set(tid * 4 + 2, v.getZ());
-            out.set(tid * 4 + 3, v.getW());
+            out.setFloat4(tid * 4, ctx.loadLocalFloat4(tile, ((tid + 1) % 64) * 4));
         }
     }
 
