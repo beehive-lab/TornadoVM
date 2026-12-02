@@ -83,6 +83,12 @@ final class CudaDialect implements CDialect {
         return "__device__ static ";
     }
 
+    /** Above 48 KB per block, local arrays need dynamic shared memory (up to the device's opt-in limit). */
+    @Override
+    public boolean dynamicSharedMemory() {
+        return true;
+    }
+
     @Override
     public String arrayQualifier(AddressSpace space) {
         return space == AddressSpace.SHARED ? "__shared__ " : "";

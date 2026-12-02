@@ -194,6 +194,17 @@ Both barriers synchronise a work-group (a CUDA block), not the whole grid.
 accesses visible to the rest of the block, so it is the correct mapping for
 ``globalBarrier()`` as well.
 
+On the CUDA backend, local arrays that add up to more than 48 KB per work-group
+are placed in dynamic shared memory: the kernel is compiled with one
+``extern __shared__`` buffer, opted in to the larger limit, and launched with
+the bytes it needs. The Java kernel does not change. The largest amount is the
+device's opt-in limit (99 KB on sm_86 and sm_89, 163 KB on sm_80, 227 KB on
+sm_90); a kernel that needs more is refused with an error naming the bytes
+requested and the limit. A larger block shrinks the L1 cache on GPUs that share
+the two, so it pays off mainly when the kernel reads global memory through
+``asyncCopyToLocal`` rather than through the cache. Kernels launched from the
+device keep static shared memory and the 48 KB limit.
+
 Backend support for the advanced operations
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

@@ -178,6 +178,14 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         return Optional.empty();
     }
 
+    /**
+     * Whether a kernel whose local arrays exceed the static shared-memory limit may place them in one
+     * dynamic shared-memory buffer instead (CUDA {@code extern __shared__}), sized by the runtime at launch.
+     */
+    default boolean dynamicSharedMemory() {
+        return false;
+    }
+
     /** A type the C core does not spell itself (half, bfloat16, vectors); empty if unsupported. */
     Optional<String> typeName(Type type, Set<Feature> features);
 

@@ -431,8 +431,18 @@ public final class CEmitter {
         header.append(")\n{\n");
 
         stringRowLines.forEach(l -> line(1, l));
+        var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
+        if (dynamicShared != null) {
+            line(1, "extern __shared__ __align__(" + DYNAMIC_SHARED_ALIGN + ") unsigned char " + DYNAMIC_SHARED + "[];");
+            line(1, "// " + DYNAMIC_SHARED_MARKER + " " + entry + " " + dynamicShared.bytes());
+        }
         for (var alloca : k.allocas()) {
             var a = alloca.kind();
+            if (dynamicShared != null && dynamicShared.offsets().containsKey(alloca)) {
+                var element = typeName(a.element());
+                line(1, element + " *" + allocaNames.get(alloca) + " = (" + element + " *) (" + DYNAMIC_SHARED + " + " + dynamicShared.offsets().get(alloca) + ");");
+                continue;
+            }
             // Java zero-fills `new T[n]` (private arrays); KernelContext local arrays start undefined, as on Graal.
             // An allocation outside the entry block is zeroed where it runs (S.ZeroFill), every time: zeroing
             // its declaration too would only cost every thread the stores up front (FdLibm's 20-element
@@ -1525,6 +1535,56 @@ public final class CEmitter {
         }
         var array = arrayName(pointer, type);
         return array != null ? array + "[0]" : null;
+    }
+
+    /** CUDA accepts at most this many bytes of statically declared shared memory per block. */
+    static final int STATIC_SHARED_LIMIT = 48 * 1024;
+    static final int DYNAMIC_SHARED_ALIGN = 128;
+    static final String DYNAMIC_SHARED = "tornado_dynamic_smem";
+    /**
+     * Marks a kernel whose local arrays live in dynamic shared memory: {@code // <marker> <entry> <bytes>}.
+     * The CUDA runtime reads it to opt the function in and to pass the bytes at every launch.
+     */
+    public static final String DYNAMIC_SHARED_MARKER = "tornado-dynamic-shared-memory";
+
+    private record DynamicShared(Map<S.Alloca, Long> offsets, long bytes) {
+    }
+
+    /**
+     * Where each local array goes when the kernel's local arrays add up to more than
+     * {@link #STATIC_SHARED_LIMIT}: 128-byte-aligned offsets into one dynamic shared buffer. Null when
+     * they fit as static arrays, when the dialect has no dynamic shared memory, or when an element size
+     * is unknown.
+     */
+    private DynamicShared dynamicSharedLayout(S.Kernel k) {
+        if (!dialect.dynamicSharedMemory()) {
+            return null;
+        }
+        var offsets = new IdentityHashMap<S.Alloca, Long>();
+        long bytes = 0;
+        for (var alloca : k.allocas()) {
+            var a = alloca.kind();
+            if (a.space() != AddressSpace.SHARED) {
+                continue;
+            }
+            long element = elementBytes(a.element());
+            if (element <= 0) {
+                return null;
+            }
+            bytes = (bytes + DYNAMIC_SHARED_ALIGN - 1) / DYNAMIC_SHARED_ALIGN * DYNAMIC_SHARED_ALIGN;
+            offsets.put(alloca, bytes);
+            bytes += element * a.count();
+        }
+        return bytes > STATIC_SHARED_LIMIT ? new DynamicShared(offsets, bytes) : null;
+    }
+
+    private static long elementBytes(Type type) {
+        return switch (type) {
+            case Type.IntType i -> Math.max(1, i.bits() / 8);
+            case Type.FloatType f -> f.bits() / 8;
+            case Type.VectorType(var element, var length) -> length == 4 && element.equals(Type.F16) ? 8 : elementBytes(element) * length;
+            default -> -1;
+        };
     }
 
     /** The C name of a typed data pointer or local array whose elements have {@code type}, else null. */
