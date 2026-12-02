@@ -1173,6 +1173,21 @@ public class KernelContext implements ExecutionContext {
         return fragC; // CPU fallback: accumulator unchanged
     }
 
+    /** 32-bit registers per lane in an m16n8k8 TF32 A fragment (16 x 8 values over 32 lanes). */
+    private static final int TF32_A_FRAGMENT_REGISTERS = 4;
+
+    /** 32-bit registers per lane in an m16n8k8 TF32 B fragment (8 x 8 values over 32 lanes). */
+    private static final int TF32_B_FRAGMENT_REGISTERS = 2;
+
+    /** The exponent bits of a float: all set for infinities and NaNs. */
+    private static final int FLOAT_EXPONENT_MASK = 0x7f800000;
+
+    /** Half a unit in the last place of TF32 (10-bit mantissa), added to round to nearest, ties away from zero. */
+    private static final int TF32_HALF_ULP = 0x1000;
+
+    /** The bits of a float that TF32 keeps: sign, exponent and the top 10 mantissa bits. */
+    private static final int TF32_KEPT_BITS = 0xffffe000;
+
     /**
      * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
      * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
@@ -1181,17 +1196,17 @@ public class KernelContext implements ExecutionContext {
      * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
      */
     public void roundLocalTF32(float[] tile, int index) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             int bits = Float.floatToRawIntBits(tile[index + i]);
-            if ((bits & 0x7f800000) != 0x7f800000) {
-                tile[index + i] = Float.intBitsToFloat((bits + 0x1000) & 0xffffe000);
+            if ((bits & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK) {
+                tile[index + i] = Float.intBitsToFloat((bits + TF32_HALF_ULP) & TF32_KEPT_BITS);
             }
         }
     }
 
     /** {@link #mmaLoadATF32(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
     public float[] mmaLoadATF32Unrounded(float[] aTile, int tileK, int byteOffset) {
-        return new float[4]; // CPU fallback
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /** {@link #mmaLoadATF32Swizzled(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
@@ -1313,7 +1328,7 @@ public class KernelContext implements ExecutionContext {
      * @return the lane's A fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
      */
     public float[] mmaLoadATF32(float[] aTile, int tileK, int byteOffset) {
-        return new float[4]; // CPU fallback
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /**
@@ -1337,7 +1352,7 @@ public class KernelContext implements ExecutionContext {
      * @return the lane's B fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
      */
     public float[] mmaLoadBTF32(float[] bTile, int tileK, int byteOffset) {
-        return new float[2]; // CPU fallback
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /**
@@ -1546,13 +1561,23 @@ public class KernelContext implements ExecutionContext {
         dstTile[dstIndex] = lo | (hi << 16);
     }
 
+    /** 32-bit words moved by one 16-byte copy or load. */
+    private static final int WORDS_PER_16_BYTES = 4;
+
+    /** 16-bit values packed in one 32-bit local-array word, low half first. */
+    private static final int HALVES_PER_WORD = 2;
+
+    /** Width and mask of one packed 16-bit value. */
+    private static final int HALF_BITS = 16;
+    private static final int HALF_MASK = 0xFFFF;
+
     /**
      * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
      * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
-        dstTile[dstIndex] = (src.get(srcIndex) & 0xFFFF) | (src.get(srcIndex + 1) << 16);
+        dstTile[dstIndex] = (src.get(srcIndex) & HALF_MASK) | (src.get(srcIndex + 1) << HALF_BITS);
     }
 
     /**
@@ -1561,8 +1586,8 @@ public class KernelContext implements ExecutionContext {
      * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
      */
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
-        for (int i = 0; i < 4; i++) {
-            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + 2 * i);
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
         }
     }
 
@@ -1582,7 +1607,7 @@ public class KernelContext implements ExecutionContext {
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             dstTile[dstIndex + i] = src.get(srcIndex + i);
         }
     }
