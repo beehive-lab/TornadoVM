@@ -1211,7 +1211,7 @@ public class KernelContext implements ExecutionContext {
 
     /** {@link #mmaLoadATF32Swizzled(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
     public float[] mmaLoadATF32SwizzledUnrounded(float[] aTile, int tileK, int byteOffset) {
-        return new float[4]; // CPU fallback
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /** {@link #mmaFragmentBTF32(float, float)} for values already rounded to TF32: no rounding. */
@@ -1229,6 +1229,12 @@ public class KernelContext implements ExecutionContext {
         return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
     }
 
+    /** Halves per lane in an m16n8k16 FP16/BF16 A fragment (four 32-bit registers), as {@link #mmaLoadA(int[], int)} returns. */
+    private static final int FP16_A_FRAGMENT_HALVES = 8;
+
+    /** Halves per lane in an m16n8k16 FP16/BF16 B fragment (two 32-bit registers), as {@link #mmaLoadB(int[], int)} returns. */
+    private static final int FP16_B_FRAGMENT_HALVES = 4;
+
     /**
      * Loads the m16n8k16 B fragments of two 16x8 sub-tiles with one {@code ldmatrix.x4.trans}. Each
      * sub-tile is laid out as {@link #mmaLoadB(int[], int, int)} reads it (16 rows of 16 bytes); the
@@ -1239,7 +1245,7 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16
      */
     public HalfFloat[] mmaLoadBPair(int[] bTile, int secondOffset, int byteOffset) {
-        return new HalfFloat[8]; // CPU fallback
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 
     /**
@@ -1255,17 +1261,17 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses
      */
     public HalfFloat[] mmaLoadBPairSwizzled(int[] bTile, int tileN, int byteOffset) {
-        return new HalfFloat[8]; // CPU fallback
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 
     /** The first B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
     public HalfFloat[] mmaPairLow(HalfFloat[] pair) {
-        return new HalfFloat[4]; // CPU fallback
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 
     /** The second B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
     public HalfFloat[] mmaPairHigh(HalfFloat[] pair) {
-        return new HalfFloat[4]; // CPU fallback
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 
     /**
@@ -1276,12 +1282,12 @@ public class KernelContext implements ExecutionContext {
      * B fragments of two adjacent n tiles.
      */
     public float[] mmaPairLowTF32(float[] pair) {
-        return new float[2]; // CPU fallback
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /** The second of two TF32 B fragments held in one four-register result: registers 2 and 3. See {@link #mmaPairLowTF32(float[])}. */
     public float[] mmaPairHighTF32(float[] pair) {
-        return new float[2]; // CPU fallback
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /**
@@ -1295,7 +1301,7 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 with XOR-permuted lane addresses
      */
     public HalfFloat[] mmaLoadASwizzled(int[] aTile, int tileK, int byteOffset) {
-        return new HalfFloat[4]; // CPU fallback
+        return new HalfFloat[FP16_A_FRAGMENT_HALVES]; // CPU fallback
     }
 
     /**
@@ -1303,7 +1309,7 @@ public class KernelContext implements ExecutionContext {
      * {@link #mmaLoadASwizzled(int[], int, int)}.
      */
     public float[] mmaLoadATF32Swizzled(float[] aTile, int tileK, int byteOffset) {
-        return new float[4]; // CPU fallback
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /**
