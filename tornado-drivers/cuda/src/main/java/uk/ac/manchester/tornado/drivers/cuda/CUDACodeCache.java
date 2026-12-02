@@ -50,6 +50,7 @@ import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
+import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 
 public class CUDACodeCache {
 
@@ -231,28 +232,6 @@ public class CUDACodeCache {
         }
     }
 
-    private static final String DYNAMIC_SHARED_MARKER = "// tornado-dynamic-shared-memory ";
-
-    /**
-     * The dynamic shared memory the generated kernel {@code entryPoint} asks for: the code generator
-     * moves local arrays above 48 KB into one {@code extern __shared__} buffer and records its size in a
-     * comment ({@code // tornado-dynamic-shared-memory <entry> <bytes>}). Zero when there is none.
-     */
-    static int dynamicSharedMemoryBytes(byte[] source, String entryPoint) {
-        String text = new String(source, StandardCharsets.UTF_8);
-        String key = DYNAMIC_SHARED_MARKER + entryPoint + " ";
-        int at = text.indexOf(key);
-        if (at < 0) {
-            return 0;
-        }
-        int start = at + key.length();
-        int end = start;
-        while (end < text.length() && Character.isDigit(text.charAt(end))) {
-            end++;
-        }
-        return end > start ? Integer.parseInt(text.substring(start, end)) : 0;
-    }
-
     public CUDAInstalledCode installSource(TaskDataContext meta, String id, String entryPoint, byte[] source) {
 
         logger.info("Installing code for %s into code cache", entryPoint);
@@ -343,7 +322,7 @@ public class CUDACodeCache {
         CUDAKernel kernel = null;
         if (status == CL_BUILD_SUCCESS) {
             kernel = program.clCreateKernel(entryPoint);
-            int dynamicSharedMemory = dynamicSharedMemoryBytes(source, entryPoint);
+            int dynamicSharedMemory = DynamicSharedMemory.requestedBytes(source, entryPoint);
             if (dynamicSharedMemory > 0) {
                 kernel.setDynamicSharedMemory(dynamicSharedMemory);
             }

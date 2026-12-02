@@ -41,6 +41,7 @@ import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
 import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Type.FloatType;
 import uk.ac.manchester.tornado.tc.ir.Type.IntType;
+import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.lower.S;
 
@@ -433,14 +434,13 @@ public final class CEmitter {
         stringRowLines.forEach(l -> line(1, l));
         var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
         if (dynamicShared != null) {
-            line(1, "extern __shared__ __align__(" + DYNAMIC_SHARED_ALIGN + ") unsigned char " + DYNAMIC_SHARED + "[];");
-            line(1, "// " + DYNAMIC_SHARED_MARKER + " " + entry + " " + dynamicShared.bytes());
+            line(1, dynamicShared.declaration());
+            line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
         }
         for (var alloca : k.allocas()) {
             var a = alloca.kind();
             if (dynamicShared != null && dynamicShared.offsets().containsKey(alloca)) {
-                var element = typeName(a.element());
-                line(1, element + " *" + allocaNames.get(alloca) + " = (" + element + " *) (" + DYNAMIC_SHARED + " + " + dynamicShared.offsets().get(alloca) + ");");
+                line(1, dialect.dynamicSharedArray(typeName(a.element()), allocaNames.get(alloca), DynamicSharedMemory.BUFFER_NAME, dynamicShared.offsets().get(alloca)));
                 continue;
             }
             // Java zero-fills `new T[n]` (private arrays); KernelContext local arrays start undefined, as on Graal.
@@ -1537,27 +1537,18 @@ public final class CEmitter {
         return array != null ? array + "[0]" : null;
     }
 
-    /** CUDA accepts at most this many bytes of statically declared shared memory per block. */
-    static final int STATIC_SHARED_LIMIT = 48 * 1024;
-    static final int DYNAMIC_SHARED_ALIGN = 128;
-    static final String DYNAMIC_SHARED = "tornado_dynamic_smem";
-    /**
-     * Marks a kernel whose local arrays live in dynamic shared memory: {@code // <marker> <entry> <bytes>}.
-     * The CUDA runtime reads it to opt the function in and to pass the bytes at every launch.
-     */
-    public static final String DYNAMIC_SHARED_MARKER = "tornado-dynamic-shared-memory";
-
-    private record DynamicShared(Map<S.Alloca, Long> offsets, long bytes) {
+    private record DynamicShared(String declaration, Map<S.Alloca, Long> offsets, long bytes) {
     }
 
     /**
      * Where each local array goes when the kernel's local arrays add up to more than
-     * {@link #STATIC_SHARED_LIMIT}: 128-byte-aligned offsets into one dynamic shared buffer. Null when
-     * they fit as static arrays, when the dialect has no dynamic shared memory, or when an element size
-     * is unknown.
+     * {@link DynamicSharedMemory#STATIC_LIMIT_BYTES}: aligned offsets into one dynamic shared buffer.
+     * Null when they fit as static arrays, when the dialect has no dynamic shared memory, or when an
+     * element size is unknown.
      */
     private DynamicShared dynamicSharedLayout(S.Kernel k) {
-        if (!dialect.dynamicSharedMemory()) {
+        var declaration = dialect.dynamicSharedBuffer(DynamicSharedMemory.BUFFER_NAME, DynamicSharedMemory.ALIGNMENT_BYTES);
+        if (declaration.isEmpty()) {
             return null;
         }
         var offsets = new IdentityHashMap<S.Alloca, Long>();
@@ -1571,11 +1562,11 @@ public final class CEmitter {
             if (element <= 0) {
                 return null;
             }
-            bytes = (bytes + DYNAMIC_SHARED_ALIGN - 1) / DYNAMIC_SHARED_ALIGN * DYNAMIC_SHARED_ALIGN;
+            bytes = DynamicSharedMemory.align(bytes);
             offsets.put(alloca, bytes);
             bytes += element * a.count();
         }
-        return bytes > STATIC_SHARED_LIMIT ? new DynamicShared(offsets, bytes) : null;
+        return bytes > DynamicSharedMemory.STATIC_LIMIT_BYTES ? new DynamicShared(declaration.get(), offsets, bytes) : null;
     }
 
     private static long elementBytes(Type type) {

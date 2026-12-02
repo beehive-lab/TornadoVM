@@ -85,8 +85,8 @@ final class CudaDialect implements CDialect {
 
     /** Above 48 KB per block, local arrays need dynamic shared memory (up to the device's opt-in limit). */
     @Override
-    public boolean dynamicSharedMemory() {
-        return true;
+    public Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.of("extern __shared__ __align__(" + alignment + ") unsigned char " + name + "[];");
     }
 
     @Override

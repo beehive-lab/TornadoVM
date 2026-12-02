@@ -179,11 +179,17 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
     }
 
     /**
-     * Whether a kernel whose local arrays exceed the static shared-memory limit may place them in one
-     * dynamic shared-memory buffer instead (CUDA {@code extern __shared__}), sized by the runtime at launch.
+     * The declaration of one dynamic shared-memory buffer of bytes named {@code name}, aligned to
+     * {@code alignment} bytes and sized by the runtime at launch, for kernels whose local arrays exceed the
+     * static shared-memory limit; empty when the dialect has none (the arrays then stay static).
      */
-    default boolean dynamicSharedMemory() {
-        return false;
+    default Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.empty();
+    }
+
+    /** A local array of {@code element} named {@code name} placed {@code offset} bytes into the dynamic buffer {@code buffer}. */
+    default String dynamicSharedArray(String element, String name, String buffer, long offset) {
+        return element + " *" + name + " = (" + element + " *) (" + buffer + " + " + offset + ");";
     }
 
     /** A type the C core does not spell itself (half, bfloat16, vectors); empty if unsupported. */
