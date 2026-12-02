@@ -438,7 +438,7 @@ public final class CEmitter {
             // its declaration too would only cost every thread the stores up front (FdLibm's 20-element
             // arrays for sin's rare huge arguments cost 3x the whole function that way).
             var init = a.space() == AddressSpace.PRIVATE && f.entry().insts().stream().anyMatch(i -> i == alloca.inst()) ? " = {}" : "";
-            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + init + ";");
+            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + dialect.arrayAlignment(a.space()) + init + ";");
         }
         for (var block : f.blocks()) {
             for (var inst : block.insts()) {

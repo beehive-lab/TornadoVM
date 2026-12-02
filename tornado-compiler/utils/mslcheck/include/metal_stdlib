@@ -30,10 +30,24 @@ typedef unsigned long ulong;
 typedef _Float16 half;
 
 template <typename T, int N> struct vec;
+// MSL copies a vector out of device or threadgroup memory by value (`float4 v = *(threadgroup float4 *) p`);
+// with the address spaces modelled as clang address spaces, that needs a constructor from each one.
+#ifndef TC_MSL_RELAXED
+#define TC_VEC_COPY_FROM(space, n) \
+  vec(const space vec &o) { for (int i = 0; i < n; i++) (&x)[i] = (&o.x)[i]; } \
+  vec &operator=(const space vec &o) { for (int i = 0; i < n; i++) (&x)[i] = (&o.x)[i]; return *this; }
+#define TC_VEC_FROM_SPACES(n) \
+  vec(const vec &) = default; \
+  vec &operator=(const vec &) = default; \
+  TC_VEC_COPY_FROM(threadgroup, n) TC_VEC_COPY_FROM(device, n)
+#else
+#define TC_VEC_FROM_SPACES(n)
+#endif
 template <typename T> struct vec<T, 2> {
   T x, y;
   vec() = default;
   vec(T a, T b) : x(a), y(b) {}
+  TC_VEC_FROM_SPACES(2)
   explicit vec(T a) : x(a), y(a) {}
   T &operator[](int i) { return (&x)[i]; }
   T operator[](int i) const { return (&x)[i]; }
@@ -42,6 +56,7 @@ template <typename T> struct vec<T, 3> {
   T x, y, z;
   vec() = default;
   vec(T a, T b, T c) : x(a), y(b), z(c) {}
+  TC_VEC_FROM_SPACES(3)
   explicit vec(T a) : x(a), y(a), z(a) {}
   T &operator[](int i) { return (&x)[i]; }
   T operator[](int i) const { return (&x)[i]; }
@@ -50,6 +65,7 @@ template <typename T> struct vec<T, 4> {
   T x, y, z, w;
   vec() = default;
   vec(T a, T b, T c, T d) : x(a), y(b), z(c), w(d) {}
+  TC_VEC_FROM_SPACES(4)
   explicit vec(T a) : x(a), y(a), z(a), w(a) {}
   T &operator[](int i) { return (&x)[i]; }
   T operator[](int i) const { return (&x)[i]; }
