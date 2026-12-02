@@ -2087,7 +2087,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         isFinished = true;
     }
 
-    private boolean isArgumentIgnorable(Object parameter) {
+    /**
+     * Whether the argument check leaves {@code parameter} alone: scalars, the intrinsified contexts,
+     * and native arrays, which may be intermediates of the graph that are never transferred.
+     */
+    static boolean isArgumentIgnorable(Object parameter) {
         // TileContext, like KernelContext, exists to be intrinsified by the backend: it has no
         // device representation, so it is never transferred and must not be demanded here.
         return parameter instanceof Number || parameter instanceof Boolean || parameter instanceof KernelContext || //
