@@ -105,7 +105,7 @@ tornado --generate-argfile                # writes $TORNADOVM_HOME/tornado-argfi
 java @$TORNADOVM_HOME/tornado-argfile -cp app.jar com.example.Main
 ```
 
-The argfile has 11 flag lines and is the same on every JDK the SDK supports. For a
+The argfile has 8 flag lines and is the same on every JDK the SDK supports. For a
 `jdk22plus` SDK with OpenCL and CUDA it reads:
 
 ```
@@ -115,10 +115,7 @@ The argfile has 11 flag lines and is the same on every JDK the SDK supports. For
 -Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph
 -Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime
 -Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado
---add-opens java.base/java.lang=tornado.runtime
 --enable-native-access=tornado.runtime
---add-opens java.base/java.lang=tornado.drivers.opencl
---add-opens java.base/java.lang=tornado.drivers.cuda
 --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...
 ```
 
@@ -278,8 +275,7 @@ The equivalent manual commands, for a build system:
 ```bash
 J=$TORNADOVM_HOME/share/java/tornado
 MODS=tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda
-JVM="--enable-native-access=ALL-UNNAMED,$MODS -p $J --add-modules jdk.unsupported,java.management,jdk.management,$MODS \
-     --add-opens java.base/java.lang=tornado.runtime"
+JVM="--enable-native-access=ALL-UNNAMED,$MODS -p $J --add-modules jdk.unsupported,java.management,jdk.management,$MODS"
 
 # 1. tracing, once per backend (0, 1, ...)
 $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-config $JVM \
