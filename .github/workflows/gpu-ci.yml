@@ -94,7 +94,10 @@ jobs:
     env:
       JAVA_HOME: /opt/jenkins/jdks/graal-23.1.0/jdk-21.0.3
       MAVEN_HOME: /opt/maven
-    timeout-minutes: 5
+    # Checkstyle itself takes seconds, but on the runners' congested uplink the runner's report
+    # that the job finished has taken over five minutes to reach GitHub, which then cancelled a
+    # job whose steps had all passed and skipped every GPU leg behind it.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
