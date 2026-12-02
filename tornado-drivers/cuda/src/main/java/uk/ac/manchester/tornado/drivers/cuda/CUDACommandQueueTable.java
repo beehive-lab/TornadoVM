@@ -44,12 +44,15 @@ public class CUDACommandQueueTable {
         return deviceCommandMap.get(device).get(Thread.currentThread().threadId(), device, context);
     }
 
+    /**
+     * Releases the queues of every thread that used this execution plan on {@code device}. The
+     * plan is torn down by whichever thread closes it, which need not be a thread that executed
+     * it; releasing only the caller's queue leaked the CUDA stream of every other thread.
+     */
     public void cleanup(CUDATargetDevice device) {
-        if (deviceCommandMap.containsKey(device)) {
-            deviceCommandMap.get(device).cleanup(Thread.currentThread().threadId());
-        }
-        if (deviceCommandMap.get(device).size() == 0) {
-            deviceCommandMap.remove(device);
+        ThreadCommandQueueTable table = deviceCommandMap.remove(device);
+        if (table != null) {
+            table.cleanupAll();
         }
     }
 
@@ -84,6 +87,12 @@ public class CUDACommandQueueTable {
             if (commandQueueMap.containsKey(threadId)) {
                 CUDACommandQueue queue = commandQueueMap.remove(threadId);
                 queue.cleanup();
+            }
+        }
+
+        public void cleanupAll() {
+            for (Long threadId : Set.copyOf(commandQueueMap.keySet())) {
+                cleanup(threadId);
             }
         }
 
