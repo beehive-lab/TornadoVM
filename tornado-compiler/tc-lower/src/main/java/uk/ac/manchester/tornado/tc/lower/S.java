@@ -126,8 +126,15 @@ public final class S {
     public record If(Expr condition, List<Stmt> thenBody, List<Stmt> elseBody) implements Stmt {
     }
 
-    /** An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. */
-    public record Loop(String label, List<Stmt> body) implements Stmt {
+    /**
+     * An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. {@code unroll}:
+     * the loop has a constant trip count and the target compiler should unroll it fully.
+     */
+    public record Loop(String label, List<Stmt> body, boolean unroll) implements Stmt {
+
+        public Loop(String label, List<Stmt> body) {
+            this(label, body, false);
+        }
     }
 
     /** A block whose end is the target of {@link Break}s with its label. */
