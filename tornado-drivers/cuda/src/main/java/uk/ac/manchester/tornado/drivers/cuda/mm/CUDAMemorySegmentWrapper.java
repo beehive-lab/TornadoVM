@@ -54,13 +54,16 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
      * </p>
      *
      * <p>
-     * Only sub-sector misalignment costs anything, so <b>32 bytes is sufficient</b> and is the default. Measured on an
-     * RTX 4090 (sm_89) by sweeping the base offset of a single compiled kernel, varying nothing else: a payload on a
-     * 32-, 64- or 128-byte boundary all give 4.00 sectors per request, while the current 16-byte offset gives 5.00.
-     * Aligning to 128 instead would pad every buffer by 112 bytes rather than 16 for the same sector count.
+     * For warp-wide accesses of whole lines, 32 bytes is enough: measured on an RTX 4090 (sm_89), a payload on a 32-,
+     * 64- or 128-byte boundary all give 4.00 sectors per request, while the 16-byte offset gives 5.00. Kernels that
+     * copy rows in pieces shorter than a line need more. A GEMM that stages 16 floats of each row per step with
+     * 16-byte {@code cp.async} reads 64-byte pieces; on a 32-byte boundary half of them span two 128-byte lines. At
+     * 4096^3, TF32 with B transposed runs at 42.4 TFLOP/s on an RTX 5070 Ti and 81.5 on an A100 with 32-byte
+     * alignment, and at 44.7 and 89.9 with 128-byte alignment (FP16, BF16 and FP32 GEMMs gain 1-2%). The default is
+     * therefore <b>128 bytes</b>, at a cost of 112 bytes of padding per buffer instead of 16.
      * </p>
      */
-    private static final long PAYLOAD_ALIGNMENT = Long.getLong("tornado.cuda.payloadAlignment", 32L);
+    private static final long PAYLOAD_ALIGNMENT = Long.getLong("tornado.cuda.payloadAlignment", 128L);
 
     /**
      * Bytes prepended to the device allocation so that {@code base + HEADER_PAD + ARRAY_HEADER} is
