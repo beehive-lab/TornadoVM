@@ -774,12 +774,17 @@ final class Translator {
             case PUTSTATIC -> throw error("TC-E1003", "static field writes are not supported in kernels", insn.bci());
             case INVOKEVIRTUAL, INVOKESTATIC, INVOKEINTERFACE, INVOKESPECIAL -> invoke(insn);
             case ANEWARRAY -> {
-                // Only the Object[] of a varargs call (KernelContext.launch arguments) exists in a kernel.
+                // The Object[] of a varargs call (KernelContext.launch arguments), and private HalfFloat[]
+                // arrays (half values, as in a local HalfFloat[]): no other array of references exists in a kernel.
                 var length = pop();
-                if (!classFile.constants().className(insn.index()).equals("java/lang/Object") || !(length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n))) {
+                var elementClass = classFile.constants().className(insn.index());
+                if (elementClass.equals(Bindings.HALF_FLOAT)) {
+                    push(localArray(AddressSpace.PRIVATE, Type.F16, length));
+                } else if (elementClass.equals("java/lang/Object") && length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n)) {
+                    push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
+                } else {
                     throw error("TC-E1002", "arrays of references are not supported in kernels", insn.bci());
                 }
-                push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
             }
             case NEWARRAY -> {
                 var length = pop();
