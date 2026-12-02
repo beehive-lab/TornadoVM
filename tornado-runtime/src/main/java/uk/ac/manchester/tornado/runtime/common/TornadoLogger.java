@@ -114,7 +114,7 @@ public class TornadoLogger {
 
     public void warn(final String msg, final Object... args) {
         if (isLogOptionEnabled) {
-            trace(String.format(msg, args));
+            warn(String.format(msg, args));
         }
     }
 }
