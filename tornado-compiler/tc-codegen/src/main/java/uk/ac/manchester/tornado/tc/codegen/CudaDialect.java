@@ -251,13 +251,27 @@ final class CudaDialect implements CDialect {
         return Optional.of(dbl ? "__dmul_rn" : "__fmul_rn");
     }
 
+    /**
+     * As for {@code float}, a half product may be contracted with an add into {@code __hfma} unless
+     * the plan is strict: {@code __hadd}, {@code __hsub} and {@code __hmul} let nvcc fuse them
+     * (cuda_fp16.h), the {@code _rn} forms used under {@link Feature#NO_CONTRACT} never do, so a strict
+     * plan rounds after every operation as Java's HalfFloat does.
+     */
     @Override
     public Optional<String> halfArithmetic(String op, Set<Feature> features) {
-        // The _rn forms: correctly rounded, and never contracted into __hfma (cuda_fp16.h).
-        return Optional.of(switch (op) {
+        return Optional.of(features.contains(Feature.NO_CONTRACT) ? roundedHalfArithmetic(op) : switch (op) {
+            case "+" -> "__hadd";
+            case "-" -> "__hsub";
+            default -> "__hmul";
+        });
+    }
+
+    /** The {@code _rn} form of a half {@code +}, {@code -} or {@code *}: correctly rounded, never contracted into {@code __hfma}. */
+    static String roundedHalfArithmetic(String op) {
+        return switch (op) {
             case "+" -> "__hadd_rn";
             case "-" -> "__hsub_rn";
             default -> "__hmul_rn";
-        });
+        };
     }
 }
