@@ -252,7 +252,7 @@ The output will differ depending on the backends you've built. For example, if y
    .. code:: bash
 
       <JAVA_HOME>/bin/java
-      -server --enable-preview -Djava.library.path=<path-to-TornadoVM-directory>/bin/sdk/lib  --module-path .:<path-to-TornadoVM-directory>/bin/sdk/share/java/tornado
+      -server --enable-preview  --module-path .:<path-to-TornadoVM-directory>/bin/sdk/share/java/tornado
       @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/common-exports --enable-native-access=tornado.runtime
       @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/opencl-exports
       @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/cuda-exports --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda

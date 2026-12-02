@@ -105,12 +105,11 @@ tornado --generate-argfile                # writes $TORNADOVM_HOME/tornado-argfi
 java @$TORNADOVM_HOME/tornado-argfile -cp app.jar com.example.Main
 ```
 
-The argfile has 5 flag lines and is the same on every JDK the SDK supports. For a
+The argfile has 4 flag lines and is the same on every JDK the SDK supports. For a
 `jdk22plus` SDK with OpenCL and CUDA it reads:
 
 ```
 -server
--Djava.library.path=$TORNADOVM_HOME/lib
 --module-path .:$TORNADOVM_HOME/share/java/tornado
 --enable-native-access=tornado.runtime
 --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...

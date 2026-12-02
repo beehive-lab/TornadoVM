@@ -228,7 +228,7 @@ final class CuDnnNativeLib {
             return;
         }
         try {
-            System.loadLibrary("tornado-cudnn");
+            FFMSupport.loadBundledJniLibrary("tornado-cudnn");
             sdpaShimLoaded = true;
         } catch (UnsatisfiedLinkError e) {
             throw new TornadoRuntimeException("[ERROR] Unable to load libtornado-cudnn, which provides the fused SDPA and convolution paths. "

@@ -15,7 +15,6 @@
 
 -server
 --enable-preview
--Djava.library.path=${TORNADOVM_HOME}/lib
 --module-path .:${TORNADOVM_HOME}/share/java/tornado
 # --- inlined common-exports ---
 
