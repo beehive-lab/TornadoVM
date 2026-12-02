@@ -1173,6 +1173,47 @@ public class KernelContext implements ExecutionContext {
         return fragC; // CPU fallback: accumulator unchanged
     }
 
+    /** 32-bit registers per lane in an m16n8k8 TF32 A fragment (16 x 8 values over 32 lanes). */
+    private static final int TF32_A_FRAGMENT_REGISTERS = 4;
+
+    /** 32-bit registers per lane in an m16n8k8 TF32 B fragment (8 x 8 values over 32 lanes). */
+    private static final int TF32_B_FRAGMENT_REGISTERS = 2;
+
+    /** The exponent bits of a float: all set for infinities and NaNs. */
+    private static final int FLOAT_EXPONENT_MASK = 0x7f800000;
+
+    /** Half a unit in the last place of TF32 (10-bit mantissa), added to round to nearest, ties away from zero. */
+    private static final int TF32_HALF_ULP = 0x1000;
+
+    /** The bits of a float that TF32 keeps: sign, exponent and the top 10 mantissa bits. */
+    private static final int TF32_KEPT_BITS = 0xffffe000;
+
+    /**
+     * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
+     * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
+     * multiple of four. A kernel that rounds each value of a staged tile once can then read its TF32
+     * fragments with {@link #mmaLoadATF32Unrounded(float[], int, int)} and
+     * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
+     */
+    public void roundLocalTF32(float[] tile, int index) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            int bits = Float.floatToRawIntBits(tile[index + i]);
+            if ((bits & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK) {
+                tile[index + i] = Float.intBitsToFloat((bits + TF32_HALF_ULP) & TF32_KEPT_BITS);
+            }
+        }
+    }
+
+    /** {@link #mmaLoadATF32(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32Unrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /** {@link #mmaFragmentBTF32(float, float)} for values already rounded to TF32: no rounding. */
+    public float[] mmaFragmentBTF32Unrounded(float b0, float b1) {
+        return new float[] { b0, b1 }; // CPU fallback
+    }
+
     /**
      * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
      * {@code tile[index + 3]}. {@code index} must be a multiple of four.
@@ -1181,6 +1222,102 @@ public class KernelContext implements ExecutionContext {
      */
     public Float4 loadLocalFloat4(float[] tile, int index) {
         return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
+    }
+
+    /**
+     * Loads the lane's m16n8k8 TF32 A fragment from a row-major {@code float} tile in local memory
+     * and rounds it to TF32.
+     *
+     * <p>The fragment covers the 16x8 sub-matrix at {@code byteOffset} bytes into {@code aTile},
+     * whose rows are {@code tileK} floats apart. {@code tileK} only sets the row stride, so a padded
+     * tile (for example {@code tileK = 8 * n + 4}) avoids bank conflicts. For lane {@code L},
+     * register {@code i} holds row {@code L / 4 + 8 * (i % 2)}, column {@code L % 4 + 4 * (i / 2)}.
+     * Each value is rounded to TF32 (10-bit mantissa) to the nearest, ties away from zero, as
+     * {@code cvt.rna.tf32.f32} does.
+     *
+     * <p>The call is warp-collective. The row stride and {@code byteOffset} must be multiples of 16
+     * bytes.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 + cvt.rna.tf32.f32 (x4)
+     *
+     * @param aTile      the local-memory tile
+     * @param tileK      the number of floats between two consecutive rows of the tile
+     * @param byteOffset the byte offset of the sub-matrix's first element in the tile
+     * @return the lane's A fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaLoadATF32(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * Loads the lane's m16n8k8 TF32 B fragment from a local-memory tile that holds B column by
+     * column ({@code n}-major: row {@code j} of the tile is column {@code j} of B, its {@code k}
+     * values {@code tileK} floats apart), and rounds it to TF32.
+     *
+     * <p>The fragment covers the 8x8 ({@code k x n}) sub-matrix at {@code byteOffset} bytes into
+     * {@code bTile}. For lane {@code L}, register {@code i} holds column {@code L / 4}, row
+     * {@code L % 4 + 4 * i}. To multiply by a row-major ({@code k}-major) B, build the fragment from
+     * registers with {@link #mmaFragmentBTF32(float, float)} instead.
+     *
+     * <p>The call is warp-collective. The row stride and {@code byteOffset} must be multiples of 16
+     * bytes.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x2.shared.b16 + cvt.rna.tf32.f32 (x2)
+     *
+     * @param bTile      the local-memory tile, one row per column of B
+     * @param tileK      the number of floats between two consecutive rows of the tile
+     * @param byteOffset the byte offset of the sub-matrix's first element in the tile
+     * @return the lane's B fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaLoadBTF32(float[] bTile, int tileK, int byteOffset) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * Builds the lane's m16n8k8 TF32 A fragment from four values the kernel holds, rounded to TF32.
+     * The layout is the one {@link #mmaLoadATF32(float[], int, int)} produces: for lane {@code L},
+     * {@code a}{@code i} is row {@code L / 4 + 8 * (i % 2)}, column {@code L % 4 + 4 * (i / 2)}.
+     *
+     * PTX equivalent: cvt.rna.tf32.f32 (x4)
+     *
+     * @return the lane's A fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaFragmentATF32(float a0, float a1, float a2, float a3) {
+        return new float[] { a0, a1, a2, a3 }; // CPU fallback
+    }
+
+    /**
+     * Builds the lane's m16n8k8 TF32 B fragment from two values the kernel holds, rounded to TF32:
+     * for lane {@code L}, {@code b0} is row ({@code k}) {@code L % 4} and {@code b1} row
+     * {@code L % 4 + 4}, both of column {@code L / 4}. This is how a kernel multiplies by a
+     * row-major B: each lane reads its two values from the local-memory tile itself.
+     *
+     * PTX equivalent: cvt.rna.tf32.f32 (x2)
+     *
+     * @return the lane's B fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaFragmentBTF32(float b0, float b1) {
+        return new float[] { b0, b1 }; // CPU fallback
+    }
+
+    /**
+     * Warp-collective TF32 matrix multiply-accumulate on tensor cores: D = A * B + C, with A 16x8
+     * and B 8x8 in TF32 (FP32 range, 10-bit mantissa) and C/D in FP32. Only
+     * {@link MMAShape#M16N8K8} is accepted.
+     *
+     * <p>The accumulator has the layout of {@link #mmaFragment(float)} and is stored with
+     * {@link #mmaStore(float[], FloatArray, int, int, int)}. The A and B fragments come from
+     * {@link #mmaLoadATF32}, {@link #mmaLoadBTF32}, {@link #mmaFragmentATF32} or
+     * {@link #mmaFragmentBTF32}, which round to TF32.
+     *
+     * PTX equivalent:
+     *   mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32
+     *
+     * <p><b>Note:</b> compute capability 8.0+ on the CUDA backend. On HIP the product is computed
+     * in FP32 from the TF32-rounded operands, without matrix instructions.
+     */
+    public float[] mmaTF32(float[] fragA, float[] fragB, float[] fragC, MMAShape mmaShape) {
+        return fragC; // CPU fallback: accumulator unchanged
     }
 
     /**
