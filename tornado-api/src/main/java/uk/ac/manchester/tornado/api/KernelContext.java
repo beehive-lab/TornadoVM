@@ -1464,13 +1464,23 @@ public class KernelContext implements ExecutionContext {
         dstTile[dstIndex] = lo | (hi << 16);
     }
 
+    /** 32-bit words moved by one 16-byte copy or load. */
+    private static final int WORDS_PER_16_BYTES = 4;
+
+    /** 16-bit values packed in one 32-bit local-array word, low half first. */
+    private static final int HALVES_PER_WORD = 2;
+
+    /** Width and mask of one packed 16-bit value. */
+    private static final int HALF_BITS = 16;
+    private static final int HALF_MASK = 0xFFFF;
+
     /**
      * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
      * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
-        dstTile[dstIndex] = (src.get(srcIndex) & 0xFFFF) | (src.get(srcIndex + 1) << 16);
+        dstTile[dstIndex] = (src.get(srcIndex) & HALF_MASK) | (src.get(srcIndex + 1) << HALF_BITS);
     }
 
     /**
@@ -1479,8 +1489,8 @@ public class KernelContext implements ExecutionContext {
      * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
      */
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
-        for (int i = 0; i < 4; i++) {
-            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + 2 * i);
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
         }
     }
 
@@ -1500,7 +1510,7 @@ public class KernelContext implements ExecutionContext {
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             dstTile[dstIndex + i] = src.get(srcIndex + i);
         }
     }
