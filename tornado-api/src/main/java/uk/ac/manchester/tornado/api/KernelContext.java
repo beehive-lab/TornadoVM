@@ -1209,6 +1209,11 @@ public class KernelContext implements ExecutionContext {
         return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
+    /** {@link #mmaLoadATF32Swizzled(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32SwizzledUnrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
     /** {@link #mmaFragmentBTF32(float, float)} for values already rounded to TF32: no rounding. */
     public float[] mmaFragmentBTF32Unrounded(float b0, float b1) {
         return new float[] { b0, b1 }; // CPU fallback
@@ -1222,6 +1227,89 @@ public class KernelContext implements ExecutionContext {
      */
     public Float4 loadLocalFloat4(float[] tile, int index) {
         return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
+    }
+
+    /** Halves per lane in an m16n8k16 FP16/BF16 A fragment (four 32-bit registers), as {@link #mmaLoadA(int[], int)} returns. */
+    private static final int FP16_A_FRAGMENT_HALVES = 8;
+
+    /** Halves per lane in an m16n8k16 FP16/BF16 B fragment (two 32-bit registers), as {@link #mmaLoadB(int[], int)} returns. */
+    private static final int FP16_B_FRAGMENT_HALVES = 4;
+
+    /**
+     * Loads the m16n8k16 B fragments of two 16x8 sub-tiles with one {@code ldmatrix.x4.trans}. Each
+     * sub-tile is laid out as {@link #mmaLoadB(int[], int, int)} reads it (16 rows of 16 bytes); the
+     * first starts {@code byteOffset} bytes into {@code bTile}, the second {@code secondOffset} bytes
+     * after the first. Take the two fragments with {@link #mmaPairLow(HalfFloat[])} and
+     * {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16
+     */
+    public HalfFloat[] mmaLoadBPair(int[] bTile, int secondOffset, int byteOffset) {
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * Loads two adjacent m16n8k16 B fragments (16 k by 16 n) from a row-major local tile of B, one row
+     * of {@code tileN} halves per k, with one {@code ldmatrix.x4.trans}. The 16-byte chunks of each row
+     * are XOR-permuted by the row: chunk {@code c} of row {@code r} is stored at chunk {@code c ^ (r & 7)}
+     * (with offsets counted from the start of {@code bTile}), which keeps both the copies that fill the
+     * tile and the eight rows each {@code ldmatrix} phase reads in different banks. {@code byteOffset}
+     * addresses the first fragment's chunk in row {@code k0}; the second fragment is the next chunk.
+     * {@code tileN} must be a power of two of at least 64. Take the fragments with
+     * {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadBPairSwizzled(int[] bTile, int tileN, int byteOffset) {
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /** The first B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairLow(HalfFloat[] pair) {
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /** The second B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairHigh(HalfFloat[] pair) {
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * The first of two m16n8k8 TF32 B fragments held in one four-register result: registers 0 and 1.
+     * {@link #mmaLoadATF32(float[], int, int)} returns such a pair when it reads a transposed B tile (rows of
+     * k, one per n) whose row bit 3 and 16-byte chunk bit 0 are swapped: its four 8x8 matrices are then
+     * (n 0-7, k 0-3), (n 0-7, k 4-7), (n 8-15, k 0-3), (n 8-15, k 4-7), so one {@code ldmatrix.x4} loads the
+     * B fragments of two adjacent n tiles.
+     */
+    public float[] mmaPairLowTF32(float[] pair) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /** The second of two TF32 B fragments held in one four-register result: registers 2 and 3. See {@link #mmaPairLowTF32(float[])}. */
+    public float[] mmaPairHighTF32(float[] pair) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadA(int[], int, int)} from a tile stored with a 128-byte XOR swizzle: the 16-byte
+     * chunk at byte offset {@code o} (counted from the start of {@code aTile}) is stored at
+     * {@code o ^ (((o >> 7) & 7) << 4)}. With rows of 32, 64 or 128 bytes the eight rows an
+     * {@code ldmatrix} reads then fall in different banks, without padding the rows. Store the tile
+     * with the same permutation, for example by applying it to the destination of
+     * {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)} (in bytes, then divided by four).
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadASwizzled(int[] aTile, int tileK, int byteOffset) {
+        return new HalfFloat[FP16_A_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadATF32(float[], int, int)} from a tile stored with the 128-byte XOR swizzle of
+     * {@link #mmaLoadASwizzled(int[], int, int)}.
+     */
+    public float[] mmaLoadATF32Swizzled(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
     }
 
     /**

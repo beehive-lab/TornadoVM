@@ -318,6 +318,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.local.memory.TestLocalVectorAccess"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMABF16"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMATF32"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMASwizzledAndPairedLoads"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMAGlobalFragmentLoad"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMARegisterFragments"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupMatrix"),
