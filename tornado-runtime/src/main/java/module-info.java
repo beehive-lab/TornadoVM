@@ -3,6 +3,8 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 
 open module tornado.runtime {
     requires java.logging;
+    // Not for TornadoVM's own code: the compression codecs bundled (shaded) in tornado-portable-parquet,
+    // an automatic module, use sun.misc.Unsafe and cannot require jdk.unsupported themselves.
     requires jdk.unsupported;
 
     requires transitive tornado.api;
