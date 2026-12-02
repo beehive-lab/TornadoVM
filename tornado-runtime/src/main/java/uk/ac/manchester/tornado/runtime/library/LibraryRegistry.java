@@ -82,22 +82,30 @@ public final class LibraryRegistry {
      * The provider that runs {@code functionName} of {@code libraryName} on {@code device}: the first,
      * in discovery order, that can handle the device and {@link TornadoLibraryProvider#supports
      * supports} the function. With a null {@code functionName}, the first that can handle the device.
+     *
+     * <p>When none qualifies, the error says which question failed: no provider of the library can
+     * run on the device at all ("is not supported on device"), or some can but none of them serves
+     * this function ("has no provider for ... on device").
      */
     public static TornadoLibraryProvider findProvider(String libraryName, String functionName, TornadoXPUDevice device) {
-        TornadoLibraryProvider match = null;
+        boolean libraryFound = false;
+        boolean deviceHandled = false;
         for (TornadoLibraryProvider provider : getProviders()) {
             if (provider.libraryName().equals(libraryName)) {
-                match = provider;
-                if (provider.canHandle(device) && (functionName == null || provider.supports(functionName))) {
-                    return provider;
+                libraryFound = true;
+                if (provider.canHandle(device)) {
+                    deviceHandled = true;
+                    if (functionName == null || provider.supports(functionName)) {
+                        return provider;
+                    }
                 }
             }
         }
-        if (match != null && functionName != null) {
+        if (deviceHandled) {
             throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` has no provider for " + functionName + " on device: " + device
                     + ". Select a compatible backend/device for this library task.");
         }
-        if (match != null) {
+        if (libraryFound) {
             throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` is not supported on device: " + device + ". Select a compatible backend/device for this library task.");
         }
         throw new TornadoRuntimeException(

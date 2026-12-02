@@ -1,15 +1,18 @@
 name: "GPU CI (one platform)"
 
-# Reusable half of gpu-ci.yml, invoked once per platform so that each platform's tests start
-# as soon as ITS OWN builds finish. `needs:` is a job-level dependency in GitHub Actions -- it
-# cannot reference a single leg of a matrix -- so a single test job depending on a single build job
-# made every leg wait for the slowest build anywhere, including the other machine's. In the run of
-# 2026-08-11 the Linux builds were done at 14:56:25 but the first test only started at 15:02:11,
-# behind a macOS build: six idle minutes out of forty, on machines that share nothing.
+# Reusable half of gpu-ci.yml, invoked once per platform (linux, macos, linux-hip).
 #
-# Splitting per platform rather than per backend is deliberate: the backends of one platform share
-# a single GPU and one runner process, so they serialise regardless. It is only the cross-machine
-# wait that is pure loss.
+# Each job builds ONE SDK and then tests that same SDK, in the same job and on the same machine:
+# the build packs the SDK into sdk.tgz exactly as it ships, the test steps unpack it into a fresh
+# directory and run it on the runtime JDK. Nothing is rebuilt and setvars.sh is never sourced, so a
+# jdk22plus SDK built on one JDK is still tested as the artifact it is, on another.
+#
+# Build and test used to be separate jobs that handed the SDK over through upload-artifact and
+# download-artifact. On the self-hosted runners' congested uplink that hand-over failed far more
+# often than the code did ("Upload progress stalled", ECONNRESET, truncated downloads, ListArtifacts
+# timeouts), and it bought nothing: each machine runs one job at a time, so a test always waited
+# for its build on the same box anyway. Keeping both in one job also co-locates them by
+# construction, so no leg needs a runner pin just to find its own SDK again.
 
 on:
   workflow_call:
@@ -18,12 +21,10 @@ on:
         description: "linux, linux-hip or macos (used only for job naming; the matrix carries the OS)"
         required: true
         type: string
-      build_matrix:
-        description: "JSON matrix object for this platform's build jobs"
-        required: true
-        type: string
-      test_matrix:
-        description: "JSON matrix object for this platform's test jobs"
+      matrix:
+        description: >-
+          JSON matrix object for this platform's legs: one entry per (backend, SDK), each with the
+          runtime JDK it is tested on and the job's time limit in minutes.
         required: true
         type: string
       test_scope:
@@ -56,25 +57,33 @@ env:
   JDK22PLUS_BUILD_JAVA_HOME_AMD: ${{ vars.AMD_BUILDER_JDK22PLUS_HOME }}
 
 jobs:
-  build:
+  build-and-test:
     # Explicit name. The default splices in every matrix value including the runner labels
     # (self-hosted, Linux, x64), which repeats the platform the caller's prefix already gives and
-    # surfaces scheduling detail that belongs in runs-on. Naming the two things that actually
-    # distinguish a job -- which SDK, and for a test which JDK it runs on -- means the run can be
-    # read without opening this file.
-    name: build-${{ matrix.sdk }}-${{ matrix.backend }}
-    # HIP also compiles the Composable Kernel libraries (ck-hip); the plan sets a longer limit.
-    timeout-minutes: ${{ matrix.build_timeout || 40 }}
+    # surfaces scheduling detail that belongs in runs-on. Which SDK, which JDK it runs on and
+    # which backend are what distinguish a leg, so the run can be read without opening this file.
+    name: ${{ matrix.sdk }}-on-${{ matrix.jdk }}-${{ matrix.backend }}
+    # The build's limit plus the tests' (see the plan job): HIP also compiles the Composable Kernel
+    # libraries, and the full suite runs once per device.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.build_matrix) }}
+      matrix: ${{ fromJSON(inputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    # Deliberately NO `concurrency:` group here. The legs share one GPU per machine and must not
+    # overlap, but a concurrency group is not a queue: GitHub keeps a single pending job per group
+    # and cancels any other, which would silently drop most of this matrix. Serialisation comes
+    # from the runner instead -- one runner process per machine means one job at a time. If a
+    # machine is ever given several runner processes, serialise with a distinct label.
     env:
-      TORNADO_ROOT: ${{ github.workspace }}
-      TORNADOVM_HOME: ${{ github.workspace }}/bin/sdk
       VENV_PATH: ${{ github.workspace }}/venv-${{ matrix.backend }}-${{ matrix.sdk }}
-      JAVAFX_SDK: /opt/jenkins/javafx-sdk-21.0.11
+      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
+      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
+      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
     steps:
+      # ---------------------------------------------------------------------------------------
+      # BUILD: the SDK, with the pinned build JDK.
+      # ---------------------------------------------------------------------------------------
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -194,76 +203,26 @@ jobs:
           pip install --upgrade pip tqdm psutil
 
       - name: Build TornadoVM (${{ matrix.sdk }}, ${{ matrix.backend }})
+        env:
+          TORNADO_ROOT: ${{ github.workspace }}
+          TORNADOVM_HOME: ${{ github.workspace }}/bin/sdk
         run: |
           source $VENV_PATH/bin/activate
           make ${{ matrix.sdk }} BACKEND=${{ matrix.backend }}
 
-      - name: Stage the SDK for the test jobs
+      - name: Pack the SDK as it ships
         run: |
           SDK=$(ls -d dist/*/*/ | head -1)
-          echo "Staging $SDK"
+          echo "Packing $SDK"
           cat "$SDK/etc/tornado.jdk"
-          # setvars.sh is NOT shipped: it pins JAVA_HOME to the build JDK, which would silently
-          # make every test leg run on that JDK instead of its own. Test jobs set TORNADOVM_HOME.
           tar -czf sdk.tgz -C "$(dirname "${SDK%/}")" "$(basename "${SDK%/}")"
 
-      # On a congested uplink from the self-hosted runners, upload-artifact gives up
-      # after five minutes without progress ("Upload progress stalled") although the SDK built.
-      # It counts progress only per 8 MiB block, and the SDK is about one block, so any line slower
-      # than ~28 KB/s fails every attempt. ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS raises that limit to
-      # 30 minutes. One retry rides out a dropped connection; if it also fails, the build fails,
-      # since the test jobs need this artifact. overwrite replaces whatever the first attempt left.
-      - id: upload
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        env:
-          ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS: "1800000"
-        with:
-          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
-          path: sdk.tgz
-          retention-days: 3
-          if-no-files-found: error
-
-      - name: Retry the SDK upload
-        if: steps.upload.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        env:
-          ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS: "1800000"
-        with:
-          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
-          path: sdk.tgz
-          retention-days: 3
-          if-no-files-found: error
-          overwrite: true
-
-  # ---------------------------------------------------------------------------------------
-  # TEST: the SAME artifact, run on each JDK. These need the GPU, so they are serialised per
-  # machine with a concurrency group rather than by chaining `needs`.
-  # ---------------------------------------------------------------------------------------
-  test:
-    name: test-${{ matrix.sdk }}-on-${{ matrix.jdk }}-${{ matrix.backend }}
-    needs: build
-    # The full suite runs once per device, so a nightly leg is several times a pull request's.
-    timeout-minutes: ${{ inputs.test_scope == 'full' && 240 || 60 }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(inputs.test_matrix) }}
-    runs-on: ${{ matrix.runner }}
-    # Deliberately NO `concurrency:` group here. These legs share one GPU per machine and must
-    # not overlap, but a concurrency group is not a queue: GitHub keeps a single pending job per
-    # group and cancels any other, which would silently drop most of this matrix. Serialisation
-    # comes from the runner instead -- one runner process per machine means one job at a time.
-    # If a machine is ever given several runner processes, serialise with a distinct label.
-    env:
-      VENV_PATH: ${{ github.workspace }}/venv-test-${{ matrix.backend }}-${{ matrix.jdk }}
-      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
-      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
-      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-
+      # ---------------------------------------------------------------------------------------
+      # TEST: the SDK just packed, unpacked into a fresh directory and run on the runtime JDK.
+      # The runtime JDK and Maven below replace the build's in GITHUB_ENV, and the entries added
+      # to GITHUB_PATH from here on come first, so nothing in this half runs on the build JDK or
+      # from the build tree.
+      # ---------------------------------------------------------------------------------------
       - name: Resolve runtime JDK (${{ matrix.jdk }})
         run: |
           # Discovered rather than hardcoded: this job only needs a JDK to RUN on, nothing is
@@ -282,56 +241,6 @@ jobs:
             echo "MAVEN_HOME=/opt/homebrew/bin/mvn" >> "$GITHUB_ENV"
           fi
 
-      # On a congested uplink download-artifact can stop part-way and still report success,
-      # leaving a truncated sdk.tgz ("gzip: unexpected end of file"). Each attempt is checked
-      # with gzip -t; a broken archive is deleted and downloaded again, up to three attempts.
-      - id: download1
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
-
-      - id: check1
-        name: Check the downloaded SDK
-        run: |
-          if [ -f sdk.tgz ] && gzip -t sdk.tgz 2>/dev/null; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::sdk.tgz is missing or truncated after download attempt 1; downloading it again."
-            rm -f sdk.tgz
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - id: download2
-        if: steps.check1.outputs.ok != 'true'
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
-
-      - id: check2
-        if: steps.check1.outputs.ok != 'true'
-        name: Check the downloaded SDK (attempt 2)
-        run: |
-          if [ -f sdk.tgz ] && gzip -t sdk.tgz 2>/dev/null; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::sdk.tgz is missing or truncated after download attempt 2; downloading it again."
-            rm -f sdk.tgz
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - id: download3
-        if: steps.check1.outputs.ok != 'true' && steps.check2.outputs.ok != 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: sdk-${{ matrix.platform }}-${{ matrix.backend }}-${{ matrix.sdk }}
-
-      - name: Check the downloaded SDK (attempt 3)
-        if: steps.check1.outputs.ok != 'true' && steps.check2.outputs.ok != 'true'
-        run: |
-          [ -f sdk.tgz ] && gzip -t sdk.tgz || { echo "::error::sdk.tgz is missing or truncated after three download attempts"; exit 1; }
-
       - name: Unpack the SDK and point the environment at it
         run: |
           mkdir -p sdk && tar -xzf sdk.tgz -C sdk
@@ -344,12 +253,6 @@ jobs:
           # the BUILD JDK into JAVA_HOME, so sourcing it would make every leg of this matrix run
           # on the same JDK and quietly test nothing.
           echo "--- SDK contract:"; cat "${SDK%/}/etc/tornado.jdk"
-
-      - name: Setup Python venv
-        run: |
-          python3 -m venv $VENV_PATH
-          source $VENV_PATH/bin/activate
-          pip install --upgrade pip tqdm psutil
 
       - name: Show the JDK actually under test
         run: |
@@ -395,10 +298,9 @@ jobs:
           # only emits when TornadoFunctions.TaskN was Serializable at the application's COMPILE
           # time, so a jar built against an older API fails at run time whatever it runs on.
           #
-          # This job only unpacks the SDK tarball - it never runs `mvn install` - so the
-          # tornado-* coordinates must be seeded here rather than relied on from whatever the
-          # build job happened to leave in a shared ~/.m2 (which silently served a stale,
-          # wrong-profile jar until the version string gained its -jdkNN suffix).
+          # Seeded from the unpacked SDK's own jars rather than relied on from whatever the build
+          # half of this job (or another job) left in the shared ~/.m2, which once silently served
+          # a stale, wrong-profile jar until the version string gained its -jdkNN suffix.
           TDIR="$TORNADOVM_HOME/share/java/tornado"
           VERSION=$(ls "$TDIR" | sed -n 's/^tornado-api-\(.*\)\.jar$/\1/p' | head -1)
           [ -n "$VERSION" ] || { echo "::error::could not resolve the SDK's tornado-api version"; exit 1; }
