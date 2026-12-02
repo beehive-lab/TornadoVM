@@ -329,6 +329,27 @@ made:
 
 The accumulator is an ordinary ``mmaFragment`` and is stored with ``mmaStore``.
 
+Swizzled and paired fragment loads
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These loads keep ``ldmatrix`` free of shared-memory bank conflicts without
+padding the tiles, and load two B fragments with one instruction:
+
+- ``mmaLoadASwizzled`` and ``mmaLoadATF32Swizzled`` (and
+  ``mmaLoadATF32SwizzledUnrounded``) read an A fragment from a tile stored with
+  a 128-byte XOR swizzle: the 16-byte chunk at byte offset ``o`` is stored at
+  ``o ^ (((o >> 7) & 7) << 4)``. Apply the same permutation to the copy that
+  fills the tile.
+- ``mmaLoadBPair`` loads the FP16/BF16 B fragments of two 16x8 sub-tiles with
+  one ``ldmatrix.x4.trans``; ``mmaLoadBPairSwizzled`` does the same on a
+  row-major B tile whose 16-byte chunk ``c`` of row ``r`` is stored at chunk
+  ``c ^ (r & 7)``. ``mmaPairLow`` and ``mmaPairHigh`` take the two fragments.
+- ``mmaPairLowTF32(pair)`` and ``mmaPairHighTF32(pair)`` split a four-register
+  result into two TF32 B fragments. For ``A x B^T`` with B stored transposed
+  (rows of k), store the B tile like an A tile with bit 3 of the row swapped
+  with bit 0 of the 16-byte chunk: ``mmaLoadATF32`` on it then returns the B
+  fragments of two adjacent n tiles in one ``ldmatrix.x4``.
+
 Launching kernels from the device (CUDA Dynamic Parallelism)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
