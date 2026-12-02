@@ -758,7 +758,7 @@ public final class CEmitter {
                     line(depth, label + ": ;");
                 }
             }
-            case S.Loop(var label, var b) -> loop(label, b, fallthrough, depth);
+            case S.Loop(var label, var b, var unroll) -> loop(label, b, unroll, fallthrough, depth);
             case S.Break(var label) -> line(depth, jump(label, true));
             case S.Continue(var label) -> line(depth, jump(label, false));
             case S.Switch(var sel, var cases, var d) -> {
@@ -875,7 +875,7 @@ public final class CEmitter {
         };
     }
 
-    private void loop(String label, List<S.Stmt> body, Set<String> fallthrough, int depth) {
+    private void loop(String label, List<S.Stmt> body, boolean unroll, Set<String> fallthrough, int depth) {
         // A jump to the loop's label (a continue of an outer loop) can only come from its body: the
         // label is written at the loop's start once the body shows it is needed.
         int start = out.length();
@@ -889,7 +889,7 @@ public final class CEmitter {
             inner = e;
         }
         var latch = latch(label, inner);
-        if (dialect.unrollPrivateStoreLoops() && storesPrivateAtVariableAddress(inner)) {
+        if ((unroll && dialect.unrollHints()) || (dialect.unrollPrivateStoreLoops() && storesPrivateAtVariableAddress(inner))) {
             line(depth, "#pragma unroll");
         }
         LoopFrame frame;
@@ -939,7 +939,7 @@ public final class CEmitter {
             boolean found = switch (stmt) {
                 case S.Continue(var label) -> label.equals(loop);
                 case S.If(var c, var t, var e) -> continues(loop, t) || continues(loop, e);
-                case S.Loop(var label, var b) -> continues(loop, b);
+                case S.Loop(var label, var b, var unroll) -> continues(loop, b);
                 case S.Labelled(var label, var b) -> continues(loop, b);
                 case S.Switch(var sel, var cases, var d) -> continues(loop, d) || cases.stream().anyMatch(c -> continues(loop, c.body()));
                 default -> false;

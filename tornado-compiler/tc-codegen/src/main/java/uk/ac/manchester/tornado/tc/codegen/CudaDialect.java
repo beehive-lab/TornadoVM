@@ -37,6 +37,11 @@ final class CudaDialect implements CDialect {
     }
 
     @Override
+    public boolean unrollHints() {
+        return true;
+    }
+
+    @Override
     public String integerName(int bits) {
         return switch (bits) {
             case 1 -> "bool";

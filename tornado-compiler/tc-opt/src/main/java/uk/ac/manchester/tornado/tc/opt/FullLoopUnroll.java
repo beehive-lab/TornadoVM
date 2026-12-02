@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.tc.opt;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import uk.ac.manchester.tornado.tc.ir.Block;
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -75,43 +76,55 @@ public final class FullLoopUnroll implements Pass {
         return changed;
     }
 
-    private static boolean tryUnroll(Function function, LoopForest.Loop loop) {
+    /**
+     * A loop of the shape this pass unrolls: a header and one body block, no allocations or calls,
+     * a constant start, step and bound, and at most {@link #MAX_TRIPS} ({@link #MAX_TRIPS_PRIVATE}
+     * when it touches a private array) iterations. {@code stay} is the successor of the header's
+     * branch that enters the body.
+     */
+    record Candidate(Block header, Block body, Inst headerExit, Inst latch, int stay, CountedLoop counted, int trips, boolean privateArray) {
+
+        /** Instructions in the header and body together. */
+        int size() {
+            return header.insts().size() + body.insts().size();
+        }
+    }
+
+    static Optional<Candidate> candidate(LoopForest.Loop loop) {
         var header = loop.header();
         if (loop.body().size() != 2 || header.hasAttribute("parallel")) {
-            return false;
+            return Optional.empty();
         }
         var body = loop.body().stream().filter(b -> b != header).findFirst().orElseThrow();
         var headerExit = header.terminator().orElse(null);
         var latch = body.terminator().orElse(null);
         if (headerExit == null || latch == null || !(headerExit.opcode() instanceof Opcode.CondBranch) || !(latch.opcode() instanceof Opcode.Branch)
                 || latch.successors().get(0).target() != header) {
-            return false;
+            return Optional.empty();
         }
         int stay = headerExit.successors().get(0).target() == body ? 0 : headerExit.successors().get(1).target() == body ? 1 : -1;
         if (stay < 0 || headerExit.successors().get(1 - stay).target() == body) {
-            return false;
+            return Optional.empty();
         }
         for (var b : List.of(header, body)) {
             for (var inst : b.insts()) {
                 if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call) {
-                    return false;
+                    return Optional.empty();
                 }
             }
         }
         // Induction variable: i = c0; i < bound (or another signed test); i = i + step, all constants.
         var counted = CountedLoop.of(loop).orElse(null);
         if (counted == null || counted.exit().isEmpty()) {
-            return false;
+            return Optional.empty();
         }
         var predicate = counted.exit().get().predicate();
-        var entryTerm = counted.entry().terminator();
-        int entryIndex = counted.entry().successor();
         var initValue = counted.constantInit();
         var boundValue = counted.constantBound();
         var stepValue = counted.constantStep();
         if (initValue.isEmpty() || boundValue.isEmpty() || stepValue.isEmpty() || stepValue.getAsLong() == 0 || !(predicate == IntPredicate.EQ || predicate == IntPredicate.NE
                 || predicate == IntPredicate.SLT || predicate == IntPredicate.SLE || predicate == IntPredicate.SGT || predicate == IntPredicate.SGE)) {
-            return false;
+            return Optional.empty();
         }
         long init = initValue.getAsLong();
         long bound = boundValue.getAsLong();
@@ -124,13 +137,28 @@ public final class FullLoopUnroll implements Pass {
         int trips = 0;
         for (long i = init; holds(predicate, i, bound) == (stay == 0); i = narrow ? (int) (i + step) : i + step) {
             if (++trips > maxTrips) {
-                return false;
+                return Optional.empty();
             }
         }
-        int size = header.insts().size() + body.insts().size();
-        if (size * (trips + 1) > (privateArray ? MAX_INSTS_PRIVATE : MAX_INSTS)) {
+        return Optional.of(new Candidate(header, body, headerExit, latch, stay, counted, trips, privateArray));
+    }
+
+    private static boolean tryUnroll(Function function, LoopForest.Loop loop) {
+        var candidate = candidate(loop).orElse(null);
+        if (candidate == null) {
             return false;
         }
+        int trips = candidate.trips();
+        if (candidate.size() * (trips + 1) > (candidate.privateArray() ? MAX_INSTS_PRIVATE : MAX_INSTS)) {
+            return false;
+        }
+        var header = candidate.header();
+        var body = candidate.body();
+        var headerExit = candidate.headerExit();
+        var latch = candidate.latch();
+        int stay = candidate.stay();
+        var entryTerm = candidate.counted().entry().terminator();
+        int entryIndex = candidate.counted().entry().successor();
 
         // Lay the iterations out in one block.
         var unrolled = function.newBlock(header.label() + ".unrolled");

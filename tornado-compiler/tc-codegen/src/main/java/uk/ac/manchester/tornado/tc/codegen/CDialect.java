@@ -155,6 +155,14 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         return false;
     }
 
+    /**
+     * Whether a loop TC marked {@code [unroll]} (a constant trip count, too large for TC's own
+     * unroller) is written with {@code #pragma unroll}, so the target compiler unrolls it fully.
+     */
+    default boolean unrollHints() {
+        return false;
+    }
+
     /** The same regions as arguments, passed on by a device launch. */
     String abiArguments();
 
