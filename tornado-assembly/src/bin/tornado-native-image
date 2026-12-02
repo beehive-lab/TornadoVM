@@ -39,8 +39,7 @@ for d in opencl cuda metal hip; do
 done
 mods=$mods${TORNADOVM_EXTRA_MODULES:+,$TORNADOVM_EXTRA_MODULES}
 access=ALL-UNNAMED,$mods
-jvm=(--enable-native-access="$access" -p "$jars" --add-modules "jdk.unsupported,java.management,jdk.management,$mods"
-     --add-opens java.base/java.lang=tornado.runtime)
+jvm=(--enable-native-access="$access" -p "$jars" --add-modules "jdk.unsupported,java.management,jdk.management,$mods")
 config=$out.native-config
 
 if [ $trace = 1 ]; then
