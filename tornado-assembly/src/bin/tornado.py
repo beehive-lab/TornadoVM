@@ -1017,6 +1017,9 @@ class TornadoVMRunnerTool():
         if (args.printBytecodes):
             tornadoFlags = tornadoFlags + __TORNADOVM_PRINT_BC__
 
+        if (args.printBytecodesStyle != None):
+            tornadoFlags = tornadoFlags + " -Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
+
         if (args.dump_bytecodes_dir != None):
             tornadoFlags = tornadoFlags + __TORNADOVM_DUMP_BYTECODES_DIR__ + args.dump_bytecodes_dir + " "
 
@@ -1402,6 +1405,29 @@ class TornadoVMRunnerTool():
         sys.exit(status)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(
@@ -1417,7 +1443,9 @@ def parseArguments():
     parser.add_argument('--printKernel', '-pk', action="store_true", dest="printKernel", default=False,
                         help="Print generated kernel (OpenCL, CUDA, HIP or Metal)")
     parser.add_argument('--printBytecodes', '-pbc', action="store_true", dest="printBytecodes", default=False,
-                        help="Print the generated TornadoVM bytecodes from the Task-Graphs")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--enableProfiler', action="store", dest="enable_profiler", default=None,
                         help="Enable the profiler {silent|console}")
     parser.add_argument('--dumpProfiler', action="store", dest="dump_profiler", default=None,
@@ -1471,7 +1499,8 @@ def parseArguments():
         parser.print_help()
         sys.exit(0)
 
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 

@@ -169,6 +169,18 @@ public class TornadoOptions {
     public static final boolean PRINT_BYTECODES = getBooleanValue("tornado.print.bytecodes", FALSE);
 
     /**
+     * How {@code tornado.print.bytecodes} and {@code tornado.dump.bytecodes.dir} show the bytecodes:
+     * {@code pretty} (a table, the default) or {@code legacy} (one {@code bc:} line per bytecode, as before).
+     */
+    public static final String PRINT_BYTECODES_STYLE = getProperty("tornado.print.bytecodes.style", "pretty");
+
+    /**
+     * Whether the bytecode table is coloured. Off when {@code NO_COLOR} is set
+     * (https://no-color.org).
+     */
+    public static final boolean PRINT_BYTECODES_COLOR = getBooleanValue("tornado.print.bytecodes.color", (System.getenv("NO_COLOR") == null || System.getenv("NO_COLOR").isEmpty()) ? TRUE : FALSE);
+
+    /**
      * Experimental (CUDA backend): route large one-shot host-to-device transfers (e.g. FIRST_EXECUTION
      * weight uploads) through a ring of pinned host staging buffers (the llama.cpp
      * "ring of 4" pattern). Each chunk is memcpy'd into a pinned slot and uploaded with

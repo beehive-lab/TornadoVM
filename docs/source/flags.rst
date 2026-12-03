@@ -34,7 +34,10 @@ Debugging and Logging
    ``--printKernel``        Prints generated OpenCL/CUDA kernels.
    ``--threadInfo``         Displays the number of threads used.
    ``--devices``            Lists available hardware devices.
+   ``--printBytecodes``     Prints the TornadoVM bytecodes of each execution as a table (see below).
    =======================  ============================================================================
+
+``--printBytecodes=legacy`` prints the one-line-per-bytecode ``bc:`` format of earlier releases.
 
 **JVM Flags**
 
@@ -50,6 +53,8 @@ Debugging and Logging
    ``-Dtornado.cuda.compile.profile=PROFILE``        Named NVRTC option bundle for the CUDA backend: ``default`` (no extra options), ``fast`` (``--use_fast_math --extra-device-vectorization``), ``debug`` (``-lineinfo``, so Nsight can attribute samples to the generated CUDA C) or ``repro`` (``--fmad=false``). Flags in ``tornado.cuda.compiler.flags`` and in a plan's ``withCompilerFlags(...)`` are added to the profile's; an option set there replaces the profile's option of the same name (NVRTC rejects an option given twice). Note that ``repro`` covers only NVRTC's half of multiply-add fusion; ``-Dtornado.enable.fma=false`` is needed as well to stop the compiler phase emitting an ``fma()`` call, and setting that now implies ``--fmad=false`` so the two combine without conflicting.
    ``-Dtornado.threadInfo=true``                     Displays the number of threads used.
    ``-Dtornado.print.bytecodes=true``                Prints TornadoVM Internal Bytecodes to stdout.
+   ``-Dtornado.print.bytecodes.style=STYLE``         How the bytecodes are shown: ``pretty`` (a table, the default) or ``legacy`` (one ``bc:`` line per bytecode).
+   ``-Dtornado.print.bytecodes.color=false``         Prints the bytecode table without colours. It is also off when the ``NO_COLOR`` environment variable is set.
    ``-Dtornado.dump.bytecodes.dir=FILENAME``         Dumps TornadoVM Internal Bytecodes to the specified file.
    ================================================  ============================================================================
 

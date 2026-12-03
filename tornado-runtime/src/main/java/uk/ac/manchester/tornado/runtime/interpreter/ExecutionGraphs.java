@@ -24,7 +24,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 
@@ -63,40 +62,41 @@ final class ExecutionGraphs {
         return handles.containsKey(graphId);
     }
 
-    /** One tab per log line issued inside a capture, so the captured region stands out. */
-    String logIndent() {
-        return capturing ? "\t" : "";
-    }
-
-    void beginCapture(StringBuilder log, int graphId) {
+    void beginCapture(BytecodeTrace log, int graphId) {
         if (!device.supportsExecutionGraphs()) {
             throw new TornadoBailoutRuntimeException("EXECUTION_GRAPH_BEGIN_CAPTURE bytecode reached a device that does not support execution graphs: " + device.getDeviceName());
         }
-        logBytecode(log, "EXECUTION_GRAPH_BEGIN_CAPTURE", graphId);
+        logBytecode(log, BytecodeTrace.Op.GRAPH_BEGIN_CAPTURE, graphId);
         device.beginExecutionGraphCapture(context.getExecutionPlanId());
         capturing = true;
+        if (log != null) {
+            log.capturing(true);
+        }
     }
 
     /**
      * Ends the capture and instantiates the graph. The capture stays open until the graph is
      * instantiated: if that fails, {@link #abortAfterFailure} abandons it.
      */
-    void endCapture(StringBuilder log, int graphId) {
-        logBytecode(log, "EXECUTION_GRAPH_END_CAPTURE", graphId);
+    void endCapture(BytecodeTrace log, int graphId) {
+        logBytecode(log, BytecodeTrace.Op.GRAPH_END_CAPTURE, graphId);
         handles.put(graphId, device.endExecutionGraphCaptureAndInstantiate(context.getExecutionPlanId()));
         capturing = false;
+        if (log != null) {
+            log.capturing(false);
+        }
     }
 
-    int launch(StringBuilder log, int graphId) {
-        logBytecode(log, "EXECUTION_GRAPH_LAUNCH", graphId);
+    int launch(BytecodeTrace log, int graphId) {
+        logBytecode(log, BytecodeTrace.Op.GRAPH_LAUNCH, graphId);
         return device.launchExecutionGraph(context.getExecutionPlanId(), handles.get(graphId));
     }
 
-    void destroy(StringBuilder log, int graphId) {
+    void destroy(BytecodeTrace log, int graphId) {
         final Long handle = handles.remove(graphId);
         if (handle != null) {
             device.destroyExecutionGraph(handle);
-            logBytecode(log, "EXECUTION_GRAPH_DESTROY", graphId);
+            logBytecode(log, BytecodeTrace.Op.GRAPH_DESTROY, graphId);
         }
     }
 
@@ -125,9 +125,9 @@ final class ExecutionGraphs {
         }
     }
 
-    private static void logBytecode(StringBuilder log, String bytecode, int graphId) {
-        if (TornadoOptions.LOG_BYTECODES()) {
-            log.append("bc: ").append(InterpreterUtilities.debugHighLightBC(bytecode)).append(" graphId=").append(graphId).append("\n");
+    private static void logBytecode(BytecodeTrace log, BytecodeTrace.Op bytecode, int graphId) {
+        if (log != null) {
+            log.graph(bytecode, graphId);
         }
     }
 }
