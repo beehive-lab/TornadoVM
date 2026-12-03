@@ -681,6 +681,9 @@ def composeAllOptions(args):
     if (args.printBytecodes):
         options = options + __TORNADOVM_PRINT_BC__
 
+    if (args.printBytecodesStyle != None):
+        options = options + "-Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
+
     if (args.jvmFlags != None):
         options = options + args.jvmFlags
 
@@ -1166,6 +1169,29 @@ def runTestTheWorldWithJunit(args):
             checkSystemStatus(os.system(command + " --params \"" + junitSelector(t.testName) + "\""), t.testName, junit=True)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(description='Tool to execute tests in Tornado')
@@ -1184,7 +1210,9 @@ def parseArguments():
     parser.add_argument('--junit', action="store_true", dest="junit", default=False,
                         help="Run with the JUnit Platform ConsoleLauncher")
     parser.add_argument('--printBytecodes', "-pbc", action="store_true", dest="printBytecodes", default=False,
-                        help="Print TornadoVM internal bytecodes")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--debug', "-d", action="store_true", dest="debugTornado", default=False,
                         help="Enable the Debug mode in Tornado")
     parser.add_argument('--fullDebug', action="store_true", dest="fullDebug", default=False,
@@ -1204,7 +1232,8 @@ def parseArguments():
                         help="Enable the profiler {silent|console}")
     parser.add_argument("--monitorClass", action="store", dest="monitorClass", default=None,
                         help="Monitor class to monitor the JVM process. Options: outOfMemoryMonitor")
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 
