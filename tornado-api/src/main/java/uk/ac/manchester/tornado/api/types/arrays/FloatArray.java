@@ -272,6 +272,23 @@ public final class FloatArray extends TornadoNativeArray {
     }
 
     /**
+     * Sets four consecutive float values starting at the specified element index from a {@link Float4}. On
+     * backends with vector stores this maps to a single 16-byte store, so {@code index} must be a multiple of 4.
+     *
+     * @param index
+     *         The element index of the first lane; must be a multiple of 4.
+     * @param value
+     *         The values for elements {@code index} to {@code index + 3}.
+     */
+    public void setFloat4(int index, Float4 value) {
+        // Unchecked, like set(int, float): device kernels cannot throw. Callers guarantee bounds and alignment.
+        set(index, value.getX());
+        set(index + 1, value.getY());
+        set(index + 2, value.getZ());
+        set(index + 3, value.getW());
+    }
+
+    /**
      * Gets the float value stored at the specified index of the {@link FloatArray} instance.
      *
      * @param index

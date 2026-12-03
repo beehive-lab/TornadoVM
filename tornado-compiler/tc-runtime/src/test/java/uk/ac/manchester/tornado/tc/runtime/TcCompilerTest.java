@@ -507,7 +507,7 @@ public class TcCompilerTest {
         var sum = review("sum", facts);
         assertTrue(sum.succeeded(), sum.diagnostics().toString());
         var src = sum.source();
-        assertTrue(src.contains("__shared__ float reduce_scratch[1024];") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
+        assertTrue(src.contains("__shared__ float reduce_scratch[1024] __attribute__((aligned(16)));") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
         var max = review("maxOf", facts);
         assertTrue(max.succeeded() && max.source().contains("java_fmaxf("), max.diagnostics().toString());
     }

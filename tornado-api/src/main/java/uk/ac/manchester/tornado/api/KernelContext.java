@@ -27,8 +27,10 @@ import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Float;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Half;
+import uk.ac.manchester.tornado.api.types.vectors.Float4;
 import uk.ac.manchester.tornado.api.types.vectors.Half2;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1172,6 +1174,16 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
+     * {@code tile[index + 3]}. {@code index} must be a multiple of four.
+     *
+     * <p>CUDA equivalent: {@code *(const float4 *) (tile + index)} ({@code LDS.128}).
+     */
+    public Float4 loadLocalFloat4(float[] tile, int index) {
+        return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
+    }
+
+    /**
      * Allocates a 4xs32 accumulator fragment for int8 MMA, initialised to the given value.
      *
      * <p>Its elements follow the same constant-index rules and lane mapping as the f32
@@ -1328,6 +1340,57 @@ public class KernelContext implements ExecutionContext {
         int lo = src.get(srcIndex).getHalfFloatValue() & 0xFFFF;
         int hi = src.get(srcIndex + 1).getHalfFloatValue() & 0xFFFF;
         dstTile[dstIndex] = lo | (hi << 16);
+    }
+
+    /** 32-bit words moved by one 16-byte copy or load. */
+    private static final int WORDS_PER_16_BYTES = 4;
+
+    /** 16-bit values packed in one 32-bit local-array word, low half first. */
+    private static final int HALVES_PER_WORD = 2;
+
+    /** Width and mask of one packed 16-bit value. */
+    private static final int HALF_BITS = 16;
+    private static final int HALF_MASK = 0xFFFF;
+
+    /**
+     * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
+     * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        dstTile[dstIndex] = (src.get(srcIndex) & HALF_MASK) | (src.get(srcIndex + 1) << HALF_BITS);
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of eight adjacent 16-bit values into
+     * {@code dstTile[dstIndex .. dstIndex + 3]} (CUDA {@code cp.async.cg}); {@code dstIndex} a multiple of
+     * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
+     */
+    public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
+        }
+    }
+
+    /**
+     * Asynchronous 4-byte global-to-shared copy of one float ({@code src[srcIndex]}) into
+     * {@code dstTile[dstIndex]}. See {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)}
+     * for the synchronization contract.
+     */
+    public void asyncCopyToLocal(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        dstTile[dstIndex] = src.get(srcIndex);
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of four adjacent floats into
+     * {@code dstTile[dstIndex .. dstIndex + 3]} (CUDA {@code cp.async.cg}). {@code dstIndex} and
+     * {@code srcIndex} must be multiples of four. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            dstTile[dstIndex + i] = src.get(srcIndex + i);
+        }
     }
 
     /**
