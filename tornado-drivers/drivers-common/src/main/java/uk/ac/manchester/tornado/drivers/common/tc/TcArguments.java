@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.annotations.Reduce;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
+import uk.ac.manchester.tornado.runtime.common.ValueObjectArguments;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
@@ -51,6 +52,7 @@ final class TcArguments {
         var parameterTypes = method.getParameterTypes();
         var declared = Modifier.isStatic(method.getModifiers()) ? parameterTypes : prepend(method.getDeclaringClass(), parameterTypes);
         var annotations = Modifier.isStatic(method.getModifiers()) ? method.getParameterAnnotations() : prepend(new java.lang.annotation.Annotation[0], method.getParameterAnnotations());
+        ValueObjectArguments.check(method, declared, arguments); // no null value objects (JEP 401 allows them, kernels do not)
         for (int i = 0; i < arguments.length; i++) {
             var argument = arguments[i];
             boolean reduced = i < annotations.length && java.util.Arrays.stream(annotations[i]).anyMatch(Reduce.class::isInstance);
