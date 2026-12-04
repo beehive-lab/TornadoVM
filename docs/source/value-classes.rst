@@ -35,8 +35,8 @@ TC turns ``z`` into the two floats ``z_re`` and ``z_im`` carried around the loop
 classes the same kernel is rejected: an identity object allocated in a kernel needs escape analysis
 to show it can be scalarized, and a value object never does.
 
-Requirements
-************
+What you need
+*************
 
 - A JDK 28 (or later) build. Value classes are a preview feature: compile the classes that declare
   or use them with ``javac --release 28 --enable-preview``, and run with
@@ -45,8 +45,8 @@ Requirements
   class files it reads (a preview class file whose class is not marked ``ACC_IDENTITY``), so no
   build option is needed. For ordinary class files nothing changes.
 
-Examples
-********
+Value-class examples
+********************
 
 ``tornado-examples/src/valhalla`` contains three device examples and a host benchmark. They are not
 part of the Maven build, because preview class files only run on the JDK release they target. CI
@@ -255,6 +255,25 @@ in 16 B, which is the layout of an OpenCL or CUDA ``float4[]``. That was measure
 internals (``jdk.internal.value.ValueClass``), which are not public and change between EA builds,
 so the probe is not kept in the repository. No public API reports whether an array is flat, or its
 layout, so a Java array cannot yet be handed to a device without a copy.
+
+Feedback for Project Valhalla
+*****************************
+
+What compiling value classes for GPUs showed:
+
+1. **JEP 401 semantics fit kernels exactly.** Without identity, and with final fields set in early
+   construction, a value object is its fields: TC scalarizes every reference to one with no analysis
+   and no fallback. The rules that needed care were nullability (refused on the host, above) and
+   value classes that hold identity objects (``==`` on them is refused).
+2. **Null-restricted, non-atomic 128-bit values matter.** ``float4``, ``double2`` and complex
+   numbers are the basic data of GPU code. A flat ``Float4![]`` in 16-byte elements, as measured
+   above through JDK internals, could go to a device without being copied element by element.
+3. **Layout access for flat arrays.** Even with flat arrays, a GPU runtime needs their layout
+   (element size, field offsets, where the null flags are), or a ``MemorySegment`` view of them, to
+   move them without copying. Today that is only in JDK internals.
+4. **Tools compiled for older releases** detect value classes from raw ``ACC_IDENTITY`` bits, or
+   by calling ``Class.isValue()`` reflectively, because ``AccessFlag.IDENTITY`` and
+   ``Class.isValue()`` are preview APIs. This works; it is a data point, not a problem.
 
 Limitations and next steps
 **************************

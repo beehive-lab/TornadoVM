@@ -46,6 +46,10 @@ import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
  *
  * <p>Error code: {@code TC-E1015} such a value used where it cannot be split (returned from the
  * kernel, passed to a call that was not inlined, printed or stored).</p>
+ *
+ * <p>For value objects this is JEP 401's <em>reference scalarization</em>, done for every reference
+ * rather than at the JVM's discretion: a kernel has no heap to keep a value object in, and nothing in
+ * it can tell a scalarized reference from a pointer.</p>
  */
 public final class ValueObjects {
 

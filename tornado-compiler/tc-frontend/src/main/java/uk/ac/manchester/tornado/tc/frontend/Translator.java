@@ -142,9 +142,11 @@ final class Translator {
     /** Value classes looked up so far, by internal name (empty: an identity class). */
     private final Map<String, Optional<ValueClasses.ValueClass>> valueClasses = new HashMap<>();
     /**
-     * The value class whose constructor this is, else null. A value constructor is translated as a
-     * function of its arguments that returns the new value object: local 0 starts as the object with
-     * zero fields, each field store replaces it, and {@code return} returns it.
+     * The value class whose constructor this is, else null. A value constructor runs entirely in early
+     * construction (JEP 401, JEP 539): it sets the larval object's strict fields and then calls
+     * {@code super()}, and {@code this} cannot escape before that. So it is translated as a function of
+     * its arguments that returns the new value object: local 0 starts as the larval object with zero
+     * fields, each field store replaces it, and {@code return} returns it.
      */
     private final Type.ValueType constructing;
     /**
@@ -698,7 +700,7 @@ final class Translator {
                 var rhs = pop();
                 var lhs = pop();
                 if (lhs.type() instanceof Type.ValueType || rhs.type() instanceof Type.ValueType) {
-                    // Value objects have no identity: == tests whether they are substitutable (same class, same field values).
+                    // Value objects have no identity: == tests whether they are indistinguishable (JEP 401).
                     var same = valueEquals(lhs, rhs, insn.bci());
                     conditionalBranch(block, op == IF_ACMPEQ ? same : b.icmp(IntPredicate.EQ, same, b.constInt(Type.I1, 0)), insn);
                     break;
@@ -1546,10 +1548,10 @@ final class Translator {
     }
 
     /**
-     * {@code lhs == rhs} for value objects (JEP 401: two value objects are {@code ==} when they are
-     * substitutable): the same class and the same field values, primitive fields compared by their
-     * bits (so NaN equals the same NaN, and 0.0 is not -0.0) and value-object fields in turn. Objects
-     * of different classes are never equal. A field of an identity class ({@code Float4} and the other
+     * {@code lhs == rhs} for value objects, as JEP 401 defines it: they are indistinguishable when they
+     * are instances of the same value class, their primitive-typed fields store the same bit patterns
+     * (so NaN equals the same NaN, and 0.0 is not -0.0), and their value-object fields are
+     * indistinguishable in turn. Objects of different classes are never equal. A field of an identity class ({@code Float4} and the other
      * vectors, {@code HalfFloat}) is compared by identity in Java, which the kernel's copy of it does
      * not have: {@code ==} on such a value class is refused (TC-E1015).
      */
