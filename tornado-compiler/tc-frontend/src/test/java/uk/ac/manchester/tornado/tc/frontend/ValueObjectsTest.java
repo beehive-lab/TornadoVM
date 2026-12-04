@@ -27,7 +27,7 @@ import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.IrPrinter;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
 
-/** Value objects split into their fields, on IR text (so on any JDK: no value class is compiled here). */
+/** Objects reduced to their fields, split into those fields (IR text). */
 public class ValueObjectsTest {
 
     private static final String C = "value<pkg.C{re: f32, im: f32}>";

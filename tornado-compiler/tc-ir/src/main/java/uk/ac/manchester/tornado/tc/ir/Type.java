@@ -130,14 +130,16 @@ public sealed interface Type {
     }
 
     /**
-     * An object of a Java value class (JEP 401): it has no identity and its fields are final, so it is
-     * exactly the tuple of its field values. Only legal before the frontend splits every value object
-     * into its fields, right after inlining. Fields keep the type Java computes with ({@code i32} for
-     * byte, short, char and boolean fields); a field may itself be a value object.
+     * An object reduced to its fields: an object of a Java value class (JEP 401), which has no identity
+     * and final fields, or an object the kernel allocates that escape analysis has shown never leaves
+     * it. Either is exactly the tuple of its field values. Only legal before the frontend splits every
+     * such value into its fields, right after inlining. Fields keep the type Java computes with
+     * ({@code i32} for sub-int fields of value classes; the memory width for allocated objects); a field
+     * may itself be such a value.
      */
     record ValueType(String className, java.util.List<Field> fields) implements Type {
 
-        /** A field of a value class. */
+        /** A field of the object. */
         public record Field(String name, Type type) {
             public Field {
                 if (!(type instanceof IntType || type instanceof FloatType || type instanceof VectorType || type instanceof ValueType)) {

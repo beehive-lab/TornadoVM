@@ -130,7 +130,13 @@ final class Translator {
     /** A read-only table of constants ({@link #constantTable}). */
     static final String TABLE = "tc.table";
 
-    // Value objects (JEP 401 value classes): tuples of their fields until ValueObjects splits them.
+    /**
+     * An object the kernel allocates ({@code new C(..)} of an application class): its operands are its
+     * fields' initial (zero) values and its {@code fields} immediate their names. {@link EscapeAnalysis}
+     * reduces it to its fields or refuses it (TC-E1011).
+     */
+    static final String OBJECT_NEW = "tornado.object.new";
+    // Objects reduced to their fields: tuples of field values until ValueObjects splits them.
     static final String VALUE_MAKE = "tornado.value.make", VALUE_GET = "tornado.value.get", VALUE_WITH = "tornado.value.with";
     private static final String UNINITIALISED = "tc.uninitialised";
     /** Value classes looked up so far, by internal name (empty: an identity class). */
@@ -966,7 +972,7 @@ final class Translator {
                     // only its fields, whatever the kernel does with it.
                     push(new Inst(new Opcode.Intrinsic(UNINITIALISED), valueClass(classFile.constants().className(insn.index()), insn.bci()).get().type()));
                 } else if (op == NEW) {
-                    throw error("TC-E1011", "allocating an object (" + classFile.constants().className(insn.index()).replace('/', '.') + ") is not supported in kernels", insn.bci());
+                    push(allocation(classFile.constants().className(insn.index()), insn.bci()));
                 } else if (op >= IRETURN && op <= DRETURN || op == ARETURN && !stack.isEmpty()) {
                     // A device method may return any value it has (arrays, objects, f16, vectors, enum
                     // ordinals): it is inlined. Kernels return void; the verifier checks the type.
@@ -1263,6 +1269,49 @@ final class Translator {
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------- objects the kernel allocates
+
+    /**
+     * {@code new C}: an allocation with C's instance fields (its superclasses' first) at zero, for
+     * {@link EscapeAnalysis}. JDK and TornadoVM API classes, and classes with fields that are not
+     * primitives, {@code HalfFloat}s or vectors, are refused (TC-E1011).
+     */
+    private Value allocation(String className, int bci) {
+        var refuse = (java.util.function.Function<String, FrontendError>) why -> error("TC-E1011", "allocating an object (" + className.replace('/', '.') + ") is not supported in kernels: " + why, bci);
+        if (className.startsWith("java/") || className.startsWith("jdk/") || className.startsWith("sun/") || className.startsWith("uk/ac/manchester/tornado/api/")) {
+            throw refuse.apply("only application classes can be allocated in a kernel");
+        }
+        var chain = new ArrayList<ClassFile>();
+        for (var name = className; !name.equals("java/lang/Object") && !name.equals("java/lang/Record");) {
+            var cf = source.classFile(name);
+            if (cf.isEmpty()) {
+                throw refuse.apply("class " + name.replace('/', '.') + " cannot be read");
+            }
+            if (name.startsWith("java/") || name.startsWith("jdk/")) {
+                throw refuse.apply("it extends " + name.replace('/', '.'));
+            }
+            chain.add(0, cf.get());
+            name = cf.get().superName().orElse("java/lang/Object");
+        }
+        var names = new ArrayList<String>();
+        var zeros = new ArrayList<Value>();
+        for (var cf : chain) {
+            for (var field : cf.instanceFields()) {
+                var type = Bindings.elementType(field.descriptor());
+                boolean scalar = field.descriptor().length() == 1 || field.descriptor().equals("L" + Bindings.HALF_FLOAT + ";") || type instanceof Type.VectorType;
+                if (!scalar || !(type instanceof Type.IntType || type instanceof Type.FloatType || type instanceof Type.VectorType)) {
+                    throw refuse.apply("field " + field.name() + " holds a reference (" + field.descriptor() + "); only objects with primitive, HalfFloat and vector fields can live in a kernel");
+                }
+                if (names.contains(field.name())) {
+                    throw refuse.apply("two fields are called " + field.name());
+                }
+                names.add(field.name());
+                zeros.add(zeroOf(type));
+            }
+        }
+        return builder.intrinsic(OBJECT_NEW, Immediates.of("fields", String.join(",", names)), Bindings.type("L" + className + ";"), zeros);
     }
 
     /** The descriptor's type, with enum classes as their ordinal ({@code i32}). */
@@ -1810,6 +1859,9 @@ final class Translator {
         if (ref.name().equals("<init>") && !args.isEmpty() && args.get(0).type() instanceof Type.ValueType) {
             valueConstructorCall(ref, args, insn.bci());
             return;
+        }
+        if (ref.name().equals("<init>") && (ref.owner().equals("java/lang/Object") || ref.owner().equals("java/lang/Record")) && !args.isEmpty() && args.get(0).type() instanceof Type.ObjectType) {
+            return; // super() of an object the kernel allocates: Object and Record have no state
         }
         var enumOwner = source.enumInfo(ref.owner());
         if (enumOwner.isPresent() && ref.name().equals("ordinal") && ref.descriptor().equals("()I")) {

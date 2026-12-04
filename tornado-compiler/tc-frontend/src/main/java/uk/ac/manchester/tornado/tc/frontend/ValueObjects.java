@@ -35,15 +35,16 @@ import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
 
 /**
- * Splits value objects (JEP 401 value classes, see {@link ValueClasses}) into their fields, once the
- * kernel's calls are inlined. A value object has no identity and cannot change, so every value of a
- * value class -- made by {@code tornado.value.make}, changed field by field in its constructor by
+ * Splits objects reduced to their fields ({@link uk.ac.manchester.tornado.tc.ir.Type.ValueType}) into
+ * those fields, once the kernel's calls are inlined: value objects of JEP 401 value classes (see
+ * {@link ValueClasses}), which have no identity and cannot change, and objects the kernel allocates that
+ * {@link EscapeAnalysis} keeps in the kernel. Neither can be observed other than through its fields, so
+ * every such value -- made by {@code tornado.value.make}, changed field by field by
  * {@code tornado.value.with}, or merged at a block argument -- is just the list of its field values:
- * each {@code tornado.value.get} becomes the field's value, and each block argument of a value class
- * becomes one argument per field. No escape analysis is needed, and code generation never sees an
- * object.
+ * each {@code tornado.value.get} becomes the field's value, and each block argument becomes one
+ * argument per scalar field. Code generation never sees an object.
  *
- * <p>Error code: {@code TC-E1015} a value object used where it cannot be split (returned from the
+ * <p>Error code: {@code TC-E1015} such a value used where it cannot be split (returned from the
  * kernel, passed to a call that was not inlined, printed or stored).</p>
  */
 public final class ValueObjects {
@@ -51,7 +52,7 @@ public final class ValueObjects {
     private ValueObjects() {
     }
 
-    /** Whether {@code function} has any value of a value class. */
+    /** Whether {@code function} has any object reduced to its fields. */
     public static boolean uses(Function function) {
         for (var block : function.blocks()) {
             for (var arg : block.args()) {

@@ -391,9 +391,12 @@ public class ValhallaKernelsTest {
         fails("selfContaining", "TC-E1015", "contains itself");
     }
 
+    /** An identity record needs escape analysis to prove what a value record guarantees; this one stays in the kernel. */
     @Test
-    public void identityRecordsAreStillObjects() {
-        fails("identityRecord", "TC-E1011", "IdentityComplex");
+    public void identityRecordsGoThroughEscapeAnalysis() {
+        var c = compile("identityRecord", TargetCaps.OPENCL_GENERIC);
+        assertTrue(c.succeeded(), c.diagnostics().toString());
+        assertFalse(c.source().contains("IdentityComplex"), c.source());
     }
 
     @Test
