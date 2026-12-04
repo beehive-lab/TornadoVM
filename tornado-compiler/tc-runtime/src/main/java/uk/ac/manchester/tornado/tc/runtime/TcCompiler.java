@@ -62,6 +62,8 @@ import uk.ac.manchester.tornado.tc.tornado.Legality;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.frontend.LocalArrays;
 import uk.ac.manchester.tornado.tc.frontend.LocalCollections;
+import uk.ac.manchester.tornado.tc.frontend.EscapeAnalysis;
+import uk.ac.manchester.tornado.tc.frontend.ValueObjects;
 import uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering;
 import uk.ac.manchester.tornado.tc.tornado.TileTyping;
 import uk.ac.manchester.tornado.tc.tornado.ReductionLowering;
@@ -230,6 +232,12 @@ public final class TcCompiler {
         var module = translated.module().get();
         var function = module.functions().get(0);
         if (module.functions().size() > 1 && !Inliner.run(module, function).isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        if (EscapeAnalysis.uses(function) && !EscapeAnalysis.run(function).isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        if (ValueObjects.uses(function) && !ValueObjects.run(function).isEmpty()) {
             return java.util.Optional.empty();
         }
         if (!LocalCollections.run(function).isEmpty()) {
@@ -507,6 +515,10 @@ public final class TcCompiler {
 
     private static final List<Step> PIPELINE = List.of(
             new Step("inline", c -> c.module != null && c.module.functions().size() > 1, c -> Inliner.run(c.module, c.function), Verifier.Stage.PRE_ABI),
+            // Objects the kernel allocates: escape analysis reduces each to its fields (or refuses it), and
+            // the fields become plain values once the objects' methods are inlined.
+            new Step("escape-analysis", c -> c.module != null && EscapeAnalysis.uses(c.function), c -> EscapeAnalysis.run(c.function), Verifier.Stage.PRE_ABI),
+            new Step("value-objects", c -> c.module != null && ValueObjects.uses(c.function), c -> ValueObjects.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("local-collections", c -> c.module != null, c -> LocalCollections.run(c.function), Verifier.Stage.PRE_ABI),
             // Before anything lowers what a device function may not use, so the refusal names it.
             new Step("device-function", c -> c.options.deviceFunction(), c -> c.deviceFunctionDescriptor == null
