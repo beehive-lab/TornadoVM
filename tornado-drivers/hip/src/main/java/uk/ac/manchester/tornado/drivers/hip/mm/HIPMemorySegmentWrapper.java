@@ -54,13 +54,18 @@ public class HIPMemorySegmentWrapper implements XPUBuffer {
      * </p>
      *
      * <p>
-     * Only sub-sector misalignment costs anything, so <b>32 bytes is sufficient</b> and is the default. Measured on an
-     * RTX 4090 (sm_89) by sweeping the base offset of a single compiled kernel, varying nothing else: a payload on a
-     * 32-, 64- or 128-byte boundary all give 4.00 sectors per request, while the current 16-byte offset gives 5.00.
-     * Aligning to 128 instead would pad every buffer by 112 bytes rather than 16 for the same sector count.
+     * For generated kernels only sub-sector misalignment costs anything: on an RTX 4090 (sm_89), sweeping the base
+     * offset of a single compiled kernel, a payload on a 32-, 64- or 128-byte boundary all give 4.00 sectors per
+     * request, while a 16-byte offset gives 5.00.
+     * </p>
+     *
+     * <p>
+     * Library GEMMs are pickier. On an AMD Radeon AI PRO R9700 (gfx1201), prefill built on hipBLAS runs 12-19% slower end to end
+     * with payloads 32 bytes aligned than with payloads 256 bytes aligned, so <b>256 bytes</b> is the default. It
+     * pads each buffer by at most 240 bytes.
      * </p>
      */
-    private static final long PAYLOAD_ALIGNMENT = Long.getLong("tornado.hip.payloadAlignment", 32L);
+    private static final long PAYLOAD_ALIGNMENT = Long.getLong("tornado.hip.payloadAlignment", 256L);
 
     /**
      * Bytes prepended to the device allocation so that {@code base + HEADER_PAD + ARRAY_HEADER} is
