@@ -74,6 +74,7 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
             Map.entry("cublasSgemmStridedBatched", HipBlasLibraryProvider::sgemmStridedBatched), //
             Map.entry("cublasGemmExFP16", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_16F)), //
             Map.entry("cublasGemmExFP16FP32", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_32F)), //
+            Map.entry("cublasGemmExFP16FP32At", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_32F)), //
             Map.entry("cublasGemmExBF16", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16BF, CudaDataType.CUDA_R_16BF)), //
             Map.entry("cublasGemmExBF16FP32", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16BF, CudaDataType.CUDA_R_32F)));
 
@@ -271,6 +272,21 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
     }
 
     /**
+     * Byte offset of the output pointer: the 14th argument of the {@code ...At} variants counts
+     * output elements; the plain forms have none.
+     */
+    private static long outputOffsetBytes(LibraryInvocation invocation, CudaDataType outputType) {
+        if (invocation.getNumArgs() < 14) {
+            return 0L;
+        }
+        long bytes = switch (outputType) {
+            case CUDA_R_32F -> Float.BYTES;
+            default -> Short.BYTES;
+        };
+        return (int) invocation.getArg(13) * bytes;
+    }
+
+    /**
      * (transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc) with FP16
      * inputs, the given output type, and FP32 Tensor Core accumulation.
      */
@@ -287,7 +303,7 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
                 invocation.getDevicePointer(8), inputType.value(), //
                 (int) invocation.getArg(9), //
                 (float) invocation.getArg(10), //
-                invocation.getDevicePointer(11), outputType.value(), //
+                invocation.getDevicePointer(11) + outputOffsetBytes(invocation, outputType), outputType.value(), //
                 (int) invocation.getArg(12), //
                 HIPBLAS_COMPUTE_32F, HIPBLAS_GEMM_DEFAULT);
     }
