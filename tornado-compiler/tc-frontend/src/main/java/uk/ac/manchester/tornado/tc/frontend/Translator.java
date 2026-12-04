@@ -130,6 +130,26 @@ final class Translator {
     /** A read-only table of constants ({@link #constantTable}). */
     static final String TABLE = "tc.table";
 
+    // Value objects (JEP 401 value classes): tuples of their fields until ValueObjects splits them.
+    static final String VALUE_MAKE = "tornado.value.make", VALUE_GET = "tornado.value.get", VALUE_WITH = "tornado.value.with";
+    private static final String UNINITIALISED = "tc.uninitialised";
+    /** Value classes looked up so far, by internal name (empty: an identity class). */
+    private final Map<String, Optional<ValueClasses.ValueClass>> valueClasses = new HashMap<>();
+    /**
+     * The value class whose constructor this is, else null. A value constructor is translated as a
+     * function of its arguments that returns the new value object: local 0 starts as the object with
+     * zero fields, each field store replaces it, and {@code return} returns it.
+     */
+    private final Type.ValueType constructing;
+    /**
+     * Vector values a value object holds (stored into one, or read from one). In Java the value object
+     * holds a reference to the mutable vector, while the kernel copies it: changing such a vector with a
+     * setter would make the two differ, so it is refused (TC-E1015).
+     */
+    private final Set<Value> vectorsInValues = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** The instruction being translated, for diagnostics raised away from it. */
+    private int currentBci;
+
     private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind) {
         this(source, classFile, method, kind, null);
     }
@@ -148,7 +168,10 @@ final class Translator {
         }
         var returnDescriptor = method.descriptor().substring(method.descriptor().indexOf(')') + 1);
         var functionName = name != null ? name : kind == Function.Kind.KERNEL ? simpleClass + "." + method.name() : calleeName(classFile.name(), method.name(), method.descriptor());
-        this.function = new Function(functionName, kind, kind == Function.Kind.KERNEL && boxType(returnDescriptor).isEmpty() ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor));
+        this.constructing = method.name().equals("<init>") && classFile.isValueClass() ? valueClass(classFile.name(), 0).map(ValueClasses.ValueClass::type).orElse(null) : null;
+        Type returnType = constructing != null ? constructing
+                : kind == Function.Kind.KERNEL && boxType(returnDescriptor).isEmpty() ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor);
+        this.function = new Function(functionName, kind, returnType);
         this.ssa = new SsaVariables(function, preds, (key, block) -> error("TC-E1006", "read of " + SsaVariables.describe(key) + " before it is assigned", insns.get(startIndex.getOrDefault(block, 0)).bci()));
     }
 
@@ -188,16 +211,33 @@ final class Translator {
         // receiver the runtime passes as the first argument) takes `this` first, in slot 0.
         var params = parameterDescriptors(method.descriptor());
         int slot = 0;
-        if (!method.isStatic()) {
+        builder = new IrBuilder(entry);
+        if (constructing != null) {
+            // A value constructor takes no receiver: it makes the object, which starts with zero fields.
+            var zeros = constructing.fields().stream().map(f -> zeroOf(f.type())).toList();
+            ssa.write(localKey(0, 'A'), entry, builder.intrinsic(VALUE_MAKE, constructing, zeros));
+            slot = 1;
+        } else if (!method.isStatic()) {
+            if (function.kind() == Function.Kind.KERNEL && classFile.isValueClass()) {
+                throw error("TC-E1015", "an instance method of value class " + classFile.name().replace('/', '.') + " cannot be a task: make it static and pass the object as a parameter", 0);
+            }
             var self = entry.addArg(typeOf("L" + classFile.name() + ";"), "this");
             ssa.write(localKey(0, 'A'), entry, self);
             slot = 1;
         }
-        builder = new IrBuilder(entry);
         for (var descriptor : params) {
             // Enum values are ordinals inside the kernel; a kernel's own parameters come from the host.
             var type = function.kind() == Function.Kind.KERNEL ? Bindings.type(descriptor) : typeOf(descriptor);
             var name = code.localAt(slot, 0).map(ClassFile.LocalVariable::name).orElse("arg" + slot);
+            var valueParam = function.kind() == Function.Kind.KERNEL && descriptor.startsWith("L") ? valueClass(descriptor.substring(1, descriptor.length() - 1), 0) : Optional.<ValueClasses.ValueClass>empty();
+            if (valueParam.isPresent()) {
+                // A value object from the host: its device copy is read once, field by field, and the
+                // kernel computes with the value (it cannot change it, so nothing is written back).
+                var object = entry.addArg(type, name);
+                ssa.write(localKey(slot, 'A'), entry, valueFromObject(object, valueParam.get(), name));
+                slot++;
+                continue;
+            }
             var box = boxType(descriptor);
             if (box.isPresent()) {
                 Value value;
@@ -490,6 +530,7 @@ final class Translator {
 
     /** Translates {@code insn} (index {@code i}); returns the index of the last instruction consumed. */
     private int translate(Block block, Insn insn, int i) {
+        currentBci = insn.bci();
         int op = insn.opcode();
         var b = builder;
         switch (op) {
@@ -643,6 +684,12 @@ final class Translator {
             case IF_ACMPEQ, IF_ACMPNE -> {
                 var rhs = pop();
                 var lhs = pop();
+                if (lhs.type() instanceof Type.ValueType || rhs.type() instanceof Type.ValueType) {
+                    // Value objects have no identity: == compares their fields (substitutability).
+                    var same = valueEquals(lhs, rhs, insn.bci());
+                    conditionalBranch(block, op == IF_ACMPEQ ? same : b.icmp(IntPredicate.EQ, same, b.constInt(Type.I1, 0)), insn);
+                    break;
+                }
                 // Enum constants are ordinals: comparing them is comparing integers.
                 if (!lhs.type().equals(Type.I32) || !rhs.type().equals(Type.I32)) {
                     throw error("TC-E1002", "reference comparisons are not supported in kernels", insn.bci());
@@ -697,13 +744,31 @@ final class Translator {
                         b.intrinsic(function.kind() == Function.Kind.KERNEL ? "tornado.vector.store_param" : PARAM_UNCHANGED, Type.VOID, List.of(param, current));
                     }
                 });
-                b.ret();
+                if (constructing != null) {
+                    b.ret(ssa.read(localKey(0, 'A'), block, constructing, "this")); // the object the constructor made
+                } else {
+                    b.ret();
+                }
             }
             case GETFIELD, GETSTATIC -> {
                 var ref = classFile.constants().member(insn.index());
                 Value receiver = op == GETFIELD ? pop() : null;
                 if (isWriteOnly(receiver)) {
                     throw error("TC-E1011", "allocating an object (" + receiver.type().text() + ") is not supported in kernels: only its constructor and setters may use it", insn.bci());
+                }
+                if (receiver != null && (receiver.type() instanceof Type.ValueType || ApiTypes.UNRESOLVED.equals(receiver.type())) && valueClass(ref.owner(), insn.bci()).isPresent()) {
+                    // A field of a value object: one element of its tuple.
+                    var valueType = valueClass(ref.owner(), insn.bci()).get().type();
+                    int index = valueType.index(ref.name());
+                    if (index < 0) {
+                        throw error("TC-E1015", "value class " + valueType.className() + " has no instance field " + ref.name(), insn.bci());
+                    }
+                    var field = b.intrinsic(VALUE_GET, Immediates.of("field", ref.name()), valueType.fields().get(index).type(), List.of(receiver));
+                    if (field.type() instanceof Type.VectorType) {
+                        vectorsInValues.add(field);
+                    }
+                    push(field);
+                    break;
                 }
                 if (receiver != null && receiver.type() instanceof Type.ObjectType && Bindings.field(ref.owner(), ref.name()).isEmpty()) {
                     // A field of an object argument: read from its device copy (laid out like the JVM object).
@@ -763,6 +828,28 @@ final class Translator {
                 var ref = classFile.constants().member(insn.index());
                 var value = pop();
                 var receiver = pop();
+                if (receiver.type() instanceof Type.ValueType || valueClass(ref.owner(), insn.bci()).isPresent()) {
+                    // Only a value class's own constructor sets its fields (they are final and strict),
+                    // always on `this`: the object in local 0 is replaced by one with the field set. The
+                    // receiver on the stack is not used, as it may be a copy merged across a branch.
+                    if (constructing == null || !ref.owner().replace('/', '.').equals(constructing.className())) {
+                        throw error("TC-E1015", "a field of value class " + ref.owner().replace('/', '.') + " is set outside its constructor", insn.bci());
+                    }
+                    int index = constructing.index(ref.name());
+                    if (index < 0) {
+                        throw error("TC-E1015", "value class " + constructing.className() + " has no instance field " + ref.name(), insn.bci());
+                    }
+                    var self = localKey(0, 'A');
+                    var current = ssa.read(self, block, constructing, "this");
+                    var stored = canonicalField(value, ref.descriptor());
+                    if (stored.type() instanceof Type.VectorType) {
+                        vectorsInValues.add(stored);
+                    }
+                    var updated = b.intrinsic(VALUE_WITH, Immediates.of("field", ref.name()), constructing, List.of(current, stored));
+                    ssa.write(self, block, updated);
+                    replaceOnStack(v -> v == current, updated);
+                    break;
+                }
                 if (!(receiver.type() instanceof Type.ObjectType)) {
                     throw error("TC-E1003", "field writes are only supported on object arguments", insn.bci());
                 }
@@ -874,12 +961,21 @@ final class Translator {
                     var exception = new Inst(new Opcode.Intrinsic("tc.uninitialised"), new Type.ObjectType(ARITHMETIC_EXCEPTION));
                     exceptionCodes.put(exception, ERRC_OVERFLOW);
                     push(exception);
+                } else if (op == NEW && valueClass(classFile.constants().className(insn.index()), insn.bci()).isPresent()) {
+                    // A value object, made by its constructor (see invoke): it has no identity, so it is
+                    // only its fields, whatever the kernel does with it.
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), valueClass(classFile.constants().className(insn.index()), insn.bci()).get().type()));
                 } else if (op == NEW) {
                     throw error("TC-E1011", "allocating an object (" + classFile.constants().className(insn.index()).replace('/', '.') + ") is not supported in kernels", insn.bci());
                 } else if (op >= IRETURN && op <= DRETURN || op == ARETURN && !stack.isEmpty()) {
                     // A device method may return any value it has (arrays, objects, f16, vectors, enum
                     // ordinals): it is inlined. Kernels return void; the verifier checks the type.
-                    b.ret(pop());
+                    var result = pop();
+                    if (result.type() instanceof Type.ValueType && !result.type().equals(function.returnType())) {
+                        throw error("TC-E1015", "a value object (" + ((Type.ValueType) result.type()).className() + ") is returned as " + function.returnType().text()
+                                + ": value objects cannot be used as Object or an interface in kernels", insn.bci());
+                    }
+                    b.ret(result);
                 } else {
                     throw error("TC-E1002", "bytecode '" + Bytecode.name(op) + "' is not supported in kernels", insn.bci());
                 }
@@ -982,6 +1078,10 @@ final class Translator {
      * slot and stack entry that held the old value holds the new one.
      */
     private void rebind(Value old, Value replacement) {
+        if (old.type() instanceof Type.VectorType && vectorsInValues.contains(old)) {
+            throw error("TC-E1015", "a vector held by a value object is changed: Java would change the object's vector too, the kernel would not;"
+                    + " build a new vector (and value object) instead", currentBci);
+        }
         var rebuilt = new ArrayDeque<Value>();
         for (var v : stack) {
             rebuilt.addLast(v == old ? replacement : v);
@@ -1174,7 +1274,168 @@ final class Translator {
         if (descriptor.startsWith("L") && source.enumInfo(descriptor.substring(1, descriptor.length() - 1)).isPresent()) {
             return Type.I32;
         }
-        return Bindings.type(descriptor);
+        var type = Bindings.type(descriptor);
+        if (type instanceof Type.ObjectType && descriptor.startsWith("L")) {
+            var value = valueClass(descriptor.substring(1, descriptor.length() - 1), currentBci);
+            if (value.isPresent()) {
+                return value.get().type();
+            }
+        }
+        return type;
+    }
+
+    // ---------------------------------------------------------------- value objects (JEP 401)
+
+    /** The value class {@code internalName} (empty for an identity class); TC-E1015 for one TC cannot compile. */
+    private Optional<ValueClasses.ValueClass> valueClass(String internalName, int bci) {
+        var known = valueClasses.get(internalName);
+        if (known != null) {
+            return known;
+        }
+        try {
+            var found = ValueClasses.of(source, internalName);
+            valueClasses.put(internalName, found);
+            return found;
+        } catch (ValueClasses.Unsupported e) {
+            throw error("TC-E1015", e.getMessage(), bci);
+        }
+    }
+
+    private static boolean isUninitialised(Value v) {
+        return v instanceof Inst i && i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(UNINITIALISED);
+    }
+
+    /** Replaces every operand-stack entry that {@code matches} with {@code replacement}. */
+    private void replaceOnStack(java.util.function.Predicate<Value> matches, Value replacement) {
+        var rebuilt = new ArrayDeque<Value>();
+        for (var v : stack) {
+            rebuilt.addLast(matches.test(v) ? replacement : v);
+        }
+        stack = rebuilt;
+    }
+
+    /**
+     * {@code new C(args)} or, in a constructor of C, {@code this(args)} or {@code super()}. A value
+     * constructor is a function of the arguments that returns the object; the call's result replaces
+     * every copy of the receiver: the copies {@code dup} left on the stack (also when they were merged
+     * across a branch, as for {@code new C(c ? a : b)}), or local 0 for {@code this(args)}.
+     */
+    private void valueConstructorCall(uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, List<Value> args, int bci) {
+        var receiver = args.get(0);
+        var made = valueClass(ref.owner(), bci);
+        if (made.isEmpty()) {
+            // super() at the end of a value constructor: Object and Record have no state.
+            if (ref.owner().equals("java/lang/Object") || ref.owner().equals("java/lang/Record")) {
+                return;
+            }
+            throw error("TC-E1015", "value class " + ((Type.ValueType) receiver.type()).className() + " calls the constructor of " + ref.owner().replace('/', '.'), bci);
+        }
+        var constructorArgs = new ArrayList<>(args.subList(1, args.size()));
+        constructorArgs.stream().filter(a -> a.type() instanceof Type.VectorType).forEach(vectorsInValues::add);
+        checkValueArguments(ref, args, false, bci);
+        var callee = calleeName(ref.owner(), ref.name(), ref.descriptor());
+        callees.put(callee, ref);
+        var value = builder.call(callee, made.get().type(), constructorArgs);
+        var origin = throughTrivialMerges(receiver);
+        if (isUninitialised(origin)) {
+            replaceOnStack(v -> v == receiver || throughTrivialMerges(v) == origin, value);
+        } else if (constructing != null && made.get().type().equals(constructing)) {
+            // this(args): the other constructor makes the object this one returns.
+            ssa.write(localKey(0, 'A'), builder.block(), value);
+            replaceOnStack(v -> v == receiver, value);
+        } else {
+            throw error("TC-E1015", "a value object of " + made.get().type().className() + " is constructed twice", bci);
+        }
+    }
+
+    /**
+     * A value object passed where the callee does not take that value class (as {@code Object}, an
+     * interface or a type variable) cannot be split into fields: TC-E1015.
+     */
+    private void checkValueArguments(uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, List<Value> args, boolean isStatic, int bci) {
+        var params = new ArrayList<Type>();
+        if (!isStatic) {
+            params.add(ref.name().equals("<init>") ? null : typeOf("L" + ref.owner() + ";"));
+        }
+        parameterDescriptors(ref.descriptor()).forEach(d -> params.add(typeOf(d)));
+        for (int k = 0; k < args.size() && k < params.size(); k++) {
+            if (args.get(k).type() instanceof Type.ValueType value && params.get(k) != null && !value.equals(params.get(k))) {
+                throw error("TC-E1015", "a value object (" + value.className() + ") is passed to " + ref.owner().replace('/', '.') + "." + ref.name()
+                        + " as " + params.get(k).text() + ": value objects cannot be used as Object or an interface in kernels", bci);
+            }
+        }
+    }
+
+    /** A field value as the field holds it: sub-int fields keep Java's narrowing (and boolean its low bit). */
+    private Value canonicalField(Value value, String descriptor) {
+        return switch (descriptor.charAt(0)) {
+            case 'Z' -> builder.binary(BinaryOp.AND, value, builder.constInt(Type.I32, 1));
+            case 'B' -> builder.convert(ConvertOp.SEXT, builder.convert(ConvertOp.TRUNC, value, Type.I8), Type.I32);
+            case 'S' -> builder.convert(ConvertOp.SEXT, builder.convert(ConvertOp.TRUNC, value, Type.I16), Type.I32);
+            case 'C' -> builder.convert(ConvertOp.ZEXT, builder.convert(ConvertOp.TRUNC, value, Type.I16), Type.I32);
+            default -> value;
+        };
+    }
+
+    /** A value-class kernel parameter: the value object read field by field from the host object's device copy. */
+    private Value valueFromObject(Value object, ValueClasses.ValueClass valueClass, String name) {
+        var fields = new ArrayList<Value>();
+        for (var field : valueClass.fields()) {
+            var descriptor = field.descriptor();
+            var loaded = builder.fieldLoad(object, field.name(), Bindings.elementType(descriptor));
+            fields.add(switch (descriptor.charAt(0)) {
+                case 'C', 'Z' -> builder.convert(ConvertOp.ZEXT, loaded, Type.I32);
+                case 'B', 'S' -> builder.convert(ConvertOp.SEXT, loaded, Type.I32);
+                default -> loaded;
+            });
+        }
+        var value = builder.intrinsic(VALUE_MAKE, valueClass.type(), fields);
+        value.setDerivedName(name);
+        return value;
+    }
+
+    /**
+     * {@code lhs == rhs} for value objects (JEP 401 substitutability): the same class and the same
+     * fields, floating-point fields compared by their bits (so NaN equals the same NaN, and 0.0 is
+     * not -0.0). Objects of different classes are never equal.
+     */
+    private Value valueEquals(Value lhs, Value rhs, int bci) {
+        if (!(lhs.type() instanceof Type.ValueType left) || !(rhs.type() instanceof Type.ValueType right)) {
+            throw error("TC-E1015", "a value object is compared with == to something that is not one", bci);
+        }
+        if (!left.equals(right)) {
+            return builder.constInt(Type.I1, 0);
+        }
+        Value all = null;
+        for (var field : left.fields()) {
+            var immediates = Immediates.of("field", field.name());
+            var a = builder.intrinsic(VALUE_GET, immediates, field.type(), List.of(lhs));
+            var c = builder.intrinsic(VALUE_GET, immediates, field.type(), List.of(rhs));
+            if (field.type() instanceof Type.VectorType(var element, var length)) {
+                for (int lane = 0; lane < length; lane++) {
+                    var laneImmediates = Immediates.of("lane", lane);
+                    var x = builder.intrinsic("tornado.vector.lane", laneImmediates, element, List.of(a));
+                    var y = builder.intrinsic("tornado.vector.lane", laneImmediates, element, List.of(c));
+                    all = and(all, sameBits(x, y));
+                }
+            } else {
+                all = and(all, sameBits(a, c));
+            }
+        }
+        return all != null ? all : builder.constInt(Type.I1, 1); // no fields: all objects of the class are ==
+    }
+
+    private Value and(Value all, Value next) {
+        return all == null ? next : builder.binary(BinaryOp.AND, all, next);
+    }
+
+    private Value sameBits(Value x, Value y) {
+        if (x.type() instanceof Type.FloatType f) {
+            var bits = f.bits() == 64 ? Type.I64 : f.bits() == 32 ? Type.I32 : Type.I16;
+            x = builder.convert(ConvertOp.BITCAST, x, bits);
+            y = builder.convert(ConvertOp.BITCAST, y, bits);
+        }
+        return builder.icmp(IntPredicate.EQ, x, y);
     }
 
     // ---------------------------------------------------------------- null-aware device functions
@@ -1537,6 +1798,10 @@ final class Translator {
         if (Frontend.deviceFunctionModes().nullAware() && boxCall(ref, args, insn.opcode(), insn.bci())) {
             return;
         }
+        if (ref.name().equals("<init>") && !args.isEmpty() && args.get(0).type() instanceof Type.ValueType) {
+            valueConstructorCall(ref, args, insn.bci());
+            return;
+        }
         var enumOwner = source.enumInfo(ref.owner());
         if (enumOwner.isPresent() && ref.name().equals("ordinal") && ref.descriptor().equals("()I")) {
             push(args.get(0));
@@ -1567,10 +1832,14 @@ final class Translator {
             // Static calls, and instance calls on objects: resolved against the static type (the
             // runtime checks object arguments have exactly their declared class) and inlined.
             if (insn.opcode() == INVOKESTATIC || (!args.isEmpty() && args.get(0).type() instanceof Type.ObjectType o && !o.equals(ApiTypes.KERNEL_CONTEXT)) || enumOwner.isPresent()
-                    || binding.filter(Bindings.InlineJava.class::isInstance).isPresent()) {
+                    || (!args.isEmpty() && args.get(0).type() instanceof Type.ValueType) || binding.filter(Bindings.InlineJava.class::isInstance).isPresent()) {
+                checkValueArguments(ref, args, insn.opcode() == INVOKESTATIC, insn.bci());
                 var callee = calleeName(ref.owner(), ref.name(), ref.descriptor());
                 callees.put(callee, ref);
                 var call = builder.call(callee, returnType, args);
+                if (call.type() instanceof Type.VectorType && args.stream().anyMatch(a -> a.type() instanceof Type.ValueType)) {
+                    vectorsInValues.add(call); // possibly a vector the value object holds (an accessor)
+                }
                 if (call.producesValue()) {
                     push(call);
                 }

@@ -58,6 +58,8 @@ public final class ErrorCodes {
             Map.entry("TC-E1014", new Entry(Category.INVALID_KERNEL, "shared memory belongs to the launching work-group; pass a global array to the child kernel")),
             Map.entry("TC-E1012", new Entry(Category.UNSUPPORTED, "a helper method that changes a vector argument (setX, set) is not compiled by TC yet; return the changed vector")),
             Map.entry("TC-E1010", new Entry(Category.INVALID_KERNEL, "vector lanes and tensor-core accumulator elements are registers: index them with a constant")),
+            Map.entry("TC-E1015", new Entry(Category.UNSUPPORTED, "value objects live inside the kernel: create them, read their fields, call their methods and compare them with ==; "
+                    + "keep them out of arrays, Object-typed code and host-visible results")),
             // IR text and verifier: broken invariants inside TC.
             Map.entry("TC-E2001", new Entry(Category.INTERNAL, "")), Map.entry("TC-E2002", new Entry(Category.INTERNAL, "")),
             Map.entry("TC-E2003", new Entry(Category.INTERNAL, "")), Map.entry("TC-E2004", new Entry(Category.INTERNAL, "")),

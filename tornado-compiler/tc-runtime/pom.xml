@@ -41,6 +41,13 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Value-class kernels are compiled from source in ValhallaKernelsTest (on JDK 28+), against tornado-api. -->
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>tornado-api</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

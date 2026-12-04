@@ -130,6 +130,44 @@ public sealed interface Type {
     }
 
     /**
+     * An object of a Java value class (JEP 401): it has no identity and its fields are final, so it is
+     * exactly the tuple of its field values. Only legal before the frontend splits every value object
+     * into its fields, right after inlining. Fields keep the type Java computes with ({@code i32} for
+     * byte, short, char and boolean fields).
+     */
+    record ValueType(String className, java.util.List<Field> fields) implements Type {
+
+        /** A field of a value class. */
+        public record Field(String name, Type type) {
+            public Field {
+                if (!(type instanceof IntType || type instanceof FloatType || type instanceof VectorType)) {
+                    throw new IllegalArgumentException("value-class field " + name + " must be a scalar or a vector: " + type.text());
+                }
+            }
+        }
+
+        public ValueType {
+            fields = java.util.List.copyOf(fields);
+        }
+
+        /** The position of the field called {@code name}, or -1. */
+        public int index(String name) {
+            for (int i = 0; i < fields.size(); i++) {
+                if (fields.get(i).name().equals(name)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        @Override
+        public String text() {
+            var list = fields.stream().map(f -> f.name() + ": " + f.type().text()).collect(java.util.stream.Collectors.joining(", "));
+            return "value<" + className + "{" + list + "}>";
+        }
+    }
+
+    /**
      * A CUDA Tile value ({@code TileContext}): element type (a {@code DType} name such as
      * {@code F32} or {@code PRED}) and a static shape; {@code view} for a partition view, which
      * addresses tiles of that shape in memory instead of holding one.

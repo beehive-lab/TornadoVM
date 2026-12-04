@@ -62,6 +62,7 @@ import uk.ac.manchester.tornado.tc.tornado.Legality;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.frontend.LocalArrays;
 import uk.ac.manchester.tornado.tc.frontend.LocalCollections;
+import uk.ac.manchester.tornado.tc.frontend.ValueObjects;
 import uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering;
 import uk.ac.manchester.tornado.tc.tornado.TileTyping;
 import uk.ac.manchester.tornado.tc.tornado.ReductionLowering;
@@ -230,6 +231,9 @@ public final class TcCompiler {
         var module = translated.module().get();
         var function = module.functions().get(0);
         if (module.functions().size() > 1 && !Inliner.run(module, function).isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        if (ValueObjects.uses(function) && !ValueObjects.run(function).isEmpty()) {
             return java.util.Optional.empty();
         }
         if (!LocalCollections.run(function).isEmpty()) {
@@ -507,6 +511,8 @@ public final class TcCompiler {
 
     private static final List<Step> PIPELINE = List.of(
             new Step("inline", c -> c.module != null && c.module.functions().size() > 1, c -> Inliner.run(c.module, c.function), Verifier.Stage.PRE_ABI),
+            // Value objects (JEP 401 value classes) become their fields once their methods are inlined.
+            new Step("value-objects", c -> c.module != null && ValueObjects.uses(c.function), c -> ValueObjects.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("local-collections", c -> c.module != null, c -> LocalCollections.run(c.function), Verifier.Stage.PRE_ABI),
             // Before anything lowers what a device function may not use, so the refusal names it.
             new Step("device-function", c -> c.options.deviceFunction(), c -> c.deviceFunctionDescriptor == null

@@ -91,6 +91,11 @@ public final class IntrinsicRegistry {
         pure("tornado.vector.lane_at", "a lane by an index operand, until unrolling makes it constant");
         pure("tornado.vector.insert_at", "a lane replaced by an index operand, until unrolling makes it constant");
         add("tornado.vector.store_param", EnumSet.of(Effect.WRITES), "writes a changed vector parameter back to its lanes in memory");
+        // Value objects (JEP 401 value classes): tuples of their fields, split into the fields right
+        // after inlining, so none reaches lowering.
+        pure("tornado.value.make", "a value object from its fields (removed after inlining)");
+        pure("tornado.value.get", "a field of a value object", "field");
+        pure("tornado.value.with", "a value object with one field replaced (in its constructor)", "field");
         // Synchronisation, warp and tensor-core operations.
         add("tornado.barrier.", EnumSet.of(Effect.CONVERGENT, Effect.READS, Effect.WRITES), "work-group barrier");
         add("tornado.simd.", EnumSet.of(Effect.CONVERGENT), "warp (SIMD-group) operations");
