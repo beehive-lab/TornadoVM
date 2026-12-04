@@ -153,6 +153,12 @@ final class Translator {
      * setter would make the two differ, so it is refused (TC-E1015).
      */
     private final Set<Value> vectorsInValues = Collections.newSetFromMap(new IdentityHashMap<>());
+    /**
+     * Vectors changed with a setter, and where: checked against {@link #vectorsInValues} once the
+     * function is translated ({@link #checkVectorsInValuesUnchanged}), so a held vector that reaches
+     * the setter through a loop or a merge is refused too.
+     */
+    private final Map<Value, Integer> changedVectors = new IdentityHashMap<>();
     /** The instruction being translated, for diagnostics raised away from it. */
     private int currentBci;
 
@@ -296,6 +302,7 @@ final class Translator {
         for (var block : order) {
             translateBlock(block);
         }
+        checkVectorsInValuesUnchanged();
         removeUnreachable();
         ssa.removeTrivialArguments();
         removeWriteOnlyObjects();
@@ -691,7 +698,7 @@ final class Translator {
                 var rhs = pop();
                 var lhs = pop();
                 if (lhs.type() instanceof Type.ValueType || rhs.type() instanceof Type.ValueType) {
-                    // Value objects have no identity: == compares their fields (substitutability).
+                    // Value objects have no identity: == tests whether they are substitutable (same class, same field values).
                     var same = valueEquals(lhs, rhs, insn.bci());
                     conditionalBranch(block, op == IF_ACMPEQ ? same : b.icmp(IntPredicate.EQ, same, b.constInt(Type.I1, 0)), insn);
                     break;
@@ -835,7 +842,7 @@ final class Translator {
                 var value = pop();
                 var receiver = pop();
                 if (receiver.type() instanceof Type.ValueType || valueClass(ref.owner(), insn.bci()).isPresent()) {
-                    // Only a value class's own constructor sets its fields (they are final and strict),
+                    // Only a value class's own constructor sets its fields (final strict fields),
                     // always on `this`: the object in local 0 is replaced by one with the field set. The
                     // receiver on the stack is not used, as it may be a copy merged across a branch.
                     if (constructing == null || !ref.owner().replace('/', '.').equals(constructing.className())) {
@@ -1084,9 +1091,8 @@ final class Translator {
      * slot and stack entry that held the old value holds the new one.
      */
     private void rebind(Value old, Value replacement) {
-        if (old.type() instanceof Type.VectorType && vectorsInValues.contains(old)) {
-            throw error("TC-E1015", "a vector held by a value object is changed: Java would change the object's vector too, the kernel would not;"
-                    + " build a new vector (and value object) instead", currentBci);
+        if (old.type() instanceof Type.VectorType && !vectorsInValues.isEmpty()) {
+            changedVectors.putIfAbsent(old, currentBci);
         }
         var rebuilt = new ArrayDeque<Value>();
         for (var v : stack) {
@@ -1104,8 +1110,48 @@ final class Translator {
         }
         for (int slot = 0; slot < code.maxLocals(); slot++) {
             var key = localKey(slot, 'A');
-            if (ssa.definedSomewhere(key) && ssa.read(key, current, old.type(), "") == old) {
+            // UNRESOLVED, as aload reads it: a merge or an open loop header created here takes the
+            // local's own type (a value object stays one), not the changed vector's.
+            if (ssa.definedSomewhere(key) && ssa.read(key, current, ApiTypes.UNRESOLVED, "") == old) {
                 ssa.write(key, current, replacement);
+            }
+        }
+    }
+
+    /**
+     * A vector a value object holds is a reference to a mutable {@code Float4} (an identity object) in
+     * Java, but a copy in the kernel: changing it with a setter would change the value object's vector
+     * in Java and not in the kernel, so it is refused (TC-E1015). The held vectors are followed through
+     * block arguments (loops, {@code ?:}, merges) and selects to every setter they can reach.
+     */
+    private void checkVectorsInValuesUnchanged() {
+        if (changedVectors.isEmpty()) {
+            return;
+        }
+        var held = Collections.newSetFromMap(new IdentityHashMap<Value, Boolean>());
+        held.addAll(vectorsInValues);
+        for (boolean grew = true; grew;) {
+            grew = false;
+            for (var block : function.blocks()) {
+                var args = block.args();
+                for (int k = 0; k < args.size(); k++) {
+                    var arg = args.get(k);
+                    if (arg.type() instanceof Type.VectorType && !held.contains(arg) && ssa.incomingValues(block, k).stream().anyMatch(held::contains)) {
+                        grew |= held.add(arg);
+                    }
+                }
+                for (var inst : block.insts()) {
+                    if (inst.opcode() instanceof Opcode.Select && inst.type() instanceof Type.VectorType && !held.contains(inst)
+                            && (held.contains(inst.operand(1)) || held.contains(inst.operand(2)))) {
+                        grew |= held.add(inst);
+                    }
+                }
+            }
+        }
+        for (var changed : changedVectors.entrySet()) {
+            if (held.contains(changed.getKey())) {
+                throw error("TC-E1015", "a vector held by a value object is changed: in Java the value object holds a reference to the vector (an identity object)"
+                        + " and would see the change, the kernel holds a copy and would not; build a new vector (and value object) instead", changed.getValue());
             }
         }
     }
@@ -1295,6 +1341,10 @@ final class Translator {
             chain.add(0, cf.get());
             name = cf.get().superName().orElse("java/lang/Object");
         }
+        overriddenMethod(chain).ifPresent(why -> {
+            throw refuse.apply(why + ": calls on an object in a kernel are resolved against the reference's static type"
+                    + " (and `this` inside an inherited method), so the override would not be called; allocate a class that overrides nothing it inherits");
+        });
         var names = new ArrayList<String>();
         var zeros = new ArrayList<Value>();
         for (var cf : chain) {
@@ -1312,6 +1362,52 @@ final class Translator {
             }
         }
         return builder.intrinsic(OBJECT_NEW, Immediates.of("fields", String.join(",", names)), Bindings.type("L" + className + ";"), zeros);
+    }
+
+    /**
+     * A method of {@code chain} (superclass first) that overrides an instance method declared higher up
+     * the chain, or a default method of an interface the chain implements, described; else empty.
+     */
+    private Optional<String> overriddenMethod(List<ClassFile> chain) {
+        var declared = new HashMap<String, String>(); // name + descriptor -> the class or interface declaring it first
+        var interfaces = new ArrayList<ClassFile>();
+        var seen = new java.util.HashSet<String>();
+        for (var cf : chain) {
+            for (var m : cf.methods()) {
+                if (m.isStatic() || m.isPrivate() || m.name().startsWith("<")) {
+                    continue;
+                }
+                var key = m.name() + m.descriptor();
+                var above = declared.putIfAbsent(key, cf.name());
+                if (above != null) {
+                    return Optional.of("class " + cf.name().replace('/', '.') + " overrides " + m.name() + " of " + above.replace('/', '.'));
+                }
+            }
+            var pending = new ArrayDeque<>(cf.interfaces());
+            while (!pending.isEmpty()) {
+                var name = pending.poll();
+                if (seen.add(name) && !name.startsWith("java/") && !name.startsWith("jdk/")) {
+                    source.classFile(name).ifPresent(i -> {
+                        interfaces.add(i);
+                        pending.addAll(i.interfaces());
+                    });
+                }
+            }
+        }
+        var defaults = new HashMap<String, String>();
+        for (var i : interfaces) {
+            for (var m : i.methods()) {
+                if (m.isStatic() || m.isPrivate() || m.isAbstract() || m.name().startsWith("<")) {
+                    continue;
+                }
+                var key = m.name() + m.descriptor();
+                var other = declared.containsKey(key) ? declared.get(key) : defaults.putIfAbsent(key, i.name());
+                if (other != null) {
+                    return Optional.of(other.replace('/', '.') + " overrides the default method " + m.name() + " of " + i.name().replace('/', '.'));
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     /** The descriptor's type, with enum classes as their ordinal ({@code i32}). */
@@ -1450,9 +1546,12 @@ final class Translator {
     }
 
     /**
-     * {@code lhs == rhs} for value objects (JEP 401 substitutability): the same class and the same
-     * fields, floating-point fields compared by their bits (so NaN equals the same NaN, and 0.0 is
-     * not -0.0). Objects of different classes are never equal.
+     * {@code lhs == rhs} for value objects (JEP 401: two value objects are {@code ==} when they are
+     * substitutable): the same class and the same field values, primitive fields compared by their
+     * bits (so NaN equals the same NaN, and 0.0 is not -0.0) and value-object fields in turn. Objects
+     * of different classes are never equal. A field of an identity class ({@code Float4} and the other
+     * vectors, {@code HalfFloat}) is compared by identity in Java, which the kernel's copy of it does
+     * not have: {@code ==} on such a value class is refused (TC-E1015).
      */
     private Value valueEquals(Value lhs, Value rhs, int bci) {
         if (!(lhs.type() instanceof Type.ValueType left) || !(rhs.type() instanceof Type.ValueType right)) {
@@ -1468,13 +1567,10 @@ final class Translator {
             var c = builder.intrinsic(VALUE_GET, immediates, field.type(), List.of(rhs));
             if (field.type() instanceof Type.ValueType) {
                 all = and(all, valueEquals(a, c, bci)); // a value object's fields compare as == would
-            } else if (field.type() instanceof Type.VectorType(var element, var length)) {
-                for (int lane = 0; lane < length; lane++) {
-                    var laneImmediates = Immediates.of("lane", lane);
-                    var x = builder.intrinsic("tornado.vector.lane", laneImmediates, element, List.of(a));
-                    var y = builder.intrinsic("tornado.vector.lane", laneImmediates, element, List.of(c));
-                    all = and(all, sameBits(x, y));
-                }
+            } else if (field.type() instanceof Type.VectorType || field.type() instanceof Type.FloatType f && f.bits() == 16) {
+                throw error("TC-E1015", "== on value class " + left.className() + ": its field " + field.name() + " holds a "
+                        + (field.type() instanceof Type.VectorType ? "TornadoVM vector" : "HalfFloat")
+                        + ", an identity object that Java's == compares by identity, which a kernel cannot do; compare the fields you mean instead", bci);
             } else {
                 all = and(all, sameBits(a, c));
             }

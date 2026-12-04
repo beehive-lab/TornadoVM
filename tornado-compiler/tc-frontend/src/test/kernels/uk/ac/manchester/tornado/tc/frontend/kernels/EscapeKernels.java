@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.tc.frontend.kernels;
 
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
@@ -162,5 +163,128 @@ public final class EscapeKernels {
     public static void jdkObject(FloatArray out) {
         StringBuilder s = new StringBuilder();
         out.set(0, s.length());
+    }
+
+    // Overrides: calls are resolved against the static type (and `this` in an inherited method), so a
+    // class that overrides anything it inherits is refused rather than miscompiled.
+    public static class Plain {
+        int a;
+
+        int get() {
+            return a;
+        }
+
+        int twice() {
+            return 2 * get();
+        }
+    }
+
+    public static final class Over extends Plain {
+        Over(int a) {
+            this.a = a;
+        }
+
+        @Override
+        int get() {
+            return a + 1000;
+        }
+    }
+
+    public interface Scaled {
+        default int scale() {
+            return 1;
+        }
+    }
+
+    public static final class Twice implements Scaled {
+        int pad;
+
+        @Override
+        public int scale() {
+            return 2;
+        }
+    }
+
+    public static final class Once implements Scaled {
+        int pad;
+    }
+
+    public static void viaBase(KernelContext ctx, IntArray in, IntArray out) {
+        int i = ctx.globalIdx;
+        if (i < in.getSize()) {
+            Plain b = new Over(in.get(i));
+            out.set(i, b.get());
+        }
+    }
+
+    public static void viaThis(KernelContext ctx, IntArray in, IntArray out) {
+        int i = ctx.globalIdx;
+        if (i < in.getSize()) {
+            out.set(i, new Over(in.get(i)).twice());
+        }
+    }
+
+    public static void viaDefault(KernelContext ctx, IntArray in, IntArray out) {
+        int i = ctx.globalIdx;
+        if (i < in.getSize()) {
+            Scaled s = new Twice();
+            out.set(i, in.get(i) * s.scale());
+        }
+    }
+
+    /** A default method nobody overrides is compiled. */
+    public static void inheritedDefault(KernelContext ctx, IntArray in, IntArray out) {
+        int i = ctx.globalIdx;
+        if (i < in.getSize()) {
+            Scaled s = new Once();
+            out.set(i, in.get(i) * s.scale());
+        }
+    }
+
+    /** rowMeans as a KernelContext kernel. */
+    public static void contextRowMeans(KernelContext ctx, FloatArray in, FloatArray out, int n) {
+        int row = ctx.globalIdx;
+        Accumulator acc = new Accumulator();
+        for (int k = 0; k < n; k++) {
+            acc.add(in.get(row * n + k));
+        }
+        out.set(row, acc.mean());
+    }
+
+    // Merged allocations whose constructor reads a field or writes one on a branch: refused, with the reason.
+    public static final class Norm {
+        float x, y, len;
+
+        Norm(float x, float y) {
+            this.x = x;
+            this.y = y;
+            this.len = this.x * this.x + this.y * this.y;
+        }
+    }
+
+    public static final class Abs {
+        float v;
+
+        Abs(float x) {
+            if (x > 0f) {
+                v = x;
+            } else {
+                v = -x;
+            }
+        }
+    }
+
+    public static void mergedNorm(FloatArray in, FloatArray out) {
+        for (@Parallel int i = 0; i < in.getSize(); i++) {
+            Norm n = in.get(i) > 0f ? new Norm(in.get(i), 1f) : new Norm(1f, in.get(i));
+            out.set(i, n.len);
+        }
+    }
+
+    public static void mergedAbs(FloatArray in, FloatArray out) {
+        for (@Parallel int i = 0; i < in.getSize(); i++) {
+            Abs a = in.get(i) > 0f ? new Abs(in.get(i)) : new Abs(2f * in.get(i));
+            out.set(i, a.v);
+        }
     }
 }

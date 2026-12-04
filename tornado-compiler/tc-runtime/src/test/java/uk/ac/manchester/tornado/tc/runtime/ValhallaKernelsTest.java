@@ -47,6 +47,7 @@ public class ValhallaKernelsTest {
     private static final String KERNELS = """
             package valhalla;
 
+            import uk.ac.manchester.tornado.api.KernelContext;
             import uk.ac.manchester.tornado.api.annotations.Parallel;
             import uk.ac.manchester.tornado.api.types.HalfFloat;
             import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -273,6 +274,100 @@ public class ValhallaKernelsTest {
                     out.set(0, s.area());
                 }
 
+                public value record Holder(Float4 v, float s) {
+                }
+
+                public value record Half(HalfFloat h) {
+                }
+
+                public value record Wrapped(Holder holder) {
+                }
+
+                // == on value objects holding an identity object (Float4, HalfFloat): Java compares that
+                // field by identity, so two objects built alike are not ==; refused.
+                public static void eqVector(KernelContext ctx, IntArray in, IntArray out) {
+                    int i = ctx.globalIdx;
+                    if (i < in.getSize()) {
+                        Holder a = new Holder(new Float4(in.get(i), 1f, 2f, 3f), 1f);
+                        Holder b = new Holder(new Float4(in.get(i), 1f, 2f, 3f), 1f);
+                        out.set(i, a == b ? 1 : 0);
+                    }
+                }
+
+                public static void eqHalf(KernelContext ctx, IntArray in, IntArray out) {
+                    int i = ctx.globalIdx;
+                    if (i < in.getSize()) {
+                        Half a = new Half(new HalfFloat((float) in.get(i)));
+                        Half b = new Half(new HalfFloat((float) in.get(i)));
+                        out.set(i, a == b ? 1 : 0);
+                    }
+                }
+
+                public static void eqNestedVector(IntArray in, IntArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Wrapped a = new Wrapped(new Holder(new Float4(in.get(i), 1f, 2f, 3f), 1f));
+                        Wrapped b = new Wrapped(new Holder(new Float4(in.get(i), 1f, 2f, 3f), 1f));
+                        out.set(i, a == b ? 1 : 0);
+                    }
+                }
+
+                // A vector read from a value object and changed in a loop or after ?: : Java changes the
+                // object's vector too; refused.
+                public static void loopChangesHeldVector(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Holder h = new Holder(new Float4(in.get(i), 0f, 0f, 0f), 1f);
+                        Float4 f = h.v();
+                        for (int k = 0; k < 4; k++) {
+                            f.setX(f.getX() + 1f);
+                        }
+                        out.set(i, h.v().getX());
+                    }
+                }
+
+                public static void ternaryChangesHeldVector(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Holder a = new Holder(new Float4(in.get(i), 0f, 0f, 0f), 1f);
+                        Holder b = new Holder(new Float4(0f, in.get(i), 0f, 0f), 2f);
+                        Float4 f = in.get(i) > 0f ? a.v() : b.v();
+                        f.setX(100f);
+                        out.set(i, a.v().getX() + b.v().getX());
+                    }
+                }
+
+                // A vector of the kernel's own changed in a loop next to a value object: allowed, and the
+                // value object stays one.
+                public static void vectorBesideValueObject(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Holder h = new Holder(new Float4(in.get(i), 0f, 0f, 0f), 1f);
+                        Float4 g = new Float4(0f, 0f, 0f, 0f);
+                        for (int k = 0; k < 4; k++) {
+                            g.setX(g.getX() + h.s());
+                        }
+                        out.set(i, g.getX() + h.s() + h.v().getX());
+                    }
+                }
+
+                public static void contextMandelbrot(KernelContext ctx, IntArray out, int size, int maxIter) {
+                    int i = ctx.globalIdy;
+                    int j = ctx.globalIdx;
+                    Complex c = new Complex(-2f + 3f * j / size, -1.5f + 3f * i / size);
+                    Complex z = new Complex(0f, 0f);
+                    int n = 0;
+                    while (n < maxIter && z.abs2() <= 4f) {
+                        z = z.mul(z).add(c);
+                        n++;
+                    }
+                    out.set(i * size + j, n);
+                }
+
+                // JEP 401: a variable of a value class may hold null. Kernels have no null value objects.
+                public static void nullValue(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Complex z = in.get(i) > 0f ? new Complex(in.get(i), 0f) : null;
+                        out.set(i, z == null ? 0f : z.re());
+                    }
+                }
+
                 public static void equalsCall(IntArray out) {
                     Complex z = new Complex(1f, 2f);
                     Complex w = new Complex(1f, 2f);
@@ -402,6 +497,46 @@ public class ValhallaKernelsTest {
     @Test
     public void vectorChangedWhileAValueObjectHoldsIt() {
         fails("sharedVector", "TC-E1015", "vector held by a value object");
+    }
+
+    @Test
+    public void equalityRefusedForVectorFields() {
+        fails("eqVector", "TC-E1015", "holds a TornadoVM vector");
+    }
+
+    @Test
+    public void equalityRefusedForHalfFloatFields() {
+        fails("eqHalf", "TC-E1015", "holds a HalfFloat");
+    }
+
+    @Test
+    public void equalityRefusedForNestedVectorFields() {
+        fails("eqNestedVector", "TC-E1015", "holds a TornadoVM vector");
+    }
+
+    @Test
+    public void heldVectorChangedInALoop() {
+        fails("loopChangesHeldVector", "TC-E1015", "vector held by a value object");
+    }
+
+    @Test
+    public void heldVectorChangedAfterAConditional() {
+        fails("ternaryChangesHeldVector", "TC-E1015", "vector held by a value object");
+    }
+
+    @Test
+    public void nullValueObjectInAKernel() {
+        fails("nullValue", "TC-E1002", "null references are not supported");
+    }
+
+    @Test
+    public void ownVectorChangedNextToAValueObject() {
+        compiles("vectorBesideValueObject");
+    }
+
+    @Test
+    public void kernelContextKernel() {
+        compiles("contextMandelbrot");
     }
 
     @Test

@@ -105,4 +105,39 @@ public class EscapeAnalysisTest {
     public void jdkObjectsAreStillRefused() {
         refused("jdkObject", "TC-E1011", "only application classes");
     }
+
+    @Test
+    public void overrideThroughTheSuperclass() {
+        refused("viaBase", "TC-E1011", "overrides get of");
+    }
+
+    @Test
+    public void overrideCalledFromAnInheritedMethod() {
+        refused("viaThis", "TC-E1011", "overrides get of");
+    }
+
+    @Test
+    public void overriddenDefaultMethod() {
+        refused("viaDefault", "TC-E1011", "overrides the default method scale");
+    }
+
+    @Test
+    public void inheritedDefaultMethod() {
+        compiles("inheritedDefault");
+    }
+
+    @Test
+    public void kernelContextKernel() {
+        compiles("contextRowMeans");
+    }
+
+    @Test
+    public void mergedObjectWhoseConstructorReadsAField() {
+        refused("mergedNorm", "TC-E1011", "is read");
+    }
+
+    @Test
+    public void mergedObjectWrittenOnABranchInItsConstructor() {
+        refused("mergedAbs", "TC-E1011", "written on only some paths");
+    }
 }

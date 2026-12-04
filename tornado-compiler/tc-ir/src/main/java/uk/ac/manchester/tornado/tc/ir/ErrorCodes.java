@@ -45,14 +45,15 @@ public final class ErrorCodes {
     private static final Map<String, Entry> CODES = Map.ofEntries(
             // Frontend: Java bytecode the kernel model cannot express.
             Map.entry("TC-E1001", new Entry(Category.INVALID_KERNEL, "kernels cannot catch exceptions; check inputs on the host before the launch")),
-            Map.entry("TC-E1002", new Entry(Category.INVALID_KERNEL, "kernels cannot allocate objects, use null, strings or arrays of references; pass data in arrays or TornadoVM types")),
+            Map.entry("TC-E1002", new Entry(Category.INVALID_KERNEL, "kernels cannot use null, strings, arrays of references, or objects other than those they "
+                    + "allocate and keep (TC-E1011) or value objects (TC-E1015); pass data in arrays or TornadoVM types")),
             Map.entry("TC-E1003", new Entry(Category.UNSUPPORTED, "this call or field is not compiled by TC yet")),
             Map.entry("TC-E1004", new Entry(Category.INVALID_KERNEL, "the size of a kernel-local array must be a constant or a task argument")),
             Map.entry("TC-E1006", new Entry(Category.INTERNAL, "the frontend lost track of a local variable")),
             Map.entry("TC-E1007", new Entry(Category.INVALID_KERNEL, "the class of a called method is not on the class path of the task")),
             Map.entry("TC-E1008", new Entry(Category.INTERNAL, "a class file could not be read")),
             Map.entry("TC-E1009", new Entry(Category.INVALID_KERNEL, "kernels cannot recurse; rewrite the recursion as a loop")),
-            Map.entry("TC-E1011", new Entry(Category.BAILOUT,
+            Map.entry("TC-E1011", new Entry(Category.UNSUPPORTED,
                     "an object allocated in a kernel must stay in the kernel (escape analysis); otherwise create it on the host and pass it as a task argument")),
             Map.entry("TC-E1013", new Entry(Category.INVALID_KERNEL, "Debug.printf and KernelContext.launch read their operands at compile time: a constant format, "
                     + "a DeviceKernel from a static final field, a constant launch mode and the arguments written in the call")),

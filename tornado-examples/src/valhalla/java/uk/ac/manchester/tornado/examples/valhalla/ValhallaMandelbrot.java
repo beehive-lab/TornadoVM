@@ -1,4 +1,24 @@
-package valhalla.poc;
+/*
+ * This file is part of Tornado: A heterogeneous programming framework:
+ * https://github.com/beehive-lab/tornadovm
+ *
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
+ * School of Engineering, The University of Manchester. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+package uk.ac.manchester.tornado.examples.valhalla;
 
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -7,9 +27,9 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
 /**
- * Mandelbrot written with a value record for the complex numbers. Before value classes, TornadoVM
- * kernels could not allocate objects (TC-E1011): the arithmetic had to be spelled out on pairs of
- * floats. With JEP 401, {@code Complex} has no identity, so TC splits it into two floats.
+ * Mandelbrot written with a value record for the complex numbers. A value object (JEP 401) has no
+ * identity, so TC scalarizes {@code Complex} into two floats with no analysis: the generated kernel is
+ * the one written by hand over pairs of floats ({@link #mandelbrotScalar}), and so is its speed.
  */
 public class ValhallaMandelbrot {
 

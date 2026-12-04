@@ -479,6 +479,19 @@
                 </plugins>
             </build>
         </profile>
+        <!-- JDK 28 and later: value classes (JEP 401) are a preview feature, so the unit tests that load
+             value classes (ValueObjectArgumentsTest) need preview enabled. It enables only the running
+             JDK's preview features; classes compiled at release 22 are unaffected. Declared after jdk22plus
+             so its argLine wins. -->
+        <profile>
+            <id>value-classes</id>
+            <activation>
+                <jdk>[28,)</jdk>
+            </activation>
+            <properties>
+                <tornado.test.argLine>--enable-preview --add-modules=jdk.incubator.vector</tornado.test.argLine>
+            </properties>
+        </profile>
 
 
     </profiles>

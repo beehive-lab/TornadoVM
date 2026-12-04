@@ -92,7 +92,9 @@ public final class EscapeAnalysis {
         private final Function function;
         private final List<Diagnostic> problems = new ArrayList<>();
         /** Every reference to an allocated object: the allocations it may be. */
-        private final Map<Value, Set<Inst>> pointsTo = new IdentityHashMap<>();
+        private final Map<Value, Set<Inst>> pointsTo = new java.util.LinkedHashMap<>(); // IR values have identity equality; insertion order keeps diagnostics stable
+        /** The edges into each block, built once (the passes change edge arguments, not targets). */
+        private final Map<Block, List<Edge>> edgesInto = new IdentityHashMap<>();
         private DominatorTree dominators;
 
         Run(Function function) {
@@ -100,6 +102,16 @@ public final class EscapeAnalysis {
         }
 
         List<Diagnostic> run() {
+            // The inliner leaves a callee's continuation unreachable when the callee never returns: remove
+            // such blocks first, so every pass below sees the same edges.
+            removeUnreachable(function);
+            for (var block : function.blocks()) {
+                block.terminator().ifPresent(term -> {
+                    for (int s = 0; s < term.successors().size(); s++) {
+                        edgesInto.computeIfAbsent(term.successors().get(s).target(), k -> new ArrayList<>()).add(new Edge(term, s));
+                    }
+                });
+            }
             var sites = new ArrayList<Inst>();
             for (var block : function.blocks()) {
                 for (var inst : block.insts()) {
@@ -289,7 +301,7 @@ public final class EscapeAnalysis {
             void build() {
                 var order = dominators.reversePostorder();
                 for (var block : order) {
-                    edges.put(block, edgesInto(block).stream().filter(e -> dominators.isReachable(e.term().block().orElseThrow())).toList());
+                    edges.put(block, edgesInto(block));
                 }
                 seal(function.entry());
                 for (var block : order) {
@@ -455,19 +467,24 @@ public final class EscapeAnalysis {
                 for (var store : stores) {
                     for (var read : reads) {
                         if (!dominates(store, read)) {
-                            problems.add(escape(site, "it is changed" + where(store) + " after it may have been shared" + where(read)
-                                    + "; only objects that are not changed once they are shared can be merged (as records are)"));
+                            problems.add(escape(site, mergedTooEarly(site, store, read)));
                             return;
                         }
                     }
                 }
             }
             // Each allocation becomes its constructed value; the references carry values.
-            var order = dominators.reversePostorder();
+            var blockIndex = new IdentityHashMap<Block, Integer>();
+            dominators.reversePostorder().forEach(b -> blockIndex.put(b, blockIndex.size()));
             for (var site : group) {
                 Value state = IrBuilder.insertingBefore(site).intrinsic(Translator.VALUE_MAKE, shape, site.operands());
                 var stores = new ArrayList<>(distinct(site.users()).stream().filter(u -> u.opcode() instanceof Opcode.FieldStore && u.operand(0) == site).toList());
-                stores.sort(Comparator.comparingInt((Inst s) -> order.indexOf(s.block().orElseThrow())).thenComparingInt(s -> s.block().orElseThrow().insts().indexOf(s)));
+                var position = new IdentityHashMap<Inst, Long>();
+                for (var store : stores) {
+                    var block = store.block().orElseThrow();
+                    position.put(store, (long) blockIndex.get(block) << 32 | block.insts().indexOf(store));
+                }
+                stores.sort(Comparator.comparingLong(position::get));
                 for (var store : stores) {
                     var field = ((Opcode.FieldStore) store.opcode()).field();
                     state = IrBuilder.insertingBefore(store).intrinsic(Translator.VALUE_WITH, Immediates.of("field", field), shape, List.of(state, store.operand(1)));
@@ -487,6 +504,23 @@ public final class EscapeAnalysis {
                 load.replaceAllUsesWith(get);
                 load.erase();
             }
+        }
+
+        /**
+         * Why a merged allocation is refused: its {@code store} does not come before {@code read}, a use of
+         * the allocation itself. A merged object is replaced by its final field values, so it must be
+         * complete before anything reads it or it reaches the merge.
+         */
+        private String mergedTooEarly(Inst site, Inst store, Inst read) {
+            var field = ((Opcode.FieldStore) store.opcode()).field();
+            var rule = "; an object merged with others (by ?: or a branch) must be built by plain field writes, all before any other use, as record constructors are";
+            if (read.opcode() instanceof Opcode.FieldLoad(var loaded) && read.operand(0) == site) {
+                return "field " + loaded + " is read" + where(read) + " before field " + field + " is written" + where(store) + rule;
+            }
+            if (read.block().orElseThrow() != store.block().orElseThrow() && !dominators.dominates(store.block().orElseThrow(), read.block().orElseThrow())) {
+                return "field " + field + " is written on only some paths" + where(store) + " before the object is used or merged" + where(read) + rule;
+            }
+            return "it is changed" + where(store) + " after it may have been shared" + where(read) + rule;
         }
 
         private static Value zero(IrBuilder b, Type type) {
@@ -512,19 +546,27 @@ public final class EscapeAnalysis {
         }
 
         private List<Edge> edgesInto(Block block) {
-            var edges = new ArrayList<Edge>();
-            for (var pred : function.blocks()) {
-                var term = pred.terminator();
-                if (term.isEmpty()) {
-                    continue;
-                }
-                for (int s = 0; s < term.get().successors().size(); s++) {
-                    if (term.get().successors().get(s).target() == block) {
-                        edges.add(new Edge(term.get(), s));
+            return edgesInto.getOrDefault(block, List.of());
+        }
+
+        private static void removeUnreachable(Function function) {
+            var reachable = identitySet(List.of(function.entry()));
+            var work = new ArrayDeque<Block>(List.of(function.entry()));
+            while (!work.isEmpty()) {
+                for (var s : work.pop().successors()) {
+                    if (reachable.add(s)) {
+                        work.push(s);
                     }
                 }
             }
-            return edges;
+            for (var block : List.copyOf(function.blocks())) {
+                if (!reachable.contains(block)) {
+                    for (var inst : List.copyOf(block.insts())) {
+                        inst.dropReferences();
+                    }
+                    function.removeBlock(block);
+                }
+            }
         }
 
         /** Removes a block argument that has no users, from the block and every edge into it. */
@@ -570,8 +612,9 @@ public final class EscapeAnalysis {
             return result;
         }
 
+        /** A set of IR objects (identity equality), iterated in insertion order so diagnostics are stable. */
         private static <T> Set<T> identitySet(List<T> initial) {
-            Set<T> set = Collections.newSetFromMap(new IdentityHashMap<>());
+            Set<T> set = new java.util.LinkedHashSet<>();
             set.addAll(initial);
             return set;
         }

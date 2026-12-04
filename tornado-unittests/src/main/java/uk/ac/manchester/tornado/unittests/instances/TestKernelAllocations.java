@@ -24,8 +24,11 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
@@ -103,6 +106,18 @@ public class TestKernelAllocations extends TornadoTestBase {
     /** A mutable object changed in a loop. */
     public static void rowMeans(FloatArray in, FloatArray out, int n) {
         for (@Parallel int i = 0; i < out.getSize(); i++) {
+            Accumulator a = new Accumulator();
+            for (int j = 0; j < n; j++) {
+                a.add(in.get(i * n + j));
+            }
+            out.set(i, a.mean());
+        }
+    }
+
+    /** rowMeans as a KernelContext kernel: one thread per row. */
+    public static void rowMeansContext(KernelContext context, FloatArray in, FloatArray out, int n) {
+        int i = context.globalIdx;
+        if (i < out.getSize()) {
             Accumulator a = new Accumulator();
             for (int j = 0; j < n; j++) {
                 a.add(in.get(i * n + j));
@@ -219,6 +234,29 @@ public class TestKernelAllocations extends TornadoTestBase {
         inherited(in, expected);
         for (int i = 0; i < n; i++) {
             assertEquals(expected.get(i), out.get(i));
+        }
+    }
+
+    @Test
+    public void testMutableObjectInAKernelContextKernel() throws TornadoExecutionPlanException {
+        int rows = 512;
+        int n = 64;
+        var in = random(rows * n, 5);
+        var out = new FloatArray(rows);
+        var expected = new FloatArray(rows);
+        var worker = new WorkerGrid1D(rows);
+        worker.setLocalWork(64, 1, 1);
+        var grid = new GridScheduler("s0.t0", worker);
+        var graph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, in) //
+                .task("t0", TestKernelAllocations::rowMeansContext, new KernelContext(), in, out, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).execute();
+        }
+        rowMeans(in, expected, n);
+        for (int i = 0; i < rows; i++) {
+            assertEquals(expected.get(i), out.get(i), 1e-4f);
         }
     }
 }

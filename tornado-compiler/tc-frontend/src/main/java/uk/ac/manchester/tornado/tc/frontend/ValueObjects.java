@@ -35,10 +35,10 @@ import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
 
 /**
- * Splits objects reduced to their fields ({@link uk.ac.manchester.tornado.tc.ir.Type.ValueType}) into
- * those fields, once the kernel's calls are inlined: value objects of JEP 401 value classes (see
- * {@link ValueClasses}), which have no identity and cannot change, and objects the kernel allocates that
- * {@link EscapeAnalysis} keeps in the kernel. Neither can be observed other than through its fields, so
+ * Scalarization: replaces objects reduced to their fields ({@link uk.ac.manchester.tornado.tc.ir.Type.ValueType})
+ * by those fields, once the kernel's calls are inlined. These are value objects of JEP 401 value
+ * classes (see {@link ValueClasses}), which have no identity and whose strict fields cannot change,
+ * and identity objects the kernel allocates that {@link EscapeAnalysis} keeps in the kernel. Neither can be observed other than through its fields, so
  * every such value -- made by {@code tornado.value.make}, changed field by field by
  * {@code tornado.value.with}, or merged at a block argument -- is just the list of its field values:
  * each {@code tornado.value.get} becomes the field's value, and each block argument becomes one
