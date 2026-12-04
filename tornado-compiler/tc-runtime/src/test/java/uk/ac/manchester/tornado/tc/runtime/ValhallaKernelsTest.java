@@ -121,6 +121,15 @@ public class ValhallaKernelsTest {
                     }
                 }
 
+                public value record Ray(Vec3 origin, Vec3 dir) {
+                    Vec3 at(float t) {
+                        return origin.add(dir.scale(t));
+                    }
+                }
+
+                public value record Link(float v, Link next) {
+                }
+
                 public record IdentityComplex(float re, float im) {
                 }
 
@@ -222,6 +231,22 @@ public class ValhallaKernelsTest {
                     }
                 }
 
+                public static void rays(FloatArray t, FloatArray out, int steps) {
+                    for (@Parallel int i = 0; i < t.getSize(); i++) {
+                        Ray r = new Ray(new Vec3(i, 0f, 0f), new Vec3(0f, 1f, 2f));
+                        for (int k = 0; k < steps; k++) {
+                            r = new Ray(r.at(t.get(i)), r.dir());
+                        }
+                        Ray same = new Ray(r.origin(), r.dir());
+                        out.set(i, r.origin().x + r.origin().y + r.origin().z + (r == same ? 1f : 0f));
+                    }
+                }
+
+                public static void selfContaining(FloatArray out) {
+                    Link l = new Link(1f, null);
+                    out.set(0, l.v());
+                }
+
                 public static void identityRecord(FloatArray out) {
                     IdentityComplex c = new IdentityComplex(1f, 2f);
                     out.set(0, c.re());
@@ -286,7 +311,7 @@ public class ValhallaKernelsTest {
             var c = compile(method, target);
             assertTrue(c.succeeded(), method + " on " + target.dialect() + ": " + c.diagnostics());
             // No object survives: no struct, and nothing named after the value classes.
-            for (var name : List.of("Complex", "Vec3", "Clamped", "Chained", "Small", "Particle", "struct ")) {
+            for (var name : List.of("Complex", "Vec3", "Clamped", "Chained", "Small", "Particle", "Ray", "struct ")) {
                 assertFalse(c.source().contains(name), method + " on " + target.dialect() + " mentions " + name + ":\n" + c.source());
             }
             if (target == TargetCaps.OPENCL_GENERIC) {
@@ -353,6 +378,17 @@ public class ValhallaKernelsTest {
     @Test
     public void halfAndVectorFields() {
         compiles("fields");
+    }
+
+    @Test
+    public void nestedValueObjects() {
+        var source = compiles("rays");
+        assertTrue(source.contains("r_origin_x") && source.contains("r_dir_z"), source); // the loop carries the scalar fields of both nested Vec3s
+    }
+
+    @Test
+    public void valueClassContainingItself() {
+        fails("selfContaining", "TC-E1015", "contains itself");
     }
 
     @Test

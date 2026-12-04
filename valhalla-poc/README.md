@@ -12,8 +12,8 @@ December 2026, JDK 28 EA (`28-ea+21`), TornadoVM `develop` (8.2.1-dev, `edda6994
   was removed from OpenJDK in JDK 27, and Graal has no value-class support. TC reads class files
   itself, so supporting value classes is a frontend change.
 - **The POC compiles kernels that use value classes.** TC now accepts `value record` and `value class`
-  types inside kernels: constructors (including `this(...)` delegation), fields, instance and static
-  helper methods, loop-carried values and `==`. Value objects are split into scalars right after
+  types inside kernels: constructors (including `this(...)` delegation), fields (including nested
+  value objects), instance and static helper methods, loop-carried values and `==`. Value objects are split into scalars right after
   inlining, so OpenCL, CUDA, Metal and HIP code generation is unchanged. A value-record Mandelbrot is
   **bit-identical** to the hand-written float version and runs at the same speed on OpenCL and Metal.
   Today the same code is rejected with `TC-E1011` ("allocating an object is not supported").
@@ -175,8 +175,9 @@ segments (section 2.4).
   which is fine because they are read-only.
 - **Language features compiled through `invokedynamic`.** Record `equals`, `hashCode` and `toString`
   are not compiled in kernels. Value objects used as `Object` or an interface, `null` value objects,
-  arrays of value objects, abstract value superclasses and nested value fields are refused with
-  clear diagnostics (`TC-E1015`, `TC-E1002`).
+  arrays of value objects, abstract value superclasses and value classes that contain themselves are
+  refused with clear diagnostics (`TC-E1015`, `TC-E1002`). Value objects nested in value objects are
+  supported.
 - **Boxes.** Under preview, `Integer` and friends are value classes. TC's null-aware cuDF device
   functions already model a box as a `(valid, value)` tuple, which is the same idea.
 
@@ -187,9 +188,9 @@ segments (section 2.4).
 | File | Change |
 |---|---|
 | `tc-frontend/.../classfile/ClassFile.java` | Keeps the minor version, class access flags and field list; `isValueClass()` |
-| `tc-frontend/.../ValueClasses.java` (new) | Value-class lookup: field types (primitives, `HalfFloat`, vector types, enums); refuses abstract value classes, value superclasses and nested value fields |
+| `tc-frontend/.../ValueClasses.java` (new) | Value-class lookup: field types (primitives, `HalfFloat`, vector types, enums, nested value classes); refuses abstract value classes, value superclasses and value classes that contain themselves |
 | `tc-frontend/.../Translator.java` | `new` of a value class; a value constructor is translated as a function of its arguments that returns the object (`this` starts with zero fields, each `putfield` replaces it, `this(...)` delegates); `getfield`; instance and static calls with value receivers and arguments; `==`/`!=` compare the fields' bits; value-class kernel parameters read field by field; guards for `Object`-typed use and for changing a vector a value object holds |
-| `tc-frontend/.../ValueObjects.java` (new) | Scalar replacement after inlining: each value becomes its fields, and each value block argument becomes one argument per field (loop-carried values; `@Parallel` induction-variable index remapped) |
+| `tc-frontend/.../ValueObjects.java` (new) | Scalar replacement after inlining: each value becomes a tree of its fields, and each value block argument becomes one argument per scalar leaf (loop-carried and nested values; `@Parallel` induction-variable index remapped) |
 | `tc-ir/.../Type.java`, `IrParser`, `IntrinsicRegistry`, `Verifier`, `ErrorCodes` | `value<pkg.C{re: f32, im: f32}>` type, `tornado.value.make/get/with`, illegal after ABI lowering, `TC-E1015` |
 | `tc-runtime/.../TcCompiler.java` | `value-objects` step right after `inline` (and for the Java-level analyses) |
 
@@ -206,21 +207,22 @@ the JVM.
 | Mandelbrot 2048², 256 iterations, `value record Complex` | 1.6-2.8 ms | 1.7-2.3 ms | bit-identical to the hand-written float kernel; within 2 iterations of Java on 99.9% of pixels (FMA contraction) |
 | Mandelbrot, hand-written floats (today's style) | 1.6 ms | 1.8 ms | |
 | N-body accelerations, 16384 bodies, `value class Vec3` | 3.3 ms | 2.2 ms | max relative error 1e-4 against Java |
-| `value record Camera` as task parameter | | | max abs error 4e-6 against Java |
+| `value record Camera(Vec2 center, ...)` as task parameter (nested value record) | | | max abs error 4e-6 against Java |
 
 Sequential Java takes 460 ms (Mandelbrot) and 650-690 ms (N-body).
 
 ### 3.3 Tests
 
-- `tc-runtime` `ValhallaKernelsTest` (15 tests, run only on JDK 28 or later; skipped on JDK 25).
+- `tc-runtime` `ValhallaKernelsTest` (17 tests, run only on JDK 28 or later; skipped on JDK 25).
   It compiles value-class kernels from source in-process and runs them through TC for OpenCL, CUDA
   and Metal, checking that no object survives. Cases: loop-carried values, helper methods, `this(...)`,
   a constructor argument and a field assignment across branches, chained assignment, sub-int fields,
-  `==` by bits, values merged at branches, `HalfFloat` and `Float4` fields. Refusals: identity record
-  (`TC-E1011`), vector changed while a value holds it, value used as `Object`, value superclass,
-  record `equals` (`TC-E1015`).
-- `tc-frontend` `ValueObjectsTest` (6 tests, IR text, any JDK): the split, back edges, `parallel<iv>`
-  remapping, constructor chains, `select`, and refusals.
+  `==` by bits, values merged at branches, `HalfFloat` and `Float4` fields, nested value records
+  (`Ray(Vec3 origin, Vec3 dir)`, carried around a loop and compared with `==`). Refusals: identity
+  record (`TC-E1011`), vector changed while a value holds it, value used as `Object`, value
+  superclass, value class containing itself, record `equals` (`TC-E1015`).
+- `tc-frontend` `ValueObjectsTest` (7 tests, IR text, any JDK): the split, back edges, `parallel<iv>`
+  remapping, nested values, constructor chains, `select`, and refusals.
 - All TC module tests pass (lit, codegen, runtime), and checkstyle is clean. For the full
   `tornado-test` suite, see section 5. CUDA and HIP output is checked as text only: there was no
   NVIDIA or AMD GPU to run it on.
@@ -255,8 +257,8 @@ The same four tests fail in both runs: `TestAtomics#testAtomic18_parallel_api_Lo
 
 1. Upstream the TC part behind the preview class-file check. It is inert for ordinary class files.
    Add a JDK 28 CI job.
-2. Allow nested value fields (flatten recursively), abstract value superclasses (devirtualised
-   because value classes are final), and `static final` value constants.
+2. Allow abstract value superclasses (dispatch over the known concrete classes) and `static final`
+   value constants (read from the loaded class on the host). Nested value fields are done.
 3. Add an API to replace a bound task argument, so immutable parameters can change between runs.
 4. Prototype value-class vector types (`Float4V`, `HalfV`) in a separate preview module, mapped by
    TC to the existing vector intrinsics. Measure host-side code that uses them.

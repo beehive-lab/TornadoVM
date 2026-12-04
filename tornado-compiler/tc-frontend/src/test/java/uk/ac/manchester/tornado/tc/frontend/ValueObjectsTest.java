@@ -93,6 +93,40 @@ public class ValueObjectsTest {
     }
 
     @Test
+    public void nestedValueBecomesItsScalarLeaves() {
+        var ray = "value<pkg.R{o: value<pkg.V{x: f32, y: f32}>, t: f32}>";
+        var printed = split("""
+                device @f(%n: i32, %a: f32) -> f32 {
+                ^entry:
+                  %zero = const 0 : i32
+                  %v0 = tornado.value.make(%a, %a) : value<pkg.V{x: f32, y: f32}>
+                  %r0 = tornado.value.make(%v0, %a) : RTYPE
+                  br ^head(%r0, %zero)
+                ^head(%r: RTYPE, %i: i32):
+                  %more = icmp.slt %i, %n : i1
+                  cond_br %more, ^body, ^exit
+                ^body:
+                  %o = tornado.value.get<field = "o">(%r) : value<pkg.V{x: f32, y: f32}>
+                  %x = tornado.value.get<field = "x">(%o) : f32
+                  %t = tornado.value.get<field = "t">(%r) : f32
+                  %s = fadd %x, %t : f32
+                  %v1 = tornado.value.with<field = "y">(%o, %s) : value<pkg.V{x: f32, y: f32}>
+                  %r1 = tornado.value.with<field = "o">(%r, %v1) : RTYPE
+                  %one = const 1 : i32
+                  %i1 = add %i, %one : i32
+                  br ^head(%r1, %i1)
+                ^exit:
+                  %oe = tornado.value.get<field = "o">(%r) : value<pkg.V{x: f32, y: f32}>
+                  %ye = tornado.value.get<field = "y">(%oe) : f32
+                  ret %ye
+                }
+                """.replace("RTYPE", ray));
+        assertTrue(printed.contains("^head(%i: i32, %r_o_x: f32, %r_o_y: f32, %r_t: f32)"), printed);
+        assertTrue(printed.contains("br ^head(%i1, %r_o_x, %s, %r_t)"), printed);
+        assertTrue(printed.contains("ret %r_o_y"), printed);
+    }
+
+    @Test
     public void constructorChainFoldsToItsFields() {
         var printed = split("""
                 device @f(%x: f32, %y: f32) -> f32 {

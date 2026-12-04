@@ -68,12 +68,26 @@ public final class ValueObjects {
         return false;
     }
 
+    /**
+     * A value object split into its fields: a field is a value ({@link Leaf}) or, for a value object
+     * inside a value object, a nested {@link Fields}.
+     */
+    private sealed interface Node permits Leaf, Fields {
+    }
+
+    private record Leaf(Value value) implements Node {
+    }
+
+    private record Fields(List<Node> fields) implements Node {
+    }
+
     public static List<Diagnostic> run(Function function) {
         var problems = new ArrayList<Diagnostic>();
-        Map<Value, List<Value>> fields = new IdentityHashMap<>();
+        Map<Value, Fields> split = new IdentityHashMap<>();
 
         // Block arguments first: a loop header's argument is used before its back edge's value is made.
-        Map<Block, List<BlockArg>> split = new IdentityHashMap<>();
+        // Each becomes one argument per scalar field, nested value objects included.
+        Map<Block, List<BlockArg>> splitArgs = new IdentityHashMap<>();
         for (var block : function.blocks()) {
             for (var arg : List.copyOf(block.args())) {
                 if (!(arg.type() instanceof Type.ValueType value)) {
@@ -83,12 +97,8 @@ public final class ValueObjects {
                     problems.add(escape(function, "a value object (" + value.className() + ") is a parameter of a function that was not inlined", null));
                     continue;
                 }
-                split.computeIfAbsent(block, b -> new ArrayList<>()).add(arg);
-                var parts = new ArrayList<Value>();
-                for (var field : value.fields()) {
-                    parts.add(block.addArg(field.type(), (arg.name().isEmpty() ? "v" : arg.name()) + "_" + field.name()));
-                }
-                fields.put(arg, parts);
+                splitArgs.computeIfAbsent(block, b -> new ArrayList<>()).add(arg);
+                split.put(arg, (Fields) arguments(block, value, arg.name().isEmpty() ? "v" : arg.name()));
             }
         }
         if (!problems.isEmpty()) {
@@ -103,31 +113,30 @@ public final class ValueObjects {
                 var name = inst.opcode() instanceof Opcode.Intrinsic(var n) ? n : "";
                 switch (name) {
                     case Translator.VALUE_MAKE -> {
-                        fields.put(inst, List.copyOf(inst.operands()));
+                        split.put(inst, new Fields(inst.operands().stream().map(o -> node(split, o)).toList()));
                         made.add(inst);
                     }
                     case Translator.VALUE_WITH -> {
                         var value = (Type.ValueType) inst.type();
-                        var parts = new ArrayList<>(fieldsOf(fields, inst.operand(0)));
-                        parts.set(value.index(inst.immediates().requireString("field")), inst.operand(1));
-                        fields.put(inst, parts);
+                        var fields = new ArrayList<>(fieldsOf(split, inst.operand(0)).fields());
+                        fields.set(value.index(inst.immediates().requireString("field")), node(split, inst.operand(1)));
+                        split.put(inst, new Fields(fields));
                         made.add(inst);
                     }
                     case Translator.VALUE_GET -> {
                         var value = (Type.ValueType) inst.operand(0).type();
-                        inst.replaceAllUsesWith(fieldsOf(fields, inst.operand(0)).get(value.index(inst.immediates().requireString("field"))));
-                        inst.erase();
+                        var field = fieldsOf(split, inst.operand(0)).fields().get(value.index(inst.immediates().requireString("field")));
+                        if (field instanceof Leaf(var v)) {
+                            inst.replaceAllUsesWith(v);
+                            inst.erase();
+                        } else {
+                            split.put(inst, (Fields) field); // a value object inside one: removed with the others
+                            made.add(inst);
+                        }
                     }
                     default -> {
-                        if (inst.opcode() instanceof Opcode.Select && inst.type() instanceof Type.ValueType value) {
-                            var b = IrBuilder.insertingBefore(inst);
-                            var ifTrue = fieldsOf(fields, inst.operand(1));
-                            var ifFalse = fieldsOf(fields, inst.operand(2));
-                            var parts = new ArrayList<Value>();
-                            for (int k = 0; k < value.fields().size(); k++) {
-                                parts.add(b.select(inst.operand(0), ifTrue.get(k), ifFalse.get(k)));
-                            }
-                            fields.put(inst, parts);
+                        if (inst.opcode() instanceof Opcode.Select && inst.type() instanceof Type.ValueType) {
+                            split.put(inst, (Fields) select(IrBuilder.insertingBefore(inst), inst.operand(0), node(split, inst.operand(1)), node(split, inst.operand(2))));
                             made.add(inst);
                         } else if (inst.successors().isEmpty() && inst.operands().stream().anyMatch(o -> o.type() instanceof Type.ValueType)) {
                             problems.add(escape(function, "a value object is used by '" + inst.opcode().mnemonic() + "', which cannot take one apart into its fields", inst));
@@ -140,7 +149,7 @@ public final class ValueObjects {
             return problems;
         }
 
-        // Edges into blocks whose arguments were split: the kept arguments, then each value's fields.
+        // Edges into blocks whose arguments were split: the kept arguments, then each value's scalar fields.
         for (var block : function.blocks()) {
             var term = block.terminator();
             if (term.isEmpty()) {
@@ -148,7 +157,7 @@ public final class ValueObjects {
             }
             for (int s = 0; s < term.get().successors().size(); s++) {
                 var successor = term.get().successors().get(s);
-                var values = split.get(successor.target());
+                var values = splitArgs.get(successor.target());
                 if (values == null) {
                     continue;
                 }
@@ -158,7 +167,7 @@ public final class ValueObjects {
                 var parts = new ArrayList<Value>();
                 for (int i = 0; i < old.size(); i++) {
                     if (values.contains(target.args().get(i))) {
-                        parts.addAll(fieldsOf(fields, old.get(i)));
+                        leaves(fieldsOf(split, old.get(i)), parts);
                     } else {
                         kept.add(old.get(i));
                     }
@@ -176,8 +185,17 @@ public final class ValueObjects {
             return problems;
         }
 
+        // Constructors, with-chains and nested gets are dead now: their users were gets, edges and each other.
+        for (int k = made.size() - 1; k >= 0; k--) {
+            var inst = made.get(k);
+            if (inst.hasUses()) {
+                problems.add(escape(function, "a value object is still used after it was split into its fields", inst.users().get(0)));
+            } else {
+                inst.erase();
+            }
+        }
         // Drop the split arguments; a @Parallel header's induction variable keeps naming the same argument.
-        split.forEach((block, values) -> {
+        splitArgs.forEach((block, values) -> {
             var indices = values.stream().map(v -> block.args().indexOf(v)).toList();
             for (var attribute : List.copyOf(block.attributes())) {
                 if (attribute.name().equals("parallel") && attribute.values().has("iv")) {
@@ -189,27 +207,51 @@ public final class ValueObjects {
             }
             values.forEach(block::removeArg);
         });
-        // Constructors and with-chains are dead now: each made value's users were gets, edges and other made values.
-        for (int k = made.size() - 1; k >= 0; k--) {
-            var inst = made.get(k);
-            if (inst.hasUses()) {
-                problems.add(escape(function, "a value object is still used after it was split into its fields", inst.users().get(0)));
-            } else {
-                inst.erase();
-            }
-        }
         if (problems.isEmpty() && uses(function)) {
             problems.add(escape(function, "a value object could not be split into its fields", null));
         }
         return problems;
     }
 
-    private static List<Value> fieldsOf(Map<Value, List<Value>> fields, Value value) {
-        var parts = fields.get(value);
-        if (parts == null) {
+    /** New block arguments for the scalar fields of a value object of type {@code value}, named after the field path. */
+    private static Node arguments(Block block, Type type, String name) {
+        if (type instanceof Type.ValueType value) {
+            return new Fields(value.fields().stream().map(f -> arguments(block, f.type(), name + "_" + f.name())).toList());
+        }
+        return new Leaf(block.addArg(type, name));
+    }
+
+    /** {@code c ? a : b} field by field. */
+    private static Node select(IrBuilder b, Value condition, Node ifTrue, Node ifFalse) {
+        if (ifTrue instanceof Leaf(var x) && ifFalse instanceof Leaf(var y)) {
+            return new Leaf(b.select(condition, x, y));
+        }
+        var t = ((Fields) ifTrue).fields();
+        var f = ((Fields) ifFalse).fields();
+        var fields = new ArrayList<Node>();
+        for (int k = 0; k < t.size(); k++) {
+            fields.add(select(b, condition, t.get(k), f.get(k)));
+        }
+        return new Fields(fields);
+    }
+
+    private static void leaves(Node node, List<Value> out) {
+        switch (node) {
+            case Leaf(var v) -> out.add(v);
+            case Fields(var fields) -> fields.forEach(f -> leaves(f, out));
+        }
+    }
+
+    private static Node node(Map<Value, Fields> split, Value value) {
+        return value.type() instanceof Type.ValueType ? fieldsOf(split, value) : new Leaf(value);
+    }
+
+    private static Fields fieldsOf(Map<Value, Fields> split, Value value) {
+        var fields = split.get(value);
+        if (fields == null) {
             throw new IllegalStateException("value object " + value + " used before it is made");
         }
-        return parts;
+        return fields;
     }
 
     private static Diagnostic escape(Function function, String message, Inst at) {

@@ -13,13 +13,17 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
  */
 public class ValhallaParams {
 
-    public value record Camera(float x, float y, float zoom, int samples) {
+    public value record Vec2(float x, float y) {
+    }
+
+    /** A camera with a nested value object: the kernel receives both by value. */
+    public value record Camera(Vec2 center, float zoom, int samples) {
         float worldX(int px, int width) {
-            return x + (px - width / 2f) / zoom;
+            return center.x() + (px - width / 2f) / zoom;
         }
 
         float worldY(int py, int height) {
-            return y + (py - height / 2f) / zoom;
+            return center.y() + (py - height / 2f) / zoom;
         }
     }
 
@@ -39,7 +43,7 @@ public class ValhallaParams {
 
     public static void main(String[] args) throws Exception {
         int width = 1024, height = 1024;
-        var cam = new Camera(0.5f, -0.25f, 200f, 16);
+        var cam = new Camera(new Vec2(0.5f, -0.25f), 200f, 16);
         var seq = new FloatArray(width * height);
         var gpu = new FloatArray(width * height);
         var graph = new TaskGraph("s0") //

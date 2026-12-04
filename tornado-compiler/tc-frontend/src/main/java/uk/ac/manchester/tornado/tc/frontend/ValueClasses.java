@@ -32,7 +32,8 @@ import uk.ac.manchester.tornado.tc.ir.Type;
  *
  * <p>Only what that model covers is accepted: a concrete value class that extends {@code Object} or
  * {@code Record} directly, whose instance fields are primitives, {@code HalfFloat}s, TornadoVM
- * vector types or enums. Anything else that is a value class is {@link Unsupported}.</p>
+ * vector types, enums or other such value classes. Anything else that is a value class is
+ * {@link Unsupported}.</p>
  */
 final class ValueClasses {
 
@@ -55,6 +56,11 @@ final class ValueClasses {
      * that cannot be read. JDK and TornadoVM API classes are never looked up: the frontend binds them.
      */
     static Optional<ValueClass> of(Frontend.BytecodeSource source, String internalName) {
+        return of(source, internalName, new java.util.LinkedHashSet<>());
+    }
+
+    /** {@code enclosing}: the value classes whose fields are being typed (a value class may not contain itself). */
+    private static Optional<ValueClass> of(Frontend.BytecodeSource source, String internalName, java.util.Set<String> enclosing) {
         if (internalName.startsWith("java/") || internalName.startsWith("jdk/") || internalName.startsWith("sun/") || internalName.startsWith("uk/ac/manchester/tornado/api/")
                 || internalName.startsWith("[")) {
             return Optional.empty();
@@ -73,14 +79,18 @@ final class ValueClasses {
             throw new Unsupported("value class " + name + " extends " + superName.replace('/', '.')
                     + ": only value classes that extend Object directly, and value records, are supported in kernels yet");
         }
+        if (!enclosing.add(internalName)) {
+            throw new Unsupported("value class " + name + " contains itself (through " + String.join(", ", enclosing).replace('/', '.') + "): a kernel value object must be finite");
+        }
         var fields = new ArrayList<Type.ValueType.Field>();
         for (var field : cf.instanceFields()) {
-            fields.add(new Type.ValueType.Field(field.name(), fieldType(source, name, field)));
+            fields.add(new Type.ValueType.Field(field.name(), fieldType(source, name, field, enclosing)));
         }
+        enclosing.remove(internalName);
         return Optional.of(new ValueClass(new Type.ValueType(name, fields), cf.instanceFields()));
     }
 
-    private static Type fieldType(Frontend.BytecodeSource source, String owner, ClassFile.Field field) {
+    private static Type fieldType(Frontend.BytecodeSource source, String owner, ClassFile.Field field, java.util.Set<String> enclosing) {
         var descriptor = field.descriptor();
         if (descriptor.startsWith("L") && source.enumInfo(descriptor.substring(1, descriptor.length() - 1)).isPresent()) {
             return Type.I32; // an enum is its ordinal
@@ -92,10 +102,13 @@ final class ValueClasses {
         if (primitive || descriptor.equals("L" + Bindings.HALF_FLOAT + ";") || type instanceof Type.VectorType) {
             return type;
         }
-        if (descriptor.startsWith("L") && of(source, descriptor.substring(1, descriptor.length() - 1)).isPresent()) {
-            throw new Unsupported("field " + owner + "." + field.name() + " holds a value object: nested value classes are not supported in kernels yet");
+        if (descriptor.startsWith("L")) {
+            var nested = of(source, descriptor.substring(1, descriptor.length() - 1), enclosing);
+            if (nested.isPresent()) {
+                return nested.get().type(); // a value object inside a value object: its fields, in turn
+            }
         }
         throw new Unsupported("field " + owner + "." + field.name() + " of type " + descriptor
-                + " is not supported in a kernel value class: use primitives, HalfFloat, TornadoVM vector types or enums");
+                + " is not supported in a kernel value class: use primitives, HalfFloat, TornadoVM vector types, enums or value classes");
     }
 }

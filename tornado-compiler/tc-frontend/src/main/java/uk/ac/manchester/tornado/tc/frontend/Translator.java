@@ -1382,6 +1382,12 @@ final class Translator {
         var fields = new ArrayList<Value>();
         for (var field : valueClass.fields()) {
             var descriptor = field.descriptor();
+            var nested = descriptor.startsWith("L") ? valueClass(descriptor.substring(1, descriptor.length() - 1), 0) : Optional.<ValueClasses.ValueClass>empty();
+            if (nested.isPresent()) {
+                // A value object in a field: the host copy holds it as a nested object, read in turn.
+                fields.add(valueFromObject(builder.fieldLoad(object, field.name(), Bindings.type(descriptor)), nested.get(), name + "_" + field.name()));
+                continue;
+            }
             var loaded = builder.fieldLoad(object, field.name(), Bindings.elementType(descriptor));
             fields.add(switch (descriptor.charAt(0)) {
                 case 'C', 'Z' -> builder.convert(ConvertOp.ZEXT, loaded, Type.I32);
@@ -1411,7 +1417,9 @@ final class Translator {
             var immediates = Immediates.of("field", field.name());
             var a = builder.intrinsic(VALUE_GET, immediates, field.type(), List.of(lhs));
             var c = builder.intrinsic(VALUE_GET, immediates, field.type(), List.of(rhs));
-            if (field.type() instanceof Type.VectorType(var element, var length)) {
+            if (field.type() instanceof Type.ValueType) {
+                all = and(all, valueEquals(a, c, bci)); // a value object's fields compare as == would
+            } else if (field.type() instanceof Type.VectorType(var element, var length)) {
                 for (int lane = 0; lane < length; lane++) {
                     var laneImmediates = Immediates.of("lane", lane);
                     var x = builder.intrinsic("tornado.vector.lane", laneImmediates, element, List.of(a));
@@ -1590,6 +1598,7 @@ final class Translator {
     private Value zeroOf(Type type) {
         return switch (type) {
             case Type.VectorType vec -> builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), laneConstant(vec.element(), 0)));
+            case Type.ValueType value -> builder.intrinsic(VALUE_MAKE, value, value.fields().stream().map(f -> zeroOf(f.type())).toList());
             default -> laneConstant(type, 0);
         };
     }
