@@ -127,6 +127,8 @@ public final class Intrinsics {
         // Synchronisation.
         cuda("tornado.barrier.local", "__syncthreads()");
         cuda("tornado.barrier.global", "__syncthreads()");
+        // A compiler scheduling fence only: nothing to emit where the device compiler has no such hint.
+        cuda("tornado.sched_barrier", "((void) 0)");
         // Math, f32 then f64. Java semantics where CUDA differs (min/max with NaN and signed zeros).
         unaryMath("math.sqrt", "sqrtf", "sqrt");
         unaryMath("math.rsqrt", "rsqrtf", "rsqrt");
@@ -181,6 +183,7 @@ public final class Intrinsics {
         hipRow("tornado.simd.shuffle_down", "__shfl_down($0, $1, 32)");
         hipRow("tornado.simd.shuffle", "__shfl($0, $1, 32)");
         hipRow("tornado.simd.broadcast_first", "__shfl($0, 0, 32)");
+        hipRow("tornado.sched_barrier", "__builtin_amdgcn_sched_barrier(0)");
         TABLE.put(new Key("tornado.simd.any", Dialect.HIP, ""), Spelling.withHelper("(tc_warp_bits(__ballot($0)) != 0u)", "tc_warp_bits"));
         TABLE.put(new Key("tornado.simd.all", Dialect.HIP, ""), Spelling.withHelper("(tc_warp_bits(__ballot($0)) == tc_warp_bits(__ballot(1)))", "tc_warp_bits"));
         TABLE.put(new Key("tornado.simd.ballot", Dialect.HIP, ""), Spelling.withHelper("(int) tc_warp_bits(__ballot($0))", "tc_warp_bits"));
@@ -223,6 +226,7 @@ public final class Intrinsics {
         openclTyped("tornado.atomic.max", "i32", "atomic_max($&0, $1)");
         opencl("tornado.barrier.local", "barrier(CLK_LOCAL_MEM_FENCE)");
         opencl("tornado.barrier.global", "barrier(CLK_GLOBAL_MEM_FENCE)");
+        opencl("tornado.sched_barrier", "((void) 0)");
         // Math: OpenCL C built-ins are overloaded for float and double.
         for (var fn : new String[] { "sqrt", "rsqrt", "exp", "log", "sin", "cos", "tan", "tanh", "floor", "ceil", "rint", "atan", "asin", "acos", "sinh", "cosh", "asinh", "acosh",
                 "atanh", "cbrt", "log10" }) {
@@ -297,6 +301,7 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.simdgroup_matrix.store_local", Dialect.METAL, ""), Spelling.withHelper("tc_simdgroup_store($0, $1, $2, $3)", "tc_simdgroup_matrix"));
         metal("tornado.barrier.local", "threadgroup_barrier(mem_flags::mem_threadgroup)");
         metal("tornado.barrier.global", "threadgroup_barrier(mem_flags::mem_device)");
+        metal("tornado.sched_barrier", "((void) 0)");
         // SIMD-group (warp) functions.
         metal("tornado.simd.sum", "simd_sum($0)");
         metal("tornado.simd.shuffle_down", "simd_shuffle_down($0, (ushort) $1)");

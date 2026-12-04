@@ -135,6 +135,19 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * Keeps the device compiler's instruction scheduler from moving instructions across this point
+     * in the kernel. It orders nothing at run time and synchronises no threads.
+     * <p>
+     * A kernel that loads the next tile's operands into registers before multiplying the current
+     * one places this after the loads, so that the scheduler cannot sink them back to their uses and
+     * leave their latency exposed.
+     * <p>
+     * HIP equivalent: __builtin_amdgcn_sched_barrier(0); on the other backends it emits nothing.
+     */
+    public void schedulingBarrier() {
+    }
+
+    /**
      * Method used as a barrier to synchronize the order of memory operations to the
      * global memory.
      * <p>

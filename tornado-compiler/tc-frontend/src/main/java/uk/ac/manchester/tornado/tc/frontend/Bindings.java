@@ -195,6 +195,7 @@ final class Bindings {
         }
         METHODS.put(KERNEL_CONTEXT + ".localBarrier()V", new Intrinsic("tornado.barrier.local", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".globalBarrier()V", new Intrinsic("tornado.barrier.global", Type.VOID));
+        METHODS.put(KERNEL_CONTEXT + ".schedulingBarrier()V", new Intrinsic("tornado.sched_barrier", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".allocateFloatLocalArray(I)[F", new SharedArray(Type.F32));
         METHODS.put(KERNEL_CONTEXT + ".allocateIntLocalArray(I)[I", new SharedArray(Type.I32));
         METHODS.put(KERNEL_CONTEXT + ".allocateDoubleLocalArray(I)[D", new SharedArray(Type.F64));

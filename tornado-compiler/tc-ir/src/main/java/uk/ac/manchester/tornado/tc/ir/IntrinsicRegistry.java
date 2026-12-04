@@ -93,6 +93,8 @@ public final class IntrinsicRegistry {
         add("tornado.vector.store_param", EnumSet.of(Effect.WRITES), "writes a changed vector parameter back to its lanes in memory");
         // Synchronisation, warp and tensor-core operations.
         add("tornado.barrier.", EnumSet.of(Effect.CONVERGENT, Effect.READS, Effect.WRITES), "work-group barrier");
+        // A fence for the device compiler's scheduler: memory operations stay on their side of it.
+        add("tornado.sched_barrier", EnumSet.of(Effect.READS, Effect.WRITES), "device-compiler scheduling fence");
         add("tornado.simd.", EnumSet.of(Effect.CONVERGENT), "warp (SIMD-group) operations");
         pure("tornado.mma.fragment_a", "a tensor-core A fragment from four registers of packed halves");
         pure("tornado.mma.fragment_b", "a tensor-core B fragment from two registers of packed halves");

@@ -244,6 +244,27 @@ fallback, which would run without complaint and produce a wrong result.
 ``local only`` means the operation is supported when the array was allocated
 with ``KernelContext.allocateIntLocalArray(int)``; a global array is rejected.
 
+Scheduling barrier
+^^^^^^^^^^^^^^^^^^
+
+``kc.schedulingBarrier()`` stops the device compiler's instruction scheduler
+from moving instructions across that point. It synchronises no threads and
+orders nothing at run time. A kernel that loads the next step's operands into
+registers before it computes on the current ones places it after those loads:
+otherwise the scheduler may sink the loads to their uses and expose their
+latency again. On the HIP backend it is ``__builtin_amdgcn_sched_barrier(0)``;
+on the other backends it emits nothing.
+
+.. code:: java
+
+   float next = in.get(i);
+   for (int s = 0; s < steps; s++) {
+       float current = next;
+       next = in.get((s + 1 < steps ? s + 1 : s) * n + i);
+       kc.schedulingBarrier();
+       sum += current;
+   }
+
 Warps on 64-lane AMD wavefronts (HIP backend)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
