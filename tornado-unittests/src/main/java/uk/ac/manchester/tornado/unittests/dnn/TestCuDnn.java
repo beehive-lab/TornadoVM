@@ -146,6 +146,73 @@ public class TestCuDnn extends DnnLibraryTestBase {
         checkConv2dNHWCFused(false, CuDnn.CONV_RELU, 3, 1, 3, 32, 32, 64, 7, 7, 3, 2);
     }
 
+    /**
+     * With {@link CuDnn#setStrictFp32} the FP32 convolutions (NCHW, NHWC and fused NHWC) agree with a
+     * double-precision reference to FP32 accuracy. 2304 products per output: run as TF32 (cuDNN's
+     * default on Ampere and later GPUs) they would be off by about 1e-3, beyond the tolerance.
+     */
+    @Test
+    public void testConv2dStrictFp32() throws TornadoExecutionPlanException {
+        String previous = System.getProperty("tornado.cudnn.fp32Math");
+        CuDnn.setStrictFp32(true);
+        try {
+            final int n = 2, c = 256, h = 14, w = 14, k = 64, r = 3, s = 3, pad = 1, stride = 1;
+            final int outH = h, outW = w, outSize = n * k * outH * outW;
+            FloatArray input = randomArray(n * c * h * w);
+            FloatArray filter = randomArray(k * c * r * s);
+            FloatArray bias = randomArray(k);
+            for (String layout : new String[] { "nchw", "nhwc", "fused" }) {
+                boolean nhwc = !layout.equals("nchw");
+                FloatArray output = new FloatArray(outSize);
+                TaskGraph taskGraph = new TaskGraph("strict" + layout).transferToDevice(DataTransferMode.EVERY_EXECUTION, input, filter, bias);
+                switch (layout) {
+                    case "nchw" -> taskGraph.libraryTask("conv", CuDnn::cudnnConv2d, input, filter, output, n, c, h, w, k, r, s, pad, stride);
+                    case "nhwc" -> taskGraph.libraryTask("conv", CuDnn::cudnnConv2dNHWC, input, filter, output, n, c, h, w, k, r, s, pad, stride);
+                    default -> taskGraph.libraryTask("conv", CuDnn::cudnnConv2dNHWCFused, input, filter, bias, input, output, n, c, h, w, k, r, s, pad, stride, CuDnn.CONV_BIAS, 3);
+                }
+                taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.execute();
+                }
+                double maxError = 0;
+                for (int in = 0; in < n; in++) {
+                    for (int ok = 0; ok < k; ok++) {
+                        for (int oy = 0; oy < outH; oy++) {
+                            for (int ox = 0; ox < outW; ox++) {
+                                double sum = layout.equals("fused") ? bias.get(ok) : 0;
+                                for (int fr = 0; fr < r; fr++) {
+                                    for (int fs = 0; fs < s; fs++) {
+                                        int iy = oy * stride - pad + fr;
+                                        int ix = ox * stride - pad + fs;
+                                        if (iy < 0 || iy >= h || ix < 0 || ix >= w) {
+                                            continue;
+                                        }
+                                        for (int ic = 0; ic < c; ic++) {
+                                            // the same values, read in each layout's order
+                                            float x = nhwc ? input.get(((in * h + iy) * w + ix) * c + ic) : input.get(((in * c + ic) * h + iy) * w + ix);
+                                            float f = nhwc ? filter.get(((ok * r + fr) * s + fs) * c + ic) : filter.get(((ok * c + ic) * r + fr) * s + fs);
+                                            sum += (double) x * f;
+                                        }
+                                    }
+                                }
+                                int o = nhwc ? ((in * outH + oy) * outW + ox) * k + ok : ((in * k + ok) * outH + oy) * outW + ox;
+                                maxError = Math.max(maxError, Math.abs(sum - output.get(o)));
+                            }
+                        }
+                    }
+                }
+                System.out.printf("[cudnn] strict FP32 %s: max error %.2e%n", layout, maxError);
+                assertEquals(0.0, maxError, 5e-5, layout + " convolution is not FP32-accurate");
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty("tornado.cudnn.fp32Math");
+            } else {
+                System.setProperty("tornado.cudnn.fp32Math", previous);
+            }
+        }
+    }
+
     @Test
     public void testConv2dNHWCFusedFP16() throws TornadoExecutionPlanException {
         int all = CuDnn.CONV_BIAS | CuDnn.CONV_RESIDUAL | CuDnn.CONV_RELU;

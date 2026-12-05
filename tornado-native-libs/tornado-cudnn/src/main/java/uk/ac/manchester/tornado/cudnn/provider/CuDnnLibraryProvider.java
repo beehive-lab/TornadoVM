@@ -209,11 +209,12 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
         for (int i = 0; i < v.length; i++) {
             v[i] = (int) p[first + i];
         }
-        String planKey = java.util.Arrays.toString(v) + (half ? ":f16" : ":f32");
+        boolean strict = !half && CuDnnNativeLib.strictFp32();
+        String planKey = java.util.Arrays.toString(v) + (half ? ":f16" : strict ? ":f32-fma" : ":f32");
         Long plan = context.convFusedPlanCache.get(planKey);
         if (plan == null) {
             CuDnnNativeLib.loadSdpaShim();
-            plan = CuDnnNativeLib.createConvFusedPlan(context.handle, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], half, v[9], v[10]);
+            plan = CuDnnNativeLib.createConvFusedPlan(context.handle, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], half, v[9], v[10], strict);
             if (plan == 0) {
                 throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDNN takes no fused convolution for (n, c, h, w, k, r, s, pad, stride, epilogue, plans) = " + planKey
                         + " (requires libtornado-cudnn built against CUDA 12.0+)");
@@ -326,10 +327,12 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreateConvPlan(CuDnnContext context, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction) {
-        String planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : ":f32") + (nhwc ? ":nhwc" : ":nchw") + ":" + direction;
+        boolean strict = !half && CuDnnNativeLib.strictFp32();
+        String planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : strict ? ":f32-fma" : ":f32") + (nhwc ? ":nhwc"
+                : ":nchw") + ":" + direction;
         Long plan = context.convPlanCache.get(planKey);
         if (plan == null) {
-            plan = CuDnnNativeLib.createConvPlan(context.handle, n, c, h, w, k, r, s, pad, stride, half, nhwc, direction);
+            plan = CuDnnNativeLib.createConvPlan(context.handle, n, c, h, w, k, r, s, pad, stride, half, nhwc, direction, strict);
             if (plan == 0) {
                 throw new TornadoRuntimeException("[ERROR] cuDNN convolution plan creation failed for " + planKey);
             }
