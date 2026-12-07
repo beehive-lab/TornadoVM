@@ -31,7 +31,8 @@ OpenCL, CUDA, Metal and HIP code is the same code a hand-written kernel over pla
        }
    }
 
-TC turns ``z`` into the two floats ``z_re`` and ``z_im`` carried around the loop. Without value
+TC turns ``z`` into the two floats ``z_re`` and ``z_im`` carried around the loop: the kernel
+counterpart of what the JEP calls reference scalarization. Without value
 classes the same kernel is rejected: an identity object allocated in a kernel needs escape analysis
 to show it can be scalarized, and a value object never does.
 
@@ -48,7 +49,7 @@ What you need
 Value-class examples
 ********************
 
-``tornado-examples/src/valhalla`` contains three device examples and a host benchmark. They are not
+``tornado-examples/src/valhalla`` contains four device examples and a host benchmark. They are not
 part of the Maven build, because preview class files only run on the JDK release they target. CI
 compiles them, and compiles their kernels with TC for every backend, in ``ValhallaExamplesTest``
 on JDK 28.
@@ -76,6 +77,16 @@ on JDK 28.
    * - ``ValhallaParams``
      - A value object as a task parameter, holding a nested value object
        (``Camera(Vec2 center, ...)``).
+   * - ``ValhallaConformance``
+     - Runs each kernel rule TC compiles (``==`` on field bits including NaN and -0.0, nested values
+       and recursive ``==``, merges at ``?:``, a strictly-initialized constructor prologue before an
+       explicit ``super()``, ``Float4``/``HalfFloat`` fields, sub-int fields, ``this(...)``, a
+       ``KernelContext`` kernel) with strict floating point and checks every result bit-exact against
+       the JVM; also checks that the value-class kernel matches its hand-split twin. Exits 1 on any
+       difference. December 2026, JDK 28 EA (``28+26``), Linux: all 11 cases bit-exact on an RTX 4090
+       (CUDA and OpenCL) and an Intel UHD 770 (OpenCL). Without ``withStrictFloatingPoint()`` TC fuses
+       multiply-adds (``tornado.enable.fma``, on by default), and the Mandelbrot case then differs from
+       the JVM in 66 of 65536 pixels, identically for the value-class kernel and the plain-float one.
    * - ``HostBench``
      - Host-side cost of TornadoVM's ``Float4``/``HalfFloat`` against identity and value records.
 
@@ -96,31 +107,36 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
      - Covered by
    * - A **value class** declares instances without **identity**. In the class file it is a preview
        class without ``ACC_IDENTITY``.
-     - ``ClassFile.isValueClass`` recognises it. Strict fields alone do not mark a value class,
+     - ``ClassFile.isValueClass`` recognises it. Strictly-initialized fields alone do not mark a value class,
        because under preview identity records have them too. An identity record goes through
        escape analysis instead.
-     - every ``ValhallaKernelsTest`` case; ``identityRecordsGoThroughEscapeAnalysis``
+     - every ``ValhallaKernelsTest`` case; ``identityRecordsGoThroughEscapeAnalysis``;
+       ``classFilesHaveTheJep401And539Shape`` (javac's class files: preview minor ``0xFFFF``, no
+       ``ACC_IDENTITY``, every field ``final`` and ``ACC_STRICT_INIT``)
    * - A **value object** is fully described by its field values, so it can be copied freely.
      - **Scalarization:** after inlining, each value object becomes its fields, and a value carried
        around a loop or merged at a branch becomes one block argument per field. No struct, pointer
        or allocation reaches the device code.
      - ``loopCarriedValueObject``, ``valueObjectsMergedAtBranches``, ``kernelContextKernel``;
        ``ValueObjectsTest``
-   * - The fields of a value class are final **strict fields**. They are assigned in the constructor
-       before ``super()`` and can never change afterwards.
+   * - The fields of a value class are final and **strictly initialized** (JEP 539,
+       ``ACC_STRICT_INIT``). They are assigned in the constructor before ``super()`` and can never
+       change afterwards.
      - A value constructor is compiled as a function of its arguments that returns the new object.
        ``this(...)`` delegates. A field assignment anywhere else is refused (``TC-E1015``).
      - ``constructorDelegation``, ``chainedFieldAssignment``, ``fieldAssignedAcrossBranches``,
-       ``constructorArgumentAcrossBranches``
+       ``constructorArgumentAcrossBranches``, ``explicitSuperAfterTheFields`` (JEP 513 prologue);
+       ``constructorsWriteStrictFieldsBeforeSuper`` (``putfield`` before the super ``<init>``)
    * - A value class can have instance and static methods.
      - Inlined like any helper method. Sub-int fields keep Java's narrowing.
      - ``helperMethodsReturningValueObjects``, ``subIntFields``
    * - A field of a value class may hold another value object.
      - Nested value objects are scalarized recursively (``r.origin.x`` becomes ``r_origin_x``).
      - ``nestedValueObjects``
-   * - ``==`` on value objects tests whether they are **substitutable**: the same class and the same
-       field values. Primitive fields are compared by their bits, and reference fields with ``==``
-       in turn.
+   * - ``==`` tests whether two value objects are **indistinguishable**: they are instances of the
+       same value class, "their primitive-typed fields store the same bit patterns", and their
+       reference-typed fields are indistinguishable, applying ``==`` recursively. (``equals`` is
+       for *interchangeable* instances.)
      - Primitive fields are compared by their bits, so ``NaN == NaN`` holds for the same NaN and
        ``0.0f`` is not ``-0.0f``. Nested value objects are compared recursively. Objects of
        different classes are never ``==``.
@@ -153,6 +169,11 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
        ``hashCode`` and ``toString`` are generated through ``invokedynamic``.
      - Refused (``TC-E1015``): a scalarized value has no object header to dispatch on.
      - ``valueObjectAsObject``, ``recordEqualsIsNotCompiled``
+   * - Under preview, 30 Java Platform classes are value classes, including the boxes
+       (``Integer``, ``Float``, ...) and ``LocalDate``.
+     - Boxes keep the treatment TC always gave them in kernels (a box is its primitive), whatever
+       their identity. JDK classes are never looked up as kernel value classes.
+     - existing box handling (no new case)
    * - A concrete value class is final. Its superclass is ``Object``, ``Record`` or an abstract
        value class.
      - Abstract value superclasses are not supported yet (``TC-E1015``).
@@ -161,7 +182,8 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
        references) fail on value objects.
      - Kernels cannot use any of these, for any object.
      - (no new case)
-   * - Value objects are candidates for **heap flattening** (fields and arrays stored inline).
+   * - The JVM may apply **reference flattening** (fields and array elements stored inline) and
+       **reference scalarization** (locals and arguments as their fields).
      - Arrays of value objects are not supported in kernels: data moves in TornadoVM's off-heap
        arrays. On the host, see the measurements below.
      - ``bench.sh``
@@ -204,8 +226,8 @@ value-object task parameter to an absolute error of 5e-6. RTX 4090 numbers: Temu
 December 2026. M3 Pro numbers: JDK 28 EA (``28-ea+21``), December 2026. The N-body example has no
 hand-written counterpart, and its OpenCL time on the RTX 4090 has not been investigated yet.
 
-Host-side cost (``bench.sh``, JDK 28 EA, 4M elements, best of 8, ns and bytes allocated per
-element). ``VectorFloat4.get(i)`` returns a new ``Float4`` over a new ``float[4]``, and
+Host-side cost (``bench.sh``, Temurin 28+26 EA on Linux, 4M elements, best of 8, ns and bytes
+allocated per element). ``VectorFloat4.get(i)`` returns a new ``Float4`` over a new ``float[4]``, and
 ``HalfFloatArray.get(i)`` returns a new ``HalfFloat``:
 
 .. list-table::
@@ -218,43 +240,49 @@ element). ``VectorFloat4.get(i)`` returns a new ``Float4`` over a new ``float[4]
      - out of line: ns
      - out of line: B
    * - ``Float4``: ``VectorFloat4.get`` + ``add`` + ``dot`` (API today)
-     - 1.03
+     - 1.26
      - 0
-     - 8.70
+     - 8.04
      - 96
    * - ``Float4``: identity record
-     - 1.04
+     - 1.24
      - 0
-     - 5.90
+     - 5.50
      - 48
    * - ``Float4``: value record
-     - 1.04
+     - 1.24
      - 0
-     - 4.59
+     - 3.86
      - 0
    * - half: ``HalfFloatArray.get`` (API today)
-     - 1.00
+     - 0.37
      - 0
-     - 3.30
+     - 2.33
      - 16
    * - half: value record
-     - 1.07
+     - 0.37
      - 0
-     - 2.63
+     - 2.25
      - 0
 
 When C2 inlines everything, its escape analysis removes every object, so value classes add
 nothing. When the helpers are compiled out of line, identity objects are allocated, while value
-objects are passed and returned as their fields by the scalarized calling convention.
+objects are passed and returned as their fields (reference scalarization).
 
-Flattened arrays (1M distinct objects, heap bytes per element, JDK 28 EA): ``HalfFloat[]`` takes
-20 B per element and is not flat. A 16-bit value record array is flat at 4 B. A 64-bit or 128-bit
-value record array is not flat (28 B and 36 B), because JDK 28 flattens a nullable value only when
-the payload and a null marker fit in 64 bits. A null-restricted, non-atomic 128-bit value is stored
-in 16 B, which is the layout of an OpenCL or CUDA ``float4[]``. That was measured through JDK
-internals (``jdk.internal.value.ValueClass``), which are not public and change between EA builds,
-so the probe is not kept in the repository. No public API reports whether an array is flat, or its
-layout, so a Java array cannot yet be handed to a device without a copy.
+Flattened arrays (1M distinct objects, heap bytes per element). ``bench.sh`` runs with the
+diagnostic flag ``-XX:+PrintFlatArrayLayout``, so the JVM itself reports which arrays it stores flat;
+no JDK-internal API is used:
+
+- ``HalfFloat[]`` (identity class): 20 B per element, not flat.
+- A 16-bit value record array: flat, at 4 B per element. The JVM reports ``NULLABLE_ATOMIC_FLAT``,
+  element size 4.
+- 64-bit and 128-bit value record arrays: not flat (28 B and 36 B per element). JEP 401 keeps
+  flattened references atomic and limits them to 64 bits, null flag included.
+
+A GPU ``float4[]`` is a null-free, non-atomic array of 16 B elements. JDK 28 has no public way to
+ask for that layout, or to see an array's layout, and JEP 401 does not aim to guarantee one. Until
+null-restricted storage and the array enhancements arrive, a Java array of value objects cannot be
+handed to a device without a copy, and TornadoVM keeps its ``MemorySegment``-backed arrays.
 
 Feedback for Project Valhalla
 *****************************
@@ -266,8 +294,9 @@ What compiling value classes for GPUs showed:
    and no fallback. The rules that needed care were nullability (refused on the host, above) and
    value classes that hold identity objects (``==`` on them is refused).
 2. **Null-restricted, non-atomic 128-bit values matter.** ``float4``, ``double2`` and complex
-   numbers are the basic data of GPU code. A flat ``Float4![]`` in 16-byte elements, as measured
-   above through JDK internals, could go to a device without being copied element by element.
+   numbers are the basic data of GPU code. A null-free, non-atomic ``Float4[]`` stored flat in
+   16-byte elements would have the layout of a device ``float4[]``, and could go to a device without
+   being copied element by element. JDK 28 has no public way to ask for that layout (above).
 3. **Layout access for flat arrays.** Even with flat arrays, a GPU runtime needs their layout
    (element size, field offsets, where the null flags are), or a ``MemorySegment`` view of them, to
    move them without copying. Today that is only in JDK internals.

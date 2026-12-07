@@ -34,6 +34,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
+import uk.ac.manchester.tornado.tc.frontend.classfile.Bytecode;
+import uk.ac.manchester.tornado.tc.frontend.classfile.ClassFile;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 
 /**
@@ -110,6 +112,19 @@ public class ValhallaKernelsTest {
 
                     Chained(int x) {
                         this.a = this.b = x;
+                    }
+                }
+
+                // JEP 513 prologue: strict fields written before an explicit super() (early larval).
+                public static value class Scaled {
+                    final float v;
+                    final float twice;
+
+                    Scaled(float x) {
+                        float t = x * 2f;
+                        this.v = x;
+                        this.twice = t;
+                        super();
                     }
                 }
 
@@ -194,6 +209,13 @@ public class ValhallaKernelsTest {
                 public static void ternaryField(FloatArray in, FloatArray out) {
                     for (@Parallel int i = 0; i < in.getSize(); i++) {
                         out.set(i, new Clamped(in.get(i)).v);
+                    }
+                }
+
+                public static void prologue(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Scaled s = new Scaled(in.get(i));
+                        out.set(i, s.v + s.twice);
                     }
                 }
 
@@ -552,5 +574,78 @@ public class ValhallaKernelsTest {
     @Test
     public void recordEqualsIsNotCompiled() {
         fails("equalsCall", "TC-E1015", "as obj<java.lang.Object>");
+    }
+
+    /** {@code ACC_STRICT_INIT} (JEP 539): set by javac on every field of a value class. */
+    private static final int ACC_STRICT_INIT = 0x0800;
+    private static final int ACC_FINAL = 0x0010;
+
+    private static ClassFile classFile(String simpleName) throws IOException {
+        return ClassFile.parse(Files.readAllBytes(classes.resolve("valhalla/Kernels$" + simpleName + ".class")));
+    }
+
+    /**
+     * Bytecode index of the first {@code putfield} and of the super() call ({@code invokespecial} of the
+     * superclass's {@code <init>}: {@code Object}, or {@code Record} for a record) in the constructor
+     * with {@code descriptor}: a value class writes its strict fields before super() (the early larval
+     * state of JEP 401/539).
+     */
+    private static int[] fieldWritesAndSuperCall(ClassFile cf, String descriptor) {
+        var code = cf.method("<init>", descriptor).orElseThrow().code().orElseThrow();
+        int firstPut = -1;
+        int superCall = -1;
+        for (var insn : Bytecode.decode(code.bytes())) {
+            if (insn.opcode() == 0xB5 && firstPut < 0) { // putfield
+                firstPut = insn.bci();
+            }
+            if (insn.opcode() == 0xB7) { // invokespecial
+                var m = cf.constants().member(insn.index());
+                if (m.owner().equals(cf.superName().orElseThrow()) && m.name().equals("<init>")) {
+                    superCall = insn.bci();
+                }
+            }
+        }
+        return new int[] { firstPut, superCall };
+    }
+
+    /**
+     * The class files TC reads are the ones JDK 28 javac writes for JEP 401 and JEP 539: a preview
+     * class file (minor 0xFFFF) of the running release, a value class without ACC_IDENTITY, every
+     * instance field final and ACC_STRICT_INIT, and constructors that write the fields before super(). If a later build changes that shape, this fails before the kernels do.
+     */
+    @Test
+    public void classFilesHaveTheJep401And539Shape() throws IOException {
+        int major = 44 + Runtime.version().feature();
+        for (var name : List.of("Complex", "Vec3", "Clamped", "Chained", "Scaled", "Small", "Ray")) {
+            var cf = classFile(name);
+            assertEquals(major, cf.majorVersion(), name);
+            assertEquals(0xFFFF, cf.minorVersion(), name + " is not a preview class file");
+            assertTrue(cf.isValueClass(), name + " should be a value class");
+            assertEquals(0, cf.access() & ClassFile.ACC_IDENTITY, name + " has ACC_IDENTITY");
+            assertFalse(cf.instanceFields().isEmpty(), name);
+            for (var field : cf.instanceFields()) {
+                assertEquals(ACC_STRICT_INIT | ACC_FINAL, field.access() & (ACC_STRICT_INIT | ACC_FINAL), name + "." + field.name() + " flags 0x" + Integer.toHexString(field.access()));
+            }
+        }
+        var identity = classFile("IdentityComplex");
+        assertFalse(identity.isValueClass(), "an identity record is not a value class");
+        assertTrue((identity.access() & ClassFile.ACC_IDENTITY) != 0, "an identity record keeps ACC_IDENTITY");
+    }
+
+    @Test
+    public void constructorsWriteStrictFieldsBeforeSuper() throws IOException {
+        for (var c : List.of(new String[] { "Complex", "(FF)V" }, new String[] { "Vec3", "(FFF)V" }, new String[] { "Clamped", "(F)V" }, new String[] { "Chained", "(I)V" },
+                new String[] { "Scaled", "(F)V" })) {
+            int[] at = fieldWritesAndSuperCall(classFile(c[0]), c[1]);
+            assertTrue(at[0] >= 0 && at[1] >= 0, c[0] + c[1] + ": putfield at " + at[0] + ", super() at " + at[1]);
+            assertTrue(at[0] < at[1], c[0] + c[1] + ": a field is written after super() (putfield at " + at[0] + ", super() at " + at[1] + ")");
+        }
+        // Vec3() delegates with this(...): no super() call of its own.
+        assertEquals(-1, fieldWritesAndSuperCall(classFile("Vec3"), "()V")[1]);
+    }
+
+    @Test
+    public void explicitSuperAfterTheFields() {
+        compiles("prologue");
     }
 }

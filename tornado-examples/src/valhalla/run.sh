@@ -14,7 +14,7 @@ rm -rf "$out" && mkdir -p "$out"
 "$JAVA_HOME/bin/javac" --release "$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | sed -n 's/.*java.specification.version = //p')" \
     --enable-preview -Xlint:-preview -g -cp "$api" -d "$out" $(find "$here/java" -name '*.java')
 
-demos=("${1:-ValhallaMandelbrot ValhallaNBody ValhallaParams}")
+demos=("${1:-ValhallaMandelbrot ValhallaNBody ValhallaParams ValhallaConformance}")
 device="${2:-0:0}"
 flags="--enable-preview -Dvalhalla.device=$device"
 extra=()

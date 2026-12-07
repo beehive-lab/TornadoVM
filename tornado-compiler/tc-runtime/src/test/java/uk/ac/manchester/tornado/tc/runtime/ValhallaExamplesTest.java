@@ -43,7 +43,8 @@ import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
  * The value-class examples in {@code tornado-examples/src/valhalla} (run on a device with its
  * {@code run.sh}) are compiled here with javac and their kernels with TC for OpenCL, CUDA and Metal,
  * so they stay in step with the code. Needs JDK 28 or later (value classes are a preview feature);
- * skipped otherwise.
+ * skipped otherwise. With {@code -Dvalhalla.printKernels=true} it prints each generated kernel, which
+ * shows the scalarized code on a machine without a GPU.
  */
 public class ValhallaExamplesTest {
 
@@ -86,13 +87,19 @@ public class ValhallaExamplesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "ValhallaMandelbrot, mandelbrot", "ValhallaNBody, accelerations", "ValhallaParams, render" })
+    @CsvSource({ "ValhallaMandelbrot, mandelbrot", "ValhallaNBody, accelerations", "ValhallaParams, render", "ValhallaConformance, equality", "ValhallaConformance, rays",
+            "ValhallaConformance, ternaryValue", "ValhallaConformance, ternaryField", "ValhallaConformance, small", "ValhallaConformance, chainedAndDelegation",
+            "ValhallaConformance, prologue", "ValhallaConformance, vectorAndHalfFields", "ValhallaConformance, vectorBesideValueObject", "ValhallaConformance, contextMandelbrot" })
     public void kernelCompiles(String example, String kernel) {
         var source = Frontend.BytecodeSource.classpath(classes + java.io.File.pathSeparator + System.getProperty("java.class.path"));
         for (var target : List.of(TargetCaps.OPENCL_GENERIC, TargetCaps.CUDA_SM89, TargetCaps.METAL_APPLE)) {
             var c = TcCompiler.compileJava(source, PACKAGE + example, kernel, target, TcOptions.DEFAULTS, facts(example));
             assertTrue(c.succeeded(), example + "." + kernel + " on " + target.dialect() + ": " + c.diagnostics());
             assertFalse(c.source().contains("struct "), example + "." + kernel + " keeps an object:\n" + c.source());
+            if (Boolean.getBoolean("valhalla.printKernels")) {
+                // No GPU needed to see what TC makes of a value class: -Dvalhalla.printKernels=true
+                System.out.printf("=== %s.%s, %s%n%s%n", example, kernel, target.dialect(), c.source());
+            }
         }
     }
 }
