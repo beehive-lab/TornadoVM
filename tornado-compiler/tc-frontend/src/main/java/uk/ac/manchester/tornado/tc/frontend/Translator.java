@@ -844,7 +844,7 @@ final class Translator {
                 var value = pop();
                 var receiver = pop();
                 if (receiver.type() instanceof Type.ValueType || valueClass(ref.owner(), insn.bci()).isPresent()) {
-                    // Only a value class's own constructor sets its fields (final strict fields),
+                    // Only a value class's own constructor sets its fields (final, strictly initialized),
                     // always on `this`: the object in local 0 is replaced by one with the field set. The
                     // receiver on the stack is not used, as it may be a copy merged across a branch.
                     if (constructing == null || !ref.owner().replace('/', '.').equals(constructing.className())) {

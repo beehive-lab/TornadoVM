@@ -10,7 +10,10 @@ mkdir -p "$out"
 "$JAVA_HOME/bin/javac" --release "$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | sed -n 's/.*java.specification.version = //p')" \
     --enable-preview -Xlint:-preview -g -cp "$api" -d "$out" $(find "$here/java" -name '*.java')
 jvm=(--enable-preview --add-modules jdk.incubator.vector -Xms4g -Xmx4g -XX:+UseParallelGC -cp "$out:$api")
-"$JAVA_HOME/bin/java" "${jvm[@]}" -Dvalhalla.mode=inlined uk.ac.manchester.tornado.examples.valhalla.HostBench 2>&1 | grep -v '^WARNING'
+# -XX:+PrintFlatArrayLayout (diagnostic) makes the JVM report each array class it lays out flat, with
+# its element size: the flat-array evidence comes from the JVM, not from JDK-internal APIs.
+"$JAVA_HOME/bin/java" "${jvm[@]}" -XX:+UnlockDiagnosticVMOptions -XX:+PrintFlatArrayLayout -Dvalhalla.mode=inlined \
+    uk.ac.manchester.tornado.examples.valhalla.HostBench 2>&1 | grep -v '^WARNING'
 outofline="-XX:CompileCommand=quiet"
 for c in 'uk.ac.manchester.tornado.examples.valhalla.HostBench$IFloat4::load' 'uk.ac.manchester.tornado.examples.valhalla.HostBench$IFloat4::add' 'uk.ac.manchester.tornado.examples.valhalla.HostBench$IFloat4::dot' \
          'uk.ac.manchester.tornado.examples.valhalla.HostBench$VFloat4::load' 'uk.ac.manchester.tornado.examples.valhalla.HostBench$VFloat4::add' 'uk.ac.manchester.tornado.examples.valhalla.HostBench$VFloat4::dot' \

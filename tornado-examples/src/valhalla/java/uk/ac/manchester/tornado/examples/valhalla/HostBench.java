@@ -189,10 +189,14 @@ public final class HostBench {
         System.out.printf("  %-36s %10.2f %14.2f%s%n", name, (double) best / elements, (double) bytes / elements, sink == 42 ? " " : "");
     }
 
-    /** Heap bytes per element of an array of a million distinct objects, and whether the JVM flattened it. */
+    /**
+     * Heap bytes per element of an array of a million distinct objects. Whether the JVM stored an array
+     * flat is printed by the JVM itself with {@code -XX:+UnlockDiagnosticVMOptions -XX:+PrintFlatArrayLayout}
+     * (bench.sh passes it); no JDK-internal API is used.
+     */
     private static void arrays() throws Exception {
         int n = 1_000_000;
-        System.out.printf("%n  %-36s %10s %14s%n", "array of 1M distinct objects", "flat?", "bytes/elem");
+        System.out.printf("%n  %-36s %14s%n", "array of 1M distinct objects", "bytes/elem");
         measure("IFloat4[] (identity record)", n, () -> {
             var a = new IFloat4[n];
             for (int i = 0; i < n; i++) {
@@ -237,17 +241,7 @@ public final class HostBench {
         var array = make.get();
         System.gc();
         long after = runtime.totalMemory() - runtime.freeMemory();
-        System.out.printf("  %-36s %10s %14.1f%n", name, isFlat(array), (double) (after - before) / n);
+        System.out.printf("  %-36s %14.1f%n", name, (double) (after - before) / n);
         java.lang.ref.Reference.reachabilityFence(array);
-    }
-
-    /** jdk.internal.value.ValueClass.isFlatArray (needs --add-exports java.base/jdk.internal.value=ALL-UNNAMED). */
-    private static String isFlat(Object[] array) {
-        try {
-            var valueClass = Class.forName("jdk.internal.value.ValueClass");
-            return String.valueOf(valueClass.getMethod("isFlatArray", Object[].class).invoke(null, (Object) array));
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return "? (" + (e.getCause() != null ? e.getCause() : e) + ")";
-        }
     }
 }

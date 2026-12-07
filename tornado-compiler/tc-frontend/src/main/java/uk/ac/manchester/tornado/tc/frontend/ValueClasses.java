@@ -26,9 +26,10 @@ import uk.ac.manchester.tornado.tc.ir.Type;
 
 /**
  * Java value classes (JEP 401, a preview feature from Java 28) as kernels see them. A value object
- * has no identity and its fields are final strict fields: it is fully described by its field values,
- * so a kernel may create one, read its fields, call its methods and compare it with {@code ==}
- * (substitutability), and the frontend scalarizes it into its fields after inlining
+ * has no identity and its fields are final and strictly initialized (JEP 539, {@code ACC_STRICT_INIT}):
+ * it is fully described by its field values, so a kernel may create one, read its fields, call its
+ * methods and compare it with {@code ==} (whether two value objects are indistinguishable), and the
+ * frontend scalarizes it into its fields after inlining
  * ({@link ValueObjects}).
  *
  * <p>Only what that model covers is accepted: a concrete value class that extends {@code Object} or

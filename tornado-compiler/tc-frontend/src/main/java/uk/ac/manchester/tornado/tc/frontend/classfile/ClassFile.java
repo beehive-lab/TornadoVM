@@ -54,8 +54,9 @@ public record ClassFile(String name, Optional<String> superName, int majorVersio
     /**
      * Whether this is a value class (JEP 401, a preview feature from Java 28): a class whose instances
      * have no identity. Only a preview class file can declare one, by leaving {@code ACC_IDENTITY}
-     * clear; older class files always set that bit (as {@code ACC_SUPER}). Strict fields do not mark
-     * a value class: under preview, identity records have them too.
+     * clear; older class files always set that bit (as {@code ACC_SUPER}). Strictly-initialized fields
+     * (JEP 539, {@code ACC_STRICT_INIT}) do not mark a value class: under preview, identity records
+     * have them too.
      */
     public boolean isValueClass() {
         return minorVersion == PREVIEW_MINOR && (access & ACC_IDENTITY) == 0 && (access & (ACC_INTERFACE | ACC_MODULE)) == 0;
