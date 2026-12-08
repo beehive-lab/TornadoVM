@@ -93,13 +93,23 @@ final class CUDAExecutionGraph {
     /**
      * What a capture open on the calling thread has recorded so far. CUDA graph capture is
      * thread-local here (CU_STREAM_CAPTURE_MODE_THREAD_LOCAL), and every stream joined to the
-     * capture is driven from the capturing thread, so the state is kept per thread.
+     * capture is driven from the capturing thread, so the state is kept per thread. One capture is
+     * open per thread at most; {@code owner} is the queue whose stream began it.
      */
     static final class Capture {
+        private final CUDACommandQueue owner;
         private final Arena arena = Arena.ofShared();
         private final List<Input> inputs = new ArrayList<>();
         private final List<Output> outputs = new ArrayList<>();
         private boolean copiesToHost;
+
+        private Capture(CUDACommandQueue owner) {
+            this.owner = owner;
+        }
+
+        CUDACommandQueue owner() {
+            return owner;
+        }
 
         private MemorySegment allocate(long numBytes) {
             return arena.allocate(Math.max(numBytes, 1), Long.BYTES).asSlice(0, numBytes);
@@ -140,10 +150,22 @@ final class CUDAExecutionGraph {
 
     private static final ThreadLocal<Capture> CAPTURE = new ThreadLocal<>();
 
-    /** Opens the capture state of the calling thread, dropping any left over by a failed capture. */
-    static void openCapture() {
+    /**
+     * New capture state for a capture {@code owner} is about to begin. It is not yet the thread's:
+     * {@link #install} makes it so once the driver has begun the capture, and {@link #release}
+     * frees it if the driver refused.
+     */
+    static Capture newCapture(CUDACommandQueue owner) {
+        return new Capture(owner);
+    }
+
+    /**
+     * Makes {@code capture} the capture state of the calling thread. Any state already there was
+     * left by a capture that is no longer open (the caller has checked), and is freed.
+     */
+    static void install(Capture capture) {
         discardCapture();
-        CAPTURE.set(new Capture());
+        CAPTURE.set(capture);
     }
 
     /** The capture state of the calling thread, or {@code null} when no capture is open on it. */
@@ -152,7 +174,7 @@ final class CUDAExecutionGraph {
     }
 
     /** Releases the capture state of the calling thread, if any. Idempotent. */
-    static void discardCapture() {
+    private static void discardCapture() {
         Capture capture = CAPTURE.get();
         CAPTURE.remove();
         if (capture != null) {
@@ -165,9 +187,23 @@ final class CUDAExecutionGraph {
         capture.free();
     }
 
-    /** Removes the capture state of the calling thread and hands it to the caller. */
-    static Capture takeCapture() {
+    /** Releases the capture state of the calling thread if {@code owner} began it. */
+    static void discardCapture(CUDACommandQueue owner) {
         Capture capture = CAPTURE.get();
+        if (capture != null && capture.owner == owner) {
+            discardCapture();
+        }
+    }
+
+    /**
+     * Removes the capture state of the calling thread and hands it to the caller, if
+     * {@code owner} began it; otherwise leaves it in place and returns {@code null}.
+     */
+    static Capture takeCapture(CUDACommandQueue owner) {
+        Capture capture = CAPTURE.get();
+        if (capture == null || capture.owner != owner) {
+            return null;
+        }
         CAPTURE.remove();
         return capture;
     }
@@ -179,12 +215,16 @@ final class CUDAExecutionGraph {
     private final long context;
     private final boolean copiesToHost;
     private final Capture memory;
-    private final long completion;
+    private long completion;
 
     /** The stream of a launch not yet known to have completed; 0 when there is none. */
     private long pendingStream;
     private boolean completionRecorded;
+    /** Set when retirement starts: no further launch is accepted. */
+    private boolean released;
+    /** Set when retirement has completed: the graph, its event and its memory are gone. */
     private boolean retired;
+    private boolean memoryFreed;
 
     private CUDAExecutionGraph(long exec, long context, boolean copiesToHost, Capture memory, long completion) {
         this.exec = exec;
@@ -225,7 +265,7 @@ final class CUDAExecutionGraph {
     }
 
     void checkLive() {
-        if (retired) {
+        if (released) {
             throw new TornadoBailoutRuntimeException("CUDA graph launched after it was released");
         }
     }
@@ -281,28 +321,30 @@ final class CUDAExecutionGraph {
     }
 
     /**
-     * Destroys the graph and frees its memory once its last launch has completed. Idempotent. If
-     * completion cannot be confirmed, the memory is deliberately left allocated and the failure is
-     * thrown.
+     * Destroys the graph and frees its memory once its last launch has completed. From the first
+     * call on, no further launch is accepted. If completion cannot be confirmed, the failure is
+     * thrown and the graph keeps its event, its memory and its CUgraphExec: the owner keeps the
+     * graph and a later call retries. Idempotent once it has succeeded.
      */
     synchronized void retire() {
         if (retired) {
             return;
         }
-        retired = true;
-        RuntimeException failure = null;
-        if (memory != null) {
-            try {
-                awaitCompletion();
-                CUDADriverAPI.cuEventDestroy(completion);
-                memory.free();
-            } catch (RuntimeException e) {
-                failure = e;
+        released = true;
+        if (memory != null && !memoryFreed) {
+            if (CUDAGraphTestHooks.take(CUDAGraphTestHooks.FAIL_RETIRE_WAITS)) {
+                throw new TornadoBailoutRuntimeException("completion of the previous CUDA graph launch: injected test failure");
             }
+            awaitCompletion();
+            if (completion != 0) {
+                CUDADriverAPI.cuEventDestroy(completion);
+                completion = 0;
+            }
+            memory.free();
+            memoryFreed = true;
         }
         CUDADriverAPI.cuGraphExecDestroy(exec);
-        if (failure != null) {
-            throw failure;
-        }
+        retired = true;
+        CUDAGraphTestHooks.count(CUDAGraphTestHooks.RETIRED);
     }
 }

@@ -124,8 +124,15 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      */
     private final Map<Long, CUDAExecutionGraph> executionGraphs = new ConcurrentHashMap<>();
 
-    /** The handles of {@link #executionGraphs} that each execution plan instantiated. */
-    private final Map<Long, Set<Long>> planExecutionGraphs = new ConcurrentHashMap<>();
+    /**
+     * The handles of {@link #executionGraphs} that each execution plan instantiated. Guarded by
+     * {@link #executionGraphLock}, which also guards every change to {@link #executionGraphs}, so
+     * that a graph and its plan membership are added and removed together: a reset never sees a
+     * graph without its plan, or the reverse. Launches read {@link #executionGraphs} without it.
+     */
+    private final Map<Long, Set<Long>> planExecutionGraphs = new java.util.HashMap<>();
+
+    private final Object executionGraphLock = new Object();
 
     private static final AtomicLong NEXT_EXECUTION_GRAPH = new AtomicLong(1);
 
@@ -937,24 +944,52 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
         }
     }
 
+    /** Adds a graph and its plan membership together. */
+    private void registerExecutionGraph(long executionPlanId, long handle, CUDAExecutionGraph graph) {
+        synchronized (executionGraphLock) {
+            executionGraphs.put(handle, graph);
+            planExecutionGraphs.computeIfAbsent(executionPlanId, id -> new HashSet<>()).add(handle);
+        }
+    }
+
+    /** Removes a retired graph and its plan membership together, if it is still registered. */
+    private void unregisterExecutionGraph(long handle, CUDAExecutionGraph graph) {
+        synchronized (executionGraphLock) {
+            if (!executionGraphs.remove(handle, graph)) {
+                return;
+            }
+            planExecutionGraphs.values().removeIf(handles -> handles.remove(handle) && handles.isEmpty());
+        }
+    }
+
     /**
      * Retires every live CUDA graph of a plan: waits for its last launch, frees the host memory it
-     * owns and destroys it. Its handle is invalidated, so the plan's own release of the same graph
-     * later finds nothing to do. Returns the first failure, after retiring the others.
+     * owns and destroys it. Its handle is then invalidated, so the plan's own release of the same
+     * graph later finds nothing to do. A graph that cannot be retired keeps its handle and stays
+     * owned by the plan, but accepts no further launch. Returns the first failure, after trying
+     * the others.
      */
     private RuntimeException retireExecutionGraphs(long executionPlanId) {
-        Set<Long> handles = planExecutionGraphs.remove(executionPlanId);
-        if (handles == null) {
-            return null;
+        Map<Long, CUDAExecutionGraph> graphs = new java.util.LinkedHashMap<>();
+        synchronized (executionGraphLock) {
+            Set<Long> handles = planExecutionGraphs.get(executionPlanId);
+            if (handles == null) {
+                return null;
+            }
+            for (long handle : handles) {
+                CUDAExecutionGraph graph = executionGraphs.get(handle);
+                if (graph != null) {
+                    graphs.put(handle, graph);
+                }
+            }
         }
         RuntimeException failure = null;
-        for (long handle : handles) {
-            CUDAExecutionGraph graph = executionGraphs.remove(handle);
-            if (graph == null) {
-                continue;
-            }
+        for (Map.Entry<Long, CUDAExecutionGraph> entry : graphs.entrySet()) {
             try {
-                graph.retire();
+                // Unregistered only once retired: a graph whose last launch cannot be confirmed
+                // stays owned here, and the plan's own release of it later retries.
+                entry.getValue().retire();
+                unregisterExecutionGraph(entry.getKey(), entry.getValue());
             } catch (RuntimeException e) {
                 if (failure == null) {
                     failure = e;
@@ -1109,21 +1144,22 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * graph launch.
      */
     public long endExecutionGraphCaptureAndInstantiate(long executionPlanId) {
-        CUDAExecutionGraph graph = getCommandQueue(executionPlanId).endGraphCaptureAndInstantiate();
+        CUDAExecutionGraph graph = getCommandQueue(executionPlanId).endCaptureAndInstantiateGraph();
+        long handle = NEXT_EXECUTION_GRAPH.getAndIncrement();
         try {
             flushPendingKernelContextWrites(executionPlanId);
         } catch (RuntimeException | Error e) {
-            // The graph is not handed back to the caller, so retire it here or it leaks.
+            // The graph is not handed back to the caller, so retire it here or it leaks. If that
+            // fails too, the plan keeps it, and its reset retries.
             try {
                 graph.retire();
             } catch (RuntimeException cleanupFailure) {
+                registerExecutionGraph(executionPlanId, handle, graph);
                 e.addSuppressed(cleanupFailure);
             }
             throw e;
         }
-        long handle = NEXT_EXECUTION_GRAPH.getAndIncrement();
-        executionGraphs.put(handle, graph);
-        planExecutionGraphs.computeIfAbsent(executionPlanId, id -> ConcurrentHashMap.newKeySet()).add(handle);
+        registerExecutionGraph(executionPlanId, handle, graph);
         return handle;
     }
 
@@ -1191,15 +1227,14 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * destroyed).
      */
     public void destroyExecutionGraph(long executionGraphHandle) {
-        CUDAExecutionGraph graph = executionGraphs.remove(executionGraphHandle);
+        CUDAExecutionGraph graph = executionGraphs.get(executionGraphHandle);
         if (graph == null) {
             // Already retired, by a device reset.
             return;
         }
-        for (Set<Long> handles : planExecutionGraphs.values()) {
-            handles.remove(executionGraphHandle);
-        }
+        // If the retirement fails, the graph stays registered and a later call retries.
         graph.retire();
+        unregisterExecutionGraph(executionGraphHandle, graph);
     }
 
     /* ---- Native interop (external libraries, e.g. cuBLAS) ---- */
