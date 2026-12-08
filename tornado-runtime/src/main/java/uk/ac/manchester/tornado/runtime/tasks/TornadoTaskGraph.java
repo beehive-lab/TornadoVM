@@ -207,6 +207,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
+    /** Reused while profiling is off: {@link EmptyProfiler} keeps no state. */
+    private EmptyProfiler emptyProfiler;
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -2148,11 +2150,16 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void setupProfiler() {
-        if (isProfilerEnabled()) {
-            this.timeProfiler = new TimeProfiler();
-        } else {
-            this.timeProfiler = new EmptyProfiler();
+        if (!isProfilerEnabled()) {
+            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
+            if (emptyProfiler == null) {
+                emptyProfiler = new EmptyProfiler();
+            }
+            this.timeProfiler = emptyProfiler;
+            executionContext.withProfiler(timeProfiler);
+            return;
         }
+        this.timeProfiler = new TimeProfiler();
         executionContext.withProfiler(timeProfiler);
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);

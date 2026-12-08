@@ -230,6 +230,56 @@ public class TestProfiler extends TornadoTestBase {
 
     }
 
+    /**
+     * Profiling off, then on, then off again on one plan. While off, the graph reuses one no-op
+     * profiler and skips task-name registration; turning profiling on must still give a fresh profiler
+     * with the task's method name, and turning it off again must not leave profiler state behind.
+     */
+    @Test
+    public void testProfilerOffOnOff() throws TornadoExecutionPlanException {
+        int numElements = 16;
+        IntArray a = new IntArray(numElements);
+        IntArray b = new IntArray(numElements);
+        IntArray c = new IntArray(numElements);
+
+        a.init(1);
+        b.init(2);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestHello::add, a, b, c) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+
+            // Off: twice, so the second execute runs with the reused no-op profiler.
+            executionPlan.withoutProfiler().execute();
+            TornadoExecutionResult offResult = executionPlan.execute();
+            assertEquals(0, offResult.getProfilerResult().getTotalTime());
+            assertEquals(0, offResult.getProfilerResult().getKernelDispatchTime());
+            String logBefore = offResult.getProfilerResult().getProfileLog();
+
+            // On: counters are populated and the log names the task's method.
+            TornadoExecutionResult onResult = executionPlan.withProfiler(ProfilerMode.SILENT).execute();
+            assertPositive("getTotalTime()", onResult.getProfilerResult().getTotalTime());
+            assertPositive("getKernelDispatchTime()", onResult.getProfilerResult().getKernelDispatchTime());
+            String onLog = onResult.getProfilerResult().getProfileLog();
+            assertTrue(onLog.length() > logBefore.length(), "profiling on should append to the profile log");
+            String newEntry = onLog.substring(logBefore.length());
+            assertTrue(newEntry.contains("\"METHOD\": \"TestHello."), "profile log should name the task's method: " + newEntry);
+
+            // Off again: no timers, and the profile log does not grow.
+            TornadoExecutionResult offAgain = executionPlan.withoutProfiler().execute();
+            assertEquals(0, offAgain.getProfilerResult().getTotalTime());
+            assertEquals(0, offAgain.getProfilerResult().getKernelDispatchTime());
+            assertEquals(onLog, offAgain.getProfilerResult().getProfileLog());
+        }
+
+        for (int i = 0; i < numElements; i++) {
+            assertEquals(3, c.get(i));
+        }
+    }
+
     @Test
     public void testProfilerReduction() throws TornadoExecutionPlanException {
 
