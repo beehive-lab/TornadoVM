@@ -254,9 +254,27 @@ public class TestChainOfGridSchedulers extends TornadoTestBase {
         }
     }
 
+    private static TaskGraph localSizeGraph(String name, KernelContext context, IntArray out) {
+        return new TaskGraph(name) //
+                .task("local", TestChainOfGridSchedulers::writeLocalSize, context, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+    }
+
+    private static WorkerGrid localWorker(int size, int localSize) {
+        WorkerGrid worker = new WorkerGrid1D(size);
+        worker.setLocalWork(localSize, 1, 1);
+        return worker;
+    }
+
+    private static void assertLocalSize(int expected, IntArray out) {
+        for (int i = 0; i < out.getSize(); i++) {
+            assertEquals(expected, out.get(i));
+        }
+    }
+
     /**
-     * A grid scheduler registered once must still reach each graph that {@code withGraph} selects afterwards,
-     * across repeated selections.
+     * A grid scheduler registered while only graph 0 is selected must reach graph 1 when {@code withGraph(1)} selects it.
+     * Graph 1 still holds the older scheduler A, so it runs with B's local size only if {@code withGraph} attaches B.
      */
     @Test
     public void testWithGraphAppliesRegisteredScheduler() throws TornadoExecutionPlanException {
@@ -265,36 +283,53 @@ public class TestChainOfGridSchedulers extends TornadoTestBase {
         IntArray out1 = new IntArray(size);
         KernelContext context = new KernelContext();
 
-        TaskGraph tg0 = new TaskGraph("g0") //
-                .task("local", TestChainOfGridSchedulers::writeLocalSize, context, out0) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, out0);
+        GridScheduler gridA = new GridScheduler();
+        gridA.addWorkerGrid("g0.local", localWorker(size, 64));
+        gridA.addWorkerGrid("g1.local", localWorker(size, 64));
 
-        TaskGraph tg1 = new TaskGraph("g1") //
-                .task("local", TestChainOfGridSchedulers::writeLocalSize, context, out1) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, out1);
+        GridScheduler gridB = new GridScheduler();
+        gridB.addWorkerGrid("g1.local", localWorker(size, 32));
 
-        WorkerGrid worker0 = new WorkerGrid1D(size);
-        worker0.setLocalWork(64, 1, 1);
-        WorkerGrid worker1 = new WorkerGrid1D(size);
-        worker1.setLocalWork(32, 1, 1);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(localSizeGraph("g0", context, out0).snapshot(), localSizeGraph("g1", context, out1).snapshot())) {
+            // Both graphs are selected: A reaches both.
+            executionPlan.withGridScheduler(gridA);
+
+            executionPlan.withGraph(0).execute();
+            assertLocalSize(64, out0);
+
+            // Only graph 0 is selected: B is set on graph 0 only; graph 1 keeps A.
+            executionPlan.withGridScheduler(gridB);
+
+            // Selecting graph 1 must attach B, the scheduler the plan registered last.
+            executionPlan.withGraph(1).execute();
+            assertLocalSize(32, out1);
+        }
+    }
+
+    /**
+     * A grid scheduler that names a task of a non-selected graph only is accepted through the sibling-graph check,
+     * and reaches that graph once {@code withGraph} selects it.
+     */
+    @Test
+    public void testGridNamingOnlyNonSelectedGraph() throws TornadoExecutionPlanException {
+        final int size = 1024;
+        IntArray out0 = new IntArray(size);
+        IntArray out1 = new IntArray(size);
+        KernelContext context = new KernelContext();
 
         GridScheduler grid = new GridScheduler();
-        grid.addWorkerGrid("g0.local", worker0);
-        grid.addWorkerGrid("g1.local", worker1);
+        grid.addWorkerGrid("g1.local", localWorker(size, 32));
 
-        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(tg0.snapshot(), tg1.snapshot())) {
-            // Register the scheduler once; every later withGraph(i) only selects a graph.
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(localSizeGraph("g0", context, out0).snapshot(), localSizeGraph("g1", context, out1).snapshot())) {
+            // Both graphs are selected: graph 1 has the named task.
             executionPlan.withGridScheduler(grid);
-            for (int iteration = 0; iteration < 3; iteration++) {
-                out0.init(0);
-                out1.init(0);
-                executionPlan.withGraph(0).execute();
-                executionPlan.withGraph(1).execute();
-                for (int i = 0; i < size; i++) {
-                    assertEquals(64, out0.get(i));
-                    assertEquals(32, out1.get(i));
-                }
-            }
+
+            // Only graph 0 is selected: its own names do not match, the check falls back to graph 1.
+            executionPlan.withGraph(0);
+            executionPlan.withGridScheduler(grid);
+
+            executionPlan.withGraph(1).execute();
+            assertLocalSize(32, out1);
         }
     }
 }
