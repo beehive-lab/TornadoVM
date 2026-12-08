@@ -392,8 +392,8 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32SwizzledUnrounded([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.unrounded.swizzled", new Type.VectorType(Type.I32, 4)));
         METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32Unrounded(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32.unrounded", new Type.VectorType(Type.I32, 2)));
         // two TF32 B fragments from one ldmatrix.x4 (an A-style load of a transposed B tile)
-        METHODS.put(KERNEL_CONTEXT + ".mmaPairLowTF32([F)[F", new Intrinsic("tornado.mma.pair_low", new Type.VectorType(Type.I32, 2)));
-        METHODS.put(KERNEL_CONTEXT + ".mmaPairHighTF32([F)[F", new Intrinsic("tornado.mma.pair_high", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairLowTF32([F)[F", new Intrinsic("tornado.mma.pair_low_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairHighTF32([F)[F", new Intrinsic("tornado.mma.pair_high_tf32", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadASwizzled([III)[" + half, new Intrinsic("tornado.mma.load_a.swizzled", new Type.VectorType(Type.I32, 4)));
         // Two B fragments from one ldmatrix.x4.trans, and the halves of that pair.
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPair([III)[" + half, new Intrinsic("tornado.mma.load_b.pair", new Type.VectorType(Type.I32, 4)));

@@ -309,14 +309,15 @@ final class Helpers {
                       return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
                     }
                     """),
-            // Two B fragments from a row-major k x n tile (rows of rowBytes), 16-byte chunks XOR-permuted by the row:
-            // chunk c of row r sits at chunk c ^ (r & 7). Lanes 0-15 read rows 0-15 of the chunk at byteOffset, lanes
-            // 16-31 those of the next chunk.
+            // Two B fragments from a row-major k x n tile (rows of rowBytes, a power of two), 16-byte chunks XOR-permuted by
+            // the row: chunk c of row r sits at chunk c ^ (r & 7). Lanes 0-15 read rows 0-15 of the chunk at byteOffset,
+            // lanes 16-31 those of the next chunk. The row is a shift, not a division: rowBytes is a power of two.
             Map.entry("tc_mma_load_b_pair_swz", """
                     __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
                       unsigned lane = threadIdx.x & 31u;
+                      unsigned shift = (unsigned) (__ffs(rowBytes) - 1);
                       unsigned o = (unsigned) byteOffset + (lane & 15u) * (unsigned) rowBytes + ((lane >> 4) << 4);
-                      o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
+                      o ^= ((o >> shift) & 7u) << 4;
                       unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
                       int4 b;
                       asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
@@ -873,14 +874,14 @@ final class Helpers {
                     // As the CUDA helper, without ldmatrix: fragment frag (chunk frag), register j holds column g of rows 8j + 2t and
                     // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
                     __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
-                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u, shift = (unsigned) (__ffs(rowBytes) - 1);
                       int v[4];
                       for (unsigned frag = 0; frag < 2u; frag++) {
                         for (unsigned j = 0; j < 2u; j++) {
                           unsigned short half16[2];
                           for (unsigned elem = 0; elem < 2u; elem++) {
                             unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + elem) * (unsigned) rowBytes + 16u * frag;
-                            o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
+                            o ^= ((o >> shift) & 7u) << 4;
                             half16[elem] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
                           }
                           v[2 * frag + j] = (int) (half16[0] | ((unsigned) half16[1] << 16));

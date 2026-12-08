@@ -102,6 +102,8 @@ public final class IntrinsicRegistry {
         add("tornado.mma.round_local_tf32", EnumSet.of(Effect.READS, Effect.WRITES), "rounds four floats of a local array to TF32 in place");
         pure("tornado.mma.pair_low", "the first B fragment of a pair loaded with ldmatrix.x4");
         pure("tornado.mma.pair_high", "the second B fragment of a pair loaded with ldmatrix.x4");
+        pure("tornado.mma.pair_low_tf32", "the first TF32 B fragment of a pair loaded with ldmatrix.x4");
+        pure("tornado.mma.pair_high_tf32", "the second TF32 B fragment of a pair loaded with ldmatrix.x4");
         add("tornado.local.load_float4", EnumSet.of(Effect.READS), "four consecutive floats of a local array in one 16-byte load");
         add("tornado.mma.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a tensor-core result fragment");
         add("tornado.mma.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "tensor-core fragments and multiply-accumulate (warp-collective)");

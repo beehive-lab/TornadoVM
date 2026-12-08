@@ -159,6 +159,36 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
         }
     }
 
+    /** As {@link #gemmTF32Swizzled}, rounding the staged A tile once in place and loading it with {@code mmaLoadATF32SwizzledUnrounded}. */
+    public static void gemmTF32SwizzledRoundOnce(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c) {
+        int lane = ctx.localIdx;
+        float[] aTile = ctx.allocateFloatLocalArray(16 * 16);
+        if (lane < WARP) {
+            for (int i = lane; i < 16 * 16; i += WARP) {
+                aTile[swizzle(i * 4) / 4] = a.get(i);
+            }
+        }
+        ctx.localBarrier();
+        if (lane < WARP) {
+            // The swizzle moves whole 16-byte chunks, so each chunk of four floats is still contiguous.
+            for (int chunk = lane; chunk < 16 * 16 / 4; chunk += WARP) {
+                ctx.roundLocalTF32(aTile, chunk * 4);
+            }
+        }
+        ctx.localBarrier();
+        if (lane < WARP) {
+            float[] acc = ctx.mmaFragment(0.0f);
+            int g = lane / 4;
+            int t = lane % 4;
+            for (int step = 0; step < 2; step++) {
+                float[] fa = ctx.mmaLoadATF32SwizzledUnrounded(aTile, 16, step * 32);
+                float[] fb = ctx.mmaFragmentBTF32(b.get((step * 8 + t) * 8 + g), b.get((step * 8 + t + 4) * 8 + g));
+                acc = ctx.mmaTF32(fa, fb, acc, MMAShape.M16N8K8);
+            }
+            ctx.mmaStore(acc, c, 0, 0, 8);
+        }
+    }
+
     /**
      * C (16x16) = A (16x8) x B^T in TF32, one warp, with B stored transposed (16 n by 8 k). The B tile swaps
      * bit 3 of the row with bit 0 of the 16-byte chunk, so one mmaLoadATF32 yields the B fragments of both n tiles.
@@ -261,6 +291,15 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
 
     @Test
     public void testTF32SwizzledA() throws TornadoExecutionPlanException {
+        runTF32Swizzled(false);
+    }
+
+    @Test
+    public void testTF32SwizzledAUnrounded() throws TornadoExecutionPlanException {
+        runTF32Swizzled(true);
+    }
+
+    private void runTF32Swizzled(boolean roundOnce) throws TornadoExecutionPlanException {
         assumeCuda();
         Random r = new Random(5);
         FloatArray a = new FloatArray(16 * 16);
@@ -272,9 +311,13 @@ public class TestMMASwizzledAndPairedLoads extends TornadoTestBase {
             b.set(i, r.nextFloat() * 2 - 1);
         }
         FloatArray c = new FloatArray(16 * 8);
-        TaskGraph graph = new TaskGraph("ts").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b)
-                .task("t", TestMMASwizzledAndPairedLoads::gemmTF32Swizzled, new KernelContext(), a, b, c)
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        TaskGraph graph = new TaskGraph("ts").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b);
+        if (roundOnce) {
+            graph.task("t", TestMMASwizzledAndPairedLoads::gemmTF32SwizzledRoundOnce, new KernelContext(), a, b, c);
+        } else {
+            graph.task("t", TestMMASwizzledAndPairedLoads::gemmTF32Swizzled, new KernelContext(), a, b, c);
+        }
+        graph.transferToHost(DataTransferMode.EVERY_EXECUTION, c);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(oneGroup("ts.t", WARP)).execute();
         }

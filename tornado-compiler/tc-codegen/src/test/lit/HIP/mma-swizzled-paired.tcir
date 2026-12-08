@@ -1,7 +1,7 @@
 ; MMA fragment loads that keep ldmatrix free of bank conflicts without padding, and load two B fragments
 ; at once: A from a tile stored with a 128-byte XOR swizzle (FP16 and TF32, rounded or not), two FP16 B
 ; fragments with one ldmatrix.x4.trans (plain, or from a row-swizzled row-major tile), and the halves of a
-; four-register pair as two B fragments (pair_low / pair_high), also for TF32 B read like an A tile.
+; four-register pair as two B fragments (pair_low / pair_high, and pair_low_tf32 / pair_high_tf32 for TF32 B read like an A tile).
 ; HIP has no ldmatrix: each helper reads the values the CUDA load would give the lane.
 ; RUN: tc-emit --target=hip --no-line-comments %s | FileCheck %s
 ; RUN: tc-emit --target=hip %s | hiprtccheck
@@ -41,14 +41,14 @@
 ; CHECK-LABEL: // As the CUDA helper, without ldmatrix: fragment frag (chunk frag), register j holds column g of rows 8j + 2t and
 ; CHECK-NEXT:  // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
 ; CHECK-NEXT:  __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
-; CHECK-NEXT:    unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+; CHECK-NEXT:    unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u, shift = (unsigned) (__ffs(rowBytes) - 1);
 ; CHECK-NEXT:    int v[4];
 ; CHECK-NEXT:    for (unsigned frag = 0; frag < 2u; frag++) {
 ; CHECK-NEXT:      for (unsigned j = 0; j < 2u; j++) {
 ; CHECK-NEXT:        unsigned short half16[2];
 ; CHECK-NEXT:        for (unsigned elem = 0; elem < 2u; elem++) {
 ; CHECK-NEXT:          unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + elem) * (unsigned) rowBytes + 16u * frag;
-; CHECK-NEXT:          o ^= ((o / (unsigned) rowBytes) & 7u) << 4;
+; CHECK-NEXT:          o ^= ((o >> shift) & 7u) << 4;
 ; CHECK-NEXT:          half16[elem] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
 ; CHECK-NEXT:        }
 ; CHECK-NEXT:        v[2 * frag + j] = (int) (half16[0] | ((unsigned) half16[1] << 16));
@@ -468,8 +468,8 @@ device @tf32(%a: ptr<shared>, %bt: ptr<shared>, %acc: vec<4 x f32>) -> vec<4 x f
   %fa = tornado.mma.load_a_tf32.swizzled(%a, %k, %off) : vec<4 x i32>
   %raw = tornado.mma.load_a_tf32.unrounded.swizzled(%a, %k, %off) : vec<4 x i32>
   %pair = tornado.mma.load_a_tf32(%bt, %k, %off) : vec<4 x i32>
-  %b0 = tornado.mma.pair_low(%pair) : vec<2 x i32>
-  %b1 = tornado.mma.pair_high(%pair) : vec<2 x i32>
+  %b0 = tornado.mma.pair_low_tf32(%pair) : vec<2 x i32>
+  %b1 = tornado.mma.pair_high_tf32(%pair) : vec<2 x i32>
   %d0 = tornado.mma.m16n8k8_tf32(%fa, %b0, %acc) : vec<4 x f32>
   %d = tornado.mma.m16n8k8_tf32(%raw, %b1, %d0) : vec<4 x f32>
   ret %d

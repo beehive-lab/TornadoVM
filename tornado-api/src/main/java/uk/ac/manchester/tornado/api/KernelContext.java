@@ -1241,13 +1241,21 @@ public class KernelContext implements ExecutionContext {
     /**
      * Loads the m16n8k16 B fragments of two 16x8 sub-tiles with one {@code ldmatrix.x4.trans}. Each
      * sub-tile is laid out as {@link #mmaLoadB(int[], int, int)} reads it (16 rows of 16 bytes); the
-     * first starts {@code byteOffset} bytes into {@code bTile}, the second {@code secondOffset} bytes
+     * first starts {@code byteOffset} bytes into {@code bTile}, the second {@code secondTileBytes} bytes
      * after the first. Take the two fragments with {@link #mmaPairLow(HalfFloat[])} and
      * {@link #mmaPairHigh(HalfFloat[])}.
      *
+     * <p>Unlike the other fragment loads, the middle argument is not a row stride: for two sub-tiles
+     * of 256 bytes stored one after the other, {@code mmaLoadBPair(bTile, 256, byteOffset)}.
+     *
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16
+     *
+     * @param bTile           the local-memory tile holding both sub-tiles
+     * @param secondTileBytes the distance in bytes from the first sub-tile to the second
+     * @param byteOffset      the byte offset of the first sub-tile in {@code bTile}
+     * @return both B fragments; take them with {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}
      */
-    public HalfFloat[] mmaLoadBPair(int[] bTile, int secondOffset, int byteOffset) {
+    public HalfFloat[] mmaLoadBPair(int[] bTile, int secondTileBytes, int byteOffset) {
         return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 
@@ -1258,7 +1266,8 @@ public class KernelContext implements ExecutionContext {
      * (with offsets counted from the start of {@code bTile}), which keeps both the copies that fill the
      * tile and the eight rows each {@code ldmatrix} phase reads in different banks. {@code byteOffset}
      * addresses the first fragment's chunk in row {@code k0}; the second fragment is the next chunk.
-     * {@code tileN} must be a power of two of at least 64. Take the fragments with
+     * {@code tileN} must be a power of two of at least 64 (rows of at least 128 bytes, so that the XOR stays
+     * within the row; a power of two, so that the row of an offset is a shift). Take the fragments with
      * {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}.
      *
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses

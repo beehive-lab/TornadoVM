@@ -120,6 +120,9 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.load_b.pair.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_b_pair_swz"));
         TABLE.put(new Key("tornado.mma.pair_low", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
         TABLE.put(new Key("tornado.mma.pair_high", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
+        // The same split for TF32 B pairs, named apart so that HIP allows it without matrix cores, as the rest of TF32.
+        TABLE.put(new Key("tornado.mma.pair_low_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
+        TABLE.put(new Key("tornado.mma.pair_high_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.CUDA, ""), Spelling.of("(*(const float4 *) ((const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.OPENCL, ""), Spelling.of("(*(__local const float4 *) ((__local const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.METAL, ""), Spelling.of("(*(threadgroup const float4 *) ((threadgroup const float *) ($0) + ($1)))"));

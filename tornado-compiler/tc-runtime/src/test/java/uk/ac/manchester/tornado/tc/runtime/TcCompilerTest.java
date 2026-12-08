@@ -142,7 +142,8 @@ public class TcCompilerTest {
         // copies staged for MMA run synchronously on any AMD GPU
         assertEquals(List.of(), legality("tornado.async_copy.commit", hip("gfx906")));
         // TF32 is FP32 arithmetic on HIP: no matrix cores needed
-        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32")) {
+        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32",
+                "tornado.mma.load_a_tf32.swizzled", "tornado.mma.pair_low_tf32", "tornado.mma.pair_high_tf32")) {
             assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
         }
         assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
