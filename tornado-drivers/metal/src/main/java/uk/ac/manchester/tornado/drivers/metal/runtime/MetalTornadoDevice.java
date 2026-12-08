@@ -274,6 +274,18 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     }
 
 
+    @Override
+    public void prefetch(long executionPlanId, SchedulableTask task) {
+        if (!(task instanceof CompilableTask executable)) {
+            return;
+        }
+        final MetalDeviceContextInterface deviceContext = getDeviceContext();
+        if (deviceContext.isCached(executionPlanId, task.getId(), executable.getMethod().getName())) {
+            return;
+        }
+        TcKernels.prefetch(executable, tcTarget(), (entry, source) -> deviceContext.prefetchSource(executionPlanId, executable.meta(), source));
+    }
+
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
         final MetalDeviceContextInterface deviceContext = getDeviceContext();
         final CompilableTask executable = (CompilableTask) task;

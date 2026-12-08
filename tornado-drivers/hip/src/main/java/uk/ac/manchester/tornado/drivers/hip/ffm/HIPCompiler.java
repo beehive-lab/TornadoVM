@@ -25,6 +25,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -44,6 +45,12 @@ public final class HIPCompiler {
      * collision risk.
      */
     private static final Map<String, byte[]> IMAGE_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * Compilations {@link #prebuild} is running, by the same key as {@link #IMAGE_CACHE}: a
+     * {@link #build} of the same source waits for one instead of running hipRTC again.
+     */
+    private static final Map<String, CompletableFuture<byte[]>> IN_FLIGHT = new ConcurrentHashMap<>();
 
     /** Each device's architecture as hipRTC names it, queried once. */
     private static final Map<Integer, String> ARCHITECTURES = new ConcurrentHashMap<>();
@@ -70,14 +77,15 @@ public final class HIPCompiler {
             // Already have a code object (the createProgramWithBinary path) - just load it below.
             program.buildStatus = HIPHandles.Program.BUILD_SUCCESS;
         } else {
-            String arch = architecture(device);
-            List<String> options = new ArrayList<>();
-            if (!arch.isEmpty()) {
-                options.add("--offload-arch=" + arch);
-            }
-            options.addAll(splitOptions(userOptions));
+            List<String> options = options(device, userOptions);
             String cacheKey = String.join(" ", options) + "\n" + program.source;
             byte[] cached = IMAGE_CACHE.get(cacheKey);
+            if (cached == null) {
+                var running = IN_FLIGHT.get(cacheKey);
+                if (running != null) {
+                    cached = running.join();
+                }
+            }
             if (cached != null) {
                 program.binary = cached;
                 program.buildStatus = HIPHandles.Program.BUILD_SUCCESS;
@@ -88,6 +96,53 @@ public final class HIPCompiler {
             }
         }
         loadModule(program);
+    }
+
+    /** hipRTC's options for {@code device}: its architecture, then the user's options. */
+    private static List<String> options(int device, String userOptions) {
+        String arch = architecture(device);
+        List<String> options = new ArrayList<>();
+        if (!arch.isEmpty()) {
+            options.add("--offload-arch=" + arch);
+        }
+        options.addAll(splitOptions(userOptions));
+        return options;
+    }
+
+    /**
+     * Compiles {@code source} for {@code device} into the in-process image cache, without loading
+     * it: a later {@link #build} of the same source, device and options then only loads the module.
+     * Thread-safe; used to compile a plan's kernels in parallel before they first run.
+     *
+     * @return the code object, or null if the source did not compile
+     */
+    public static byte[] prebuild(String source, int device, String userOptions) {
+        List<String> options = options(device, userOptions);
+        String cacheKey = String.join(" ", options) + "\n" + source;
+        byte[] image = IMAGE_CACHE.get(cacheKey);
+        if (image != null) {
+            return image;
+        }
+        var mine = new CompletableFuture<byte[]>();
+        var running = IN_FLIGHT.putIfAbsent(cacheKey, mine);
+        if (running != null) {
+            return running.join();
+        }
+        try {
+            // Checked again: another thread may have finished between the first check and putIfAbsent.
+            image = IMAGE_CACHE.get(cacheKey);
+            if (image == null) {
+                var program = new HIPHandles.Program(0, source, null);
+                if (compile(program, options)) {
+                    image = program.binary;
+                    IMAGE_CACHE.putIfAbsent(cacheKey, image);
+                }
+            }
+            return image;
+        } finally {
+            mine.complete(image);
+            IN_FLIGHT.remove(cacheKey, mine);
+        }
     }
 
     /** Runs hipRTC over the program's source. Returns whether a code object was produced; on failure the program's status and log carry the reason. */

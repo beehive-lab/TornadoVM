@@ -953,10 +953,13 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
     }
 
     private HIPCodeCache getHIPCodeCache(long executionPlanId) {
-        if (!codeCache.containsKey(executionPlanId)) {
-            codeCache.put(executionPlanId, new HIPCodeCache(this));
-        }
-        return codeCache.get(executionPlanId);
+        // Atomic: background compilations (prefetch) ask for the plan's cache too.
+        return codeCache.computeIfAbsent(executionPlanId, id -> new HIPCodeCache(this));
+    }
+
+    @Override
+    public void prefetchSource(long executionPlanId, TaskDataContext meta, String entryPoint, byte[] source) {
+        getHIPCodeCache(executionPlanId).prefetchSource(meta, checkKernelName(entryPoint), source);
     }
 
     @Override

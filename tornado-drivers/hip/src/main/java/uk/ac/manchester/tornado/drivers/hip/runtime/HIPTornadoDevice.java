@@ -229,6 +229,18 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         return atomicsBuffer;
     }
 
+    @Override
+    public void prefetch(long executionPlanId, SchedulableTask task) {
+        if (!(task instanceof CompilableTask executable)) {
+            return;
+        }
+        final HIPDeviceContextInterface deviceContext = getDeviceContext();
+        if (deviceContext.isCached(executionPlanId, task.getId(), executable.getMethod().getName())) {
+            return;
+        }
+        TcKernels.prefetch(executable, tcTarget(), (entry, source) -> deviceContext.prefetchSource(executionPlanId, executable.meta(), entry, source));
+    }
+
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
         final HIPDeviceContextInterface deviceContext = getDeviceContext();
         final CompilableTask executable = (CompilableTask) task;
