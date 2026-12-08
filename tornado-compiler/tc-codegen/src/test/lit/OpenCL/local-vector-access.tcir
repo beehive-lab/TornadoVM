@@ -12,7 +12,7 @@
 ; CHECK-NEXT:    __local float tile[256] __attribute__((aligned(16)));
 ; CHECK-NEXT:    float4 v;
 ; CHECK-NEXT:    float x;
-; CHECK-NEXT:    v = vload4(0, (__local const float *) ((__local unsigned char *) tile) + (i));
+; CHECK-NEXT:    v = (*(__local const float4 *) ((__local const float *) ((__local unsigned char *) tile) + (i)));
 ; CHECK-NEXT:    x = v.s0;
 ; CHECK-NEXT:    *((__global float *) out) = x;
 ; CHECK-NEXT:  }

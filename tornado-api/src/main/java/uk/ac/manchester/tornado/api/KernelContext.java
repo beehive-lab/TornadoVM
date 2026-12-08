@@ -1175,11 +1175,13 @@ public class KernelContext implements ExecutionContext {
 
     /**
      * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
-     * {@code tile[index + 3]}. {@code index} must be a multiple of four.
+     * {@code tile[index + 3]}. {@code index} must be a multiple of four; the Java form throws
+     * {@link IllegalArgumentException} otherwise.
      *
      * <p>CUDA equivalent: {@code *(const float4 *) (tile + index)} ({@code LDS.128}).
      */
     public Float4 loadLocalFloat4(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "loadLocalFloat4 index");
         return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
     }
 
@@ -1353,6 +1355,16 @@ public class KernelContext implements ExecutionContext {
     private static final int HALF_MASK = 0xFFFF;
 
     /**
+     * Rejects an index the device form cannot take: the GPU backends compile these accesses to 16-byte
+     * loads, stores and copies, which fault on a misaligned address, so the Java form fails the same call.
+     */
+    private static void requireMultiple(int index, int multiple, String what) {
+        if (index % multiple != 0) {
+            throw new IllegalArgumentException(what + " must be a multiple of " + multiple + ", got " + index);
+        }
+    }
+
+    /**
      * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
      * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
@@ -1367,6 +1379,8 @@ public class KernelContext implements ExecutionContext {
      * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
      */
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, HALVES_PER_WORD * WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
         }
@@ -1388,6 +1402,8 @@ public class KernelContext implements ExecutionContext {
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             dstTile[dstIndex + i] = src.get(srcIndex + i);
         }
