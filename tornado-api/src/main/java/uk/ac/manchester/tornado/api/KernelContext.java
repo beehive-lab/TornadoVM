@@ -29,6 +29,9 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Float;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Half;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentA;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentAcc;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentB;
 import uk.ac.manchester.tornado.api.types.vectors.Half2;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -574,6 +577,247 @@ public class KernelContext implements ExecutionContext {
                 c[base + i * stride + j] = m.values[i * 8 + j];
             }
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Matrix fragments: portable matrix-unit operations.
+    //
+    // A matrix fragment is a 16 x 16 tile (16 x 16 x 16 for a multiply) that a
+    // fragment group - the device's native SIMD group, 32 or 64 lanes - holds
+    // together, in registers whose lane layout the backend chooses. Kernels name
+    // the logical layout of the data in memory when they load and store, and reach
+    // a fragment's values only through these methods. The bodies below are the
+    // sequential semantics used on the JVM, where every lane holds the whole tile.
+    // ------------------------------------------------------------------------
+
+    /** Lanes in a fragment group on the JVM; devices report their own through {@link #fragmentGroupSize()}. */
+    private static final int FRAGMENT_GROUP = 32;
+    private static final int FRAGMENT = MatrixFragmentAcc.SIZE;
+
+    /**
+     * Lanes in a fragment group: a compile-time constant of the device (32 on NVIDIA and AMD RDNA GPUs and Apple
+     * GPUs, 64 on AMD CDNA GPUs with native fragments). A work-group holds a whole number of fragment groups.
+     */
+    public int fragmentGroupSize() {
+        return FRAGMENT_GROUP;
+    }
+
+    /** The calling thread's fragment group within its (1D) work-group: {@code localIdx / fragmentGroupSize()}. */
+    public int fragmentGroupId() {
+        return localIdx / FRAGMENT_GROUP;
+    }
+
+    /** The calling thread's lane within its fragment group: {@code localIdx % fragmentGroupSize()}. */
+    public int fragmentGroupLane() {
+        return localIdx % FRAGMENT_GROUP;
+    }
+
+    /** A 16 x 16 accumulator of zeros. Collective over the fragment group. */
+    public MatrixFragmentAcc fragmentZero() {
+        return new MatrixFragmentAcc();
+    }
+
+    /** A 16 x 16 accumulator with every element {@code v}. Collective over the fragment group. */
+    public MatrixFragmentAcc fragmentFill(float v) {
+        MatrixFragmentAcc c = new MatrixFragmentAcc();
+        java.util.Arrays.fill(c.values, v);
+        return c;
+    }
+
+    /**
+     * Loads the A operand: rows {@code row0 .. row0+15}, columns (k) {@code k0 .. k0+15} of a row-major FP16 matrix
+     * in device memory with {@code ld} elements per row. Collective over the fragment group.
+     */
+    public MatrixFragmentA fragmentLoadA(HalfFloatArray a, int row0, int k0, int ld) {
+        MatrixFragmentA f = new MatrixFragmentA();
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int k = 0; k < FRAGMENT; k++) {
+                f.values[i * FRAGMENT + k] = a.get((row0 + i) * ld + k0 + k).getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** As {@link #fragmentLoadA(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
+    public MatrixFragmentA fragmentLoadA(HalfFloat[] a, int row0, int k0, int ld) {
+        MatrixFragmentA f = new MatrixFragmentA();
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int k = 0; k < FRAGMENT; k++) {
+                f.values[i * FRAGMENT + k] = a[(row0 + i) * ld + k0 + k].getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** A half from a local array of packed pairs: element {@code i} is half {@code i % 2} (low first) of word {@code i / 2}. */
+    private static float packedHalf(int[] words, int i) {
+        return Float.float16ToFloat((short) (words[i >> 1] >>> ((i & 1) << 4)));
+    }
+
+    /**
+     * As {@link #fragmentLoadA(HalfFloat[], int, int, int)}, from a local array of FP16 pairs packed in ints
+     * (element {@code i} is the low half of word {@code i / 2} for even {@code i}, the high half for odd);
+     * {@code k0} and {@code ld} count halves. Lets a kernel stage tiles with 4-byte (or wider) copies.
+     */
+    public MatrixFragmentA fragmentLoadA(int[] a, int row0, int k0, int ld) {
+        MatrixFragmentA f = new MatrixFragmentA();
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int k = 0; k < FRAGMENT; k++) {
+                f.values[i * FRAGMENT + k] = packedHalf(a, (row0 + i) * ld + k0 + k);
+            }
+        }
+        return f;
+    }
+
+    /**
+     * Loads the B operand from a matrix stored with K contiguous: column {@code j} of B ({@code col0 <= j <
+     * col0+16}) is row {@code j} of the stored matrix, elements {@code k0 .. k0+15}, with {@code ld} elements per
+     * stored row. This is the {@code X * Y^T} case (a Gram matrix, {@code Q * K^T}): {@code Y} is passed as it is
+     * stored. The fast path on every device. Collective over the fragment group.
+     */
+    public MatrixFragmentB fragmentLoadBKMajor(HalfFloatArray b, int col0, int k0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = b.get((col0 + j) * ld + k0 + k).getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** As {@link #fragmentLoadBKMajor(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
+    public MatrixFragmentB fragmentLoadBKMajor(HalfFloat[] b, int col0, int k0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = b[(col0 + j) * ld + k0 + k].getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** As {@link #fragmentLoadBKMajor(HalfFloat[], int, int, int)}, from a local array of packed FP16 pairs; {@code k0} and {@code ld} count halves. */
+    public MatrixFragmentB fragmentLoadBKMajor(int[] b, int col0, int k0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = packedHalf(b, (col0 + j) * ld + k0 + k);
+            }
+        }
+        return f;
+    }
+
+    /**
+     * Loads the B operand from an ordinary row-major K x N matrix: rows (k) {@code k0 .. k0+15}, columns
+     * {@code col0 .. col0+15}, with {@code ld} elements per row. Collective over the fragment group.
+     */
+    public MatrixFragmentB fragmentLoadBNMajor(HalfFloatArray b, int k0, int col0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = b.get((k0 + k) * ld + col0 + j).getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** As {@link #fragmentLoadBNMajor(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
+    public MatrixFragmentB fragmentLoadBNMajor(HalfFloat[] b, int k0, int col0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = b[(k0 + k) * ld + col0 + j].getFloat32();
+            }
+        }
+        return f;
+    }
+
+    /** As {@link #fragmentLoadBNMajor(HalfFloat[], int, int, int)}, from a local array of packed FP16 pairs; {@code col0} and {@code ld} count halves. */
+    public MatrixFragmentB fragmentLoadBNMajor(int[] b, int k0, int col0, int ld) {
+        MatrixFragmentB f = new MatrixFragmentB();
+        for (int k = 0; k < FRAGMENT; k++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                f.values[k * FRAGMENT + j] = packedHalf(b, (k0 + k) * ld + col0 + j);
+            }
+        }
+        return f;
+    }
+
+    /**
+     * {@code c + a * b} for 16 x 16 x 16 tiles: FP16 inputs, FP32 accumulation. Returns a new accumulator; assign
+     * it ({@code c = ctx.fragmentMultiplyAccumulate(a, b, c)}). Collective over the fragment group.
+     */
+    public MatrixFragmentAcc fragmentMultiplyAccumulate(MatrixFragmentA a, MatrixFragmentB b, MatrixFragmentAcc c) {
+        MatrixFragmentAcc d = new MatrixFragmentAcc();
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                float s = c.values[i * FRAGMENT + j];
+                for (int k = 0; k < FRAGMENT; k++) {
+                    s += a.values[i * FRAGMENT + k] * b.values[k * FRAGMENT + j];
+                }
+                d.values[i * FRAGMENT + j] = s;
+            }
+        }
+        return d;
+    }
+
+    /**
+     * Stores the accumulator to rows {@code row0 .. row0+15}, columns {@code col0 .. col0+15} of a row-major float
+     * matrix in device memory with {@code ld} elements per row. Collective over the fragment group.
+     */
+    public void fragmentStore(MatrixFragmentAcc c, FloatArray out, int row0, int col0, int ld) {
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                out.set((row0 + i) * ld + col0 + j, c.values[i * FRAGMENT + j]);
+            }
+        }
+    }
+
+    /** As {@link #fragmentStore(MatrixFragmentAcc, FloatArray, int, int, int)}, to a local (work-group) array. */
+    public void fragmentStore(MatrixFragmentAcc c, float[] out, int row0, int col0, int ld) {
+        for (int i = 0; i < FRAGMENT; i++) {
+            for (int j = 0; j < FRAGMENT; j++) {
+                out[(row0 + i) * ld + col0 + j] = c.values[i * FRAGMENT + j];
+            }
+        }
+    }
+
+    /**
+     * Accumulator elements held by each lane: a compile-time constant of the device. Element {@code e} of the
+     * calling lane is at row {@link #fragmentRowOf(int)}, column {@link #fragmentColOf(int)} of the tile, and the
+     * lanes of a fragment group together cover every element exactly once (on the JVM one lane holds all 256).
+     * Loop over it to work on an accumulator in registers:
+     * <pre>{@code
+     * for (int e = 0; e < ctx.fragmentElements(); e++) {
+     *     acc = ctx.fragmentSet(acc, e, ctx.fragmentGet(acc, e) * scale[ctx.fragmentColOf(e)]);
+     * }
+     * }</pre>
+     */
+    public int fragmentElements() {
+        return FRAGMENT * FRAGMENT;
+    }
+
+    /** The tile row (0-15) of the calling lane's accumulator element {@code e}. */
+    public int fragmentRowOf(int e) {
+        return e / FRAGMENT;
+    }
+
+    /** The tile column (0-15) of the calling lane's accumulator element {@code e}. */
+    public int fragmentColOf(int e) {
+        return e % FRAGMENT;
+    }
+
+    /** The calling lane's accumulator element {@code e}. */
+    public float fragmentGet(MatrixFragmentAcc c, int e) {
+        return c.values[e];
+    }
+
+    /** The accumulator with the calling lane's element {@code e} replaced by {@code v}; assign the result. */
+    public MatrixFragmentAcc fragmentSet(MatrixFragmentAcc c, int e, float v) {
+        MatrixFragmentAcc d = new MatrixFragmentAcc();
+        System.arraycopy(c.values, 0, d.values, 0, d.values.length);
+        d.values[e] = v;
+        return d;
     }
 
     /**

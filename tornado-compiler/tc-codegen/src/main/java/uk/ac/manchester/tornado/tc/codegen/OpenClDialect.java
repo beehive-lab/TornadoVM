@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.tc.codegen;
 
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -118,6 +120,9 @@ final class OpenClDialect implements CDialect {
     @Override
     public Optional<String> typeName(Type type, Set<Feature> features) {
         return switch (type) {
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_A) -> Optional.of("tc_frag_a");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_B) -> Optional.of("tc_frag_b");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_ACC) -> Optional.of("tc_frag_acc");
             case Type.FloatType f when f.kind() == Type.FloatType.Kind.F16 -> {
                 features.add(Feature.HALF);
                 yield Optional.of("half");

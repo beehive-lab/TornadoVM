@@ -108,7 +108,7 @@ public final class FullLoopUnroll implements Pass {
         }
         for (var b : List.of(header, body)) {
             for (var inst : b.insts()) {
-                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call) {
+                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call || loadsOrMultipliesFragments(inst)) {
                     return Optional.empty();
                 }
             }
@@ -204,6 +204,16 @@ public final class FullLoopUnroll implements Pass {
     }
 
     /** Whether {@code block} loads from or stores to a private array (an address derived from a private alloca). */
+    /**
+     * A matrix-fragment load or multiply-accumulate (KernelContext fragment*). Such loops (the k-loop of a tile
+     * GEMM) are left to the device compiler: unrolled, every iteration's operand fragments are separate
+     * variables, and on a device without matrix units (the portable lowering, hundreds of bytes per fragment)
+     * they overflow the thread's private memory. Element loops (get/set over a constant count) still unroll.
+     */
+    private static boolean loadsOrMultipliesFragments(uk.ac.manchester.tornado.tc.ir.Inst inst) {
+        return inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.fragment.load") || name.equals("tornado.fragment.mma"));
+    }
+
     private static boolean touchesPrivateArray(Block block) {
         for (var inst : block.insts()) {
             Value address = switch (inst.opcode()) {
