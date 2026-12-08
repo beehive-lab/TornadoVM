@@ -32,6 +32,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -195,19 +196,35 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private record NamedBindings(TornadoTaskGraphInterface[] planGraphs, TornadoXPUDevice device, Map<String, List<Object>> persistedMap, String[] persistedNames, int[] persistedSizes,
             Object[] persistedObjects, NamedBinding[] bindings) {
 
+        /** Snapshot of the entries the map iterator actually visits: no array is sized ahead of the iteration. */
         static NamedBindings capture(List<TornadoTaskGraphInterface> planGraphs, TornadoXPUDevice device, Map<String, List<Object>> persistedMap) {
-            String[] names = new String[persistedMap.size()];
-            int[] sizes = new int[names.length];
+            List<String> names = new ArrayList<>();
+            List<Integer> sizes = new ArrayList<>();
             List<Object> objects = new ArrayList<>();
-            int k = 0;
             for (Map.Entry<String, List<Object>> entry : persistedMap.entrySet()) {
-                names[k] = entry.getKey();
-                sizes[k] = entry.getValue().size();
-                objects.addAll(entry.getValue());
-                k++;
+                Object[] entryObjects = entry.getValue().toArray();
+                names.add(entry.getKey());
+                sizes.add(entryObjects.length);
+                Collections.addAll(objects, entryObjects);
+            }
+            int[] sizeArray = new int[sizes.size()];
+            for (int i = 0; i < sizeArray.length; i++) {
+                sizeArray[i] = sizes.get(i);
             }
             TornadoTaskGraphInterface[] graphs = planGraphs == null ? null : planGraphs.toArray(new TornadoTaskGraphInterface[0]);
-            return new NamedBindings(graphs, device, persistedMap, names, sizes, objects.toArray(), null);
+            return new NamedBindings(graphs, device, persistedMap, names.toArray(new String[0]), sizeArray, objects.toArray(), null);
+        }
+
+        /** The captured persisted entries, as (producer name, objects) pairs in capture order. */
+        List<Map.Entry<String, List<Object>>> persistedEntries() {
+            List<Map.Entry<String, List<Object>>> entries = new ArrayList<>(persistedNames.length);
+            List<Object> all = Arrays.asList(persistedObjects);
+            int o = 0;
+            for (int k = 0; k < persistedNames.length; k++) {
+                entries.add(new AbstractMap.SimpleImmutableEntry<>(persistedNames[k], all.subList(o, o + persistedSizes[k])));
+                o += persistedSizes[k];
+            }
+            return entries;
         }
 
         NamedBindings withBindings(List<NamedBinding> resolved) {
@@ -238,7 +255,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             for (Map.Entry<String, List<Object>> entry : currentPersistedMap.entrySet()) {
                 List<Object> objects = entry.getValue();
                 int size = objects.size();
-                if (entry.getKey() != persistedNames[k] || size != persistedSizes[k]) {
+                // Bounds first: an entry added while iterating must not index past the snapshot.
+                if (k >= persistedNames.length || entry.getKey() != persistedNames[k] || size != persistedSizes[k] || o + size > persistedObjects.length) {
                     return false;
                 }
                 for (int i = 0; i < size; i++) {
@@ -248,7 +266,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 }
                 k++;
             }
-            return true;
+            return k == persistedNames.length && o == persistedObjects.length;
         }
     }
 
@@ -942,11 +960,17 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         NamedBindings inputs = externalProducers.isEmpty() ? NamedBindings.capture(planTaskGraphs, meta().getXPUDevice(), executionContext.getPersistedTaskToObjectsMap()) : null;
         List<NamedBinding> bindings = inputs != null ? new ArrayList<>() : null;
         List<TornadoTaskGraphInterface> candidates = new ArrayList<>(externalProducers);
-        if (planTaskGraphs != null) {
+        if (inputs != null) {
+            // Resolve from the snapshot, so the cached bindings match the inputs recorded with them.
+            if (inputs.planGraphs() != null) {
+                Collections.addAll(candidates, inputs.planGraphs());
+            }
+        } else if (planTaskGraphs != null) {
             candidates.addAll(planTaskGraphs);
         }
+        Iterable<Map.Entry<String, List<Object>>> persistedEntries = inputs != null ? inputs.persistedEntries() : executionContext.getPersistedTaskToObjectsMap().entrySet();
         boolean aliased = false;
-        for (Map.Entry<String, List<Object>> entry : executionContext.getPersistedTaskToObjectsMap().entrySet()) {
+        for (Map.Entry<String, List<Object>> entry : persistedEntries) {
             final String producerName = entry.getKey();
             if (producerName == null || producerName.equals(taskGraphName)) {
                 continue;
