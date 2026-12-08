@@ -520,6 +520,11 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         }
     }
 
+    /** Nonzero and below {@link Float#MIN_NORMAL} in magnitude. */
+    private static boolean subnormal(float v) {
+        return v != 0.0f && Math.abs(v) < Float.MIN_NORMAL;
+    }
+
     /**
      * S-1: a division by a power of two followed by an add is not fused under a strict plan. The NVIDIA
      * OpenCL compiler (driver 610.57) turns {@code x / 0.5f} into {@code x * 2.0f} and fuses that with
@@ -543,9 +548,13 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         FloatArray expected = new FloatArray(out.getSize());
         divideByPowerOfTwoThenAdd(x, y, expected);
         boolean flushesSubnormals = !getTornadoRuntime().getDefaultDevice().getPhysicalDevice().isDeviceSingleFPDenormSupported();
+        float[] divisors = { 0.5f, 0.25f, -4.0f };
         for (int i = 0; i < out.getSize(); i++) {
             float e = expected.get(i);
-            if (flushesSubnormals && e != 0.0f && Math.abs(e) < Float.MIN_NORMAL) {
+            // A device that flushes subnormals flushes them wherever they appear: in the result, in an input
+            // (-1.0e-38f, on Apple GPUs), or in the quotient (Float.MIN_NORMAL / -4.0f).
+            float xi = xs[i / 3];
+            if (flushesSubnormals && (subnormal(e) || subnormal(xi) || subnormal(ys[i / 3]) || subnormal(xi / divisors[i % 3]))) {
                 continue;
             }
             if (Float.isNaN(e)) {
