@@ -169,6 +169,14 @@ public final class Intrinsics {
         cudaTyped("math.abs", "i64", "($0 < 0 ? (long long) (0ull - (unsigned long long) $0) : $0)");
         openCl();
         metal();
+        // The lane and group come from the thread's linear index in its work-group, which is how the hardware
+        // forms warps (x fastest), so a 2D or 3D work-group splits into the same groups as its warps.
+        var cudaLinear = "(threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z))";
+        var openclLinear = "(get_local_id(0) + get_local_size(0) * (get_local_id(1) + get_local_size(1) * get_local_id(2)))";
+        var metalLinear = "(_thread_position_in_threadgroup.x + _local_size.x * (_thread_position_in_threadgroup.y + _local_size.y * _thread_position_in_threadgroup.z))";
+        fragments(Dialect.CUDA, "(int) (" + cudaLinear + " & 31)", "(int) (" + cudaLinear + " >> 5)", "", "", "", "");
+        fragments(Dialect.OPENCL, "(int) (" + openclLinear + " & 31)", "(int) (" + openclLinear + " >> 5)", "__global ", "__local ", "__global ", "__local ");
+        fragments(Dialect.METAL, "(int) (" + metalLinear + " & 31u)", "(int) (" + metalLinear + " >> 5)", "device ", "threadgroup ", "device ", "threadgroup ");
         hip();
     }
 
@@ -258,6 +266,34 @@ public final class Intrinsics {
         // abs returns the unsigned type in OpenCL C; Java keeps MIN_VALUE, which the cast back restores.
         openclTyped("math.abs", "i32", "($0 < 0 ? (int) (0u - (uint) $0) : $0)");
         openclTyped("math.abs", "i64", "($0 < 0 ? (long) (0ul - (ulong) $0) : $0)");
+    }
+
+    /**
+     * The generic matrix-fragment spellings (helper {@code tc_fragment}): a fragment group of 32 lanes on every
+     * dialect, the lane and group from the thread's linear index in its work-group. HIP uses the CUDA rows.
+     */
+    private static void fragments(Dialect d, String lane, String group, String g, String l, String gw, String lw) {
+        var h = "tc_fragment";
+        java.util.function.BiConsumer<String, String> put = (name, template) -> TABLE.put(new Key(name, d, ""), Spelling.withHelper(template, h));
+        TABLE.put(new Key("tornado.fragment.group_size", d, ""), Spelling.of("32"));
+        TABLE.put(new Key("tornado.fragment.group_id", d, ""), Spelling.of(group));
+        TABLE.put(new Key("tornado.fragment.group_lane", d, ""), Spelling.of(lane));
+        TABLE.put(new Key("tornado.fragment.elements", d, ""), Spelling.of("8"));
+        put.accept("tornado.fragment.zero", "tc_frag_fill(0.0f)");
+        put.accept("tornado.fragment.fill", "tc_frag_fill($0)");
+        for (var space : new String[][] { { "", "g", g }, { ".local", "l", l } }) {
+            var src = "(" + space[2] + "const unsigned short *) ($0)";
+            put.accept("tornado.fragment.load_a" + space[0], "tc_frag_load_a_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+            put.accept("tornado.fragment.load_b_k" + space[0], "tc_frag_load_bk_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+            put.accept("tornado.fragment.load_b_n" + space[0], "tc_frag_load_bn_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+        }
+        put.accept("tornado.fragment.mma", "tc_frag_mma($0, $1, $2)");
+        put.accept("tornado.fragment.store", "tc_frag_store_g(" + lane + ", $0, (" + gw + "float *) ($1), $2, $3, $4)");
+        put.accept("tornado.fragment.store.local", "tc_frag_store_l(" + lane + ", $0, (" + lw + "float *) ($1), $2, $3, $4)");
+        put.accept("tornado.fragment.row_of", "tc_frag_row_of(" + lane + ", $0)");
+        put.accept("tornado.fragment.col_of", "tc_frag_col_of(" + lane + ", $0)");
+        put.accept("tornado.fragment.get", "($0).v[$1]");
+        put.accept("tornado.fragment.set", "tc_frag_set($0, $1, $2)");
     }
 
     /** Metal Shading Language spellings (MSL specification); thread positions are the kernel's system-value parameters. */

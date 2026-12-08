@@ -364,6 +364,31 @@ final class Bindings {
         }
         METHODS.put(KERNEL_CONTEXT + ".simdgroupMatrixStore(" + matrix8x8 + "L" + ARRAYS + "FloatArray;II)V", new Intrinsic("tornado.simdgroup_matrix.store", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".simdgroupMatrixStore(" + matrix8x8 + "[FII)V", new Intrinsic("tornado.simdgroup_matrix.store_local", Type.VOID));
+        // Matrix fragments: 16 x 16 tiles held by a fragment group, in a layout the dialect chooses. The group
+        // size and the elements per lane are constants of the target; loads name the source's logical layout.
+        var fragA = "Luk/ac/manchester/tornado/api/types/matrix/MatrixFragmentA;";
+        var fragB = "Luk/ac/manchester/tornado/api/types/matrix/MatrixFragmentB;";
+        var fragAcc = "Luk/ac/manchester/tornado/api/types/matrix/MatrixFragmentAcc;";
+        METHODS.put(KERNEL_CONTEXT + ".fragmentGroupSize()I", new Intrinsic("tornado.fragment.group_size", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentGroupId()I", new Intrinsic("tornado.fragment.group_id", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentGroupLane()I", new Intrinsic("tornado.fragment.group_lane", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentZero()" + fragAcc, new Intrinsic("tornado.fragment.zero", ApiTypes.MATRIX_FRAGMENT_ACC));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentFill(F)" + fragAcc, new Intrinsic("tornado.fragment.fill", ApiTypes.MATRIX_FRAGMENT_ACC));
+        for (var load : new String[][] { { "fragmentLoadA", "load_a", fragA }, { "fragmentLoadBKMajor", "load_b_k", fragB }, { "fragmentLoadBNMajor", "load_b_n", fragB } }) {
+            var type = load[2].equals(fragA) ? ApiTypes.MATRIX_FRAGMENT_A : ApiTypes.MATRIX_FRAGMENT_B;
+            METHODS.put(KERNEL_CONTEXT + "." + load[0] + "(L" + ARRAYS + "HalfFloatArray;III)" + load[2], new Intrinsic("tornado.fragment." + load[1], type));
+            METHODS.put(KERNEL_CONTEXT + "." + load[0] + "([L" + HALF_FLOAT + ";III)" + load[2], new Intrinsic("tornado.fragment." + load[1] + ".local", type));
+            // local FP16 pairs packed in ints: the same loads, the memory read as halves
+            METHODS.put(KERNEL_CONTEXT + "." + load[0] + "([IIII)" + load[2], new Intrinsic("tornado.fragment." + load[1] + ".local", type));
+        }
+        METHODS.put(KERNEL_CONTEXT + ".fragmentMultiplyAccumulate(" + fragA + fragB + fragAcc + ")" + fragAcc, new Intrinsic("tornado.fragment.mma", ApiTypes.MATRIX_FRAGMENT_ACC));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentStore(" + fragAcc + "L" + ARRAYS + "FloatArray;III)V", new Intrinsic("tornado.fragment.store", Type.VOID));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentStore(" + fragAcc + "[FIII)V", new Intrinsic("tornado.fragment.store.local", Type.VOID));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentElements()I", new Intrinsic("tornado.fragment.elements", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentRowOf(I)I", new Intrinsic("tornado.fragment.row_of", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentColOf(I)I", new Intrinsic("tornado.fragment.col_of", Type.I32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentGet(" + fragAcc + "I)F", new Intrinsic("tornado.fragment.get", Type.F32));
+        METHODS.put(KERNEL_CONTEXT + ".fragmentSet(" + fragAcc + "IF)" + fragAcc, new Intrinsic("tornado.fragment.set", ApiTypes.MATRIX_FRAGMENT_ACC));
         METHODS.put(KERNEL_CONTEXT + ".matrixMultiply8x8(L" + ARRAYS + "FloatArray;IIL" + ARRAYS + "FloatArray;IIL" + ARRAYS + "FloatArray;III)V", new InlineJava());
         var vecI = new Type.VectorType(Type.I32, 4);
         METHODS.put(KERNEL_CONTEXT + ".mmaFragmentInt(I)[I", new Intrinsic("tornado.mma.fragment_int", vecI));

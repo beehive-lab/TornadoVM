@@ -39,6 +39,7 @@ final class Helpers {
     }
 
     private static final Map<String, String> CUDA = Map.ofEntries(
+            Map.entry("tc_fragment", fragmentCuda()),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -577,6 +578,7 @@ final class Helpers {
      * accepts it unchanged. The warp operations name their width: a KernelContext warp is 32 lanes.
      */
     private static final Map<String, String> HIP = Map.ofEntries(
+            Map.entry("tc_fragment", fragmentHip()),
             Map.entry("tc_warp_sum", """
                     __device__ static inline float tc_warp_sum(float v) {
                       for (int lane = 16; lane > 0; lane >>= 1) v += __shfl_xor(v, lane, 32);
@@ -759,6 +761,7 @@ final class Helpers {
                     #endif
                     }
                     """),
+            Map.entry("tc_fragment", fragment("static inline", "as_float", "__global ", "__local ", "__global ", "__local ")),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -838,6 +841,7 @@ final class Helpers {
      * compare-and-swap loop on the bits, as on OpenCL.
      */
     private static final Map<String, String> METAL = Map.ofEntries(
+            Map.entry("tc_fragment", fragment("static inline", "as_type<float>", "device ", "threadgroup ", "device ", "threadgroup ")),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -984,6 +988,309 @@ final class Helpers {
             sb.append("  return ").append(body).append(";\n}\n");
         }
         return sb.toString();
+    }
+
+    /**
+     * The generic matrix-fragment helpers (KernelContext fragment* methods), the same C for every dialect but for
+     * the function qualifier, the bit cast and the address spaces. A fragment group is 32 lanes; lane {@code l}
+     * owns accumulator column {@code l % 16}, rows {@code 8 (l / 16) .. + 7}, so it loads the 8 rows of A and the
+     * one column of B its elements need, and computes them alone: no lane exchanges data, so this runs on every
+     * device, with or without matrix units. FP16 is widened in software (exactly), so no half type is needed.
+     *
+     * @param fn       the function qualifier
+     * @param asFloat  the bit cast from unsigned int to float
+     * @param g        the address space of a device array, {@code l} of a local one ({@code gw}/{@code lw}: written)
+     */
+    private static String fragment(String fn, String asFloat, String g, String l, String gw, String lw) {
+        return GUARD_OPEN + fragmentPortable(fn, asFloat, g, l, gw, lw) + "#endif\n";
+    }
+
+    /** {@code -Dtornado.fragment.portable=true}: the portable fragment lowering even where a native one exists (for comparison). */
+    private static String forcePortable() {
+        return Boolean.getBoolean("tornado.fragment.portable") ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
+    }
+    private static final String GUARD_OPEN = "#ifndef TC_FRAGMENT\n#define TC_FRAGMENT 1\n";
+
+    /** The portable fragment helpers without the include guard (see {@link #fragment}). */
+    private static String fragmentPortable(String fn, String asFloat, String g, String l, String gw, String lw) {
+        var sb = new StringBuilder();
+        sb.append("""
+                typedef struct { float v[8]; } tc_frag_acc;
+                typedef struct { float v[128]; } tc_frag_a;
+                typedef struct { float v[16]; } tc_frag_b;
+                """);
+        sb.append(fn).append("""
+                 float tc_frag_h2f(unsigned int h) {
+                  unsigned int s = (h & 0x8000u) << 16, e = (h >> 10) & 0x1fu, m = h & 0x3ffu, bits;
+                  if (e == 0u) {
+                    if (m == 0u) {
+                      bits = s;
+                    } else {
+                      e = 113u;
+                      while ((m & 0x400u) == 0u) {
+                        m <<= 1;
+                        e--;
+                      }
+                      bits = s | (e << 23) | ((m & 0x3ffu) << 13);
+                    }
+                  } else if (e == 31u) {
+                    bits = s | 0x7f800000u | (m << 13);
+                  } else {
+                    bits = s | ((e + 112u) << 23) | (m << 13);
+                  }
+                  return ASFLOAT(bits);
+                }
+                """.replace("ASFLOAT", asFloat));
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                """);
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  for (int e = 0; e < 8; e++) {
+                    float s = c.v[e];
+                    for (int k = 0; k < 16; k++) {
+                      s += a.v[e * 16 + k] * b.v[k];
+                    }
+                    d.v[e] = s;
+                  }
+                  return d;
+                }
+                """);
+        sb.append(fn).append("""
+                 int tc_frag_row_of(int lane, int e) {
+                  return 8 * ((lane & 31) >> 4) + e;
+                }
+                """);
+        sb.append(fn).append("""
+                 int tc_frag_col_of(int lane, int e) {
+                  return lane & 15;
+                }
+                """);
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                """);
+        for (var space : new String[][] { { "g", g, gw }, { "l", l, lw } }) {
+            var sfx = space[0];
+            var in = space[1] + "const unsigned short *";
+            var out = space[2] + "float *";
+            sb.append(fn).append(" tc_frag_a tc_frag_load_a_" + sfx + "(int lane, " + in + "p, int row0, int k0, int ld) {\n" + """
+                      tc_frag_a f;
+                      int r = row0 + 8 * ((lane & 31) >> 4);
+                      for (int e = 0; e < 8; e++) {
+                        for (int k = 0; k < 16; k++) {
+                          f.v[e * 16 + k] = tc_frag_h2f(p[(r + e) * ld + k0 + k]);
+                        }
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" tc_frag_b tc_frag_load_bk_" + sfx + "(int lane, " + in + "p, int col0, int k0, int ld) {\n" + """
+                      tc_frag_b f;
+                      int c = col0 + (lane & 15);
+                      for (int k = 0; k < 16; k++) {
+                        f.v[k] = tc_frag_h2f(p[c * ld + k0 + k]);
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" tc_frag_b tc_frag_load_bn_" + sfx + "(int lane, " + in + "p, int k0, int col0, int ld) {\n" + """
+                      tc_frag_b f;
+                      int c = col0 + (lane & 15);
+                      for (int k = 0; k < 16; k++) {
+                        f.v[k] = tc_frag_h2f(p[(k0 + k) * ld + c]);
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" void tc_frag_store_" + sfx + "(int lane, tc_frag_acc c, " + out + "p, int row0, int col0, int ld) {\n" + """
+                      int r = row0 + 8 * ((lane & 31) >> 4), col = col0 + (lane & 15);
+                      for (int e = 0; e < 8; e++) {
+                        p[(r + e) * ld + col] = c.v[e];
+                      }
+                    }
+                    """);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * CUDA: on sm_80 and newer a multiply is two {@code mma.sync.m16n8k16} (the two 8-column halves of the tile),
+     * fragments in the PTX register layouts loaded straight from memory; older GPUs get the portable helpers.
+     * Lane {@code l} (g = l/4, t = l%4) holds accumulator elements 0-3 of the left half and 4-7 of the right:
+     * row {@code g + 8 ((e/2) % 2)}, column {@code 8 (e/4) + 2t + e%2}.
+     */
+    private static String fragmentCuda() {
+        return forcePortable() + GUARD_OPEN + "#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && !defined(TC_FRAGMENT_PORTABLE)\n" + """
+                typedef struct { unsigned int r[4]; } tc_frag_a;
+                typedef struct { unsigned int r[4]; } tc_frag_b;
+                typedef struct { float v[8]; } tc_frag_acc;
+                __device__ static inline unsigned int tc_frag_pack(unsigned short lo, unsigned short hi) {
+                  return (unsigned int) lo | ((unsigned int) hi << 16);
+                }
+                __device__ static inline tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                __device__ static inline tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  for (int h = 0; h < 2; h++) {
+                    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"
+                        : "=f"(d.v[4 * h]), "=f"(d.v[4 * h + 1]), "=f"(d.v[4 * h + 2]), "=f"(d.v[4 * h + 3])
+                        : "r"(a.r[0]), "r"(a.r[1]), "r"(a.r[2]), "r"(a.r[3]), "r"(b.r[2 * h]), "r"(b.r[2 * h + 1]),
+                          "f"(c.v[4 * h]), "f"(c.v[4 * h + 1]), "f"(c.v[4 * h + 2]), "f"(c.v[4 * h + 3]));
+                  }
+                  return d;
+                }
+                __device__ static inline int tc_frag_row_of(int lane, int e) {
+                  return ((lane & 31) >> 2) + 8 * ((e >> 1) & 1);
+                }
+                __device__ static inline int tc_frag_col_of(int lane, int e) {
+                  return 8 * (e >> 2) + 2 * (lane & 3) + (e & 1);
+                }
+                __device__ static inline tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                __device__ static inline tc_frag_a tc_frag_load_a_g(int lane, const unsigned short *p, int row0, int k0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  const unsigned short *r0 = p + (row0 + g) * ld + k0 + 2 * t, *r8 = p + (row0 + g + 8) * ld + k0 + 2 * t;
+                  tc_frag_a f;
+                  f.r[0] = tc_frag_pack(r0[0], r0[1]);
+                  f.r[1] = tc_frag_pack(r8[0], r8[1]);
+                  f.r[2] = tc_frag_pack(r0[8], r0[9]);
+                  f.r[3] = tc_frag_pack(r8[8], r8[9]);
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bk_g(int lane, const unsigned short *p, int col0, int k0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  tc_frag_b f;
+                  for (int h = 0; h < 2; h++) {
+                    const unsigned short *c = p + (col0 + 8 * h + g) * ld + k0 + 2 * t;
+                    f.r[2 * h] = tc_frag_pack(c[0], c[1]);
+                    f.r[2 * h + 1] = tc_frag_pack(c[8], c[9]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bn_g(int lane, const unsigned short *p, int k0, int col0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  tc_frag_b f;
+                  for (int h = 0; h < 2; h++) {
+                    const unsigned short *c = p + (k0 + 2 * t) * ld + col0 + 8 * h + g;
+                    f.r[2 * h] = tc_frag_pack(c[0], c[ld]);
+                    f.r[2 * h + 1] = tc_frag_pack(c[8 * ld], c[9 * ld]);
+                  }
+                  return f;
+                }
+                __device__ static inline void tc_frag_store_g(int lane, tc_frag_acc c, float *p, int row0, int col0, int ld) {
+                  for (int e = 0; e < 8; e++) {
+                    p[(row0 + tc_frag_row_of(lane, e)) * ld + col0 + tc_frag_col_of(lane, e)] = c.v[e];
+                  }
+                }
+                #define tc_frag_load_a_l tc_frag_load_a_g
+                #define tc_frag_load_bk_l tc_frag_load_bk_g
+                #define tc_frag_load_bn_l tc_frag_load_bn_g
+                #define tc_frag_store_l tc_frag_store_g
+                #else
+                """ + fragmentPortable("__device__ static inline", "__uint_as_float", "", "", "", "") + "#endif\n#endif\n";
+    }
+
+    /**
+     * HIP: on RDNA4 (gfx1200/gfx1201) one {@code v_wmma_f32_16x16x16_f16} per multiply, lane {@code l} holding row
+     * {@code l%16} of A and column {@code l%16} of B for k {@code 8(l/16) .. +7}, and accumulator column {@code l%16},
+     * rows {@code 8(l/16) + e} (the portable layout); on RDNA3 (gfx11) the same instruction with all 16 k in every lane
+     * and accumulator rows {@code 2e + l/16}. Other AMD GPUs get the portable helpers (CDNA's MFMA comes later).
+     */
+    private static String fragmentHip() {
+        var common = """
+                typedef _Float16 tc_frag_h8_t __attribute__((ext_vector_type(8)));
+                typedef _Float16 tc_frag_h16_t __attribute__((ext_vector_type(16)));
+                typedef float tc_frag_f8_t __attribute__((ext_vector_type(8)));
+                typedef struct { tc_frag_f8_t v; } tc_frag_acc;
+                __device__ static inline _Float16 tc_frag_h(unsigned short bits) {
+                  return __builtin_bit_cast(_Float16, bits);
+                }
+                __device__ static inline tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                __device__ static inline int tc_frag_col_of(int lane, int e) {
+                  return lane & 15;
+                }
+                __device__ static inline tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                __device__ static inline void tc_frag_store_g(int lane, tc_frag_acc c, float *p, int row0, int col0, int ld) {
+                  for (int e = 0; e < 8; e++) {
+                    p[(row0 + tc_frag_row_of(lane, e)) * ld + col0 + (lane & 15)] = c.v[e];
+                  }
+                }
+                #define tc_frag_load_a_l tc_frag_load_a_g
+                #define tc_frag_load_bk_l tc_frag_load_bk_g
+                #define tc_frag_load_bn_l tc_frag_load_bn_g
+                #define tc_frag_store_l tc_frag_store_g
+                """;
+        // per family: the operand width (k per lane), the first k of a lane, the accumulator row, the instruction
+        java.util.function.Function<String[], String> family = f -> """
+                typedef struct { VEC v; } tc_frag_a;
+                typedef struct { VEC v; } tc_frag_b;
+                __device__ static inline int tc_frag_row_of(int lane, int e) {
+                  return ROW;
+                }
+                __device__ static inline tc_frag_a tc_frag_load_a_g(int lane, const unsigned short *p, int row0, int k0, int ld) {
+                  const unsigned short *r = p + (row0 + (lane & 15)) * ld + k0 + KFIRST;
+                  tc_frag_a f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(r[i]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bk_g(int lane, const unsigned short *p, int col0, int k0, int ld) {
+                  const unsigned short *c = p + (col0 + (lane & 15)) * ld + k0 + KFIRST;
+                  tc_frag_b f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(c[i]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bn_g(int lane, const unsigned short *p, int k0, int col0, int ld) {
+                  const unsigned short *c = p + (k0 + KFIRST) * ld + col0 + (lane & 15);
+                  tc_frag_b f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(c[i * ld]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  d.v = INSN(a.v, b.v, c.v);
+                  return d;
+                }
+                """.replace("VEC", f[0]).replace("ROW", f[1]).replace("KFIRST", f[2]).replace("KN", f[3]).replace("INSN", f[4]);
+        var gfx12 = family.apply(new String[] { "tc_frag_h8_t", "8 * ((lane & 31) >> 4) + e", "8 * ((lane & 31) >> 4)", "8", "__builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12" });
+        var gfx11 = family.apply(new String[] { "tc_frag_h16_t", "2 * e + ((lane & 31) >> 4)", "0", "16", "__builtin_amdgcn_wmma_f32_16x16x16_f16_w32" });
+        // the row helper comes first in each family, before the shared store that calls it
+        var forward = "__device__ static inline int tc_frag_row_of(int lane, int e);\n";
+        return forcePortable() + GUARD_OPEN
+                + "#if (defined(__gfx1200__) || defined(__gfx1201__)) && !defined(TC_FRAGMENT_PORTABLE)\n" + forward + common + gfx12
+                + "#elif defined(__GFX11__) && !defined(TC_FRAGMENT_PORTABLE)\n" + forward + common + gfx11
+                + "#else\n" + fragmentPortable("__device__ static inline", "__uint_as_float", "", "", "", "") + "#endif\n#endif\n";
     }
 
     /** The source of every helper of {@code dialect} (what {@link Naming} scans for the names it calls). */
