@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Random;
 
@@ -31,7 +32,9 @@ import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -61,6 +64,16 @@ public class TestChainOfGridSchedulers extends TornadoTestBase {
         int idx = context.globalIdx;
         if (idx < c.getSize()) {
             c.set(idx, a.get(idx) * b.get(idx));
+        }
+    }
+
+    /**
+     * Records the local work-group size each thread ran with, so a test can see which worker grid a graph used.
+     */
+    public static void writeLocalSize(KernelContext context, IntArray out) {
+        int idx = context.globalIdx;
+        if (idx < out.getSize()) {
+            out.set(idx, context.localGroupSizeX);
         }
     }
 
@@ -204,6 +217,84 @@ public class TestChainOfGridSchedulers extends TornadoTestBase {
             expected = a.get(i) * b.get(i);
             actual = c2.get(i);
             assertEquals(expected, actual, DELTA);
+        }
+    }
+
+    /**
+     * A grid scheduler that names no task of the plan must still be rejected, before and after a graph is selected.
+     */
+    @Test
+    public void testUnknownGridTaskNameThrows() throws TornadoExecutionPlanException {
+        final int size = 256;
+        FloatArray a = new FloatArray(size);
+        FloatArray b = new FloatArray(size);
+        FloatArray c1 = new FloatArray(size);
+        FloatArray c2 = new FloatArray(size);
+        KernelContext context = new KernelContext();
+
+        TaskGraph tg1 = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("vectorAdd", TestChainOfGridSchedulers::vectorAdd, context, a, b, c1) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c1);
+
+        TaskGraph tg2 = new TaskGraph("s1") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("vectorMul", TestChainOfGridSchedulers::vectorMul, context, a, b, c2) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c2);
+
+        GridScheduler unknown = new GridScheduler("s9.missing", new WorkerGrid1D(size));
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(tg1.snapshot(), tg2.snapshot())) {
+            TornadoRuntimeException beforeSelection = assertThrows(TornadoRuntimeException.class, () -> executionPlan.withGridScheduler(unknown));
+            assertEquals("[ERROR] GridScheduler Name not registered in any task-graph", beforeSelection.getMessage());
+
+            executionPlan.withGraph(0);
+            TornadoRuntimeException afterSelection = assertThrows(TornadoRuntimeException.class, () -> executionPlan.withGridScheduler(unknown));
+            assertEquals("[ERROR] GridScheduler Name not registered in any task-graph", afterSelection.getMessage());
+        }
+    }
+
+    /**
+     * A grid scheduler registered once must still reach each graph that {@code withGraph} selects afterwards,
+     * across repeated selections.
+     */
+    @Test
+    public void testWithGraphAppliesRegisteredScheduler() throws TornadoExecutionPlanException {
+        final int size = 1024;
+        IntArray out0 = new IntArray(size);
+        IntArray out1 = new IntArray(size);
+        KernelContext context = new KernelContext();
+
+        TaskGraph tg0 = new TaskGraph("g0") //
+                .task("local", TestChainOfGridSchedulers::writeLocalSize, context, out0) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out0);
+
+        TaskGraph tg1 = new TaskGraph("g1") //
+                .task("local", TestChainOfGridSchedulers::writeLocalSize, context, out1) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out1);
+
+        WorkerGrid worker0 = new WorkerGrid1D(size);
+        worker0.setLocalWork(64, 1, 1);
+        WorkerGrid worker1 = new WorkerGrid1D(size);
+        worker1.setLocalWork(32, 1, 1);
+
+        GridScheduler grid = new GridScheduler();
+        grid.addWorkerGrid("g0.local", worker0);
+        grid.addWorkerGrid("g1.local", worker1);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(tg0.snapshot(), tg1.snapshot())) {
+            // Register the scheduler once; every later withGraph(i) only selects a graph.
+            executionPlan.withGridScheduler(grid);
+            for (int iteration = 0; iteration < 3; iteration++) {
+                out0.init(0);
+                out1.init(0);
+                executionPlan.withGraph(0).execute();
+                executionPlan.withGraph(1).execute();
+                for (int i = 0; i < size; i++) {
+                    assertEquals(64, out0.get(i));
+                    assertEquals(32, out1.get(i));
+                }
+            }
         }
     }
 }

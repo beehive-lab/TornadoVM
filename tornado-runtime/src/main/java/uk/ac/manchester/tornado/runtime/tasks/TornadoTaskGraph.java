@@ -493,7 +493,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void withGridScheduler(GridScheduler gridScheduler) {
         this.gridScheduler = gridScheduler;
-        checkGridSchedulerNames();
     }
 
     /** The grid scheduler set on this graph, or null: the reduction rewrite carries it over. */
