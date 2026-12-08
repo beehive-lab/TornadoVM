@@ -279,6 +279,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestConsumeNamedAndUnnamed"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestCudaGraphPlanTeardown"),
     TestEntry("uk.ac.manchester.tornado.unittests.runtime.TestFailedCudaGraphCapture"),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.runtime.TestCudaGraphAsyncLaunch",
+              testParameters=["-Dtornado.cuda.graph.asyncLaunch=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestPinnedTransfers"),
     TestEntry("uk.ac.manchester.tornado.unittests.executor.TestExecutor"),
     TestEntry("uk.ac.manchester.tornado.unittests.grid.TestGrid"),
