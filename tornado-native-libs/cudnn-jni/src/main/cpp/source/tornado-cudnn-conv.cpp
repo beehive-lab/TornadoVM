@@ -173,7 +173,12 @@ conv_plan_t *buildConvPlan(cudnnHandle_t handle, int64_t n, int64_t c, int64_t h
         status = graph.check_support(handle);
     }
     if (status.is_bad()) {
-        fprintf(stderr, "[tornado-cudnn] fused convolution graph failed: %s\n", status.get_message().c_str());
+        if (strictFp32 && !half) {
+            fprintf(stderr, "[tornado-cudnn] fused convolution: no engine without tensor cores (strict FP32, tornado.cudnn.fp32Math=fma): %s\n",
+                    status.get_message().c_str());
+        } else {
+            fprintf(stderr, "[tornado-cudnn] fused convolution graph failed: %s\n", status.get_message().c_str());
+        }
         return nullptr;
     }
 

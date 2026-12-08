@@ -147,9 +147,18 @@ public class TestCuDnn extends DnnLibraryTestBase {
     }
 
     /**
-     * With {@link CuDnn#setStrictFp32} the FP32 convolutions (NCHW, NHWC and fused NHWC) agree with a
-     * double-precision reference to FP32 accuracy. 2304 products per output: run as TF32 (cuDNN's
-     * default on Ampere and later GPUs) they would be off by about 1e-3, beyond the tolerance.
+     * FP32 accuracy for a sum of {@code terms} products of values in [-0.5, 0.5): FP32 rounding in any summation order
+     * (or a Winograd/FFT algorithm in FP32) stays well inside it, TF32 inputs (10-bit mantissas) are off by about ten
+     * times as much.
+     */
+    private static double fp32Tolerance(int terms) {
+        return 1e-5 * Math.sqrt(terms);
+    }
+
+    /**
+     * With {@link CuDnn#setStrictFp32} the FP32 convolutions (forward NCHW, NHWC and fused NHWC, backward data and
+     * backward filter) agree with a double-precision reference to FP32 accuracy. Run as TF32 (cuDNN's default on
+     * Ampere and later GPUs) they would be off by several times {@link #fp32Tolerance}.
      */
     @Test
     public void testConv2dStrictFp32() throws TornadoExecutionPlanException {
@@ -202,8 +211,57 @@ public class TestCuDnn extends DnnLibraryTestBase {
                     }
                 }
                 System.out.printf("[cudnn] strict FP32 %s: max error %.2e%n", layout, maxError);
-                assertEquals(0.0, maxError, 5e-5, layout + " convolution is not FP32-accurate");
+                assertEquals(0.0, maxError, fp32Tolerance(c * r * s), layout + " convolution is not FP32-accurate");
             }
+
+            // backward data and backward filter (NCHW), from a random output gradient
+            FloatArray dOutput = randomArray(outSize);
+            FloatArray dInput = new FloatArray(n * c * h * w);
+            FloatArray dFilter = new FloatArray(k * c * r * s);
+            TaskGraph backward = new TaskGraph("strictBackward").transferToDevice(DataTransferMode.EVERY_EXECUTION, input, filter, dOutput) //
+                    .libraryTask("data", CuDnn::cudnnConv2dBackwardData, filter, dOutput, dInput, n, c, h, w, k, r, s, pad, stride) //
+                    .libraryTask("filter", CuDnn::cudnnConv2dBackwardFilter, input, dOutput, dFilter, n, c, h, w, k, r, s, pad, stride) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, dInput, dFilter);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(backward.snapshot())) {
+                plan.execute();
+            }
+            double[] dInputRef = new double[n * c * h * w];
+            double[] dFilterRef = new double[k * c * r * s];
+            for (int in = 0; in < n; in++) {
+                for (int ok = 0; ok < k; ok++) {
+                    for (int oy = 0; oy < outH; oy++) {
+                        for (int ox = 0; ox < outW; ox++) {
+                            double g = dOutput.get(((in * k + ok) * outH + oy) * outW + ox);
+                            for (int fr = 0; fr < r; fr++) {
+                                for (int fs = 0; fs < s; fs++) {
+                                    int iy = oy * stride - pad + fr;
+                                    int ix = ox * stride - pad + fs;
+                                    if (iy < 0 || iy >= h || ix < 0 || ix >= w) {
+                                        continue;
+                                    }
+                                    for (int ic = 0; ic < c; ic++) {
+                                        int x = ((in * c + ic) * h + iy) * w + ix;
+                                        int f = ((ok * c + ic) * r + fr) * s + fs;
+                                        dInputRef[x] += filter.get(f) * g;
+                                        dFilterRef[f] += input.get(x) * g;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            double dataError = 0;
+            for (int i = 0; i < dInputRef.length; i++) {
+                dataError = Math.max(dataError, Math.abs(dInputRef[i] - dInput.get(i)));
+            }
+            double filterError = 0;
+            for (int i = 0; i < dFilterRef.length; i++) {
+                filterError = Math.max(filterError, Math.abs(dFilterRef[i] - dFilter.get(i)));
+            }
+            System.out.printf("[cudnn] strict FP32 backward data: max error %.2e, backward filter: max error %.2e%n", dataError, filterError);
+            assertEquals(0.0, dataError, fp32Tolerance(k * r * s), "backward-data convolution is not FP32-accurate");
+            assertEquals(0.0, filterError, fp32Tolerance(n * outH * outW), "backward-filter convolution is not FP32-accurate");
         } finally {
             if (previous == null) {
                 System.clearProperty("tornado.cudnn.fp32Math");

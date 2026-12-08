@@ -49,10 +49,25 @@ public final class CuDnn {
         System.setProperty("tornado.cudnn.fp32Math", strict ? "fma" : "default");
     }
 
-    /** Whether FP32 convolutions created now run in FP32 arithmetic ({@link #setStrictFp32}). */
+    /**
+     * Whether FP32 convolutions created now run in FP32 arithmetic ({@link #setStrictFp32}, or
+     * {@code -Dtornado.cudnn.fp32Math=fma}). The property takes {@code fma} or {@code default}; any
+     * other value is reported once on stderr and read as {@code default}.
+     */
     public static boolean isStrictFp32() {
-        return "fma".equalsIgnoreCase(System.getProperty("tornado.cudnn.fp32Math", "default"));
+        String value = System.getProperty("tornado.cudnn.fp32Math", "default").trim();
+        if (value.equalsIgnoreCase("fma")) {
+            return true;
+        }
+        if (!value.equalsIgnoreCase("default") && !value.isEmpty() && !value.equalsIgnoreCase(reportedFp32Math)) {
+            reportedFp32Math = value;
+            System.err.println("[tornado-cudnn] unknown -Dtornado.cudnn.fp32Math=" + value + ": expected fma or default; FP32 convolutions may run as TF32");
+        }
+        return false;
     }
+
+    /** The last unknown {@code tornado.cudnn.fp32Math} value reported, so each is reported once. */
+    private static volatile String reportedFp32Math;
 
     private CuDnn() {
     }

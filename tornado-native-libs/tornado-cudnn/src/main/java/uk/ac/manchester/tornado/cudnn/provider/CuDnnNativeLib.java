@@ -485,7 +485,7 @@ final class CuDnnNativeLib {
      * default cuDNN may run them as TF32 on Ampere and later GPUs.
      */
     static boolean strictFp32() {
-        return "fma".equalsIgnoreCase(System.getProperty("tornado.cudnn.fp32Math", "default"));
+        return uk.ac.manchester.tornado.cudnn.CuDnn.isStrictFp32();
     }
 
     /**
