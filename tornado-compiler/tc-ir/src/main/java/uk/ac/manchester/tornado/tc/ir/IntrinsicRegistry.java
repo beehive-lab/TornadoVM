@@ -109,6 +109,7 @@ public final class IntrinsicRegistry {
         pure("tornado.fragment.get", "one of the lane's accumulator elements");
         pure("tornado.fragment.set", "an accumulator with one of the lane's elements replaced");
         add("tornado.fragment.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator");
+        add("tornado.fragment.store.local", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator to local memory");
         add("tornado.fragment.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "matrix fragments: zero, fill, loads and multiply-accumulate (fragment-group collective)");
         // Atomics and other effects.
         add("tornado.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "atomic read-modify-write on memory");

@@ -102,53 +102,55 @@ public class MatrixFragmentGemm {
         int blocksPerRow = n / SB;
         int bRow = (ctx.groupIdx / blocksPerRow) * SB;
         int bCol = (ctx.groupIdx % blocksPerRow) * SB;
-        int g = ctx.fragmentGroupId();
-        int gr = (g / 4) * 64;
-        int gc = (g % 4) * 32;
-        MatrixFragmentAcc c00 = ctx.fragmentZero();
-        MatrixFragmentAcc c01 = ctx.fragmentZero();
-        MatrixFragmentAcc c10 = ctx.fragmentZero();
-        MatrixFragmentAcc c11 = ctx.fragmentZero();
-        MatrixFragmentAcc c20 = ctx.fragmentZero();
-        MatrixFragmentAcc c21 = ctx.fragmentZero();
-        MatrixFragmentAcc c30 = ctx.fragmentZero();
-        MatrixFragmentAcc c31 = ctx.fragmentZero();
-        for (int k0 = 0; k0 < k; k0 += SK) {
-            for (int e = ctx.localIdx; e < SB * SK; e += ctx.localGroupSizeX) {
-                int r = e / SK;
-                int kk = e % SK;
-                ta[r * SLD + kk] = a.get((bRow + r) * k + k0 + kk);
-                tb[r * SLD + kk] = b.get((bCol + r) * k + k0 + kk);
+        if (bRow < m && bCol < n) {
+            int g = ctx.fragmentGroupId();
+            int gr = (g / 4) * 64;
+            int gc = (g % 4) * 32;
+            MatrixFragmentAcc c00 = ctx.fragmentZero();
+            MatrixFragmentAcc c01 = ctx.fragmentZero();
+            MatrixFragmentAcc c10 = ctx.fragmentZero();
+            MatrixFragmentAcc c11 = ctx.fragmentZero();
+            MatrixFragmentAcc c20 = ctx.fragmentZero();
+            MatrixFragmentAcc c21 = ctx.fragmentZero();
+            MatrixFragmentAcc c30 = ctx.fragmentZero();
+            MatrixFragmentAcc c31 = ctx.fragmentZero();
+            for (int k0 = 0; k0 < k; k0 += SK) {
+                for (int e = ctx.localIdx; e < SB * SK; e += ctx.localGroupSizeX) {
+                    int r = e / SK;
+                    int kk = e % SK;
+                    ta[r * SLD + kk] = a.get((bRow + r) * k + k0 + kk);
+                    tb[r * SLD + kk] = b.get((bCol + r) * k + k0 + kk);
+                }
+                ctx.localBarrier();
+                for (int kk = 0; kk < SK; kk += T) {
+                    MatrixFragmentA a0 = ctx.fragmentLoadA(ta, gr, kk, SLD);
+                    MatrixFragmentA a1 = ctx.fragmentLoadA(ta, gr + T, kk, SLD);
+                    MatrixFragmentA a2 = ctx.fragmentLoadA(ta, gr + 2 * T, kk, SLD);
+                    MatrixFragmentA a3 = ctx.fragmentLoadA(ta, gr + 3 * T, kk, SLD);
+                    MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, gc, kk, SLD);
+                    MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, gc + T, kk, SLD);
+                    c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
+                    c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
+                    c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
+                    c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
+                    c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
+                    c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
+                    c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
+                    c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
+                }
+                ctx.localBarrier();
             }
-            ctx.localBarrier();
-            for (int kk = 0; kk < SK; kk += T) {
-                MatrixFragmentA a0 = ctx.fragmentLoadA(ta, gr, kk, SLD);
-                MatrixFragmentA a1 = ctx.fragmentLoadA(ta, gr + T, kk, SLD);
-                MatrixFragmentA a2 = ctx.fragmentLoadA(ta, gr + 2 * T, kk, SLD);
-                MatrixFragmentA a3 = ctx.fragmentLoadA(ta, gr + 3 * T, kk, SLD);
-                MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, gc, kk, SLD);
-                MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, gc + T, kk, SLD);
-                c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
-                c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
-                c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
-                c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
-                c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
-                c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
-                c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
-                c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
-            }
-            ctx.localBarrier();
+            int r0 = bRow + gr;
+            int col = bCol + gc;
+            ctx.fragmentStore(c00, c, r0, col, n);
+            ctx.fragmentStore(c01, c, r0, col + T, n);
+            ctx.fragmentStore(c10, c, r0 + T, col, n);
+            ctx.fragmentStore(c11, c, r0 + T, col + T, n);
+            ctx.fragmentStore(c20, c, r0 + 2 * T, col, n);
+            ctx.fragmentStore(c21, c, r0 + 2 * T, col + T, n);
+            ctx.fragmentStore(c30, c, r0 + 3 * T, col, n);
+            ctx.fragmentStore(c31, c, r0 + 3 * T, col + T, n);
         }
-        int r0 = bRow + gr;
-        int col = bCol + gc;
-        ctx.fragmentStore(c00, c, r0, col, n);
-        ctx.fragmentStore(c01, c, r0, col + T, n);
-        ctx.fragmentStore(c10, c, r0 + T, col, n);
-        ctx.fragmentStore(c11, c, r0 + T, col + T, n);
-        ctx.fragmentStore(c20, c, r0 + 2 * T, col, n);
-        ctx.fragmentStore(c21, c, r0 + 2 * T, col + T, n);
-        ctx.fragmentStore(c30, c, r0 + 3 * T, col, n);
-        ctx.fragmentStore(c31, c, r0 + 3 * T, col + T, n);
     }
 
     /** Ints per padded local row of the v2 kernel (40 halves). */
@@ -179,81 +181,83 @@ public class MatrixFragmentGemm {
             bRow = (first + inBand % rows) * SB;
             bCol = (inBand / rows) * SB;
         }
-        int g = ctx.fragmentGroupId();
-        int gr = (g / 4) * 64;
-        int gc = (g % 4) * 32;
-        int words = ldw;
-        int lid = ctx.localIdx;
-        boolean copier = lid < 256;
-        int cr = lid >> 4;
-        int cw = lid & 15;
-        int[] ra = new int[8];
-        int[] rb = new int[8];
-        if (copier) {
-            for (int i = 0; i < 8; i++) {
-                int r = cr + 16 * i;
-                ta[r * SLDW + cw] = a.get((bRow + r) * words + cw);
-                tb[r * SLDW + cw] = b.get((bCol + r) * words + cw);
-            }
-        }
-        ctx.localBarrier();
-        MatrixFragmentAcc c00 = ctx.fragmentZero();
-        MatrixFragmentAcc c01 = ctx.fragmentZero();
-        MatrixFragmentAcc c10 = ctx.fragmentZero();
-        MatrixFragmentAcc c11 = ctx.fragmentZero();
-        MatrixFragmentAcc c20 = ctx.fragmentZero();
-        MatrixFragmentAcc c21 = ctx.fragmentZero();
-        MatrixFragmentAcc c30 = ctx.fragmentZero();
-        MatrixFragmentAcc c31 = ctx.fragmentZero();
-        int cur = 0;
-        for (int k0 = 0; k0 < k; k0 += SK) {
-            boolean more = k0 + SK < k;
-            if (more && copier) {
-                int w0 = (k0 + SK) / 2 + cw;
+        if (bRow < m && bCol < n) {
+            int g = ctx.fragmentGroupId();
+            int gr = (g / 4) * 64;
+            int gc = (g % 4) * 32;
+            int words = ldw;
+            int lid = ctx.localIdx;
+            boolean copier = lid < 256;
+            int cr = lid >> 4;
+            int cw = lid & 15;
+            int[] ra = new int[8];
+            int[] rb = new int[8];
+            if (copier) {
                 for (int i = 0; i < 8; i++) {
                     int r = cr + 16 * i;
-                    ra[i] = a.get((bRow + r) * words + w0);
-                    rb[i] = b.get((bCol + r) * words + w0);
-                }
-            }
-            int base = cur * SB;
-            for (int kk = 0; kk < SK; kk += T) {
-                MatrixFragmentA a0 = ctx.fragmentLoadA(ta, base + gr, kk, SLD);
-                MatrixFragmentA a1 = ctx.fragmentLoadA(ta, base + gr + T, kk, SLD);
-                MatrixFragmentA a2 = ctx.fragmentLoadA(ta, base + gr + 2 * T, kk, SLD);
-                MatrixFragmentA a3 = ctx.fragmentLoadA(ta, base + gr + 3 * T, kk, SLD);
-                MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, base + gc, kk, SLD);
-                MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, base + gc + T, kk, SLD);
-                c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
-                c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
-                c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
-                c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
-                c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
-                c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
-                c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
-                c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
-            }
-            if (more && copier) {
-                int nb = (1 - cur) * SB;
-                for (int i = 0; i < 8; i++) {
-                    int r = nb + cr + 16 * i;
-                    ta[r * SLDW + cw] = ra[i];
-                    tb[r * SLDW + cw] = rb[i];
+                    ta[r * SLDW + cw] = a.get((bRow + r) * words + cw);
+                    tb[r * SLDW + cw] = b.get((bCol + r) * words + cw);
                 }
             }
             ctx.localBarrier();
-            cur = 1 - cur;
+            MatrixFragmentAcc c00 = ctx.fragmentZero();
+            MatrixFragmentAcc c01 = ctx.fragmentZero();
+            MatrixFragmentAcc c10 = ctx.fragmentZero();
+            MatrixFragmentAcc c11 = ctx.fragmentZero();
+            MatrixFragmentAcc c20 = ctx.fragmentZero();
+            MatrixFragmentAcc c21 = ctx.fragmentZero();
+            MatrixFragmentAcc c30 = ctx.fragmentZero();
+            MatrixFragmentAcc c31 = ctx.fragmentZero();
+            int cur = 0;
+            for (int k0 = 0; k0 < k; k0 += SK) {
+                boolean more = k0 + SK < k;
+                if (more && copier) {
+                    int w0 = (k0 + SK) / 2 + cw;
+                    for (int i = 0; i < 8; i++) {
+                        int r = cr + 16 * i;
+                        ra[i] = a.get((bRow + r) * words + w0);
+                        rb[i] = b.get((bCol + r) * words + w0);
+                    }
+                }
+                int base = cur * SB;
+                for (int kk = 0; kk < SK; kk += T) {
+                    MatrixFragmentA a0 = ctx.fragmentLoadA(ta, base + gr, kk, SLD);
+                    MatrixFragmentA a1 = ctx.fragmentLoadA(ta, base + gr + T, kk, SLD);
+                    MatrixFragmentA a2 = ctx.fragmentLoadA(ta, base + gr + 2 * T, kk, SLD);
+                    MatrixFragmentA a3 = ctx.fragmentLoadA(ta, base + gr + 3 * T, kk, SLD);
+                    MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, base + gc, kk, SLD);
+                    MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, base + gc + T, kk, SLD);
+                    c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
+                    c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
+                    c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
+                    c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
+                    c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
+                    c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
+                    c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
+                    c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
+                }
+                if (more && copier) {
+                    int nb = (1 - cur) * SB;
+                    for (int i = 0; i < 8; i++) {
+                        int r = nb + cr + 16 * i;
+                        ta[r * SLDW + cw] = ra[i];
+                        tb[r * SLDW + cw] = rb[i];
+                    }
+                }
+                ctx.localBarrier();
+                cur = 1 - cur;
+            }
+            int r0 = bRow + gr;
+            int col = bCol + gc;
+            ctx.fragmentStore(c00, c, r0, col, n);
+            ctx.fragmentStore(c01, c, r0, col + T, n);
+            ctx.fragmentStore(c10, c, r0 + T, col, n);
+            ctx.fragmentStore(c11, c, r0 + T, col + T, n);
+            ctx.fragmentStore(c20, c, r0 + 2 * T, col, n);
+            ctx.fragmentStore(c21, c, r0 + 2 * T, col + T, n);
+            ctx.fragmentStore(c30, c, r0 + 3 * T, col, n);
+            ctx.fragmentStore(c31, c, r0 + 3 * T, col + T, n);
         }
-        int r0 = bRow + gr;
-        int col = bCol + gc;
-        ctx.fragmentStore(c00, c, r0, col, n);
-        ctx.fragmentStore(c01, c, r0, col + T, n);
-        ctx.fragmentStore(c10, c, r0 + T, col, n);
-        ctx.fragmentStore(c11, c, r0 + T, col + T, n);
-        ctx.fragmentStore(c20, c, r0 + 2 * T, col, n);
-        ctx.fragmentStore(c21, c, r0 + 2 * T, col + T, n);
-        ctx.fragmentStore(c30, c, r0 + 3 * T, col, n);
-        ctx.fragmentStore(c31, c, r0 + 3 * T, col + T, n);
     }
 
     /** v3: block of C per work-group (rows x columns), K step, padded local row in halves and ints. */
@@ -274,110 +278,112 @@ public class MatrixFragmentGemm {
         int blocksPerRow = n / V3_COLS;
         int bRow = (ctx.groupIdx / blocksPerRow) * V3_ROWS;
         int bCol = (ctx.groupIdx % blocksPerRow) * V3_COLS;
-        int g = ctx.fragmentGroupId();
-        int gr = (g / 4) * 64;
-        int gc = (g % 4) * 64;
-        int words = k / 2;
-        int lid = ctx.localIdx;
-        boolean copier = lid < 256;
-        int cr = lid >> 3;
-        int cw = lid & 7;
-        int[] ra = new int[4];
-        int[] rb = new int[8];
-        if (copier) {
-            for (int i = 0; i < 4; i++) {
-                int r = cr + 32 * i;
-                ta[r * V3_LDW + cw] = a.get((bRow + r) * words + cw);
-            }
-            for (int i = 0; i < 8; i++) {
-                int r = cr + 32 * i;
-                tb[r * V3_LDW + cw] = b.get((bCol + r) * words + cw);
-            }
-        }
-        ctx.localBarrier();
-        MatrixFragmentAcc c00 = ctx.fragmentZero();
-        MatrixFragmentAcc c01 = ctx.fragmentZero();
-        MatrixFragmentAcc c02 = ctx.fragmentZero();
-        MatrixFragmentAcc c03 = ctx.fragmentZero();
-        MatrixFragmentAcc c10 = ctx.fragmentZero();
-        MatrixFragmentAcc c11 = ctx.fragmentZero();
-        MatrixFragmentAcc c12 = ctx.fragmentZero();
-        MatrixFragmentAcc c13 = ctx.fragmentZero();
-        MatrixFragmentAcc c20 = ctx.fragmentZero();
-        MatrixFragmentAcc c21 = ctx.fragmentZero();
-        MatrixFragmentAcc c22 = ctx.fragmentZero();
-        MatrixFragmentAcc c23 = ctx.fragmentZero();
-        MatrixFragmentAcc c30 = ctx.fragmentZero();
-        MatrixFragmentAcc c31 = ctx.fragmentZero();
-        MatrixFragmentAcc c32 = ctx.fragmentZero();
-        MatrixFragmentAcc c33 = ctx.fragmentZero();
-        int cur = 0;
-        for (int k0 = 0; k0 < k; k0 += V3_K) {
-            boolean more = k0 + V3_K < k;
-            if (more && copier) {
-                int w0 = (k0 + V3_K) / 2 + cw;
+        if (bRow < m && bCol < n) {
+            int g = ctx.fragmentGroupId();
+            int gr = (g / 4) * 64;
+            int gc = (g % 4) * 64;
+            int words = k / 2;
+            int lid = ctx.localIdx;
+            boolean copier = lid < 256;
+            int cr = lid >> 3;
+            int cw = lid & 7;
+            int[] ra = new int[4];
+            int[] rb = new int[8];
+            if (copier) {
                 for (int i = 0; i < 4; i++) {
-                    ra[i] = a.get((bRow + cr + 32 * i) * words + w0);
+                    int r = cr + 32 * i;
+                    ta[r * V3_LDW + cw] = a.get((bRow + r) * words + cw);
                 }
                 for (int i = 0; i < 8; i++) {
-                    rb[i] = b.get((bCol + cr + 32 * i) * words + w0);
-                }
-            }
-            int base = cur * V3_ROWS;
-            int base2 = cur * V3_COLS;
-            MatrixFragmentA a0 = ctx.fragmentLoadA(ta, base + gr + 0 * T, 0, V3_LD);
-            MatrixFragmentA a1 = ctx.fragmentLoadA(ta, base + gr + 1 * T, 0, V3_LD);
-            MatrixFragmentA a2 = ctx.fragmentLoadA(ta, base + gr + 2 * T, 0, V3_LD);
-            MatrixFragmentA a3 = ctx.fragmentLoadA(ta, base + gr + 3 * T, 0, V3_LD);
-            MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 0 * T, 0, V3_LD);
-            MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 1 * T, 0, V3_LD);
-            MatrixFragmentB b2 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 2 * T, 0, V3_LD);
-            MatrixFragmentB b3 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 3 * T, 0, V3_LD);
-            c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
-            c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
-            c02 = ctx.fragmentMultiplyAccumulate(a0, b2, c02);
-            c03 = ctx.fragmentMultiplyAccumulate(a0, b3, c03);
-            c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
-            c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
-            c12 = ctx.fragmentMultiplyAccumulate(a1, b2, c12);
-            c13 = ctx.fragmentMultiplyAccumulate(a1, b3, c13);
-            c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
-            c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
-            c22 = ctx.fragmentMultiplyAccumulate(a2, b2, c22);
-            c23 = ctx.fragmentMultiplyAccumulate(a2, b3, c23);
-            c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
-            c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
-            c32 = ctx.fragmentMultiplyAccumulate(a3, b2, c32);
-            c33 = ctx.fragmentMultiplyAccumulate(a3, b3, c33);
-            if (more && copier) {
-                for (int i = 0; i < 4; i++) {
-                    ta[((1 - cur) * V3_ROWS + cr + 32 * i) * V3_LDW + cw] = ra[i];
-                }
-                for (int i = 0; i < 8; i++) {
-                    tb[((1 - cur) * V3_COLS + cr + 32 * i) * V3_LDW + cw] = rb[i];
+                    int r = cr + 32 * i;
+                    tb[r * V3_LDW + cw] = b.get((bCol + r) * words + cw);
                 }
             }
             ctx.localBarrier();
-            cur = 1 - cur;
+            MatrixFragmentAcc c00 = ctx.fragmentZero();
+            MatrixFragmentAcc c01 = ctx.fragmentZero();
+            MatrixFragmentAcc c02 = ctx.fragmentZero();
+            MatrixFragmentAcc c03 = ctx.fragmentZero();
+            MatrixFragmentAcc c10 = ctx.fragmentZero();
+            MatrixFragmentAcc c11 = ctx.fragmentZero();
+            MatrixFragmentAcc c12 = ctx.fragmentZero();
+            MatrixFragmentAcc c13 = ctx.fragmentZero();
+            MatrixFragmentAcc c20 = ctx.fragmentZero();
+            MatrixFragmentAcc c21 = ctx.fragmentZero();
+            MatrixFragmentAcc c22 = ctx.fragmentZero();
+            MatrixFragmentAcc c23 = ctx.fragmentZero();
+            MatrixFragmentAcc c30 = ctx.fragmentZero();
+            MatrixFragmentAcc c31 = ctx.fragmentZero();
+            MatrixFragmentAcc c32 = ctx.fragmentZero();
+            MatrixFragmentAcc c33 = ctx.fragmentZero();
+            int cur = 0;
+            for (int k0 = 0; k0 < k; k0 += V3_K) {
+                boolean more = k0 + V3_K < k;
+                if (more && copier) {
+                    int w0 = (k0 + V3_K) / 2 + cw;
+                    for (int i = 0; i < 4; i++) {
+                        ra[i] = a.get((bRow + cr + 32 * i) * words + w0);
+                    }
+                    for (int i = 0; i < 8; i++) {
+                        rb[i] = b.get((bCol + cr + 32 * i) * words + w0);
+                    }
+                }
+                int base = cur * V3_ROWS;
+                int base2 = cur * V3_COLS;
+                MatrixFragmentA a0 = ctx.fragmentLoadA(ta, base + gr + 0 * T, 0, V3_LD);
+                MatrixFragmentA a1 = ctx.fragmentLoadA(ta, base + gr + 1 * T, 0, V3_LD);
+                MatrixFragmentA a2 = ctx.fragmentLoadA(ta, base + gr + 2 * T, 0, V3_LD);
+                MatrixFragmentA a3 = ctx.fragmentLoadA(ta, base + gr + 3 * T, 0, V3_LD);
+                MatrixFragmentB b0 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 0 * T, 0, V3_LD);
+                MatrixFragmentB b1 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 1 * T, 0, V3_LD);
+                MatrixFragmentB b2 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 2 * T, 0, V3_LD);
+                MatrixFragmentB b3 = ctx.fragmentLoadBKMajor(tb, base2 + gc + 3 * T, 0, V3_LD);
+                c00 = ctx.fragmentMultiplyAccumulate(a0, b0, c00);
+                c01 = ctx.fragmentMultiplyAccumulate(a0, b1, c01);
+                c02 = ctx.fragmentMultiplyAccumulate(a0, b2, c02);
+                c03 = ctx.fragmentMultiplyAccumulate(a0, b3, c03);
+                c10 = ctx.fragmentMultiplyAccumulate(a1, b0, c10);
+                c11 = ctx.fragmentMultiplyAccumulate(a1, b1, c11);
+                c12 = ctx.fragmentMultiplyAccumulate(a1, b2, c12);
+                c13 = ctx.fragmentMultiplyAccumulate(a1, b3, c13);
+                c20 = ctx.fragmentMultiplyAccumulate(a2, b0, c20);
+                c21 = ctx.fragmentMultiplyAccumulate(a2, b1, c21);
+                c22 = ctx.fragmentMultiplyAccumulate(a2, b2, c22);
+                c23 = ctx.fragmentMultiplyAccumulate(a2, b3, c23);
+                c30 = ctx.fragmentMultiplyAccumulate(a3, b0, c30);
+                c31 = ctx.fragmentMultiplyAccumulate(a3, b1, c31);
+                c32 = ctx.fragmentMultiplyAccumulate(a3, b2, c32);
+                c33 = ctx.fragmentMultiplyAccumulate(a3, b3, c33);
+                if (more && copier) {
+                    for (int i = 0; i < 4; i++) {
+                        ta[((1 - cur) * V3_ROWS + cr + 32 * i) * V3_LDW + cw] = ra[i];
+                    }
+                    for (int i = 0; i < 8; i++) {
+                        tb[((1 - cur) * V3_COLS + cr + 32 * i) * V3_LDW + cw] = rb[i];
+                    }
+                }
+                ctx.localBarrier();
+                cur = 1 - cur;
+            }
+            int r0 = bRow + gr;
+            int col = bCol + gc;
+            ctx.fragmentStore(c00, c, r0 + 0 * T, col + 0 * T, n);
+            ctx.fragmentStore(c01, c, r0 + 0 * T, col + 1 * T, n);
+            ctx.fragmentStore(c02, c, r0 + 0 * T, col + 2 * T, n);
+            ctx.fragmentStore(c03, c, r0 + 0 * T, col + 3 * T, n);
+            ctx.fragmentStore(c10, c, r0 + 1 * T, col + 0 * T, n);
+            ctx.fragmentStore(c11, c, r0 + 1 * T, col + 1 * T, n);
+            ctx.fragmentStore(c12, c, r0 + 1 * T, col + 2 * T, n);
+            ctx.fragmentStore(c13, c, r0 + 1 * T, col + 3 * T, n);
+            ctx.fragmentStore(c20, c, r0 + 2 * T, col + 0 * T, n);
+            ctx.fragmentStore(c21, c, r0 + 2 * T, col + 1 * T, n);
+            ctx.fragmentStore(c22, c, r0 + 2 * T, col + 2 * T, n);
+            ctx.fragmentStore(c23, c, r0 + 2 * T, col + 3 * T, n);
+            ctx.fragmentStore(c30, c, r0 + 3 * T, col + 0 * T, n);
+            ctx.fragmentStore(c31, c, r0 + 3 * T, col + 1 * T, n);
+            ctx.fragmentStore(c32, c, r0 + 3 * T, col + 2 * T, n);
+            ctx.fragmentStore(c33, c, r0 + 3 * T, col + 3 * T, n);
         }
-        int r0 = bRow + gr;
-        int col = bCol + gc;
-        ctx.fragmentStore(c00, c, r0 + 0 * T, col + 0 * T, n);
-        ctx.fragmentStore(c01, c, r0 + 0 * T, col + 1 * T, n);
-        ctx.fragmentStore(c02, c, r0 + 0 * T, col + 2 * T, n);
-        ctx.fragmentStore(c03, c, r0 + 0 * T, col + 3 * T, n);
-        ctx.fragmentStore(c10, c, r0 + 1 * T, col + 0 * T, n);
-        ctx.fragmentStore(c11, c, r0 + 1 * T, col + 1 * T, n);
-        ctx.fragmentStore(c12, c, r0 + 1 * T, col + 2 * T, n);
-        ctx.fragmentStore(c13, c, r0 + 1 * T, col + 3 * T, n);
-        ctx.fragmentStore(c20, c, r0 + 2 * T, col + 0 * T, n);
-        ctx.fragmentStore(c21, c, r0 + 2 * T, col + 1 * T, n);
-        ctx.fragmentStore(c22, c, r0 + 2 * T, col + 2 * T, n);
-        ctx.fragmentStore(c23, c, r0 + 2 * T, col + 3 * T, n);
-        ctx.fragmentStore(c30, c, r0 + 3 * T, col + 0 * T, n);
-        ctx.fragmentStore(c31, c, r0 + 3 * T, col + 1 * T, n);
-        ctx.fragmentStore(c32, c, r0 + 3 * T, col + 2 * T, n);
-        ctx.fragmentStore(c33, c, r0 + 3 * T, col + 3 * T, n);
     }
 
     /** FP16 values packed in pairs, low half first, as ints. */
@@ -507,7 +513,7 @@ public class MatrixFragmentGemm {
             v3Grid.setLocalWork(stagedLocal, 1, 1);
             staged3Plan.withGridScheduler(new GridScheduler("staged3.gemm", v3Grid));
 
-            String mode = Boolean.getBoolean("tornado.fragment.portable") ? "portable (forced)" : caps.matrixUnits() ? "native" : "portable";
+            String mode = MatrixFragmentCaps.portableForced() ? "portable (forced)" : caps.matrixUnits() ? "native" : "portable";
             System.out.printf("device: %s (%s), fragments %s%n", device.getDeviceName(), device.getTornadoVMBackend(), mode);
             System.out.printf("GEMM %d x %d x %d FP16 -> FP32, %d runs (median after one warm-up), 64 spot checks against the CPU%n", m, n, k, runs);
             double tDirect = time(directPlan, cDirect, runs);

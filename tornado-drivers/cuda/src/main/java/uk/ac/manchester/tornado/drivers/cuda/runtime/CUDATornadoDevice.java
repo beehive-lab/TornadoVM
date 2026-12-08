@@ -250,10 +250,13 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         return TcKernels.compile(executable, tcTarget(), deviceContext, (entry, source) -> deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), entry, source));
     }
 
-    /** {@inheritDoc} Matrix fragments run on the tensor cores from compute capability 8.0 (two mma.sync m16n8k16 per multiply), and portably before it. */
+    /**
+     * {@inheritDoc} Matrix fragments run on the tensor cores from compute capability 8.0 (two mma.sync m16n8k16 per
+     * multiply), and portably before it or with {@code -Dtornado.fragment.portable=true}.
+     */
     @Override
     public MatrixFragmentCaps getMatrixFragmentCaps() {
-        return new MatrixFragmentCaps(32, 8, tcTarget().mma());
+        return new MatrixFragmentCaps(32, 8, tcTarget().mma() && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */

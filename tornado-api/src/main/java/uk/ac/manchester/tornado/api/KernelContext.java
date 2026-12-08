@@ -583,7 +583,7 @@ public class KernelContext implements ExecutionContext {
     // Matrix fragments: portable matrix-unit operations.
     //
     // A matrix fragment is a 16 x 16 tile (16 x 16 x 16 for a multiply) that a
-    // fragment group - the device's native SIMD group, 32 or 64 lanes - holds
+    // fragment group - 32 threads of a work-group, a warp or half a wavefront - holds
     // together, in registers whose lane layout the backend chooses. Kernels name
     // the logical layout of the data in memory when they load and store, and reach
     // a fragment's values only through these methods. The bodies below are the
@@ -595,21 +595,29 @@ public class KernelContext implements ExecutionContext {
     private static final int FRAGMENT = MatrixFragmentAcc.SIZE;
 
     /**
-     * Lanes in a fragment group: a compile-time constant of the device (32 on NVIDIA and AMD RDNA GPUs and Apple
-     * GPUs, 64 on AMD CDNA GPUs with native fragments). A work-group holds a whole number of fragment groups.
+     * Lanes in a fragment group: a compile-time constant of the device, 32 on every current device. A work-group
+     * holds a whole number of fragment groups; the CUDA and HIP backends refuse a launch whose work-group size is not
+     * a multiple of it.
      */
     public int fragmentGroupSize() {
         return FRAGMENT_GROUP;
     }
 
-    /** The calling thread's fragment group within its (1D) work-group: {@code localIdx / fragmentGroupSize()}. */
+    /**
+     * The calling thread's fragment group within its work-group: its linear local index (x fastest, as the hardware
+     * forms warps) divided by {@link #fragmentGroupSize()}.
+     */
     public int fragmentGroupId() {
-        return localIdx / FRAGMENT_GROUP;
+        return linearLocalId() / FRAGMENT_GROUP;
     }
 
-    /** The calling thread's lane within its fragment group: {@code localIdx % fragmentGroupSize()}. */
+    /** The calling thread's lane within its fragment group: its linear local index modulo {@link #fragmentGroupSize()}. */
     public int fragmentGroupLane() {
-        return localIdx % FRAGMENT_GROUP;
+        return linearLocalId() % FRAGMENT_GROUP;
+    }
+
+    private int linearLocalId() {
+        return localIdx + localGroupSizeX * (localIdy + localGroupSizeY * localIdz);
     }
 
     /** A 16 x 16 accumulator of zeros. Collective over the fragment group. */

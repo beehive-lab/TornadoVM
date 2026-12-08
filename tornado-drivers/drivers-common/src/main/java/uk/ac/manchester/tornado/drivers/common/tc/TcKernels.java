@@ -64,6 +64,33 @@ public final class TcKernels {
     private TcKernels() {
     }
 
+    /** Whether emitted source uses matrix fragments ({@code KernelContext.fragment*}); compute it once per kernel. */
+    public static boolean usesFragments(byte[] source) {
+        return source != null && new String(source, java.nio.charset.StandardCharsets.UTF_8).contains("tc_frag_");
+    }
+
+    /**
+     * Refuses a launch of a kernel that uses matrix fragments with a work-group whose size is not a whole number of
+     * 32-thread fragment groups. A fragment group is a warp (or half a wavefront): a partial one would run the
+     * warp-collective matrix instructions with missing lanes, which the hardware leaves undefined.
+     *
+     * @param name  the kernel's name, for the message
+     * @param local the work-group size per dimension, or null when the driver chooses it
+     */
+    public static void checkFragmentWorkGroup(String name, long[] local) {
+        if (local == null) {
+            return;
+        }
+        long threads = 1;
+        for (long l : local) {
+            threads *= Math.max(l, 1);
+        }
+        if (threads % 32 != 0) {
+            throw new uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException("[ERROR] Kernel " + name + " uses matrix fragments, which need a work-group of a whole number of "
+                    + "32-thread fragment groups, but its work-group has " + threads + " threads " + java.util.Arrays.toString(local));
+        }
+    }
+
     public static TornadoInstalledCode compile(CompilableTask executable, TargetCaps target, Installer installer) {
         return compile(executable, target, null, installer);
     }

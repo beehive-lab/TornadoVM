@@ -167,9 +167,14 @@ public final class Intrinsics {
         cudaTyped("math.abs", "i64", "($0 < 0 ? (long long) (0ull - (unsigned long long) $0) : $0)");
         openCl();
         metal();
-        fragments(Dialect.CUDA, "(int) (threadIdx.x & 31)", "(int) (threadIdx.x >> 5)", "", "", "", "");
-        fragments(Dialect.OPENCL, "(int) (get_local_id(0) & 31)", "(int) (get_local_id(0) >> 5)", "__global ", "__local ", "__global ", "__local ");
-        fragments(Dialect.METAL, "(int) (_thread_position_in_threadgroup.x & 31u)", "(int) (_thread_position_in_threadgroup.x >> 5)", "device ", "threadgroup ", "device ", "threadgroup ");
+        // The lane and group come from the thread's linear index in its work-group, which is how the hardware
+        // forms warps (x fastest), so a 2D or 3D work-group splits into the same groups as its warps.
+        var cudaLinear = "(threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z))";
+        var openclLinear = "(get_local_id(0) + get_local_size(0) * (get_local_id(1) + get_local_size(1) * get_local_id(2)))";
+        var metalLinear = "(_thread_position_in_threadgroup.x + _local_size.x * (_thread_position_in_threadgroup.y + _local_size.y * _thread_position_in_threadgroup.z))";
+        fragments(Dialect.CUDA, "(int) (" + cudaLinear + " & 31)", "(int) (" + cudaLinear + " >> 5)", "", "", "", "");
+        fragments(Dialect.OPENCL, "(int) (" + openclLinear + " & 31)", "(int) (" + openclLinear + " >> 5)", "__global ", "__local ", "__global ", "__local ");
+        fragments(Dialect.METAL, "(int) (" + metalLinear + " & 31u)", "(int) (" + metalLinear + " >> 5)", "device ", "threadgroup ", "device ", "threadgroup ");
         hip();
     }
 
@@ -260,7 +265,7 @@ public final class Intrinsics {
 
     /**
      * The generic matrix-fragment spellings (helper {@code tc_fragment}): a fragment group of 32 lanes on every
-     * dialect, the lane and group from the work-group's x dimension. HIP uses the CUDA rows.
+     * dialect, the lane and group from the thread's linear index in its work-group. HIP uses the CUDA rows.
      */
     private static void fragments(Dialect d, String lane, String group, String g, String l, String gw, String lw) {
         var h = "tc_fragment";

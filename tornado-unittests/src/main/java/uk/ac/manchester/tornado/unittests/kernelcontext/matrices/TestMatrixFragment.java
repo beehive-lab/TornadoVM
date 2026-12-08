@@ -30,6 +30,7 @@ import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
+import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
@@ -58,7 +59,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 public class TestMatrixFragment extends TornadoTestBase {
 
     private static final int T = 16;
-    /** The largest fragment group (CDNA); work-groups of this many threads hold one or two groups everywhere. */
+    /** Threads per work-group in most tests: two 32-thread fragment groups. */
     private static final int GROUP = 64;
 
     /** {@code C = A * B^T} for row-major A (m x k) and Bt (n x k): one 16 x 16 tile of C per fragment group. */
@@ -74,6 +75,25 @@ public class TestMatrixFragment extends TornadoTestBase {
                 MatrixFragmentA af = ctx.fragmentLoadA(a, row0, k0, k);
                 MatrixFragmentB bf = ctx.fragmentLoadBKMajor(bt, col0, k0, k);
                 acc = ctx.fragmentMultiplyAccumulate(af, bf, acc);
+            }
+            ctx.fragmentStore(acc, c, row0, col0, n);
+        }
+    }
+
+    /**
+     * As {@link #gemmKMajor}, launched on a 2D work-group: fragment groups are numbered by the thread's linear index
+     * in the work-group, so a 16 x 4 work-group holds two of them.
+     */
+    private static void gemmKMajor2D(KernelContext ctx, HalfFloatArray a, HalfFloatArray bt, FloatArray c, int n, int k) {
+        int groups = ctx.localGroupSizeX * ctx.localGroupSizeY / ctx.fragmentGroupSize();
+        int tile = ctx.groupIdx * groups + ctx.fragmentGroupId();
+        int tilesPerRow = n / T;
+        int row0 = (tile / tilesPerRow) * T;
+        int col0 = (tile % tilesPerRow) * T;
+        if (row0 < c.getSize() / n) {
+            MatrixFragmentAcc acc = ctx.fragmentZero();
+            for (int k0 = 0; k0 < k; k0 += T) {
+                acc = ctx.fragmentMultiplyAccumulate(ctx.fragmentLoadA(a, row0, k0, k), ctx.fragmentLoadBKMajor(bt, col0, k0, k), acc);
             }
             ctx.fragmentStore(acc, c, row0, col0, n);
         }
@@ -106,21 +126,23 @@ public class TestMatrixFragment extends TornadoTestBase {
         int tilesPerRow = n / T;
         int row0 = (ctx.groupIdx / tilesPerRow) * T;
         int col0 = (ctx.groupIdx % tilesPerRow) * T;
-        for (int i = ctx.localIdx; i < T * k; i += ctx.localGroupSizeX) {
-            la[i] = a.get((row0 + i / k) * k + i % k);
-            lb[i] = bt.get((col0 + i / k) * k + i % k);
-        }
-        ctx.localBarrier();
-        if (ctx.fragmentGroupId() == 0) {
-            MatrixFragmentAcc acc = ctx.fragmentZero();
-            for (int k0 = 0; k0 < k; k0 += T) {
-                acc = ctx.fragmentMultiplyAccumulate(ctx.fragmentLoadA(la, 0, k0, k), ctx.fragmentLoadBKMajor(lb, 0, k0, k), acc);
+        if (row0 < c.getSize() / n) {
+            for (int i = ctx.localIdx; i < T * k; i += ctx.localGroupSizeX) {
+                la[i] = a.get((row0 + i / k) * k + i % k);
+                lb[i] = bt.get((col0 + i / k) * k + i % k);
             }
-            ctx.fragmentStore(acc, lc, 0, 0, T);
-        }
-        ctx.localBarrier();
-        for (int i = ctx.localIdx; i < T * T; i += ctx.localGroupSizeX) {
-            c.set((row0 + i / T) * n + col0 + i % T, lc[i]);
+            ctx.localBarrier();
+            if (ctx.fragmentGroupId() == 0) {
+                MatrixFragmentAcc acc = ctx.fragmentZero();
+                for (int k0 = 0; k0 < k; k0 += T) {
+                    acc = ctx.fragmentMultiplyAccumulate(ctx.fragmentLoadA(la, 0, k0, k), ctx.fragmentLoadBKMajor(lb, 0, k0, k), acc);
+                }
+                ctx.fragmentStore(acc, lc, 0, 0, T);
+            }
+            ctx.localBarrier();
+            for (int i = ctx.localIdx; i < T * T; i += ctx.localGroupSizeX) {
+                c.set((row0 + i / T) * n + col0 + i % T, lc[i]);
+            }
         }
     }
 
@@ -131,18 +153,20 @@ public class TestMatrixFragment extends TornadoTestBase {
         int tilesPerRow = n / T;
         int row0 = (ctx.groupIdx / tilesPerRow) * T;
         int col0 = (ctx.groupIdx % tilesPerRow) * T;
-        int words = k / 2;
-        for (int i = ctx.localIdx; i < T * words; i += ctx.localGroupSizeX) {
-            la[i] = a.get((row0 + i / words) * words + i % words);
-            lb[i] = bt.get((col0 + i / words) * words + i % words);
-        }
-        ctx.localBarrier();
-        if (ctx.fragmentGroupId() == 0) {
-            MatrixFragmentAcc acc = ctx.fragmentZero();
-            for (int k0 = 0; k0 < k; k0 += T) {
-                acc = ctx.fragmentMultiplyAccumulate(ctx.fragmentLoadA(la, 0, k0, k), ctx.fragmentLoadBKMajor(lb, 0, k0, k), acc);
+        if (row0 < c.getSize() / n) {
+            int words = k / 2;
+            for (int i = ctx.localIdx; i < T * words; i += ctx.localGroupSizeX) {
+                la[i] = a.get((row0 + i / words) * words + i % words);
+                lb[i] = bt.get((col0 + i / words) * words + i % words);
             }
-            ctx.fragmentStore(acc, c, row0, col0, n);
+            ctx.localBarrier();
+            if (ctx.fragmentGroupId() == 0) {
+                MatrixFragmentAcc acc = ctx.fragmentZero();
+                for (int k0 = 0; k0 < k; k0 += T) {
+                    acc = ctx.fragmentMultiplyAccumulate(ctx.fragmentLoadA(la, 0, k0, k), ctx.fragmentLoadBKMajor(lb, 0, k0, k), acc);
+                }
+                ctx.fragmentStore(acc, c, row0, col0, n);
+            }
         }
     }
 
@@ -243,6 +267,25 @@ public class TestMatrixFragment extends TornadoTestBase {
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
             // one fragment group (or more) per work-group of 64: every group computes its own tile
             plan.withGridScheduler(grid("s0.t0", tiles, GROUP)).execute();
+        }
+        check(reference(a, bt, m, n, k, true), c, k);
+    }
+
+    @Test
+    public void testGemmKMajor2DWorkGroup() throws TornadoExecutionPlanException {
+        int m = 64, n = 48, k = 48;
+        HalfFloatArray a = random(m * k, 5);
+        HalfFloatArray bt = random(n * k, 6);
+        FloatArray c = new FloatArray(m * n);
+        KernelContext ctx = new KernelContext();
+        TaskGraph tg = new TaskGraph("s0").transferToDevice(DataTransferMode.FIRST_EXECUTION, a, bt) //
+                .task("t0", TestMatrixFragment::gemmKMajor2D, ctx, a, bt, c, n, k).transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        int tiles = (m / T) * (n / T);
+        // work-groups of 16 x 4 threads, two fragment groups each
+        WorkerGrid2D w = new WorkerGrid2D(16 * (tiles / 2), 4);
+        w.setLocalWork(16, 4, 1);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("s0.t0", w)).execute();
         }
         check(reference(a, bt, m, n, k, true), c, k);
     }

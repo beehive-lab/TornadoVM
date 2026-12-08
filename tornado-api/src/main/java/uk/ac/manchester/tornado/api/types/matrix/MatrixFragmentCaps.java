@@ -33,6 +33,14 @@ public record MatrixFragmentCaps(int groupSize, int elementsPerLane, boolean mat
     /** The portable lowering, on every device: groups of 32 lanes, 8 elements per lane, no matrix units. */
     public static final MatrixFragmentCaps PORTABLE = new MatrixFragmentCaps(32, 8, false);
 
+    /**
+     * Whether {@code -Dtornado.fragment.portable=true} forces the portable lowering on every device, for comparing
+     * a device's matrix units with it; {@link #matrixUnits()} is then false everywhere.
+     */
+    public static boolean portableForced() {
+        return Boolean.getBoolean("tornado.fragment.portable");
+    }
+
     /** The work-group size, in threads, that holds {@code groups} fragment groups. */
     public int localSizeFor(int groups) {
         return groups * groupSize;

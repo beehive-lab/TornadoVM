@@ -203,7 +203,6 @@ public final class FullLoopUnroll implements Pass {
         return true;
     }
 
-    /** Whether {@code block} loads from or stores to a private array (an address derived from a private alloca). */
     /**
      * A matrix-fragment load or multiply-accumulate (KernelContext fragment*). Such loops (the k-loop of a tile
      * GEMM) are left to the device compiler: unrolled, every iteration's operand fragments are separate
@@ -214,6 +213,7 @@ public final class FullLoopUnroll implements Pass {
         return inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.fragment.load") || name.equals("tornado.fragment.mma"));
     }
 
+    /** Whether {@code block} loads from or stores to a private array (an address derived from a private alloca). */
     private static boolean touchesPrivateArray(Block block) {
         for (var inst : block.insts()) {
             Value address = switch (inst.opcode()) {
