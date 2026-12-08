@@ -1191,11 +1191,12 @@ public class KernelContext implements ExecutionContext {
     /**
      * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
      * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
-     * multiple of four. A kernel that rounds each value of a staged tile once can then read its TF32
+     * multiple of four (the Java form throws {@link IllegalArgumentException} otherwise). A kernel that rounds each value of a staged tile once can then read its TF32
      * fragments with {@link #mmaLoadATF32Unrounded(float[], int, int)} and
      * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
      */
     public void roundLocalTF32(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "roundLocalTF32 index");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             int bits = Float.floatToRawIntBits(tile[index + i]);
             if ((bits & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK) {
@@ -1221,11 +1222,13 @@ public class KernelContext implements ExecutionContext {
 
     /**
      * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
-     * {@code tile[index + 3]}. {@code index} must be a multiple of four.
+     * {@code tile[index + 3]}. {@code index} must be a multiple of four; the Java form throws
+     * {@link IllegalArgumentException} otherwise.
      *
      * <p>CUDA equivalent: {@code *(const float4 *) (tile + index)} ({@code LDS.128}).
      */
     public Float4 loadLocalFloat4(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "loadLocalFloat4 index");
         return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
     }
 
@@ -1391,7 +1394,8 @@ public class KernelContext implements ExecutionContext {
     /**
      * Warp-collective TF32 matrix multiply-accumulate on tensor cores: D = A * B + C, with A 16x8
      * and B 8x8 in TF32 (FP32 range, 10-bit mantissa) and C/D in FP32. Only
-     * {@link MMAShape#M16N8K8} is accepted.
+     * {@link MMAShape#M16N8K8} is accepted: the compiler refuses another shape (TC-E1016) and the Java
+     * form throws {@link IllegalArgumentException}.
      *
      * <p>The accumulator has the layout of {@link #mmaFragment(float)} and is stored with
      * {@link #mmaStore(float[], FloatArray, int, int, int)}. The A and B fragments come from
@@ -1405,6 +1409,9 @@ public class KernelContext implements ExecutionContext {
      * in FP32 from the TF32-rounded operands, without matrix instructions.
      */
     public float[] mmaTF32(float[] fragA, float[] fragB, float[] fragC, MMAShape mmaShape) {
+        if (mmaShape != MMAShape.M16N8K8) {
+            throw new IllegalArgumentException("mmaTF32 computes MMAShape.M16N8K8, not " + mmaShape);
+        }
         return fragC; // CPU fallback: accumulator unchanged
     }
 
@@ -1578,6 +1585,16 @@ public class KernelContext implements ExecutionContext {
     private static final int HALF_MASK = 0xFFFF;
 
     /**
+     * Rejects an index the device form cannot take: the GPU backends compile these accesses to 16-byte
+     * loads, stores and copies, which fault on a misaligned address, so the Java form fails the same call.
+     */
+    private static void requireMultiple(int index, int multiple, String what) {
+        if (index % multiple != 0) {
+            throw new IllegalArgumentException(what + " must be a multiple of " + multiple + ", got " + index);
+        }
+    }
+
+    /**
      * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
      * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
@@ -1592,6 +1609,8 @@ public class KernelContext implements ExecutionContext {
      * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
      */
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, HALVES_PER_WORD * WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
         }
@@ -1613,6 +1632,8 @@ public class KernelContext implements ExecutionContext {
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             dstTile[dstIndex + i] = src.get(srcIndex + i);
         }

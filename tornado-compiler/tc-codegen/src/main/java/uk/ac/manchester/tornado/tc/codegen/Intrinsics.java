@@ -121,7 +121,7 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.pair_low", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
         TABLE.put(new Key("tornado.mma.pair_high", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.CUDA, ""), Spelling.of("(*(const float4 *) ((const float *) ($0) + ($1)))"));
-        TABLE.put(new Key("tornado.local.load_float4", Dialect.OPENCL, ""), Spelling.of("vload4(0, (__local const float *) ($0) + ($1))"));
+        TABLE.put(new Key("tornado.local.load_float4", Dialect.OPENCL, ""), Spelling.of("(*(__local const float4 *) ((__local const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.METAL, ""), Spelling.of("(*(threadgroup const float4 *) ((threadgroup const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.mma.m16n8k32_e4m3", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k32_e4m3($0, $1, $2)", "tc_mma_m16n8k32_e4m3"));
         TABLE.put(new Key("tornado.mma.m16n8k32_e5m2", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k32_e5m2($0, $1, $2)", "tc_mma_m16n8k32_e5m2"));

@@ -37,6 +37,8 @@ import uk.ac.manchester.tornado.tc.ir.Type;
 final class Bindings {
 
     static final String KERNEL_CONTEXT = "uk/ac/manchester/tornado/api/KernelContext";
+    /** The MMA shape enum: kernels see its constants as ordinals. */
+    static final String MMA_SHAPE = "uk/ac/manchester/tornado/api/enums/MMAShape";
     static final String DEVICE_KERNEL = "uk/ac/manchester/tornado/api/DeviceKernel";
     static final String DEBUG = "uk/ac/manchester/tornado/api/exceptions/Debug";
     static final String DEVICE_LAUNCH_MODE = "uk/ac/manchester/tornado/api/enums/DeviceLaunchMode";

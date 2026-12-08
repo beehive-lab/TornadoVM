@@ -245,21 +245,32 @@ public class TestMatrixMultiplicationMMATF32 extends TornadoTestBase {
     }
 
     /**
-     * 1 + 2^-12 is below half a TF32 unit in the last place above 1, so every operand rounds to 1 and
-     * A x I gives exactly 1. Without rounding the result would be 1.000244.
+     * A is filled with {@code value} and B is {@code value} times the identity, so every element of A x B is
+     * {@code tf32(value)^2}, exact in FP32.
      */
-    private void runRounding(boolean loadA) throws TornadoExecutionPlanException {
+    private void runRounding(boolean loadA, float value) throws TornadoExecutionPlanException {
         assumeTF32Supported();
         int m = 16, n = 8, k = 8;
         FloatArray a = new FloatArray(m * k);
         FloatArray b = new FloatArray(k * n);
-        a.init(1.0f + 0x1.0p-12f);
+        a.init(value);
         for (int i = 0; i < k; i++) {
-            b.set(i * n + i, 1.0f + 0x1.0p-12f);
+            b.set(i * n + i, value);
         }
+        float rounded = tf32(value);
         FloatArray expected = new FloatArray(m * n);
-        expected.init(1.0f);
+        expected.init(rounded * rounded);
         run(loadA, a, b, expected, m, n, k, 0.0f);
+    }
+
+    /**
+     * 1 + 2^-12 is below half a TF32 unit in the last place above 1 and rounds down to 1, so A x I gives
+     * exactly 1 (FP32 arithmetic would give 1.000244). 1 + 3 * 2^-12 is above it and rounds up to 1 + 2^-10:
+     * truncating to TF32, as the tensor cores do with unrounded operands, would give 1 instead.
+     */
+    private void runRounding(boolean loadA) throws TornadoExecutionPlanException {
+        runRounding(loadA, 1.0f + 0x1.0p-12f);
+        runRounding(loadA, 1.0f + 0x1.8p-11f);
     }
 
     @Test
