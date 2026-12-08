@@ -24,15 +24,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.lang.reflect.Method;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
+import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.profiler.EmptyProfiler;
 import uk.ac.manchester.tornado.runtime.profiler.TimeProfiler;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
@@ -68,10 +73,39 @@ public class TornadoTaskGraphProfilerTest {
         }
     }
 
-    /** {@code enableProfiler} also sets a global option: clear it so one test cannot leak into the next. */
+    private static boolean profilerAtStart;
+    private static boolean profilerLogAtStart;
+    private boolean savedProfiler;
+    private boolean savedProfilerLog;
+
+    @BeforeAll
+    public static void recordGlobalProfilerFlags() {
+        profilerAtStart = TornadoOptions.TORNADO_PROFILER;
+        profilerLogAtStart = TornadoOptions.TORNADO_PROFILER_LOG;
+    }
+
+    /**
+     * {@code enableProfiler} and {@code disableProfiler} set global options: save them here and restore them after
+     * each test, so one test cannot leak into the next or into other test classes. The probes need profiling to start
+     * off, which {@code -Dtornado.profiler=true} prevents, so they are skipped under that property.
+     */
+    @BeforeEach
+    public void saveGlobalProfilerFlags() {
+        savedProfiler = TornadoOptions.TORNADO_PROFILER;
+        savedProfilerLog = TornadoOptions.TORNADO_PROFILER_LOG;
+        assumeFalse(TornadoOptions.isProfilerEnabled(), "profiling is on at start (-Dtornado.profiler=true): the probes need it off");
+    }
+
     @AfterEach
-    public void disableGlobalProfiler() {
-        new TornadoTaskGraph("reset").disableProfiler();
+    public void restoreGlobalProfilerFlags() {
+        TornadoOptions.TORNADO_PROFILER = savedProfiler;
+        TornadoOptions.TORNADO_PROFILER_LOG = savedProfilerLog;
+    }
+
+    @AfterAll
+    public static void globalProfilerFlagsAreUnchanged() {
+        assertEquals(profilerAtStart, TornadoOptions.TORNADO_PROFILER, "TornadoOptions.TORNADO_PROFILER should be restored");
+        assertEquals(profilerLogAtStart, TornadoOptions.TORNADO_PROFILER_LOG, "TornadoOptions.TORNADO_PROFILER_LOG should be restored");
     }
 
     private static CountingTask addTask(TornadoTaskGraph graph) throws NoSuchMethodException {
