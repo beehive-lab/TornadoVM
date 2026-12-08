@@ -18,7 +18,9 @@
 package uk.ac.manchester.tornado.unittests.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -299,6 +301,101 @@ public class TestCudaGraphAsyncLaunch extends TornadoTestBase {
                     executionPlan.resetDevice();
                 }
             }
+        }
+    }
+
+    /** Failure-injection properties read by the CUDA driver (CUDAGraphTestHooks). */
+    private static final String FAIL_RETIRE_WAITS = "tornado.cuda.graph.test.failRetireWaits";
+    private static final String BEGIN_CAPTURE_TWICE = "tornado.cuda.graph.test.beginCaptureTwice";
+    private static final String REFUSED_CAPTURE_BEGINS = "tornado.cuda.graph.test.refusedCaptureBegins";
+    private static final String RETIRED = "tornado.cuda.graph.test.retired";
+
+    private static TaskGraph javaArrayRecordGraph(String name, int[] position, float[] token, FloatArray work, IntArray history) {
+        return new TaskGraph(name) //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, position, token) //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, work, history) //
+                .task("spin", TestCudaGraphAsyncLaunch::spin, work) //
+                .task("record", TestCudaGraphAsyncLaunch::recordArrays, position, token, history) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, history);
+    }
+
+    /**
+     * A device reset whose wait for a graph's last launch fails (both the event and the stream
+     * wait, injected) must not free or forget the graph: the reset reports the failure, and the
+     * plan's own release later retries and retires it. Java-array inputs make the graph own host
+     * memory whatever the asyncLaunch setting.
+     */
+    @Test
+    public void testFailedRetirementIsRetriedByRelease() throws TornadoExecutionPlanException {
+        requireCudaGraphs();
+
+        int[] position = new int[1];
+        float[] token = new float[1];
+        FloatArray work = new FloatArray(WORK);
+        work.init(1.0f);
+        IntArray history = new IntArray(2 * STEPS);
+        history.init(0);
+
+        try {
+            System.setProperty(RETIRED, "0");
+            try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(javaArrayRecordGraph("asyncLaunchFailedRetire", position, token, work, history).snapshot())) {
+                executionPlan.withCUDAGraph();
+                for (int step = 0; step < 4; step++) {
+                    position[0] = step;
+                    token[0] = 1000 + step;
+                    executionPlan.execute();
+                }
+                System.setProperty(FAIL_RETIRE_WAITS, "1");
+                assertThrows(RuntimeException.class, executionPlan::resetDevice, "reset with a failed completion wait");
+                assertEquals("0", System.getProperty(FAIL_RETIRE_WAITS), "the injected failure was used");
+                assertEquals("0", System.getProperty(RETIRED), "a graph whose completion was not confirmed was retired");
+            }
+            assertNotEquals("0", System.getProperty(RETIRED), "the plan's release did not retry the graph kept by the failed reset");
+        } finally {
+            System.clearProperty(FAIL_RETIRE_WAITS);
+            System.clearProperty(RETIRED);
+        }
+    }
+
+    /**
+     * A second capture begin on a thread whose capture is open (injected right after the first
+     * begin) must be refused without touching the open capture: the graph's Java-array inputs are
+     * staged in that capture's memory, and every replay must still read the current values.
+     */
+    @Test
+    public void testRefusedSecondCaptureBeginKeepsOpenCapture() throws TornadoExecutionPlanException {
+        requireCudaGraphs();
+
+        int[] position = new int[1];
+        float[] token = new float[1];
+        FloatArray work = new FloatArray(WORK);
+        work.init(1.0f);
+        IntArray history = new IntArray(2 * STEPS);
+        history.init(0);
+
+        try {
+            System.setProperty(BEGIN_CAPTURE_TWICE, "1");
+            System.setProperty(REFUSED_CAPTURE_BEGINS, "0");
+            try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(javaArrayRecordGraph("asyncLaunchBeginTwice", position, token, work, history).snapshot())) {
+                executionPlan.withCUDAGraph();
+                TornadoExecutionResult result = null;
+                for (int step = 0; step < STEPS; step++) {
+                    position[0] = step;
+                    token[0] = 1000 + step;
+                    result = executionPlan.execute();
+                }
+                result.transferToHost(history);
+            }
+            assertEquals("0", System.getProperty(BEGIN_CAPTURE_TWICE), "the injected second begin was attempted");
+            assertEquals("1", System.getProperty(REFUSED_CAPTURE_BEGINS), "the second begin was refused");
+        } finally {
+            System.clearProperty(BEGIN_CAPTURE_TWICE);
+            System.clearProperty(REFUSED_CAPTURE_BEGINS);
+        }
+
+        for (int step = 0; step < STEPS; step++) {
+            assertEquals(step + 1, history.get(2 * step), "position recorded at step " + step);
+            assertEquals(1000 + step, history.get(2 * step + 1), "token recorded at step " + step);
         }
     }
 }
