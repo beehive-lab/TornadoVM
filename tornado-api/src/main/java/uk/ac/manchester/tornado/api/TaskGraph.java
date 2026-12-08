@@ -1169,6 +1169,11 @@ public class TaskGraph implements TaskGraphInterface {
         return taskGraphImpl.executeDeferringWait(executionPackage);
     }
 
+    /** Waits for the device work of this graph's last execution. */
+    void waitOn() {
+        taskGraphImpl.waitOn();
+    }
+
     void withPreCompilation(ExecutorFrame executionPackage) {
         taskGraphImpl.withPreCompilation(executionPackage);
     }

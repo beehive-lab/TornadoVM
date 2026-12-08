@@ -120,7 +120,9 @@ class TornadoExecutor {
      * Whether the plan can wait for the device once, after its last task-graph: several task-graphs
      * replayed as CUDA graphs, all on the same CUDA device, with the profiler off. One device's
      * stream then orders every graph after the previous one. Graphs on different devices need the
-     * host to wait between them, and the profiler's totals need each graph to have finished.
+     * host to wait between them, and the profiler's totals need each graph to have finished. A
+     * profiler enabled with {@code -Dtornado.profiler} rather than on the plan is checked by each
+     * task-graph, which then waits for the device ({@link TornadoTaskGraphInterface#executeDeferringWait}).
      */
     private boolean canWaitOnce(ExecutorFrame executionPackage) {
         if (!cudaGraph || immutableTaskGraphList.size() < 2 || executionPackage.getProfilerMode() != null) {
@@ -149,16 +151,27 @@ class TornadoExecutor {
      */
     private void executeWaitingOnce(ExecutorFrame executionPackage) {
         List<TornadoTaskGraphInterface> launched = new ArrayList<>(immutableTaskGraphList.size());
+        ImmutableTaskGraph running = null;
         try {
             for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+                running = immutableTaskGraph;
                 launched.add(immutableTaskGraph.executeWithoutWaiting(executionPackage));
                 immutableTaskGraphList.forEach(other -> other.setLastExecutedTaskGraph(immutableTaskGraph));
             }
         } catch (RuntimeException failure) {
-            // leave nothing running on the device behind the exception
+            // Leave nothing running on the device behind the exception: the graphs launched before,
+            // and the one that threw, which may have launched its work before failing.
             for (TornadoTaskGraphInterface graph : launched) {
                 try {
                     graph.waitOn();
+                } catch (RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+            }
+            if (running != null) {
+                // a second wait on a graph already in `launched` returns at once
+                try {
+                    running.waitOn();
                 } catch (RuntimeException e) {
                     failure.addSuppressed(e);
                 }

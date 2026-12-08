@@ -54,6 +54,10 @@ public class ImmutableTaskGraph {
         return this.taskGraph.executeWithoutWaiting(executionPackage);
     }
 
+    void waitOn() {
+        taskGraph.waitOn();
+    }
+
     void withPreCompilation(ExecutorFrame executionPackage) {
         taskGraph.withPreCompilation(executionPackage);
     }

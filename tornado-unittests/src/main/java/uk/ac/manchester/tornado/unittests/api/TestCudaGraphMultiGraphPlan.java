@@ -199,6 +199,26 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
      */
     @Test
     public void testProfilerTotalsCoverTheDevice() throws TornadoExecutionPlanException {
+        runProfiledSpin(true);
+    }
+
+    /** As {@link #testProfilerTotalsCoverTheDevice()}, with the profiler enabled by {@code -Dtornado.profiler} instead of on the plan. */
+    @Test
+    public void testPropertyProfilerTotalsCoverTheDevice() throws TornadoExecutionPlanException {
+        String previous = System.getProperty("tornado.profiler");
+        System.setProperty("tornado.profiler", "True");
+        try {
+            runProfiledSpin(false);
+        } finally {
+            if (previous == null) {
+                System.clearProperty("tornado.profiler");
+            } else {
+                System.setProperty("tornado.profiler", previous);
+            }
+        }
+    }
+
+    private void runProfiledSpin(boolean planProfiler) throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
 
@@ -221,7 +241,10 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
         scheduler.addWorkerGrid("p1.spin", grid());
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g0.snapshot(), g1.snapshot())) {
-            plan.withCUDAGraph().withGridScheduler(scheduler).withProfiler(ProfilerMode.SILENT);
+            plan.withCUDAGraph().withGridScheduler(scheduler);
+            if (planProfiler) {
+                plan.withProfiler(ProfilerMode.SILENT);
+            }
             plan.execute();
             for (int it = 0; it < 4; it++) {
                 long start = System.nanoTime();
@@ -235,8 +258,10 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
     }
 
     /**
-     * Graphs on two devices: the plan waits after each graph, so the second device reads the first
-     * device's result only once it is complete.
+     * Graphs on two devices: the second device reads the first device's result only once it is
+     * complete. The result crosses devices through the host, and a graph that copies to the host is
+     * always waited for, so this checks the results of a two-device plan, not which of the plan's
+     * wait strategies ran.
      */
     @Test
     public void testGraphsOnTwoDevices() throws TornadoExecutionPlanException {
