@@ -23,7 +23,10 @@ import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.IrBuilder;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.BinaryOp;
+import uk.ac.manchester.tornado.tc.ir.Opcode.ConvertOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.FloatPredicate;
+import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
+import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
 
@@ -38,6 +41,11 @@ import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
  * compilers fold {@code -88.7 < fabsf(x)} to true and lose the NaN case (tornado-fuzz seed 301998).
  * The guard keeps the NaN test outside anything they fold. Run once, late: the guarded comparison
  * would match again.</p>
+ *
+ * <p>The NaN test is made on the value's bits ({@code (bits & 0x7fffffff) > 0x7f800000} for
+ * float), not as a floating-point {@code ord}/{@code uno}: NVRTC 13 merges {@code x == x} into the
+ * ordered comparison beside it, and ptxas then folds what is left as before. An integer test
+ * cannot be merged into a floating-point comparison.</p>
  */
 public final class NaNGuards implements Pass {
 
@@ -88,15 +96,41 @@ public final class NaNGuards implements Pass {
                 var b = cmp.operand(1);
                 var builder = IrBuilder.insertingBefore(cmp);
                 var fresh = builder.fcmp(p, a, b);
-                // ord/uno of both operands: either may be the NaN (both sides can be sign-known)
-                var test = builder.fcmp(ordered ? FloatPredicate.ORD : FloatPredicate.UNO, a, b);
-                var guarded = builder.binary(ordered ? BinaryOp.AND : BinaryOp.OR, fresh, test);
+                // Both operands are tested: either may be the NaN (both sides can be sign-known).
+                Value guarded;
+                if (bitsType(a.type()) != null && a.type().equals(b.type())) {
+                    var predicate = ordered ? IntPredicate.ULE : IntPredicate.UGT; // not NaN / NaN
+                    var testA = nanTest(builder, a, predicate);
+                    var testB = nanTest(builder, b, predicate);
+                    var op = ordered ? BinaryOp.AND : BinaryOp.OR;
+                    guarded = builder.binary(op, builder.binary(op, fresh, testA), testB);
+                } else {
+                    var test = builder.fcmp(ordered ? FloatPredicate.ORD : FloatPredicate.UNO, a, b);
+                    guarded = builder.binary(ordered ? BinaryOp.AND : BinaryOp.OR, fresh, test);
+                }
                 cmp.replaceAllUsesWith(guarded);
                 cmp.erase();
                 changed = true;
             }
         }
         return changed;
+    }
+
+    /** The integer type of the same width as {@code type} (float or double), or null for other types. */
+    private static Type bitsType(Type type) {
+        return type.equals(Type.F32) ? Type.I32 : type.equals(Type.F64) ? Type.I64 : null;
+    }
+
+    /**
+     * {@code (bits(v) & ~sign) <predicate> bits(+infinity)}: with {@code UGT}, whether {@code v} is NaN;
+     * with {@code ULE}, whether it is not.
+     */
+    private static Value nanTest(IrBuilder builder, Value v, IntPredicate predicate) {
+        Type bits = bitsType(v.type());
+        boolean f32 = bits.equals(Type.I32);
+        var raw = builder.convert(ConvertOp.BITCAST, v, bits);
+        var magnitude = builder.binary(BinaryOp.AND, raw, builder.constInt(bits, f32 ? 0x7fffffffL : 0x7fffffffffffffffL));
+        return builder.icmp(predicate, magnitude, builder.constInt(bits, f32 ? 0x7f800000L : 0x7ff0000000000000L));
     }
 
     private static boolean knownSign(Value v) {

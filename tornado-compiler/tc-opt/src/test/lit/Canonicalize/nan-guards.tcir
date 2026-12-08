@@ -1,5 +1,7 @@
 ; A comparison of a sign-known value (abs, sqrt, x * x, ...) with an operand that is not a constant gets
-; a NaN test beside it: ordered a < b becomes (a < b) && ord(a), unordered becomes (a <u b) || uno(a).
+; a NaN test on the operands' bits beside it: ordered a < b becomes (a < b) && !nan(a) && !nan(b), unordered
+; becomes (a <u b) || nan(a) || nan(b), where nan(v) is (bits(v) & 0x7fffffff) >u 0x7f800000: NVRTC 13 merges an
+; fcmp ord into the ordered comparison beside it, and an integer test cannot be merged.
 ; Both are identities. They keep the NaN case out of reach of NVIDIA's compilers, which evaluate an
 ; operand such as -(float) log(3.4e38) themselves and then fold -88.7 < fabsf(x) to true.
 ; Comparisons with constants (decided by the canonicalizer), of unknown sign, and equalities stay.
@@ -11,17 +13,37 @@
 ; CHECK-NEXT:    %s = math.sqrt(%a) : f32
 ; CHECK-NEXT:    %m = fneg %c : f32
 ; CHECK-NEXT:    %0 = fcmp.olt %m, %s : i1
-; CHECK-NEXT:    %1 = fcmp.ord %m, %s : i1
-; CHECK-NEXT:    %2 = and %0, %1 : i1
-; CHECK-NEXT:    ret %2
+; CHECK-NEXT:    %1 = bitcast %m : i32
+; CHECK-NEXT:    %2 = const 2147483647 : i32
+; CHECK-NEXT:    %3 = and %1, %2 : i32
+; CHECK-NEXT:    %4 = const 2139095040 : i32
+; CHECK-NEXT:    %5 = icmp.ule %3, %4 : i1
+; CHECK-NEXT:    %6 = bitcast %s : i32
+; CHECK-NEXT:    %7 = const 2147483647 : i32
+; CHECK-NEXT:    %8 = and %6, %7 : i32
+; CHECK-NEXT:    %9 = const 2139095040 : i32
+; CHECK-NEXT:    %10 = icmp.ule %8, %9 : i1
+; CHECK-NEXT:    %11 = and %0, %5 : i1
+; CHECK-NEXT:    %12 = and %11, %10 : i1
+; CHECK-NEXT:    ret %12
 ; CHECK-NEXT:  }
 ; CHECK-LABEL: device @unorderedAgainstExpression(%x: f32, %y: f32) -> i1 {
 ; CHECK-NEXT:  ^entry:
 ; CHECK-NEXT:    %xx = fmul %x, %x : f32
 ; CHECK-NEXT:    %0 = fcmp.ugt %xx, %y : i1
-; CHECK-NEXT:    %1 = fcmp.uno %xx, %y : i1
-; CHECK-NEXT:    %2 = or %0, %1 : i1
-; CHECK-NEXT:    ret %2
+; CHECK-NEXT:    %1 = bitcast %xx : i32
+; CHECK-NEXT:    %2 = const 2147483647 : i32
+; CHECK-NEXT:    %3 = and %1, %2 : i32
+; CHECK-NEXT:    %4 = const 2139095040 : i32
+; CHECK-NEXT:    %5 = icmp.ugt %3, %4 : i1
+; CHECK-NEXT:    %6 = bitcast %y : i32
+; CHECK-NEXT:    %7 = const 2147483647 : i32
+; CHECK-NEXT:    %8 = and %6, %7 : i32
+; CHECK-NEXT:    %9 = const 2139095040 : i32
+; CHECK-NEXT:    %10 = icmp.ugt %8, %9 : i1
+; CHECK-NEXT:    %11 = or %0, %5 : i1
+; CHECK-NEXT:    %12 = or %11, %10 : i1
+; CHECK-NEXT:    ret %12
 ; CHECK-NEXT:  }
 ; CHECK-LABEL: device @unknownSignStays(%x: f32, %y: f32) -> i1 {
 ; CHECK-NEXT:  ^entry:
