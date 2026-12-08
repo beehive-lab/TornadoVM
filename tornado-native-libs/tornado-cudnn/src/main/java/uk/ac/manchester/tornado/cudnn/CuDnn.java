@@ -38,6 +38,37 @@ public final class CuDnn {
 
     public static final String LIBRARY_NAME = "nvidia/cudnn";
 
+    /**
+     * Makes FP32 convolutions (forward, backward and fused) run in FP32 arithmetic: cuDNN's TF32
+     * tensor-core algorithms are excluded ({@code CUDNN_FMA_MATH} for the classic API, no
+     * tensor-core engines for the fused graph). The same as {@code -Dtornado.cudnn.fp32Math=fma};
+     * applies to plans created afterwards. By default cuDNN may run FP32 convolutions as TF32 on
+     * Ampere and later GPUs. No effect on FP16 convolutions.
+     */
+    public static void setStrictFp32(boolean strict) {
+        System.setProperty("tornado.cudnn.fp32Math", strict ? "fma" : "default");
+    }
+
+    /**
+     * Whether FP32 convolutions created now run in FP32 arithmetic ({@link #setStrictFp32}, or
+     * {@code -Dtornado.cudnn.fp32Math=fma}). The property takes {@code fma} or {@code default}; any
+     * other value is reported once on stderr and read as {@code default}.
+     */
+    public static boolean isStrictFp32() {
+        String value = System.getProperty("tornado.cudnn.fp32Math", "default").trim();
+        if (value.equalsIgnoreCase("fma")) {
+            return true;
+        }
+        if (!value.equalsIgnoreCase("default") && !value.isEmpty() && !value.equalsIgnoreCase(reportedFp32Math)) {
+            reportedFp32Math = value;
+            System.err.println("[tornado-cudnn] unknown -Dtornado.cudnn.fp32Math=" + value + ": expected fma or default; FP32 convolutions may run as TF32");
+        }
+        return false;
+    }
+
+    /** The last unknown {@code tornado.cudnn.fp32Math} value reported, so each is reported once. */
+    private static volatile String reportedFp32Math;
+
     private CuDnn() {
     }
 
