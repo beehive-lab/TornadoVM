@@ -52,6 +52,8 @@ public class TestNamedProducerBindings extends TornadoTestBase {
 
     private static final int SIZE = 8192;
 
+    private static final String REUSE_BUFFERS = "tornado.reuse.device.buffers";
+
     public static void scale(FloatArray a, FloatArray b, float factor) {
         for (@Parallel int i = 0; i < a.getSize(); i++) {
             b.set(i, a.get(i) * factor);
@@ -203,24 +205,41 @@ public class TestNamedProducerBindings extends TornadoTestBase {
     /**
      * The producer moves to another device after the consumer's bindings were made, and the
      * consumer does not: the consumer must report that b is not on its device, as it does on a
-     * first binding.
+     * first binding. With buffer reuse off and b uploaded before it is persisted, b's buffer is not
+     * locked, so the move leaves it allocated on the previous device: the cached binding would
+     * still find a buffer there.
      */
     @Test
     public void testProducerWithDeviceChange() throws TornadoExecutionPlanException {
         TornadoDevice first = TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice();
         TornadoDevice second = anotherDevice(first);
-        FloatArray a = ramp(0.0f);
-        FloatArray b = new FloatArray(SIZE);
-        FloatArray c = new FloatArray(SIZE);
-        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(producer("producer", a, b, 2.0f).snapshot(), namedConsumer(b, c).snapshot())) {
-            for (int run = 0; run < 2; run++) {
+        String reuse = System.getProperty(REUSE_BUFFERS);
+        System.setProperty(REUSE_BUFFERS, "false");
+        try {
+            FloatArray a = ramp(0.0f);
+            FloatArray b = new FloatArray(SIZE);
+            FloatArray c = new FloatArray(SIZE);
+            TaskGraph producer = new TaskGraph("producer") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                    .task("scale", TestNamedProducerBindings::scale, a, b, 2.0f) //
+                    .persistOnDevice(b);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(producer.snapshot(), namedConsumer(b, c).snapshot())) {
+                // Without buffer reuse, the producer allocates b on each run: run it once.
                 plan.withGraph(0).execute();
-                plan.withGraph(1).execute();
-                check(a, 2.0f, c);
+                for (int run = 0; run < 2; run++) {
+                    plan.withGraph(1).execute();
+                    check(a, 2.0f, c);
+                }
+                plan.withGraph(0).withDevice(second);
+                TornadoRuntimeException error = assertThrows(TornadoRuntimeException.class, () -> plan.withGraph(1).execute());
+                assertTrue(error.getMessage().contains("is not on the same device"), error.getMessage());
             }
-            plan.withGraph(0).withDevice(second);
-            TornadoRuntimeException error = assertThrows(TornadoRuntimeException.class, () -> plan.withGraph(1).execute());
-            assertTrue(error.getMessage().contains("is not on the same device"), error.getMessage());
+        } finally {
+            if (reuse == null) {
+                System.clearProperty(REUSE_BUFFERS);
+            } else {
+                System.setProperty(REUSE_BUFFERS, reuse);
+            }
         }
     }
 

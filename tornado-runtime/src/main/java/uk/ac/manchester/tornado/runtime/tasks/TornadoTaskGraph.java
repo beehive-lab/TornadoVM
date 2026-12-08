@@ -187,14 +187,73 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     /**
-     * The bindings of the last full resolution of the named producers, or null. They are reused while
-     * the plan's graph list, this graph's device, every producer's device and the persisted objects
-     * are those they were resolved with, and while every producer still holds its buffer.
+     * The bindings of one full resolution of the named producers, with the inputs they were resolved
+     * from, captured before the resolution: the plan's graphs, this graph's device and the
+     * persisted-object map, flattened as its keys, list sizes and objects in iteration order. The
+     * bindings are reused only while those inputs are identical (same references, same order).
      */
-    private List<NamedBinding> namedBindings;
-    private List<TornadoTaskGraphInterface> namedBindingsPlanGraphs;
-    private TornadoXPUDevice namedBindingsDevice;
-    private long namedBindingsPersistedKey = -1;
+    private record NamedBindings(TornadoTaskGraphInterface[] planGraphs, TornadoXPUDevice device, Map<String, List<Object>> persistedMap, String[] persistedNames, int[] persistedSizes,
+            Object[] persistedObjects, NamedBinding[] bindings) {
+
+        static NamedBindings capture(List<TornadoTaskGraphInterface> planGraphs, TornadoXPUDevice device, Map<String, List<Object>> persistedMap) {
+            String[] names = new String[persistedMap.size()];
+            int[] sizes = new int[names.length];
+            List<Object> objects = new ArrayList<>();
+            int k = 0;
+            for (Map.Entry<String, List<Object>> entry : persistedMap.entrySet()) {
+                names[k] = entry.getKey();
+                sizes[k] = entry.getValue().size();
+                objects.addAll(entry.getValue());
+                k++;
+            }
+            TornadoTaskGraphInterface[] graphs = planGraphs == null ? null : planGraphs.toArray(new TornadoTaskGraphInterface[0]);
+            return new NamedBindings(graphs, device, persistedMap, names, sizes, objects.toArray(), null);
+        }
+
+        NamedBindings withBindings(List<NamedBinding> resolved) {
+            return new NamedBindings(planGraphs, device, persistedMap, persistedNames, persistedSizes, persistedObjects, resolved.toArray(new NamedBinding[0]));
+        }
+
+        /** Whether the current inputs are the ones these bindings were resolved from. */
+        boolean resolvedFrom(List<TornadoTaskGraphInterface> currentPlanGraphs, TornadoXPUDevice currentDevice, Map<String, List<Object>> currentPersistedMap) {
+            if (currentDevice != device || currentPersistedMap != persistedMap || currentPersistedMap.size() != persistedNames.length) {
+                return false;
+            }
+            if (currentPlanGraphs == null) {
+                if (planGraphs != null) {
+                    return false;
+                }
+            } else {
+                if (planGraphs == null || currentPlanGraphs.size() != planGraphs.length) {
+                    return false;
+                }
+                for (int i = 0; i < planGraphs.length; i++) {
+                    if (currentPlanGraphs.get(i) != planGraphs[i]) {
+                        return false;
+                    }
+                }
+            }
+            int k = 0;
+            int o = 0;
+            for (Map.Entry<String, List<Object>> entry : currentPersistedMap.entrySet()) {
+                List<Object> objects = entry.getValue();
+                int size = objects.size();
+                if (entry.getKey() != persistedNames[k] || size != persistedSizes[k]) {
+                    return false;
+                }
+                for (int i = 0; i < size; i++) {
+                    if (objects.get(i) != persistedObjects[o++]) {
+                        return false;
+                    }
+                }
+                k++;
+            }
+            return true;
+        }
+    }
+
+    /** The cached named-producer bindings, published as one immutable entry, or null. */
+    private NamedBindings namedBindings;
     /**
      * Objects whose device buffers this graph shares with a graph of another execution plan: the
      * ones it consumes from an external producer, and the ones an external consumer takes from it.
@@ -855,45 +914,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     /**
-     * A key of the persisted-object map: the number of producer names and of objects. Objects are
-     * only added to it (consumeFromDevice, or the objects an unnamed consumeFromDevice takes from
-     * the previously executed graph), so a change of either count is a change of the map.
-     */
-    private long persistedObjectsKey() {
-        Map<String, List<Object>> persisted = executionContext.getPersistedTaskToObjectsMap();
-        long objects = 0;
-        for (List<Object> list : persisted.values()) {
-            objects += list.size();
-        }
-        return ((long) persisted.size() << 32) | objects;
-    }
-
-    /**
-     * Applies the cached named-producer bindings again, without looking the objects up.
+     * Applies the cached named-producer bindings again, without looking the objects up. Each
+     * producer buffer is read once, as the full resolution reads it.
      *
      * @return whether an object was bound, or null when there are no valid cached bindings.
      */
     private Boolean rebindNamedProducers() {
-        List<NamedBinding> bindings = namedBindings;
-        if (bindings == null || namedBindingsPlanGraphs != planTaskGraphs || namedBindingsDevice != meta().getXPUDevice() || namedBindingsPersistedKey != persistedObjectsKey()) {
+        NamedBindings cached = namedBindings;
+        if (cached == null || !cached.resolvedFrom(planTaskGraphs, meta().getXPUDevice(), executionContext.getPersistedTaskToObjectsMap())) {
             return null;
         }
-        for (NamedBinding binding : bindings) {
-            if (binding.producer().meta().getXPUDevice() != binding.device() || binding.source().getXPUBuffer() == null) {
-                // A producer moved to another device or released its buffer: resolve everything again.
+        for (NamedBinding binding : cached.bindings()) {
+            XPUBuffer buffer = binding.source().getXPUBuffer();
+            if (buffer == null || binding.producer().meta().getXPUDevice() != binding.device()) {
+                // A producer released its buffer or moved to another device: resolve everything again.
                 return null;
             }
+            binding.destination().setXPUBuffer(buffer);
         }
-        for (NamedBinding binding : bindings) {
-            binding.destination().setXPUBuffer(binding.source().getXPUBuffer());
-        }
-        return !bindings.isEmpty();
+        return cached.bindings().length > 0;
     }
 
     /** Looks up every object consumed from a named producer and binds it; caches the result when all of them bind. */
     private boolean resolveNamedProducers() {
         namedBindings = null;
-        List<NamedBinding> bindings = externalProducers.isEmpty() ? new ArrayList<>() : null;
+        // Captured before the lookups: inputs that change during them make the entry stale, not wrong.
+        NamedBindings inputs = externalProducers.isEmpty() ? NamedBindings.capture(planTaskGraphs, meta().getXPUDevice(), executionContext.getPersistedTaskToObjectsMap()) : null;
+        List<NamedBinding> bindings = inputs != null ? new ArrayList<>() : null;
         List<TornadoTaskGraphInterface> candidates = new ArrayList<>(externalProducers);
         if (planTaskGraphs != null) {
             candidates.addAll(planTaskGraphs);
@@ -932,10 +979,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
         if (bindings != null) {
-            namedBindings = bindings;
-            namedBindingsPlanGraphs = planTaskGraphs;
-            namedBindingsDevice = meta().getXPUDevice();
-            namedBindingsPersistedKey = persistedObjectsKey();
+            namedBindings = inputs.withBindings(bindings);
         }
         return aliased;
     }
