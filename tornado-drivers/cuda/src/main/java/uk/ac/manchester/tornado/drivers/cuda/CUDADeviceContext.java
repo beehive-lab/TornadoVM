@@ -1133,6 +1133,7 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      */
     public void destroyExecutionGraph(long executionGraphHandle) {
         if (executionGraphHandle != 0) {
+            CUDACommandQueue.releaseGraphInputs(executionGraphHandle);
             CUDADriverAPI.cuGraphExecDestroy(executionGraphHandle);
         }
     }
