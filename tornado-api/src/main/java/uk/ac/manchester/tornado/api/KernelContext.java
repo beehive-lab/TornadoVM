@@ -1191,11 +1191,12 @@ public class KernelContext implements ExecutionContext {
     /**
      * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
      * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
-     * multiple of four. A kernel that rounds each value of a staged tile once can then read its TF32
+     * multiple of four (the Java form throws {@link IllegalArgumentException} otherwise). A kernel that rounds each value of a staged tile once can then read its TF32
      * fragments with {@link #mmaLoadATF32Unrounded(float[], int, int)} and
      * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
      */
     public void roundLocalTF32(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "roundLocalTF32 index");
         for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
             int bits = Float.floatToRawIntBits(tile[index + i]);
             if ((bits & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK) {
@@ -1305,7 +1306,8 @@ public class KernelContext implements ExecutionContext {
     /**
      * Warp-collective TF32 matrix multiply-accumulate on tensor cores: D = A * B + C, with A 16x8
      * and B 8x8 in TF32 (FP32 range, 10-bit mantissa) and C/D in FP32. Only
-     * {@link MMAShape#M16N8K8} is accepted.
+     * {@link MMAShape#M16N8K8} is accepted: the compiler refuses another shape (TC-E1016) and the Java
+     * form throws {@link IllegalArgumentException}.
      *
      * <p>The accumulator has the layout of {@link #mmaFragment(float)} and is stored with
      * {@link #mmaStore(float[], FloatArray, int, int, int)}. The A and B fragments come from
@@ -1319,6 +1321,9 @@ public class KernelContext implements ExecutionContext {
      * in FP32 from the TF32-rounded operands, without matrix instructions.
      */
     public float[] mmaTF32(float[] fragA, float[] fragB, float[] fragC, MMAShape mmaShape) {
+        if (mmaShape != MMAShape.M16N8K8) {
+            throw new IllegalArgumentException("mmaTF32 computes MMAShape.M16N8K8, not " + mmaShape);
+        }
         return fragC; // CPU fallback: accumulator unchanged
     }
 

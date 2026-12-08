@@ -46,7 +46,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * with the pragma);</li>
  * <li>TC-E4015: warp operations, written for 32-lane warps, on another SIMD width;</li>
  * <li>TC-E4016: a device launch where kernels cannot launch kernels;</li>
- * <li>TC-E4017: tensor-core MMA or {@code cp.async} below CUDA sm_80, or MMA on an AMD GPU without matrix cores;</li>
+ * <li>TC-E4017: tensor-core MMA or {@code cp.async} below CUDA sm_80, or MMA other than TF32 on an AMD GPU without matrix cores;</li>
  * <li>TC-E4018: FP8 tensor-core MMA below sm_89, or with an NVRTC older than 12.4 (PTX ISA 8.4);</li>
  * <li>TC-E4019: on a 64-lane HIP wavefront, a loop that waits for a local-memory write from its own
  * wavefront ({@link #localWait});</li>
@@ -91,9 +91,10 @@ public final class Legality {
                         : "FP8 tensor-core MMA needs PTX ISA 8.4 (NVRTC 12.4 or newer); NVRTC is " + target.nvrtcVersion() / 1000 + "." + target.nvrtcVersion() % 1000));
             }
         }
-        // HIP copies asynchronously-staged tiles synchronously, which any AMD GPU can do; MMA needs matrix cores.
+        // HIP copies asynchronously-staged tiles synchronously, which any AMD GPU can do; MMA needs matrix cores,
+        // except TF32, which HIP computes in FP32 from the rounded operands without matrix instructions.
         if (target.dialect() == TargetCaps.Dialect.HIP && !target.mma()) {
-            insts(function).filter(i -> intrinsic(i, "tornado.mma.")).findFirst()
+            insts(function).filter(i -> intrinsic(i, "tornado.mma.") && !tf32(i)).findFirst()
                     .ifPresent(i -> problems.add(at(function, i, "TC-E4017", hipNoMatrixCores(target))));
         }
         if (target.dialect() == TargetCaps.Dialect.HIP && target.warpSize() == 64) {
@@ -114,6 +115,11 @@ public final class Legality {
             }
         }
         return problems;
+    }
+
+    /** A TF32 MMA intrinsic ({@code tornado.mma.*_tf32*}): on HIP, FP32 arithmetic and lane shuffles only. */
+    private static boolean tf32(Inst inst) {
+        return inst.opcode() instanceof Opcode.Intrinsic(var name) && name.startsWith("tornado.mma.") && name.contains("_tf32");
     }
 
     private static String hipNoMatrixCores(TargetCaps target) {

@@ -102,6 +102,7 @@ public class TcCompilerTest {
         assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", cuda(75, 12060)));
         assertEquals(List.of("TC-E4017"), legality("tornado.async_copy.commit", cuda(75, 12060)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k16", cuda(80, 12060)));
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k8_tf32", cuda(75, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(80, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e5m2", cuda(86, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(89, 12003)));
@@ -140,6 +141,10 @@ public class TcCompilerTest {
         }
         // copies staged for MMA run synchronously on any AMD GPU
         assertEquals(List.of(), legality("tornado.async_copy.commit", hip("gfx906")));
+        // TF32 is FP32 arithmetic on HIP: no matrix cores needed
+        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32")) {
+            assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
+        }
         assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
     }
 
@@ -465,6 +470,17 @@ public class TcCompilerTest {
         }
     }
 
+    /** As {@link #review}, from a class loader, which also resolves enum constants such as {@code MMAShape}. */
+    private static TcCompiler.Compilation reviewLoaded(String kernel) {
+        try {
+            var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
+            var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader()));
+            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+        } catch (java.net.MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static TcCompiler.Compilation review(String kernel, java.util.List<uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact> facts) {
         var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource
                 .classpath("../tc-frontend/target/test-classes" + java.io.File.pathSeparator + "../../tornado-api/target/classes");
@@ -486,6 +502,17 @@ public class TcCompilerTest {
         var written = review("fragmentWrittenInHelper", java.util.List.of());
         assertFalse(written.succeeded());
         assertEquals("TC-E1010", written.diagnostics().get(0).code(), written.diagnostics().toString());
+    }
+
+    /** mmaTF32 computes only m16n8k8: another MMAShape is refused instead of being ignored. */
+    @Test
+    public void mmaTF32NeedsItsShape() {
+        var ok = reviewLoaded("tf32Shape");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_m16n8k8_tf32("), ok.source());
+        var wrong = reviewLoaded("tf32WrongShape");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1016", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
     }
 
     /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */

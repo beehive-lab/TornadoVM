@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.frontend.kernels;
 
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.enums.MMAShape;
 import uk.ac.manchester.tornado.api.annotations.Reduce;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
@@ -148,5 +149,18 @@ public final class RegressionKernels {
         if (id < 64) {
             out.setFloat4(id * 4, ctx.loadLocalFloat4(regs, (id & 1) * 4));
         }
+    }
+
+    /** mmaTF32 with its own shape compiles; with another shape it is refused (TC-E1016). */
+    public static void tf32Shape(KernelContext ctx, FloatArray c, float x) {
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaFragmentATF32(x, x, x, x), ctx.mmaFragmentBTF32(x, x), acc, MMAShape.M16N8K8);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    public static void tf32WrongShape(KernelContext ctx, FloatArray c, float x) {
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaFragmentATF32(x, x, x, x), ctx.mmaFragmentBTF32(x, x), acc, MMAShape.M16N8K16);
+        ctx.mmaStore(acc, c, 0, 0, 8);
     }
 }
