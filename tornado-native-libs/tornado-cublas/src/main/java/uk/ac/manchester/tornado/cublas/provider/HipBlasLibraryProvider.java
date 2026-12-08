@@ -74,7 +74,7 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
             Map.entry("cublasSgemmStridedBatched", HipBlasLibraryProvider::sgemmStridedBatched), //
             Map.entry("cublasGemmExFP16", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_16F)), //
             Map.entry("cublasGemmExFP16FP32", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_32F)), //
-            Map.entry("cublasGemmExFP16FP32At", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_32F)), //
+            Map.entry("cublasGemmExFP16FP32At", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16F, CudaDataType.CUDA_R_32F, 13)), //
             Map.entry("cublasGemmExBF16", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16BF, CudaDataType.CUDA_R_16BF)), //
             Map.entry("cublasGemmExBF16FP32", (handle, inv) -> gemmEx(handle, inv, CudaDataType.CUDA_R_16BF, CudaDataType.CUDA_R_32F)));
 
@@ -272,18 +272,19 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
     }
 
     /**
-     * Byte offset of the output pointer: the 14th argument of the {@code ...At} variants counts
-     * output elements; the plain forms have none.
+     * Byte offset of the output pointer: the argument at {@code offsetArg} counts output elements,
+     * or there is no offset when {@code offsetArg} is negative.
      */
-    private static long outputOffsetBytes(LibraryInvocation invocation, CudaDataType outputType) {
-        if (invocation.getNumArgs() < 14) {
+    private static long outputOffsetBytes(LibraryInvocation invocation, CudaDataType outputType, int offsetArg) {
+        if (offsetArg < 0) {
             return 0L;
         }
         long bytes = switch (outputType) {
             case CUDA_R_32F -> Float.BYTES;
-            default -> Short.BYTES;
+            case CUDA_R_16F, CUDA_R_16BF -> Short.BYTES;
+            default -> throw new IllegalArgumentException("Unsupported gemmEx output type: " + outputType);
         };
-        return (int) invocation.getArg(13) * bytes;
+        return (int) invocation.getArg(offsetArg) * bytes;
     }
 
     /**
@@ -291,6 +292,14 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
      * inputs, the given output type, and FP32 Tensor Core accumulation.
      */
     private static int gemmEx(long handle, LibraryInvocation invocation, CudaDataType inputType, CudaDataType outputType) {
+        return gemmEx(handle, invocation, inputType, outputType, -1);
+    }
+
+    /**
+     * {@link #gemmEx(long, LibraryInvocation, CudaDataType, CudaDataType)} with the output pointer
+     * advanced by the element count at argument {@code offsetArg} (none when negative).
+     */
+    private static int gemmEx(long handle, LibraryInvocation invocation, CudaDataType inputType, CudaDataType outputType, int offsetArg) {
         return HipBlasNativeLib.hipblasGemmEx(handle, //
                 op(invocation.getArg(0)), //
                 op(invocation.getArg(1)), //
@@ -303,7 +312,7 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
                 invocation.getDevicePointer(8), inputType.value(), //
                 (int) invocation.getArg(9), //
                 (float) invocation.getArg(10), //
-                invocation.getDevicePointer(11) + outputOffsetBytes(invocation, outputType), outputType.value(), //
+                invocation.getDevicePointer(11) + outputOffsetBytes(invocation, outputType, offsetArg), outputType.value(), //
                 (int) invocation.getArg(12), //
                 HIPBLAS_COMPUTE_32F, HIPBLAS_GEMM_DEFAULT);
     }

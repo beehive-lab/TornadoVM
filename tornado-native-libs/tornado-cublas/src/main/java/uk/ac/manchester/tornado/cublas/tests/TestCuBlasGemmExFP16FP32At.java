@@ -100,5 +100,8 @@ public class TestCuBlasGemmExFP16FP32At {
             }
         }
         System.out.println(correct ? "Result is correct" : "Result is wrong");
+        if (!correct) {
+            System.exit(1);
+        }
     }
 }
