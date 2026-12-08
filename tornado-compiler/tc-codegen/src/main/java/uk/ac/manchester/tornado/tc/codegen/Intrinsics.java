@@ -226,7 +226,8 @@ public final class Intrinsics {
         openclTyped("tornado.atomic.max", "i32", "atomic_max($&0, $1)");
         opencl("tornado.barrier.local", "barrier(CLK_LOCAL_MEM_FENCE)");
         opencl("tornado.barrier.global", "barrier(CLK_GLOBAL_MEM_FENCE)");
-        opencl("tornado.sched_barrier", "((void) 0)");
+        // AMD's OpenCL compiler has the same scheduling fence as HIP; other OpenCL compilers get nothing.
+        TABLE.put(new Key("tornado.sched_barrier", Dialect.OPENCL, ""), Spelling.withHelper("tc_sched_barrier()", "tc_sched_barrier"));
         // Math: OpenCL C built-ins are overloaded for float and double.
         for (var fn : new String[] { "sqrt", "rsqrt", "exp", "log", "sin", "cos", "tan", "tanh", "floor", "ceil", "rint", "atan", "asin", "acos", "sinh", "cosh", "asinh", "acosh",
                 "atanh", "cbrt", "log10" }) {

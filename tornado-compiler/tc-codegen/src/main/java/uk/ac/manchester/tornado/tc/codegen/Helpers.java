@@ -750,6 +750,15 @@ final class Helpers {
      * compare-and-swap loop on the bits (global memory).
      */
     private static final Map<String, String> OPENCL = Map.ofEntries(
+            // KernelContext.schedulingBarrier(): AMD GPUs (__AMDGCN__) have a scheduling fence; elsewhere
+            // there is nothing to emit.
+            Map.entry("tc_sched_barrier", """
+                    static inline void tc_sched_barrier(void) {
+                    #if defined(__AMDGCN__)
+                      __builtin_amdgcn_sched_barrier(0);
+                    #endif
+                    }
+                    """),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """

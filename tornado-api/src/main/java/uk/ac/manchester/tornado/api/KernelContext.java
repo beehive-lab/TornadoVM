@@ -142,7 +142,10 @@ public class KernelContext implements ExecutionContext {
      * one places this after the loads, so that the scheduler cannot sink them back to their uses and
      * leave their latency exposed.
      * <p>
-     * HIP equivalent: __builtin_amdgcn_sched_barrier(0); on the other backends it emits nothing.
+     * HIP equivalent: __builtin_amdgcn_sched_barrier(0). The OpenCL backend emits the same fence when the
+     * OpenCL compiler targets an AMD GPU. CUDA, Metal and other OpenCL devices get no device instruction,
+     * but TornadoVM's own compiler still keeps memory operations on their side of the call on every
+     * backend, so a kernel that calls it may lose some load and store optimisations there.
      */
     public void schedulingBarrier() {
     }

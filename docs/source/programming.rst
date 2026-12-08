@@ -252,8 +252,12 @@ from moving instructions across that point. It synchronises no threads and
 orders nothing at run time. A kernel that loads the next step's operands into
 registers before it computes on the current ones places it after those loads:
 otherwise the scheduler may sink the loads to their uses and expose their
-latency again. On the HIP backend it is ``__builtin_amdgcn_sched_barrier(0)``;
-on the other backends it emits nothing.
+latency again. On the HIP backend it is ``__builtin_amdgcn_sched_barrier(0)``,
+and the OpenCL backend emits the same fence when the OpenCL compiler targets an
+AMD GPU. CUDA, Metal and other OpenCL devices get no device instruction.
+TornadoVM's own compiler still keeps memory operations on their side of the
+call on every backend, so it can cost some load and store optimisations where
+the device has no such fence.
 
 .. code:: java
 
