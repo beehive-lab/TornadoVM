@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.TestHello;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
+import uk.ac.manchester.tornado.unittests.tools.Exceptions.UnsupportedConfigurationException;
 
 /**
  * <p>
@@ -231,12 +232,31 @@ public class TestProfiler extends TornadoTestBase {
     }
 
     /**
-     * Profiling off, then on, then off again on one plan. While off, the graph reuses one no-op
-     * profiler and skips task-name registration; turning profiling on must still give a fresh profiler
-     * with the task's method name, and turning it off again must not leave profiler state behind.
+     * {@code -Dtornado.profiler=true} keeps profiling on whatever the plan says, so {@code withoutProfiler()} does
+     * not turn it off.
+     */
+    private static boolean isProfilerPropertySet() {
+        return Boolean.parseBoolean(System.getProperty("tornado.profiler", "False"));
+    }
+
+    private static TaskGraph addTaskGraph(IntArray a, IntArray b, IntArray c) {
+        return new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestHello::add, a, b, c) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+    }
+
+    /**
+     * Profiling off, then on, then off again on one plan. Turning profiling on must give the host timer and the
+     * task's method name, and turning it off again must not leave profiler state behind. The kernel dispatch time is
+     * not checked: with event profiling off ({@code tornado.opencl.profiling.enable=false}) a correct CUDA run can
+     * report zero. The runtime probe {@code TornadoTaskGraphProfilerTest} checks the profiler reuse itself.
      */
     @Test
     public void testProfilerOffOnOff() throws TornadoExecutionPlanException {
+        if (isProfilerPropertySet()) {
+            throw new UnsupportedConfigurationException("-Dtornado.profiler=true keeps profiling on; see testProfilerPropertyEnabled");
+        }
         int numElements = 16;
         IntArray a = new IntArray(numElements);
         IntArray b = new IntArray(numElements);
@@ -245,34 +265,58 @@ public class TestProfiler extends TornadoTestBase {
         a.init(1);
         b.init(2);
 
-        TaskGraph taskGraph = new TaskGraph("s0") //
-                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
-                .task("t0", TestHello::add, a, b, c) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
-
-        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(addTaskGraph(a, b, c).snapshot())) {
 
             // Off: twice, so the second execute runs with the reused no-op profiler.
             executionPlan.withoutProfiler().execute();
             TornadoExecutionResult offResult = executionPlan.execute();
             assertEquals(0, offResult.getProfilerResult().getTotalTime());
-            assertEquals(0, offResult.getProfilerResult().getKernelDispatchTime());
             String logBefore = offResult.getProfilerResult().getProfileLog();
 
-            // On: counters are populated and the log names the task's method.
+            // On: the host timer is populated and the log names the task's method.
             TornadoExecutionResult onResult = executionPlan.withProfiler(ProfilerMode.SILENT).execute();
             assertPositive("getTotalTime()", onResult.getProfilerResult().getTotalTime());
-            assertPositive("getKernelDispatchTime()", onResult.getProfilerResult().getKernelDispatchTime());
             String onLog = onResult.getProfilerResult().getProfileLog();
             assertTrue(onLog.length() > logBefore.length(), "profiling on should append to the profile log");
             String newEntry = onLog.substring(logBefore.length());
-            assertTrue(newEntry.contains("\"METHOD\": \"TestHello."), "profile log should name the task's method: " + newEntry);
+            assertTrue(newEntry.contains("\"METHOD\": \"TestHello.add\""), "profile log should name the task's method: " + newEntry);
 
             // Off again: no timers, and the profile log does not grow.
             TornadoExecutionResult offAgain = executionPlan.withoutProfiler().execute();
             assertEquals(0, offAgain.getProfilerResult().getTotalTime());
-            assertEquals(0, offAgain.getProfilerResult().getKernelDispatchTime());
             assertEquals(onLog, offAgain.getProfilerResult().getProfileLog());
+        }
+
+        for (int i = 0; i < numElements; i++) {
+            assertEquals(3, c.get(i));
+        }
+    }
+
+    /**
+     * With {@code -Dtornado.profiler=true}, a plan that never asks for the profiler is still profiled on every
+     * execute. Runs only when that property is set.
+     */
+    @Test
+    public void testProfilerPropertyEnabled() throws TornadoExecutionPlanException {
+        if (!isProfilerPropertySet()) {
+            throw new UnsupportedConfigurationException("runs only with -Dtornado.profiler=true");
+        }
+        int numElements = 16;
+        IntArray a = new IntArray(numElements);
+        IntArray b = new IntArray(numElements);
+        IntArray c = new IntArray(numElements);
+
+        a.init(1);
+        b.init(2);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(addTaskGraph(a, b, c).snapshot())) {
+            for (int run = 0; run < 2; run++) {
+                TornadoExecutionResult result = executionPlan.execute();
+                assertPositive("getTotalTime()", result.getProfilerResult().getTotalTime());
+            }
+            // withoutProfiler() does not override the property.
+            TornadoExecutionResult result = executionPlan.withoutProfiler().execute();
+            assertPositive("getTotalTime()", result.getProfilerResult().getTotalTime());
         }
 
         for (int i = 0; i < numElements; i++) {

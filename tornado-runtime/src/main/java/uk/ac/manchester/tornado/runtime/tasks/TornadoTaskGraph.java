@@ -207,8 +207,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
-    /** Reused while profiling is off: {@link EmptyProfiler} keeps no state. */
-    private EmptyProfiler emptyProfiler;
+    /**
+     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
+     * running a first execute at once cannot race on its initialisation.
+     */
+    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -2152,9 +2155,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private void setupProfiler() {
         if (!isProfilerEnabled()) {
             // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
-            if (emptyProfiler == null) {
-                emptyProfiler = new EmptyProfiler();
-            }
             this.timeProfiler = emptyProfiler;
             executionContext.withProfiler(timeProfiler);
             return;
@@ -2164,6 +2164,22 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);
         }
+    }
+
+    /**
+     * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
+     * profiler it installed.
+     */
+    TornadoProfiler setupProfilerForTest() {
+        setupProfiler();
+        return timeProfiler;
+    }
+
+    /**
+     * Test probe, package-private: adds a task to the execution context only, without building bytecode.
+     */
+    void addTaskForTest(SchedulableTask task) {
+        executionContext.addTask(task);
     }
 
     private void bailout() {
