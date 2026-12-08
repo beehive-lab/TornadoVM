@@ -124,4 +124,29 @@ public final class RegressionKernels {
         clearFragment(frag);
         addFragment(x, frag, ctx.globalIdx * 4);
     }
+
+    /** loadLocalFloat4 on a KernelContext local array: one 16-byte load. */
+    public static void localFloat4(KernelContext ctx, FloatArray in, FloatArray out) {
+        int id = ctx.localIdx;
+        float[] tile = ctx.allocateFloatLocalArray(256);
+        if (id < 64) {
+            tile[id] = in.get(id);
+        }
+        ctx.localBarrier();
+        if (id < 64) {
+            out.setFloat4(id * 4, ctx.loadLocalFloat4(tile, (id / 4) * 4));
+        }
+    }
+
+    /** loadLocalFloat4 on a private array: refused (TC-E1015). */
+    public static void privateFloat4(KernelContext ctx, FloatArray in, FloatArray out) {
+        int id = ctx.globalIdx;
+        float[] regs = new float[8];
+        for (int i = 0; i < 8; i++) {
+            regs[i] = in.get(id * 8 + i);
+        }
+        if (id < 64) {
+            out.setFloat4(id * 4, ctx.loadLocalFloat4(regs, (id & 1) * 4));
+        }
+    }
 }

@@ -279,9 +279,14 @@ public final class FloatArray extends TornadoNativeArray {
      *         The element index of the first lane; must be a multiple of 4.
      * @param value
      *         The values for elements {@code index} to {@code index + 3}.
+     * @throws IllegalArgumentException
+     *         if {@code index} is not a multiple of 4.
      */
     public void setFloat4(int index, Float4 value) {
-        // Unchecked, like set(int, float): device kernels cannot throw. Callers guarantee bounds and alignment.
+        // The GPU backends compile this to one 16-byte store, which faults on a misaligned index: fail here too.
+        if (index % 4 != 0) {
+            throw new IllegalArgumentException("setFloat4 index must be a multiple of 4, got " + index);
+        }
         set(index, value.getX());
         set(index + 1, value.getY());
         set(index + 2, value.getZ());
