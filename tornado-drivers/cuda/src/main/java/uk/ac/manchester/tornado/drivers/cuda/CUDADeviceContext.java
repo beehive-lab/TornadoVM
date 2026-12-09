@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.EnumMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
@@ -48,7 +49,6 @@ import uk.ac.manchester.tornado.drivers.cuda.power.CUDANvidiaPowerMetricHandler;
 import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDABufferProvider;
 import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDATornadoDevice;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDACompiler;
-import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
@@ -116,6 +116,25 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * so that plans capturing on the same device do not flush, or drop, each other's writes.
      */
     private final java.util.Map<Long, java.util.List<uk.ac.manchester.tornado.drivers.cuda.mm.CUDAKernelStackFrame>> pendingKernelContextWrites = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The live CUDA graphs of this device, by the opaque handle given to the runtime. Handles are
+     * never reused, so a handle retired by a device reset is simply not found when the plan is
+     * closed later, rather than naming a graph the driver has since handed out again.
+     */
+    private final Map<Long, CUDAExecutionGraph> executionGraphs = new ConcurrentHashMap<>();
+
+    /**
+     * The handles of {@link #executionGraphs} that each execution plan instantiated. Guarded by
+     * {@link #executionGraphLock}, which also guards every change to {@link #executionGraphs}, so
+     * that a graph and its plan membership are added and removed together: a reset never sees a
+     * graph without its plan, or the reverse. Launches read {@link #executionGraphs} without it.
+     */
+    private final Map<Long, Set<Long>> planExecutionGraphs = new java.util.HashMap<>();
+
+    private final Object executionGraphLock = new Object();
+
+    private static final AtomicLong NEXT_EXECUTION_GRAPH = new AtomicLong(1);
 
     /**
      * Map table to represent the compiled-code per execution plan. Each entry in the execution plan has its own
@@ -516,8 +535,10 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * the direct path, since all chunks are issued in-order on the same queue).
      */
     public synchronized int enqueueStagedWriteBuffer(long executionPlanId, long bufferId, long deviceOffset, long bytes, long hostPointer, long hostOffset, int[] waitEvents) {
-        if (isStreamCapturing(executionPlanId)) {
-            // Host-side slot waits are illegal during CUDA graph capture; use the direct path.
+        if (isStreamCapturing(executionPlanId) || CUDAExecutionGraph.openOnThisThread() != null) {
+            // Host-side slot waits are illegal during CUDA graph capture, and a captured copy must
+            // not read from a ring slot that is reused: use the direct path, from the caller's
+            // segment. The second test covers a transfer stream joined to a capture.
             return enqueueWriteBuffer(executionPlanId, bufferId, deviceOffset, bytes, hostPointer, hostOffset, waitEvents);
         }
         CUDACommandQueue commandQueue = getCommandQueue(executionPlanId, CUDAStreamType.DATA_TRANSFER_H2D);
@@ -876,6 +897,8 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
 
     @Override
     public void reset(long executionPlanId) {
+        // Graphs first, while the queues their last launches ran on still exist.
+        RuntimeException graphFailure = retireExecutionGraphs(executionPlanId);
         CUDAEventPool eventPool = getCUDAEventPool(executionPlanId);
         eventPool.reset();
         EnumMap<CUDAStreamType, CUDACommandQueue> queues = roleQueueTable.remove(executionPlanId);
@@ -916,6 +939,66 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
             context.getPinnedMemoryRegistry().unpinUnheld();
         }
         resetPlans.add(executionPlanId);
+        if (graphFailure != null) {
+            throw graphFailure;
+        }
+    }
+
+    /** Adds a graph and its plan membership together. */
+    private void registerExecutionGraph(long executionPlanId, long handle, CUDAExecutionGraph graph) {
+        synchronized (executionGraphLock) {
+            executionGraphs.put(handle, graph);
+            planExecutionGraphs.computeIfAbsent(executionPlanId, id -> new HashSet<>()).add(handle);
+        }
+    }
+
+    /** Removes a retired graph and its plan membership together, if it is still registered. */
+    private void unregisterExecutionGraph(long handle, CUDAExecutionGraph graph) {
+        synchronized (executionGraphLock) {
+            if (!executionGraphs.remove(handle, graph)) {
+                return;
+            }
+            planExecutionGraphs.values().removeIf(handles -> handles.remove(handle) && handles.isEmpty());
+        }
+    }
+
+    /**
+     * Retires every live CUDA graph of a plan: waits for its last launch, frees the host memory it
+     * owns and destroys it. Its handle is then invalidated, so the plan's own release of the same
+     * graph later finds nothing to do. A graph that cannot be retired keeps its handle and stays
+     * owned by the plan, but accepts no further launch. Returns the first failure, after trying
+     * the others.
+     */
+    private RuntimeException retireExecutionGraphs(long executionPlanId) {
+        Map<Long, CUDAExecutionGraph> graphs = new java.util.LinkedHashMap<>();
+        synchronized (executionGraphLock) {
+            Set<Long> handles = planExecutionGraphs.get(executionPlanId);
+            if (handles == null) {
+                return null;
+            }
+            for (long handle : handles) {
+                CUDAExecutionGraph graph = executionGraphs.get(handle);
+                if (graph != null) {
+                    graphs.put(handle, graph);
+                }
+            }
+        }
+        RuntimeException failure = null;
+        for (Map.Entry<Long, CUDAExecutionGraph> entry : graphs.entrySet()) {
+            try {
+                // Unregistered only once retired: a graph whose last launch cannot be confirmed
+                // stays owned here, and the plan's own release of it later retries.
+                entry.getValue().retire();
+                unregisterExecutionGraph(entry.getKey(), entry.getValue());
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        return failure;
     }
 
     public CUDATornadoDevice toDevice() {
@@ -1061,14 +1144,22 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * graph launch.
      */
     public long endExecutionGraphCaptureAndInstantiate(long executionPlanId) {
-        long handle = getCommandQueue(executionPlanId).endGraphCaptureAndInstantiate();
+        CUDAExecutionGraph graph = getCommandQueue(executionPlanId).endCaptureAndInstantiateGraph();
+        long handle = NEXT_EXECUTION_GRAPH.getAndIncrement();
         try {
             flushPendingKernelContextWrites(executionPlanId);
         } catch (RuntimeException | Error e) {
-            // The graph is not handed back to the caller, so destroy it here or it leaks.
-            getCommandQueue(executionPlanId).destroyGraph(handle);
+            // The graph is not handed back to the caller, so retire it here or it leaks. If that
+            // fails too, the plan keeps it, and its reset retries.
+            try {
+                graph.retire();
+            } catch (RuntimeException cleanupFailure) {
+                registerExecutionGraph(executionPlanId, handle, graph);
+                e.addSuppressed(cleanupFailure);
+            }
             throw e;
         }
+        registerExecutionGraph(executionPlanId, handle, graph);
         return handle;
     }
 
@@ -1107,12 +1198,16 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
     }
 
     /**
-     * Replays a previously instantiated CUDA graph on the execution-plan
-     * stream. Host-to-device copy nodes re-read their (stable, off-heap) host
-     * source pointers, so updated host data is picked up on every launch.
+     * Replays a previously instantiated CUDA graph on the execution-plan stream of the calling
+     * thread. Host-to-device copy nodes re-read their host sources on every launch, so updated host
+     * data is picked up.
      */
     public int launchExecutionGraph(long executionPlanId, long executionGraphHandle) {
-        getCommandQueue(executionPlanId).launchGraph(executionGraphHandle);
+        CUDAExecutionGraph graph = executionGraphs.get(executionGraphHandle);
+        if (graph == null) {
+            throw new uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException("CUDA graph " + executionGraphHandle + " was released, for example by a device reset");
+        }
+        getCommandQueue(executionPlanId).launchGraph(graph);
         return -1;
     }
 
@@ -1132,9 +1227,14 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * destroyed).
      */
     public void destroyExecutionGraph(long executionGraphHandle) {
-        if (executionGraphHandle != 0) {
-            CUDADriverAPI.cuGraphExecDestroy(executionGraphHandle);
+        CUDAExecutionGraph graph = executionGraphs.get(executionGraphHandle);
+        if (graph == null) {
+            // Already retired, by a device reset.
+            return;
         }
+        // If the retirement fails, the graph stays registered and a later call retries.
+        graph.retire();
+        unregisterExecutionGraph(executionGraphHandle, graph);
     }
 
     /* ---- Native interop (external libraries, e.g. cuBLAS) ---- */

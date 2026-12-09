@@ -30,7 +30,6 @@ import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 
@@ -514,6 +513,16 @@ public class CUDACommandQueue extends CommandQueue {
      */
     private static long transferToDevice(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
+        return transferToDevice(queue, hostPointer, hostOffset, deviceOffset, numBytes, devicePointer, events, syncAfter, true);
+    }
+
+    /**
+     * @param redirect
+     *     whether a copy captured with {@code asyncLaunch} may be pointed at graph-owned memory.
+     *     False when {@code hostPointer} already is graph-owned memory.
+     */
+    private static long transferToDevice(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter,
+            boolean redirect) throws CUDAException {
         checkTransfer("cuMemcpyHtoDAsync", queue, hostPointer + hostOffset, devicePointer + deviceOffset, numBytes);
         NVTXAPI.rangePush(transferLabel(WRITE_LABELS, "H2D", numBytes));
         try {
@@ -521,8 +530,9 @@ public class CUDACommandQueue extends CommandQueue {
             waitEvents(queue, events);
             long start = beginEvent(queue);
             queue.markPending();
+            long source = redirect ? stageIfCapturing(queue, hostPointer + hostOffset, numBytes) : hostPointer + hostOffset;
             long dispatchStart = System.nanoTime();
-            int result = CUDADriverAPI.cuMemcpyHtoDAsync(devicePointer + deviceOffset, hostPointer + hostOffset, numBytes, queue.stream());
+            int result = CUDADriverAPI.cuMemcpyHtoDAsync(devicePointer + deviceOffset, source, numBytes, queue.stream());
             // Record the completion event BEFORE draining, not after. Recording afterwards puts
             // fresh work on the stream and re-arms `pending`, so the flush that follows an
             // execution synchronises an otherwise idle stream. With this order the drain covers the
@@ -540,6 +550,27 @@ public class CUDACommandQueue extends CommandQueue {
         }
     }
 
+    /**
+     * The host address a host-to-device copy reads from. Outside a capture, and without
+     * {@code tornado.cuda.graph.asyncLaunch}, that is the caller's address. A copy captured into a
+     * graph that may be launched asynchronously reads instead from memory the graph owns, which
+     * {@link #launchGraph} fills from the caller's address before each launch: the copy node runs
+     * on the device after the launch has returned, and by then the host may have changed its input.
+     */
+    private static long stageIfCapturing(CUDAHandles.Queue queue, long hostAddress, long numBytes) {
+        if (!ASYNC_GRAPH_LAUNCH) {
+            return hostAddress;
+        }
+        CUDAExecutionGraph.Capture capture = captureOn(queue);
+        return capture == null ? hostAddress : capture.stageOffHeapInput(hostAddress, numBytes);
+    }
+
+    /** The capture open on the calling thread, if this queue's stream is part of it. */
+    private static CUDAExecutionGraph.Capture captureOn(CUDAHandles.Queue queue) {
+        CUDAExecutionGraph.Capture capture = CUDAExecutionGraph.openOnThisThread();
+        return capture != null && isCapturing(queue) ? capture : null;
+    }
+
     /** Device-to-host counterpart of {@link #transferToDevice}. */
     private static long transferToHost(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
@@ -550,8 +581,9 @@ public class CUDACommandQueue extends CommandQueue {
             waitEvents(queue, events);
             long start = beginEvent(queue);
             queue.markPending();
-            if (isCapturing(queue)) {
-                HOST_COPY_CAPTURES.add(queue.stream());
+            CUDAExecutionGraph.Capture capture = captureOn(queue);
+            if (capture != null) {
+                capture.markCopiesToHost();
             }
             long dispatchStart = System.nanoTime();
             int result = CUDADriverAPI.cuMemcpyDtoHAsync(hostPointer + hostOffset, devicePointer + deviceOffset, numBytes, queue.stream());
@@ -632,14 +664,34 @@ public class CUDACommandQueue extends CommandQueue {
      */
     private static final FFMSupport.Staging STAGING = new FFMSupport.Staging();
 
+    /**
+     * Enqueues the waits of a Java-array transfer before it decides where the bytes go. A stream
+     * that waits on an event recorded by a capturing stream joins that capture, so only after the
+     * waits is {@link #captureOn} accurate for it.
+     */
+    private static void joinWaits(CUDAHandles.Queue queue, long[] events) {
+        if (events != null && events.length > 0) {
+            CUDADriverAPI.cuCtxSetCurrent(queue.context());
+            waitEvents(queue, events);
+        }
+    }
+
     private static long writeArray(long queueId, Object array, ValueLayout layout, int elementOffset, int elementCount, long offset, long bytes, long ptr, long[] events) throws CUDAException {
         CUDAHandles.Queue queue = CUDAHandles.resolve(queueId, CUDAHandles.Queue.class);
         if (queue == null) {
             return 0;
         }
+        joinWaits(queue, events);
+        CUDAExecutionGraph.Capture capture = captureOn(queue);
+        if (capture != null) {
+            // The scratch buffer is reused by the next transfer: the graph reads the array's bytes
+            // from its own memory, refilled from the array at every launch.
+            long staging = capture.stageArrayInput(array, layout, elementOffset, elementCount, bytes);
+            return transferToDevice(queue, staging, 0, offset, bytes, ptr, null, true, false);
+        }
         MemorySegment staging = STAGING.forBytes(bytes);
         MemorySegment.copy(array, elementOffset, staging, layout, 0, elementCount);
-        return transferToDevice(queue, staging.address(), 0, offset, bytes, ptr, events, true);
+        return transferToDevice(queue, staging.address(), 0, offset, bytes, ptr, null, true);
     }
 
     private static long readArray(long queueId, Object array, ValueLayout layout, int elementOffset, int elementCount, long offset, long bytes, long ptr, long[] events) throws CUDAException {
@@ -647,8 +699,16 @@ public class CUDACommandQueue extends CommandQueue {
         if (queue == null) {
             return 0;
         }
+        joinWaits(queue, events);
+        CUDAExecutionGraph.Capture capture = captureOn(queue);
+        if (capture != null) {
+            // Nothing has run yet: the graph copies into its own memory, and each launch copies
+            // that into the array once it has completed.
+            long staging = capture.stageArrayOutput(array, layout, elementOffset, elementCount, bytes);
+            return transferToHost(queue, staging, 0, offset, bytes, ptr, null, true);
+        }
         MemorySegment staging = STAGING.forBytes(bytes);
-        long event = transferToHost(queue, staging.address(), 0, offset, bytes, ptr, events, true);
+        long event = transferToHost(queue, staging.address(), 0, offset, bytes, ptr, null, true);
         MemorySegment.copy(staging, layout, 0, array, elementOffset, elementCount);
         return event;
     }
@@ -941,15 +1001,10 @@ public class CUDACommandQueue extends CommandQueue {
      */
     private static final boolean ASYNC_GRAPH_LAUNCH = Boolean.getBoolean("tornado.cuda.graph.asyncLaunch");
 
-    /** Streams whose capture in progress has recorded a device-to-host copy. */
-    private static final Set<Long> HOST_COPY_CAPTURES = ConcurrentHashMap.newKeySet();
-
-    /** The instantiated graphs of this queue that copy to the host. */
-    private final Set<Long> hostCopyGraphs = ConcurrentHashMap.newKeySet();
-
-    private long streamOf() {
+    /** The CUDA context of this queue, which the graph's completion event belongs to. */
+    private long captureContext() {
         CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
-        return queue == null ? 0 : queue.stream();
+        return queue == null ? 0 : queue.context();
     }
 
     /**
@@ -957,36 +1012,64 @@ public class CUDACommandQueue extends CommandQueue {
      * stream into a CUDA graph.
      */
     public void beginGraphCapture() {
+        CUDAExecutionGraph.Capture open = CUDAExecutionGraph.openOnThisThread();
+        if (open != null && open.owner().isCapturing()) {
+            // The capture already open on this thread keeps its state: its copies read from it.
+            throw new TornadoBailoutRuntimeException("cuStreamBeginCapture refused: a CUDA graph capture is already open on this thread");
+        }
+        CUDAExecutionGraph.Capture capture = CUDAExecutionGraph.newCapture(this);
         long result = cuStreamBeginCapture(commandQueuePtr, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL);
         if (result != 0) {
+            CUDAExecutionGraph.release(capture);
             throw new TornadoBailoutRuntimeException("cuStreamBeginCapture failed. CUresult=" + result);
         }
+        CUDAExecutionGraph.install(capture);
         capturing = true;
-        HOST_COPY_CAPTURES.remove(streamOf());
+        if (CUDAGraphTestHooks.take(CUDAGraphTestHooks.BEGIN_CAPTURE_TWICE)) {
+            try {
+                beginGraphCapture();
+            } catch (TornadoBailoutRuntimeException expected) {
+                CUDAGraphTestHooks.count(CUDAGraphTestHooks.REFUSED_CAPTURE_BEGINS);
+            }
+        }
     }
 
     /**
-     * Ends capture and instantiates the recorded graph. The source CUgraph is
-     * destroyed after instantiation; the returned handle is the CUgraphExec.
-     *
-     * @return opaque CUgraphExec handle
+     * Ends capture and instantiates the recorded graph. The source CUgraph is destroyed after
+     * instantiation. The capture state recorded on this thread stays owned here until the graph
+     * owns it; on any failure the partial graph and that state are released.
      */
-    public long endGraphCaptureAndInstantiate() {
-        capturing = false;
-        boolean copiesToHost = HOST_COPY_CAPTURES.remove(streamOf());
-        long graphHandle = cuStreamEndCapture(commandQueuePtr);
-        if (graphHandle == 0) {
-            throw new TornadoBailoutRuntimeException("cuStreamEndCapture returned a null graph");
+    CUDAExecutionGraph endCaptureAndInstantiateGraph() {
+        CUDAExecutionGraph.Capture capture = CUDAExecutionGraph.takeCapture(this);
+        long graphExecHandle = 0;
+        try {
+            long graphHandle = cuStreamEndCapture(commandQueuePtr);
+            // The stream has left capture mode, whether or not a graph came back.
+            capturing = false;
+            if (graphHandle == 0) {
+                throw new TornadoBailoutRuntimeException("cuStreamEndCapture returned a null graph");
+            }
+            try {
+                graphExecHandle = cuGraphInstantiate(graphHandle);
+            } finally {
+                cuGraphDestroy(graphHandle);
+            }
+            if (graphExecHandle == 0) {
+                throw new TornadoBailoutRuntimeException("cuGraphInstantiate failed");
+            }
+            CUDAExecutionGraph graph = CUDAExecutionGraph.create(graphExecHandle, captureContext(), capture);
+            graphExecHandle = 0;
+            capture = null;
+            return graph;
+        } finally {
+            if (graphExecHandle != 0) {
+                cuGraphExecDestroy(graphExecHandle);
+            }
+            if (capture != null) {
+                // Nothing was launched from it, so no copy can be reading it.
+                CUDAExecutionGraph.release(capture);
+            }
         }
-        long graphExecHandle = cuGraphInstantiate(graphHandle);
-        cuGraphDestroy(graphHandle);
-        if (graphExecHandle == 0) {
-            throw new TornadoBailoutRuntimeException("cuGraphInstantiate failed");
-        }
-        if (copiesToHost) {
-            hostCopyGraphs.add(graphExecHandle);
-        }
-        return graphExecHandle;
     }
 
     /**
@@ -994,6 +1077,7 @@ public class CUDACommandQueue extends CommandQueue {
      * the partial graph away, so that the stream can be used again.
      */
     public void abortGraphCapture() {
+        CUDAExecutionGraph.discardCapture(this);
         if (!capturing) {
             return;
         }
@@ -1009,22 +1093,66 @@ public class CUDACommandQueue extends CommandQueue {
     }
 
     /**
-     * Launches a previously instantiated graph on this queue's stream and
-     * blocks until completion so that captured device-to-host copies are
-     * visible to the host once this call returns. With
-     * {@code tornado.cuda.graph.asyncLaunch}, a graph that copies nothing to
-     * the host returns as soon as it is launched.
+     * Launches an instantiated graph on this queue's stream. A graph that copies to the host is
+     * waited for, so its results are visible once this returns. With
+     * {@code tornado.cuda.graph.asyncLaunch} any other graph returns as soon as it is launched; its
+     * host inputs were copied into memory the graph owns first, so the caller may change them on
+     * return. Launches of one graph are serialised, from whichever thread they come.
      */
-    public void launchGraph(long graphExecHandle) {
-        if (ASYNC_GRAPH_LAUNCH && !hostCopyGraphs.contains(graphExecHandle)) {
-            // Not marked pending: the stream orders it before anything enqueued later, and a
-            // later copy to the host drains the stream with it.
-            CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
+    void launchGraph(CUDAExecutionGraph graph) {
+        CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
+        if (queue == null) {
+            throw new TornadoBailoutRuntimeException("cuGraphLaunch failed: the queue was released");
+        }
+        boolean async = ASYNC_GRAPH_LAUNCH && !graph.copiesToHost();
+        synchronized (graph) {
+            graph.checkLive();
+            graph.beforeLaunch();
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
-            long result = CUDADriverAPI.cuGraphLaunch(graphExecHandle, queue.stream());
+            if (!async) {
+                queue.markPending();
+            }
+            // Not marked pending when asynchronous: the stream orders the graph before anything
+            // enqueued later, and a later copy to the host drains the stream with it.
+            long result = CUDADriverAPI.cuGraphLaunch(graph.exec(), queue.stream());
             if (result != 0) {
                 throw new TornadoBailoutRuntimeException("cuGraphLaunch failed. CUresult=" + result);
             }
+            graph.launched(queue.stream());
+            if (!async) {
+                finish();
+                graph.completed();
+            }
+        }
+    }
+
+    /**
+     * The graphs instantiated through {@link #endGraphCaptureAndInstantiate()}, by CUgraphExec
+     * handle. The device context does not use these methods; they are kept for other callers.
+     */
+    private static final Map<Long, CUDAExecutionGraph> GRAPHS_BY_EXEC = new ConcurrentHashMap<>();
+
+    /**
+     * Ends capture and instantiates the recorded graph. The source CUgraph is destroyed after
+     * instantiation; the returned handle is the CUgraphExec.
+     *
+     * @return opaque CUgraphExec handle
+     */
+    public long endGraphCaptureAndInstantiate() {
+        CUDAExecutionGraph graph = endCaptureAndInstantiateGraph();
+        GRAPHS_BY_EXEC.put(graph.exec(), graph);
+        return graph.exec();
+    }
+
+    /**
+     * Launches a graph instantiated by {@link #endGraphCaptureAndInstantiate()}, as
+     * {@link #launchGraph(CUDAExecutionGraph)} does. A handle instantiated elsewhere is launched
+     * and waited for, as before.
+     */
+    public void launchGraph(long graphExecHandle) {
+        CUDAExecutionGraph graph = GRAPHS_BY_EXEC.get(graphExecHandle);
+        if (graph != null) {
+            launchGraph(graph);
             return;
         }
         long result = cuGraphLaunch(graphExecHandle, commandQueuePtr);
@@ -1034,9 +1162,20 @@ public class CUDACommandQueue extends CommandQueue {
         finish();
     }
 
+    /**
+     * Destroys a graph instantiated by {@link #endGraphCaptureAndInstantiate()} once its last
+     * launch has completed, with its host memory; a handle instantiated elsewhere is destroyed
+     * directly, as before. If completion cannot be confirmed, the graph is kept and the failure is
+     * thrown, so that a later call can retry.
+     */
     public void destroyGraph(long graphExecHandle) {
-        hostCopyGraphs.remove(graphExecHandle);
-        cuGraphExecDestroy(graphExecHandle);
+        CUDAExecutionGraph graph = GRAPHS_BY_EXEC.get(graphExecHandle);
+        if (graph == null) {
+            cuGraphExecDestroy(graphExecHandle);
+            return;
+        }
+        graph.retire();
+        GRAPHS_BY_EXEC.remove(graphExecHandle, graph);
     }
 
     public void flushEvents() {
