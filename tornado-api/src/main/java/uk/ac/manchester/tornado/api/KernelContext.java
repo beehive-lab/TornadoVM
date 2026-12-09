@@ -1327,6 +1327,7 @@ public class KernelContext implements ExecutionContext {
      * Asynchronous 4-byte global-to-shared copy (CUDA {@code cp.async}, Ampere+/sm_80):
      * copies two adjacent fp16 elements ({@code src[srcIndex]}, {@code src[srcIndex+1]})
      * into {@code dstTile[dstIndex]} as one packed b32, bypassing the register file.
+     * {@code srcIndex} must be even: the copy is a 4-byte access.
      *
      * <p>The packed layout matches the cooperative-load idiom
      * {@code lo | (hi << 16)} used by the MMA GEMM kernels (little-endian), so an
@@ -1339,6 +1340,7 @@ public class KernelContext implements ExecutionContext {
      * <p>On non-CUDA backends the Java fallback performs the copy synchronously.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, HalfFloatArray src, int srcIndex) {
+        requireMultiple(srcIndex, HALVES_PER_WORD, "asyncCopyToLocal srcIndex");
         int lo = src.get(srcIndex).getHalfFloatValue() & 0xFFFF;
         int hi = src.get(srcIndex + 1).getHalfFloatValue() & 0xFFFF;
         dstTile[dstIndex] = lo | (hi << 16);
@@ -1366,10 +1368,12 @@ public class KernelContext implements ExecutionContext {
 
     /**
      * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
-     * into {@code dstTile[dstIndex]} as one packed b32, low half first. See
+     * into {@code dstTile[dstIndex]} as one packed b32, low half first; {@code srcIndex} must be even.
+     * See
      * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        requireMultiple(srcIndex, HALVES_PER_WORD, "asyncCopyToLocal srcIndex");
         dstTile[dstIndex] = (src.get(srcIndex) & HALF_MASK) | (src.get(srcIndex + 1) << HALF_BITS);
     }
 
