@@ -7,6 +7,37 @@ This file summarizes the new features and major changes for each *TornadoVM* ver
 
 CHANGELOG
 
+TornadoVM 8.3.0 (unreleased)
+----------------------------
+
+Vendor-neutral API
+~~~~~~~~~~~~~~~~~~
+
+- New ``TornadoExecutionPlan.withGraphCapture()`` / ``withoutGraphCapture()`` and plan type ``plan.types.WithGraphCapture``: capture and replay a plan as a CUDA graph (CUDA backend) or a HIP graph (HIP backend). On Metal, OpenCL and SPIR-V the plan now runs uncaptured, with the same results and one warning per device, instead of failing with ``EXECUTION_GRAPH_BEGIN_CAPTURE bytecode reached a device that does not support execution graphs``.
+- New ``TornadoDevice.supportsGraphCapture()``: true on the CUDA and HIP backends.
+- New ``MMAShape.shapeName()``. The ``wmmaK`` parameters of ``KernelContext.mmaLoadA/B`` are now named ``tileK``.
+- New property ``-Dtornado.dnn.deterministic``, read by the cuDNN (CUDA) and MIOpen (HIP) providers.
+- Javadoc and docs now say which backends run each option: ``withIntraPlanConcurrency()`` and ``withStagedTransfers()`` run on CUDA and HIP; ``mma*``/``mmaBF16``/FP8 MMA run on CUDA and on HIP GPUs with matrix cores; ``asyncCopy*`` is ``cp.async`` on CUDA, a synchronous copy on HIP and refused (TC-E4002) on Metal and OpenCL; ``swizzle*`` runs on every backend. ``programming.rst``'s backend table has a HIP column, and ``flags.rst`` lists the HIP twin of each CUDA key. The TC-E4001/TC-E4002 hints no longer say "CUDA" for another target.
+
+Deprecations
+~~~~~~~~~~~~
+
+All of these still work, unchanged, and are planned for removal in 9.0:
+
+- ``TornadoExecutionPlan.withCUDAGraph()`` → ``withGraphCapture()``; ``plan.types.WithCUDAGraph`` → ``WithGraphCapture`` (``withCUDAGraph()`` still returns a ``WithCUDAGraph``).
+- ``TornadoExecutionPlan.bindCUDADeviceBuffer(...)`` → ``bindDeviceBuffer(...)``; ``unbindCUDADeviceBuffer(...)`` → ``unbindDeviceBuffer(...)``.
+- ``ByteArray``/``IntArray``/``LongArray``/``FloatArray``/``DoubleArray.cudaDeviceView(n)`` → ``deviceView(n)``; ``TornadoNativeArray.isCUDADeviceView()`` → ``isDeviceView()``; ``cudaDeviceViewBinding()`` → ``deviceViewBinding()``; ``memory.CUDADeviceViewBinding`` → ``DeviceViewBinding``.
+- ``MMAShape.getPtxName()`` → ``shapeName()``.
+- ``-Dtornado.cudnn.deterministic`` → ``-Dtornado.dnn.deterministic`` (the old key is read, with a warning, when the new one is not set).
+
+Bug Fixes
+~~~~~~~~~
+
+- ``NcclLibraryProvider`` claims only CUDA and HIP devices: an ``Nccl`` task on Metal or OpenCL gets the registry's "not supported on device" error instead of loading NCCL.
+- ``CuRand.withGenerator(descriptor, rngType)`` selects the generator on cuRAND and hipRAND; it was ignored and every task used the default generator.
+- The HIP, MIOpen and Composable Kernel library providers are registered in ``META-INF/services`` as well as in ``module-info``, so a class-path launch finds them.
+
+
 TornadoVM 8.2.0
 ---------------
 24/11/26

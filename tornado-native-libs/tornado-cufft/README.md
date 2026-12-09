@@ -47,7 +47,7 @@ multi-GPU `cufftXt` API.
 make BACKEND=cuda
 source setvars.sh
 
-# Unit tests (skip automatically without CUDA backend / libtornado-cufft)
+# Unit tests (skip automatically without the CUDA or HIP backend / cuFFT or hipFFT)
 tornado-test -V uk.ac.manchester.tornado.unittests.cufft.TestCuFft
 
 # Benchmark: sequential Java DFT vs TornadoVM JIT DFT kernel vs cuFFT

@@ -57,18 +57,20 @@ TaskGraph graph = new TaskGraph("mlp")
     .transferToHost(DataTransferMode.EVERY_EXECUTION, d);
 
 try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-    plan.withCUDAGraph();   // optional: capture the whole pre→CUTLASS→post pipeline
+    plan.withGraphCapture();   // optional: capture the whole pre→CUTLASS→post pipeline
     plan.execute();
 }
 ```
 
 The provider binds to the plan's CUstream in `createContext` and sizes its
-device workspace in `prepare()` (before CUDA-graph capture begins), so
+device workspace in `prepare()` (before graph capture begins), so
 `libraryTask` calls are capture-safe.
 
 ## Build & run
 
-CUTLASS requires the CUDA backend:
+CUTLASS runs on the CUDA backend. On the HIP backend the same `Cutlass` calls run on
+Composable Kernel GEMMs (`libtornado-ck`), for the AMD GPUs Composable Kernel has kernels for;
+elsewhere they report `[UNSUPPORTED]`:
 
 ```bash
 make BACKEND=cuda

@@ -2,23 +2,29 @@
 
 The **hybrid API** lets a single TornadoVM `TaskGraph` mix JIT-compiled Java
 tasks (`@Parallel` / `KernelContext`) with calls into vendor-optimized native
-GPU libraries — **cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, CUTLASS and cuVS** on
-NVIDIA GPUs, and **Apple MLX** on Apple silicon.
+GPU libraries — **cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, cuRAND, CUTLASS, cuDF, cuVS and NCCL** on
+NVIDIA GPUs and their ROCm counterparts on AMD GPUs, **Apple MLX** on Apple silicon, and **CLBlast** on
+OpenCL devices.
 A native call becomes a **library task**: it shares TornadoVM-managed device
-buffers with the surrounding kernels, runs on the same CUDA stream, and is
-captured into CUDA Graphs — so data produced by a JIT kernel feeds a library
-call (and vice-versa) with **no extra copies and no manual memory management**.
+buffers with the surrounding kernels, runs on the same stream or command queue, and is
+captured into the plan's graph with `withGraphCapture()` (CUDA and HIP) — so data produced by a JIT
+kernel feeds a library call (and vice-versa) with **no extra copies and no manual memory management**.
 
-> The NVIDIA providers require the **CUDA backend** (`make BACKEND=cuda`) and an NVIDIA GPU; the
-> Apple MLX provider requires the **Metal backend** (`make BACKEND=metal`) on Apple silicon. A library
-> task on a backend its provider does not support is reported as `UNSUPPORTED`.
+> The `Cu*`/`Nccl`/`Cudf` factories run on the **CUDA backend** (`make BACKEND=cuda`) with NVIDIA's
+> libraries, and on the **HIP backend** (`make BACKEND=hip`) with ROCm's. The Apple MLX provider requires
+> the **Metal backend** (`make BACKEND=metal`) on Apple silicon, and CLBlast the **OpenCL backend**. A
+> library task on a backend no provider supports fails with
+> `[ERROR] Library ... is not supported on device ...`.
 >
-> On AMD GPUs, with the **HIP backend** (`make BACKEND=hip`), the same factories run unchanged on the
-> ROCm counterparts: hipBLAS/hipBLASLt, hipFFT, hipRAND, hipSPARSE, RCCL, MIOpen (and Composable Kernel
-> attention for SDPA), Composable Kernel GEMMs for the CUTLASS functions, hipDF for cuDF and hipVS for
-> cuVS. The libraries come with ROCm, except hipDF and hipVS (see the tornado-cudf and tornado-cuvs
-> READMEs); the HIP build compiles the Composable Kernel kernels itself. HIP graphs take the place of
-> CUDA Graphs.
+> On AMD GPUs, with the HIP backend, the same factory calls run on the ROCm counterparts:
+> hipBLAS/hipBLASLt, hipFFT, hipRAND, hipSPARSE, RCCL, MIOpen (and Composable Kernel attention for
+> SDPA), Composable Kernel GEMMs for the CUTLASS functions, hipDF for cuDF and hipVS for cuVS. Every
+> cuBLAS, cuFFT and cuRAND function runs on HIP, and the cuSPARSE SpMV and SpMM. Coverage is partial
+> elsewhere: the 7 FP32/TF32-epilogue functions of cuBLASLt's 15 are refused on hipBLASLt, the CUTLASS
+> GEMMs need a GPU Composable Kernel has kernels for, and the cuDF and cuVS functions depend on what
+> hipDF and hipVS implement. The libraries come with ROCm, except hipDF and hipVS (see the tornado-cudf
+> and tornado-cuvs READMEs); the HIP build compiles the Composable Kernel kernels itself. HIP graphs
+> take the place of CUDA graphs.
 
 ---
 
@@ -28,7 +34,7 @@ call (and vice-versa) with **no extra copies and no manual memory management**.
 2. [Core concepts](#2-core-concepts)
 3. [Provider catalog](#3-provider-catalog) — cuBLAS · cuBLASLt · cuFFT · cuDNN · CUTLASS · cuSPARSE · cuVS · Apple MLX · NCCL
 4. [Composition patterns](#4-composition-patterns)
-5. [CUDA Graphs](#5-cuda-graphs)
+5. [Graph capture (CUDA and HIP graphs)](#5-graph-capture-cuda-and-hip-graphs)
 6. [Execution-plan controls](#6-execution-plan-controls)
 7. [Profiling](#7-profiling)
 8. [Build, install & flags](#8-build-install--flags)
@@ -127,8 +133,14 @@ Each provider registers a unique id, matched by the factory:
 | `nvidia/cusparse` | `tornado-cusparse` |
 | `nvidia/cutlass` | `tornado-cutlass` |
 | `nvidia/cuvs` | `tornado-cuvs` |
+| `nvidia/curand` | `tornado-curand` |
+| `rapids/cudf` | `tornado-cudf` |
 | `apple/mlx` | `tornado-mlx` |
 | `nvidia/nccl` | `tornado-nccl` |
+| `opencl/clblast` | `tornado-clblast` |
+
+The ids name the API the factory mirrors. One id is served by a provider per backend: on a HIP device
+`nvidia/cublas` is handled by the hipBLAS provider, and so on.
 
 ---
 
@@ -365,7 +377,7 @@ See [`tornado-native-libs/tornado-mlx/README.md`](tornado-mlx/README.md) for the
 ### 3.9 NCCL — multi-GPU collectives and point-to-point (`nvidia/nccl`)
 
 Collectives and point-to-point transfers across GPUs, in one process or several, with [NCCL](https://github.com/NVIDIA/nccl). An
-`NcclCommunicator` has one rank per CUDA device; each rank runs its own execution plan on its own
+`NcclCommunicator` has one rank per GPU (a CUDA device with NCCL, a HIP device with RCCL); each rank runs its own execution plan on its own
 device, and the collective is a library task in every rank's task graph. NCCL reads and writes the
 TornadoVM buffers directly, on the plan's stream, so the data stays on the GPUs between the kernels
 around it. The design and the full API are described in
@@ -463,7 +475,7 @@ NcclCommunicator comm = NcclCommunicator.create(id, worldSize, 0, gpu);
 NcclCommunicator comm = NcclCommunicator.create(NcclUniqueId.fromBase64(received), worldSize, myRank, gpu);
 ```
 
-**CUDA graphs:** NCCL tasks are captured like any other library task. Call `withCUDAGraph()` on every
+**Graph capture:** NCCL tasks are captured like any other library task. Call `withGraphCapture()` on every
 rank's plan: the first `NcclPlanGroup.execute()` captures each rank's graph (kernels, transfers and
 NCCL calls) and runs it, and later steps replay it. NCCL sets up its connections inside the capture
 on its own, so no warm-up is needed. Close the plans before the communicator: a captured graph
@@ -531,15 +543,15 @@ FP32 and FP16 library tasks can coexist:
 
 ---
 
-## 5. CUDA Graphs
+## 5. Graph capture (CUDA and HIP graphs)
 
 Because library calls ride the backend stream, they are recorded into a captured
-CUDA Graph together with the surrounding kernels and transfers, then replayed
-with a single `cuGraphLaunch`:
+graph together with the surrounding kernels and transfers, then replayed
+with a single `cuGraphLaunch` (`hipGraphLaunch` on the HIP backend):
 
 ```java
 try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-    plan.withCUDAGraph();          // iteration 0 captures; the rest replay
+    plan.withGraphCapture();       // iteration 0 captures; the rest replay
     for (int i = 0; i < iterations; i++) {
         plan.execute();
     }
@@ -550,18 +562,23 @@ Native contexts, plans, and workspaces are created in the pre-compile pass
 (`prepare()`), before capture begins, so capture sees no illegal allocation.
 Per-call profiler timing is disabled while capturing.
 
+`withGraphCapture()` replaces `withCUDAGraph()`, which still works but is deprecated since 8.3.0. On
+Metal and OpenCL, which have no graph capture, the plan runs uncaptured with the same results and one
+warning; `TornadoDevice.supportsGraphCapture()` tells portable code in advance.
+
 ---
 
 ## 6. Execution-plan controls
 
-Beyond `withCUDAGraph()`, a few `TornadoExecutionPlan` options matter
+Beyond `withGraphCapture()`, a few `TornadoExecutionPlan` options matter
 specifically when native library calls and JIT kernels share a plan.
 
 | Option | What it does | Backends |
 |---|---|---|
 | `withPreCompilation()` | JIT every task graph up front. For hybrid plans this also runs each provider's `prepare()`, so native contexts, plans and workspaces exist before the first execution — the same reason it is a prerequisite for graph capture | all |
-| `withIntraPlanConcurrency()` | Routes DAG-independent work (H2D, kernels, D2H) to separate role streams so it can overlap, with ordering preserved through device events derived from the bytecode dependency DAG. Off by default | CUDA; no-op on OpenCL/Metal |
-| `withStagedTransfers()` | Stages non-batched read-only transfers through pinned host memory instead of the direct path | CUDA; no-op on OpenCL/Metal |
+| `withIntraPlanConcurrency()` | Routes DAG-independent work (H2D, kernels, D2H) to separate role streams so it can overlap, with ordering preserved through device events derived from the bytecode dependency DAG. Off by default | CUDA, HIP; no-op on OpenCL/Metal |
+| `withStagedTransfers()` | Stages non-batched read-only transfers through pinned host memory instead of the direct path | CUDA, HIP; no-op on OpenCL/Metal |
+| `withGraphCapture()` | Captures the plan's device work into a graph on the first run and replays it afterwards (§5) | CUDA, HIP; runs uncaptured, with one warning, on OpenCL/Metal |
 | `withMemoryLimit("8GB")` | Caps device memory for the plan. Worth setting explicitly when library workspaces sit alongside large operands | all |
 | `withWarmUpIterations(n)` | Runs the whole plan `n` times first — transfers, compilation and execution — before the measured run | all |
 | `withProfiler(ProfilerMode.CONSOLE)` | Same data as `--enableProfiler`, switched on programmatically | all |

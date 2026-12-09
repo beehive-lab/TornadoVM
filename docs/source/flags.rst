@@ -142,6 +142,8 @@ TornadoVM's **CUDA C** backend targets NVIDIA GPUs: it emits CUDA C, compiled to
    ``-Dtornado.cuda.host.pinning=false``                             Disables pinning host memory for faster host↔device transfers (default: true). Only the buffers a task-graph transfers on every execution are pinned.
    ``-Dtornado.cuda.host.pinning.all=true``                          Pins the host memory of every device buffer, including one-shot uploads and buffers that are never transferred (default: false).
    ``-Dtornado.cuda.payloadAlignment=N``                             Byte boundary that a native array's first data element is aligned to, by prepending ``N``-byte-aligned padding to the device allocation (default: 32). The 16-byte array header otherwise offsets the payload half of a 32-byte L2 sector, so every warp-wide access fetches 5 sectors instead of 4; aligning to 32 restores 4-sector loads at a cost of 16 bytes per buffer. Set to ``0`` to disable the padding and restore the previous layout. Applies to non-batched allocations only; the generated kernel is byte-identical either way.
+   ``-Dtornado.cuda.compute.streams=N``                              Size of each plan's pool of compute streams used by ``withIntraPlanConcurrency()`` to overlap independent kernels (default: 4). HIP twin: ``tornado.hip.compute.streams``.
+   ``-Dtornado.cuda.graph.asyncLaunch=true``                         With ``withGraphCapture()``, launches a captured graph that copies nothing back to the host without waiting for it, so the next launch on the stream overlaps it (default: false). HIP twin: ``tornado.hip.graph.asyncLaunch``.
    ================================================================  ==================================================================================================================
 
 .. note::
@@ -152,6 +154,13 @@ HIP Specific
 ------------
 
 The HIP backend is experimental. It runs on AMD GPUs through ROCm 10.1 or newer and is built with ``make BACKEND=hip``.
+
+Most ``tornado.cuda.*`` keys have a ``tornado.hip.*`` twin with the same meaning, read only by the HIP backend:
+``compiler.flags``, ``sched``, ``host.pinning``, ``host.pinning.all``, ``codecache.enable``, ``codecache.dir``,
+``compute.streams``, ``graph.asyncLaunch`` and ``payloadAlignment``. The plan options ``withGraphCapture()``,
+``withIntraPlanConcurrency()`` and ``withStagedTransfers()`` work on HIP as on CUDA. ``tornado.cuda.dp.pendingLaunchCount``,
+``tornado.cuda.devrt.path`` and ``tornado.cuda.compile.profile`` have no twin: HIP has no device-side kernel launch,
+and hipRTC takes its options from ``tornado.hip.compiler.flags``.
 
 **JVM Flags**
 
@@ -167,7 +176,24 @@ The HIP backend is experimental. It runs on AMD GPUs through ROCm 10.1 or newer 
    ``-Dtornado.hip.host.pinning.all=true``                           Pins the host memory of every device buffer, including one-shot uploads and buffers that are never transferred (default: false).
    ``-Dtornado.hip.codecache.enable=false``                          Disables the on-disk cache of compiled kernels, so every run compiles each kernel with hipRTC again (default: true).
    ``-Dtornado.hip.codecache.dir=PATH``                              Directory of the on-disk kernel cache (default: ``/var/hip-codecache``).
+   ``-Dtornado.hip.compute.streams=N``                               Size of each plan's pool of compute streams used by ``withIntraPlanConcurrency()`` (default: 4). Twin of ``tornado.cuda.compute.streams``.
+   ``-Dtornado.hip.graph.asyncLaunch=true``                          With ``withGraphCapture()``, launches a captured HIP graph that copies nothing back to the host without waiting for it (default: false). Twin of ``tornado.cuda.graph.asyncLaunch``.
+   ``-Dtornado.hip.payloadAlignment=N``                              Byte boundary that a native array's first data element is aligned to on the device (default: 256). Twin of ``tornado.cuda.payloadAlignment``, with a larger default.
    ================================================================  ==================================================================================================================
+
+Library Tasks (Hybrid API)
+--------------------------
+
+**JVM Flags**
+
+.. table::
+   :align: left
+
+   ================================================================  =======================================================================
+   Flag                                                              Description
+   ================================================================  =======================================================================
+   ``-Dtornado.dnn.deterministic=true``                              Restricts the convolutions of ``CuDnn`` library tasks to algorithms the library reports as deterministic: cuDNN on the CUDA backend, MIOpen on the HIP backend (default: false). Replaces ``tornado.cudnn.deterministic``, which is still read, with a deprecation warning, when the new key is not set.
+   ================================================================  =======================================================================
 
 Metal Specific
 --------------

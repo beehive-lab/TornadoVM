@@ -41,8 +41,8 @@ CUDA-graph-capture-safe.
 
 ## Build & run
 
-cuSPARSE ships with the **CUDA toolkit** (no extra install); requires the CUDA
-backend:
+cuSPARSE ships with the **CUDA toolkit** (no extra install) and runs on the CUDA
+backend. On the HIP backend, SpMV and SpMM run on ROCm's hipSPARSE:
 
 ```bash
 make BACKEND=cuda

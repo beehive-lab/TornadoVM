@@ -161,9 +161,9 @@ A step can hang without any rank failing, for example on a `send` that no rank r
    interrupt), `execute()` throws anyway. The group is then marked unusable and refuses further
    steps.
 
-## 5. CUDA graphs
+## 5. Graph capture
 
-Calling `withCUDAGraph()` on every rank's plan captures the NCCL calls together with the kernels.
+Calling `withGraphCapture()` on every rank's plan captures the NCCL calls together with the kernels.
 The provider needs nothing special for this:
 
 - NCCL relaxes the capture mode itself when it sets up connections lazily inside a capture.
@@ -287,7 +287,8 @@ Never run a rank's plan outside the group while other ranks wait in the same col
 
 ## 10. Limits
 
-- CUDA backend only, Linux only (the module loads `libnccl.so.2`).
+- CUDA backend (NCCL) and HIP backend (RCCL) only, Linux only (the module loads `libnccl.so.2`,
+  or RCCL's `librccl.so` for a HIP device). `NcclLibraryProvider.canHandle` refuses other backends.
 - One process may own several ranks, but one rank per GPU: two ranks on the same device are
   rejected.
 - Tested on one host with two GPUs (shared-memory transport, no P2P), in one and in two processes.

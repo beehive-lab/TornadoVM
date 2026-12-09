@@ -213,33 +213,47 @@ backend cannot honour is rejected while the task graph is compiled, with a
 message naming the operation — it is never silently replaced by its Java
 fallback, which would run without complaint and produce a wrong result.
 
-+-----------------------------------------------------------------+------------+--------+-------+
-| Operation                                                       | CUDA       | OpenCL | Metal |
-+=================================================================+============+========+=======+
-| ``atomicAdd`` (IntArray, int[], LongArray)                      | yes        | yes    | yes   |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``atomicAdd`` (FloatArray, DoubleArray)                         | yes        | no     | yes   |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``atomicCAS``, ``atomicExchange``, ``atomicMin``, ``atomicMax`` | local only | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``simdSum``, ``simdShuffleDown``, ``simdBroadcastFirst``        | yes        | no     | yes   |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``simdShuffle`` (int, float)                                    | yes        | no     | yes   |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``allocateHalf2LocalArray``                                     | yes        | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``mma*`` Tensor Core ops (FP16/BF16/INT8/FP8)                   | yes        | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``asyncCopyToLocal`` and friends (``cp.async``, Ampere+)        | yes        | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``swizzleLoadFp16Stride32``, ``swizzleStoreFp16Stride32``       | yes        | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``swizzle*Fp16Stride16``, ``swizzle*Int8``                      | no         | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``simdgroupMatrix*``, ``matrixMultiply8x8``                     | no         | no     | yes   |
-+-----------------------------------------------------------------+------------+--------+-------+
-| ``launch``, ``launch3D`` (kernels launched from the device)     | yes        | no     | no    |
-+-----------------------------------------------------------------+------------+--------+-------+
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| Operation                                                       | CUDA       | HIP        | OpenCL | Metal |
++=================================================================+============+============+========+=======+
+| ``atomicAdd`` (IntArray, int[], LongArray)                      | yes        | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``atomicAdd`` (FloatArray, DoubleArray)                         | yes        | yes        | no     | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``atomicCAS``, ``atomicExchange``, ``atomicMin``, ``atomicMax`` | local only | local only | no     | no    |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``simdSum``, ``simdShuffleDown``, ``simdBroadcastFirst``        | yes        | yes [1]_   | no     | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``simdShuffle`` (int, float)                                    | yes        | yes [1]_   | no     | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``allocateHalf2LocalArray``                                     | yes        | yes        | no     | no    |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``mma*`` Tensor Core ops (FP16/BF16/INT8/FP8)                   | yes [2]_   | yes [3]_   | no     | no    |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``asyncCopyToLocal`` and friends                                | yes [4]_   | yes [5]_   | no     | no    |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``swizzleLoad*``, ``swizzleStore*`` (Fp16Stride32/16, Int8)     | yes        | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``fragment*`` (``MatrixFragmentA/B/Acc``)                       | yes        | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``simdgroupMatrix*``, ``matrixMultiply8x8``                     | no         | no         | no     | yes   |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+| ``launch``, ``launch3D`` (kernels launched from the device)     | yes        | no         | no     | no    |
++-----------------------------------------------------------------+------------+------------+--------+-------+
+
+.. [1] On HIP a SIMD group is 32 lanes: half of a 64-lane wavefront on CDNA and
+   pre-RDNA GPUs (see below), a whole wavefront on RDNA.
+.. [2] ``mma.sync``: compute capability 8.0 or higher, 8.9 for FP8.
+.. [3] On AMD GPUs with matrix cores (MFMA on CDNA, WMMA on RDNA3/RDNA4), which
+   implement the same PTX shapes and fragment layouts; elsewhere TC-E4017. See
+   "MMA accumulation precision" below.
+.. [4] ``cp.async``: compute capability 8.0 or higher.
+.. [5] A synchronous copy: ``asyncCopyCommit`` and ``asyncCopyWaitGroup`` do nothing.
+
+A ``no`` is a compile-time refusal with a TC diagnostic (for most rows TC-E4002,
+"no <TARGET> spelling for intrinsic ..."; TC-E4015 for the ``simd*`` rows on OpenCL;
+TC-E4016 for ``launch``), never a silent fallback. For tensor-core code that has to run on every
+backend, use the ``fragment*`` operations, described below.
 
 ``local only`` means the operation is supported when the array was allocated
 with ``KernelContext.allocateIntLocalArray(int)``; a global array is rejected.

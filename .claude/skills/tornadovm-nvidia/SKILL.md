@@ -56,7 +56,7 @@ TaskGraph graph = new TaskGraph("g")
 | NCCL | `tornado-nccl` | `nvidia/nccl` | multi-GPU collectives, send/recv, groups, multi-process (see the `tornadovm-nccl` skill) |
 
 **Key patterns:**
-- **CUDA graphs:** library tasks are graph-capturable. Providers that allocate device workspace (cuFFT/cuDNN/cuSPARSE plans, cuBLAS handles) do it in the SPI `prepare(descriptor, context)` pre-compile hook (idempotent) *before* capture — never allocate mid-capture. Wrap with `withCUDAGraph`.
+- **CUDA graphs:** library tasks are graph-capturable. Providers that allocate device workspace (cuFFT/cuDNN/cuSPARSE plans, cuBLAS handles) do it in the SPI `prepare(descriptor, context)` pre-compile hook (idempotent) *before* capture — never allocate mid-capture. Wrap with `withGraphCapture()` (the deprecated name is `withCUDAGraph()`; it captures on CUDA and HIP, and runs uncaptured with a warning on Metal/OpenCL).
 - **Cross-graph device residency:** `persistOnDevice` / `consumeFromDevice` keep buffers on the GPU between graphs (avoid round-trips).
 - **Scalar outputs** (e.g. `cublas dot`) use `CUBLAS_POINTER_MODE_DEVICE` with a 1-element TornadoVM array to stay capture-safe.
 - **Every hybrid feature ships with a test** (validated vs sequential Java) and perf features with a **WoW benchmark** vs both Java and the best KernelContext kernel (patterns `BenchmarkSgemm`, `MatrixVectorRowMajorWithCuBlas`, `BenchmarkSdpa`). Tests: `tornado-unittests/.../unittests/{cublas,cudnn,cufft,cusparse,nvtx}/...`; benchmarks/examples in `tornado-examples`.

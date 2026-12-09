@@ -149,7 +149,7 @@ On NVIDIA hardware, TornadoVM is an open-source on-ramp to the whole CUDA softwa
 | **cuDNN** library tasks | Deep-learning primitives through the cuDNN graph API, including fused scaled-dot-product (flash) attention via cudnn-frontend. |
 | **cuDF** library tasks | RAPIDS relational primitives — multi-key ordering, grouped `SUM`/`MIN`/`MAX`/`MEAN`/`COUNT` over several columns, whole-column reductions, inclusive scan, inner join and stream compaction — the cross-row operations no `@Parallel` loop expresses. A generated projection can feed a cuDF group-by in one graph, with the intermediate never leaving the device. |
 | **Tensor Core MMA intrinsics** | `mma.sync` exposed through `KernelContext` (`mmaLoadA/B`, `mma`, `mmaStore`) — FP16 (`m16n8k16` → FP32) and INT8 (`m16n8k32` → INT32), with swizzled shared-memory staging. Not a binding: real CUDA generated from Java. |
-| **CUDA Graphs** | `executionPlan.withCUDAGraph()` records kernels, library calls, and transfers into a captured graph and replays them with a single `cuGraphLaunch`. |
+| **Graph capture** | `executionPlan.withGraphCapture()` records kernels, library calls, and transfers into a captured graph and replays them with a single `cuGraphLaunch` (`hipGraphLaunch` on AMD with the HIP backend). On Metal and OpenCL the plan runs uncaptured with a warning. `withCUDAGraph()` is the deprecated name. |
 | **CUDA Tile** (`TileContext`) 🆕 | A second compilation path: kernels written over *tiles* go through `nvcc -tilecubin`, and the tile compiler picks the threads, the tensor-core instruction, and the shared-memory staging. [Details](#tilecontext-api-cutile). |
 
 Mixing your own kernels with NVIDIA's tuned libraries looks like this:
@@ -164,7 +164,7 @@ TaskGraph tg = new TaskGraph("hybrid")
     .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
 
 try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
-    plan.withCUDAGraph().execute();   // captured once, replayed each iteration
+    plan.withGraphCapture().execute();   // captured once, replayed each iteration (CUDA and HIP)
 }
 ```
 

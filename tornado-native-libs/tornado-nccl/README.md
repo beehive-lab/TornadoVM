@@ -145,17 +145,18 @@ ranks.execute((rank, plan) -> {
 });
 ```
 
-## CUDA graphs
+## Graph capture
 
-NCCL tasks can be captured into CUDA graphs. Call `withCUDAGraph()` on the plan of every rank; the
+NCCL tasks can be captured into CUDA graphs (HIP graphs with RCCL). Call `withGraphCapture()` on the plan of every rank; the
 first `NcclPlanGroup.execute()` captures each rank's graph and runs it, and later steps replay it
 with the new host input. Close the plans before closing the communicator, because the captured
 graphs refer to it.
 
 ## Requirements
 
-- CUDA backend (`make BACKEND=cuda`), one or more NVIDIA GPUs. A single GPU gives a one-rank
-  communicator.
+- CUDA backend (`make BACKEND=cuda`), one or more NVIDIA GPUs, or the HIP backend
+  (`make BACKEND=hip`) with ROCm's RCCL on AMD GPUs. A single GPU gives a one-rank communicator.
+  On Metal and OpenCL an `Nccl` task is refused with `[ERROR] Library nvidia/nccl is not supported on device`.
 - NCCL 2.x: `apt install libnccl2`, or `pip install nvidia-nccl-cu13` and add its `nvidia/nccl/lib`
   directory to `LD_LIBRARY_PATH`. Without it the tests report `UNSUPPORTED`.
 

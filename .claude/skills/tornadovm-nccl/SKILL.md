@@ -85,7 +85,7 @@ Types: `FloatArray`, `DoubleArray`, `HalfFloatArray`, `BFloat16Array`, `IntArray
 
 ## Variants
 
-- **CUDA graphs:** call `withCUDAGraph()` on every rank's plan. The first `execute()` captures the
+- **Graph capture:** call `withGraphCapture()` (formerly `withCUDAGraph()`) on every rank's plan. The first `execute()` captures the
   graph, later steps replay it. This roughly halves the time of small steps; large ones are unchanged.
 - **Failure:** if a rank throws, the group aborts the communicators it used and rethrows. An aborted
   communicator (`isAborted()`) is dead: create a new communicator and new plans.

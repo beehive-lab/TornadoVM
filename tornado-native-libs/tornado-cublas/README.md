@@ -25,6 +25,9 @@ try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot()))
 - NVIDIA GPU + driver
 - CUDA toolkit with cuBLAS (headers and `libcublas`); on systems with multiple
   toolkits, `/usr/local/cuda` (or `$CUDA_PATH`) is preferred
+- Or, on AMD GPUs with the HIP backend (`make BACKEND=hip`): ROCm's hipBLAS and
+  hipBLASLt. Every `CuBlas` function runs on hipBLAS; `CuBlasLt` runs 8 of its 15
+  functions on hipBLASLt (the FP32/TF32 epilogues are refused).
 - JDK 21
 
 ## Build
@@ -104,16 +107,17 @@ Run the full demonstration:
 tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasSgemvWithTornadoVMTasksPOST
 ```
 
-### CUDA Graphs
+### Graph capture (CUDA and HIP graphs)
 
-Library tasks are CUDA Graph compatible. With `executionPlan.withCUDAGraph()` the
+Library tasks are graph-capture compatible. With `executionPlan.withGraphCapture()` the
 whole region — EVERY_EXECUTION copies, JIT kernels, and the cuBLAS call — is captured
 into a CUDA graph on the first execution and replayed with a single `cuGraphLaunch`
-afterwards:
+afterwards (a HIP graph and `hipGraphLaunch` on the HIP backend). `withCUDAGraph()` is the
+deprecated name of the same option:
 
 ```java
 try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-    plan.withCUDAGraph();
+    plan.withGraphCapture();
     for (int i = 0; i < iterations; i++) {
         plan.execute();   // iteration 0 captures, the rest replay
     }
@@ -227,9 +231,9 @@ check that cuBLAS is installed.
 
 The JUnit suite lives in `tornado-unittests`
 (`uk.ac.manchester.tornado.unittests.cublas.TestCuBlas`) and covers every supported
-operation plus the mixed pre/post and CUDA Graph paths. The tests **skip automatically**
-(JUnit assumption) when the default device is not on the CUDA backend or
-`libtornado-cublas` is not available:
+operation plus the mixed pre/post and graph-capture paths. The tests **skip automatically**
+(JUnit assumption) when the default device is on neither the CUDA nor the HIP backend, or
+the library (cuBLAS, or hipBLAS on HIP) is not available:
 
 ```bash
 tornado-test -V uk.ac.manchester.tornado.unittests.cublas.TestCuBlas

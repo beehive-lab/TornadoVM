@@ -21,6 +21,11 @@ taskGraph.transferToDevice(DataTransferMode.EVERY_EXECUTION, input, filter)
 CUDA toolkit + **cuDNN 9** (`libcudnn9-cuda-12` and `libcudnn9-dev-cuda-12` from the
 NVIDIA apt repository).
 
+On AMD GPUs with the HIP backend, the same `CuDnn` calls run on ROCm's **MIOpen**, with SDPA
+attention and the fused-convolution epilogue from Composable Kernel (`libtornado-ck`, built by
+the HIP build). `-Dtornado.dnn.deterministic=true` restricts convolutions to deterministic
+algorithms on both (the old name `tornado.cudnn.deterministic` still works, with a warning).
+
 ## Supported operations (FP32, NCHW)
 
 > Note: these v1 bindings use the cuDNN *legacy* compute functions, which are

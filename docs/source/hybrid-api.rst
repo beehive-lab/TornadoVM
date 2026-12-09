@@ -12,7 +12,12 @@ without extra copies or special memory management, and everything runs on
 the **same native stream or command queue** — no host synchronization is introduced between a
 JIT task and a library call.
 
-The NVIDIA libraries require the CUDA backend: :code:`make BACKEND=cuda`.
+The NVIDIA libraries run on the CUDA backend (:code:`make BACKEND=cuda`), and
+most of them also on the HIP backend for AMD GPUs (:code:`make BACKEND=hip`), where
+the same factory calls are served by the ROCm library (hipBLAS, hipFFT, hipSPARSE,
+hipRAND, MIOpen, RCCL, ...). Coverage on HIP is partial for cuBLASLt and CUTLASS;
+see ``tornado-native-libs/README.md``. On Metal and OpenCL a ``Cu*`` library task
+is refused with :code:`[ERROR] Library ... is not supported on device`.
 CLBlast requires the OpenCL backend: :code:`make BACKEND=opencl`
 (see :ref:`build-from-source`).
 
@@ -258,11 +263,13 @@ and transfers (the provider binds its handle with :code:`cublasSetStream`), so
 ordering with surrounding tasks is automatic and no host synchronization is
 introduced.
 
-Because library calls share the backend stream, they are also **CUDA Graph
-compatible**: with :code:`executionPlan.withCUDAGraph()` the library call is
+Because library calls share the backend stream, they are also **graph-capture
+compatible**: with :code:`executionPlan.withGraphCapture()` the library call is
 recorded into the captured graph together with the surrounding kernels and
-transfers, and replayed with a single :code:`cuGraphLaunch` on subsequent
-executions (see ``TestCuBlasSgemvWithTasksCudaGraph``). Native contexts are
+transfers, and replayed with a single :code:`cuGraphLaunch` (:code:`hipGraphLaunch`
+on the HIP backend) on subsequent executions (see
+``TestCuBlasSgemvWithTasksCudaGraph``). :code:`withCUDAGraph()` is the deprecated
+name of the same option. Native contexts are
 created in the pre-compilation pass, before capture starts, since handle
 creation allocates device memory; per-call profiler timing is disabled while
 capturing.
@@ -293,7 +300,7 @@ a new library requires **no changes to the core runtime**:
    directly.
 
 Backends expose their native stream to providers through
-:code:`TornadoNativeStreamSupport` (implemented by the CUDA, Metal and OpenCL backends). Provider
+:code:`TornadoNativeStreamSupport` (implemented by the CUDA, HIP, Metal and OpenCL backends). Provider
 :code:`canHandle(device)` rejects devices without native-stream interop.
 
 Scope and roadmap

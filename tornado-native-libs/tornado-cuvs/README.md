@@ -59,7 +59,8 @@ try (Arena arena = Arena.ofShared(); FileChannel ch = FileChannel.open(path)) {
 
 ## Requirements
 
-* An NVIDIA GPU with the CUDA backend.
+* An NVIDIA GPU with the CUDA backend, or an AMD GPU with the HIP backend and hipVS
+  (see "On AMD GPUs (hipVS)" below).
 * The cuVS C library, `libcuvs_c.so` (bindings written against cuVS 26.08). For example:
 
   ```bash

@@ -625,7 +625,7 @@ any extra synchronisation:
         .task("bias",  Chain::bias, projected, result, 0.25f)                    // JIT SIMT
         .transferToHost(DataTransferMode.EVERY_EXECUTION, result);
 
-The intermediates never leave the device. ``withCUDAGraph()`` captures the whole pipeline into one
+The intermediates never leave the device. ``withGraphCapture()`` captures the whole pipeline into one
 CUDA graph, tile task included, and ``withIntraPlanConcurrency()`` works as usual.
 
 Known limitations
