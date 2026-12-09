@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
+import uk.ac.manchester.tornado.api.TornadoExecutionResult;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
@@ -140,5 +141,44 @@ public class TestCUDAReadbackOrdering extends TornadoTestBase {
             }
         }
         assertEquals(0, mismatches, "elements not on the host when execute() returned");
+    }
+
+    /**
+     * An on-demand {@code transferToHost} after {@code execute()} must return the data of that
+     * execution, even when the kernels that produced it ran on other streams.
+     */
+    @Test
+    public void testOnDemandTransferToHostAfterExecute() throws TornadoExecutionPlanException {
+        assertCUDA();
+        IntArray tag = new IntArray(1);
+        IntArray a = new IntArray(N);
+        IntArray b = new IntArray(N);
+        IntArray c = new IntArray(N);
+        int[] expectedA = reference(1);
+        int[] expectedB = reference(2);
+
+        TaskGraph taskGraph = new TaskGraph("s1") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, tag) //
+                .task("a", TestCUDAReadbackOrdering::delay, tag, a, N, ITERATIONS, 1) //
+                .task("b", TestCUDAReadbackOrdering::delay, tag, b, N, ITERATIONS, 2) //
+                .task("c", TestCUDAReadbackOrdering::combine, a, b, c, N);
+
+        long mismatches = 0;
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.withIntraPlanConcurrency();
+            for (int t = 0; t < WARMUP + TRIALS; t++) {
+                int tg = t + 1;
+                tag.set(0, tg);
+                c.init(SENTINEL);
+                TornadoExecutionResult result = plan.execute();
+                result.transferToHost(c);
+                for (int i = 0; i < N; i++) {
+                    if (c.get(i) != (expectedA[i] ^ tg) + (expectedB[i] ^ tg)) {
+                        mismatches++;
+                    }
+                }
+            }
+        }
+        assertEquals(0, mismatches, "elements of the on-demand transferToHost not from this execution");
     }
 }

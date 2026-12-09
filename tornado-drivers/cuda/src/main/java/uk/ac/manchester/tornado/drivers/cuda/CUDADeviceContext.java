@@ -364,6 +364,32 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
         return commandQueueTable.get(executionPlanId).get(context.devices().get(getDeviceIndex()), context);
     }
 
+    /**
+     * Makes {@code target} wait, on the device, for the work enqueued so far on every other queue of
+     * the plan (default, role and COMPUTE-pool queues). Dirty flags are left untouched.
+     */
+    private void waitForPlanQueues(long executionPlanId, CUDACommandQueue target) {
+        List<CUDACommandQueue> sources = new ArrayList<>();
+        sources.add(getCommandQueue(executionPlanId));
+        EnumMap<CUDAStreamType, CUDACommandQueue> roles = roleQueueTable.get(executionPlanId);
+        if (roles != null) {
+            sources.addAll(roles.values());
+        }
+        List<CUDACommandQueue> pool = computePool.get(executionPlanId);
+        if (pool != null) {
+            synchronized (pool) {
+                sources.addAll(pool);
+            }
+        }
+        for (CUDACommandQueue source : sources) {
+            if (source != target) {
+                long fence = source.recordFenceEvent();
+                target.waitForFenceEvent(fence);
+                CUDACommandQueue.releaseFenceEvent(fence);
+            }
+        }
+    }
+
     private CUDAEventPool getCUDAEventPool(long executionPlanId) {
         if (!oclEventPool.containsKey(executionPlanId)) {
             CUDAEventPool eventPool = new CUDAEventPool(EVENT_WINDOW);
@@ -854,6 +880,12 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
         // no end-of-execution flush follows it. Blocking synchronises only the D2H stream, where every copy-out of the
         // plan runs in order after its producers' events, so earlier asynchronous copy-outs are complete as well.
         boolean blocking = CUDABlocking.TRUE;
+        if (waitEvents == null && isMultiStreamEnabled(executionPlanId)) {
+            // A copy-out with no wait list is an on-demand transferToHost. With tornado.vmflush=false the execution
+            // before it may still run on other streams, so order the D2H stream after every queue of the plan.
+            // isMultiStreamEnabled is false while capturing, so no event is recorded into a CUDA graph.
+            waitForPlanQueues(executionPlanId, commandQueue);
+        }
         return eventPool.registerEvent(commandQueue.enqueueRead(bufferId, blocking, offset, bytes, hostPointer, hostOffset, eventPool.serialiseEvents(waitEvents, commandQueue, isMultiStreamEnabled(executionPlanId))
                 ? eventPool.waitEventsBuffer
                 : null), EventDescriptor.DESC_READ_SEGMENT, commandQueue);
