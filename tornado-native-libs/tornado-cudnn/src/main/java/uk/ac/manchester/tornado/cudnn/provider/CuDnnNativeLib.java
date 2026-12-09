@@ -578,7 +578,7 @@ final class CuDnnNativeLib {
      * The first algorithm cuDNN's heuristics ({@code query}, one of the {@code _v7} queries; the
      * descriptors in its argument order) return that supports the descriptors; its math type is set
      * on {@code convDesc}. The backward results have the forward result's layout. With
-     * {@code -Dtornado.cudnn.deterministic=true} only algorithms cuDNN reports as deterministic are
+     * {@code -Dtornado.dnn.deterministic=true} only algorithms cuDNN reports as deterministic are
      * taken, and with {@code fmaOnly} only algorithms that run in FP32 arithmetic ({@code CUDNN_FMA_MATH}).
      * Returns -1 when none qualifies.
      */
@@ -591,7 +591,7 @@ final class CuDnnNativeLib {
         }
         for (int i = 0; i < count.get(C_INT, 0); i++) {
             MemorySegment result = perf.asSlice((long) i * ALGO_PERF_BYTES, ALGO_PERF_BYTES);
-            boolean deterministic = !Boolean.getBoolean("tornado.cudnn.deterministic") || result.get(C_INT, ALGO_PERF_DETERMINISM) == CUDNN_DETERMINISTIC;
+            boolean deterministic = !DnnOptions.isDeterministic() || result.get(C_INT, ALGO_PERF_DETERMINISM) == CUDNN_DETERMINISTIC;
             boolean math = !fmaOnly || result.get(C_INT, ALGO_PERF_MATH_TYPE) == CUDNN_FMA_MATH;
             if (result.get(C_INT, ALGO_PERF_STATUS) == CUDNN_STATUS_SUCCESS && deterministic && math) {
                 status = (int) SET_CONVOLUTION_MATH_TYPE.invokeExact(convDesc, result.get(C_INT, ALGO_PERF_MATH_TYPE));

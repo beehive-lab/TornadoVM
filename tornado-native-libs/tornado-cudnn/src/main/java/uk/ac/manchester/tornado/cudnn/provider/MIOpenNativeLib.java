@@ -389,7 +389,7 @@ final class MIOpenNativeLib {
      * {@link CuDnnNativeLib#createConvPlan(long, int, int, int, int, int, int, int, int, int, boolean, boolean, int)}
      * on MIOpen: input {@code (n,c,h,w)}, filter {@code (k,c,r,s)}, NCHW/KCRS or, with {@code nhwc},
      * NHWC/KRSC. FP16 tensors accumulate in FP32. The solution is the one MIOpen ranks first for the
-     * shape and direction (with {@code -Dtornado.cudnn.deterministic=true}, among deterministic ones),
+     * shape and direction (with {@code -Dtornado.dnn.deterministic=true}, among deterministic ones),
      * compiled here so that running it later builds no kernels. Returns 0 on failure.
      */
     static long createConvPlan(long handle, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction) {
@@ -417,7 +417,7 @@ final class MIOpenNativeLib {
             if (status == MIOPEN_STATUS_SUCCESS) {
                 status = (int) INIT_CONVOLUTION_DESCRIPTOR.invokeExact(convDesc, MIOPEN_CONVOLUTION, pad, pad, stride, stride, 1, 1);
             }
-            if (status == MIOPEN_STATUS_SUCCESS && Boolean.getBoolean("tornado.cudnn.deterministic")) {
+            if (status == MIOPEN_STATUS_SUCCESS && DnnOptions.isDeterministic()) {
                 status = (int) SET_CONVOLUTION_ATTRIBUTE.invokeExact(convDesc, MIOPEN_CONVOLUTION_ATTRIB_DETERMINISTIC, 1);
             }
             MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);
