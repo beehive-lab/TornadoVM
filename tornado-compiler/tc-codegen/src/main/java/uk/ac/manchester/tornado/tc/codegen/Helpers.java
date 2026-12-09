@@ -38,6 +38,42 @@ final class Helpers {
         return CUDA.keySet();
     }
 
+    /**
+     * Rounds a float to TF32 for the TF32 MMA operands: to nearest, ties away from zero, as
+     * {@code cvt.rna.tf32.f32}. A finite value gets half a TF32 unit in the last place added; mma.sync
+     * ignores the low 13 bits of a .tf32 register, so it multiplies the rounded value. Infinities and
+     * NaNs pass unchanged. The add is predicated in place (one FSETP and one IADD on sm_80, where
+     * cvt.rna.tf32 takes about four). tc_tf32_exact also clears the low bits, for values stored back to
+     * memory. Guarded: several helpers use them.
+     */
+    private static final String TF32_COMMON_CUDA = """
+                    #ifndef TC_TF32_COMMON
+                    #define TC_TF32_COMMON
+                    __device__ static inline int tc_tf32(float x) {
+                      unsigned u = __float_as_uint(x);
+                      asm("{ .reg .pred p; .reg .f32 ax; abs.f32 ax, %1; setp.lt.f32 p, ax, 0f7F800000; @p add.u32 %0, %0, 4096; }" : "+r"(u) : "f"(x));
+                      return (int) u;
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x) & 0xffffe000u);
+                    }
+                    #endif
+                    """;
+
+    /** {@link #TF32_COMMON_CUDA} in C: add half a TF32 unit in the last place to the magnitude, then truncate; NaN and infinity unchanged. */
+    private static final String TF32_COMMON_HIP = """
+                    #ifndef TC_TF32_COMMON
+                    #define TC_TF32_COMMON
+                    __device__ static inline int tc_tf32(float x) {
+                      unsigned u = __float_as_uint(x);
+                      return (u & 0x7f800000u) == 0x7f800000u ? (int) u : (int) ((u + 0x1000u) & 0xffffe000u);
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x));
+                    }
+                    #endif
+                    """;
+
     private static final Map<String, String> CUDA = Map.ofEntries(
             Map.entry("tc_fragment", fragmentCuda()),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
@@ -221,6 +257,57 @@ final class Helpers {
                     __device__ static inline float4 tc_mma_m16n8k32_e5m2(int4 a, int2 b, float4 c) {
                       float4 d;
                       asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e5m2.e5m2.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"
+                                   : "=f"(d.x), "=f"(d.y), "=f"(d.z), "=f"(d.w)
+                                   : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b.x), "r"(b.y), "f"(c.x), "f"(c.y), "f"(c.z), "f"(c.w));
+                      return d;
+                    }
+                    """),
+            // TF32 m16n8k8. A (row-major) and B (n-major) f32 tiles are read with ldmatrix as pairs of b16:
+            // a 32-bit element is one b16 pair, so lane l gets row l/4, element l%4 of each 8 x 4 sub-matrix.
+            Map.entry("tc_tf32", TF32_COMMON_CUDA),
+            Map.entry("tc_mma_load_a_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline int4 tc_mma_load_a_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned row = ((group & 1u) << 3) + (lane & 7u);
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + row * (unsigned) (k * 4) + ((group >> 1) << 4));
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline int2 tc_mma_load_b_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + (lane & 7u) * (unsigned) (k * 4) + (((lane >> 3) & 1u) << 4));
+                      int2 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0,%1}, [%2];" : "=r"(b.x), "=r"(b.y) : "r"(address));
+                      return make_int2(tc_tf32(__int_as_float(b.x)), tc_tf32(__int_as_float(b.y)));
+                    }
+                    """),
+            // Rounds four floats of a local array to TF32 in place (one 16-byte load and store).
+            Map.entry("tc_round_local_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      float4 v = *(float4 *) p;
+                      *(float4 *) p = make_float4(tc_tf32_exact(v.x), tc_tf32_exact(v.y), tc_tf32_exact(v.z), tc_tf32_exact(v.w));
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k8_tf32", """
+                    __device__ static inline float4 tc_mma_m16n8k8_tf32(int4 a, int2 b, float4 c) {
+                      float4 d;
+                      asm volatile("mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"
                                    : "=f"(d.x), "=f"(d.y), "=f"(d.z), "=f"(d.w)
                                    : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b.x), "r"(b.y), "f"(c.x), "f"(c.y), "f"(c.z), "f"(c.w));
                       return d;
@@ -670,6 +757,58 @@ final class Helpers {
                       r.x = (int) (p[0] | ((unsigned) p[l] << 16));
                       r.y = (int) (p[8 * l] | ((unsigned) p[9 * l] << 16));
                       return r;
+                    }
+                    """),
+            // TF32 m16n8k8 without matrix instructions: the loads read what ldmatrix would, and the product is
+            // FP32 arithmetic on the TF32-rounded operands, each lane fetching the A and B values it needs.
+            Map.entry("tc_tf32", TF32_COMMON_HIP),
+            Map.entry("tc_mma_load_a_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline int4 tc_mma_load_a_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const float *p = (const float *) tile + t;
+                      return make_int4(tc_tf32(p[g * k]), tc_tf32(p[(g + 8u) * k]), tc_tf32(p[g * k + 4u]), tc_tf32(p[(g + 8u) * k + 4u]));
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline int2 tc_mma_load_b_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const float *p = (const float *) tile + g * k + t;
+                      return make_int2(tc_tf32(p[0]), tc_tf32(p[4]));
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                        v[j] = *(const int *) ((const char *) tile + o);
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_round_local_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      for (int lane4 = 0; lane4 < 4; lane4++) p[lane4] = tc_tf32_exact(p[lane4]);
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k8_tf32", """
+                    __device__ static inline float4 tc_mma_m16n8k8_tf32(int4 a, int2 b, float4 c) {
+                      int lane = (int) (threadIdx.x & 31u), g = lane >> 2, t = lane & 3;
+                      float4 d = c;
+                      for (int kk = 0; kk < 8; kk++) {
+                        int lo = kk < 4, q = kk & 3;
+                        float a0 = __int_as_float(__shfl(lo ? a.x : a.z, 4 * g + q, 32));
+                        float a1 = __int_as_float(__shfl(lo ? a.y : a.w, 4 * g + q, 32));
+                        float b0 = __int_as_float(__shfl(lo ? b.x : b.y, 8 * t + q, 32));
+                        float b1 = __int_as_float(__shfl(lo ? b.x : b.y, 8 * t + 4 + q, 32));
+                        d.x += a0 * b0;
+                        d.y += a0 * b1;
+                        d.z += a1 * b0;
+                        d.w += a1 * b1;
+                      }
+                      return d;
                     }
                     """),
             Map.entry("tc_mma_m16n8k16", MMA_COMMON + """

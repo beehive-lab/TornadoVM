@@ -1581,6 +1581,7 @@ final class Translator {
         switch (binding.get()) {
             case Intrinsic(var name, var type, var immediates) -> {
                 var operands = insn.opcode() == INVOKESTATIC ? args : args.subList(1, args.size());
+                checkMmaShape(name, operands, insn.bci());
                 var result = builder.intrinsic(name, immediates, type, operands);
                 if (result.producesValue()) {
                     push(result);
@@ -1839,6 +1840,25 @@ final class Translator {
             result.add(descriptor.substring(start, i));
         }
         return result;
+    }
+
+    /** The one {@code MMAShape} each fixed-shape MMA intrinsic computes, by intrinsic name. */
+    private static final java.util.Map<String, String> MMA_SHAPES = java.util.Map.of("tornado.mma.m16n8k8_tf32", "M16N8K8");
+
+    /**
+     * Refuses an MMA call whose {@code MMAShape} argument (an enum constant, so its ordinal here) is not
+     * the shape the intrinsic computes: the shape operand is otherwise ignored, so a wrong one would run
+     * the other shape without a word.
+     */
+    private void checkMmaShape(String name, List<Value> operands, int bci) {
+        var expected = MMA_SHAPES.get(name);
+        if (expected == null || !(operands.get(operands.size() - 1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var ordinal))) {
+            return;
+        }
+        var shapes = source.enumInfo(Bindings.MMA_SHAPE);
+        if (shapes.isPresent() && ordinal != shapes.get().constants().indexOf(expected)) {
+            throw error("TC-E1016", "this MMA computes MMAShape." + expected + "; the call passes MMAShape." + shapes.get().constants().get((int) ordinal), bci);
+        }
     }
 
     private FrontendError error(String code, String message, int bci) {
