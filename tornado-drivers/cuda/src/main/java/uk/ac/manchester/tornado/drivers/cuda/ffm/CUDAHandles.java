@@ -78,6 +78,11 @@ public final class CUDAHandles {
         return OBJECTS.remove(handle);
     }
 
+    /** Counts the event handles currently owned by the backend. */
+    public static long liveEventCount() {
+        return OBJECTS.values().stream().filter(Event.class::isInstance).count();
+    }
+
     /** A CUDA device: the driver's {@code CUdevice} plus the ordinal it was enumerated at. */
     public record Device(int device, int ordinal) {
     }

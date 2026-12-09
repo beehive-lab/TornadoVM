@@ -639,7 +639,15 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
             buffer[++index] = event;
         }
         buffer[0] = index;
-        defaultQueue.enqueueBarrier(buffer);
+        // The default queue owns the waits. No caller needs its completion event.
+        long barrierEvent = defaultQueue.enqueueBarrier(buffer);
+        if (barrierEvent > 0) {
+            try {
+                CUDAEvent.clReleaseEvent(barrierEvent);
+            } catch (uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException e) {
+                throw new uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException(e.getMessage());
+            }
+        }
     }
 
     public int enqueueWriteBuffer(long executionPlanId, long bufferId, long deviceOffset, long bytes, long hostPointer, long hostOffset, int[] waitEvents) {
