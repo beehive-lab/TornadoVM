@@ -135,7 +135,7 @@ public class TestConcurrentCudaGraphCapture extends TornadoTestBase {
             gridScheduler.addWorkerGrid(name + "." + task, worker);
         }
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withDevice(device).withGridScheduler(gridScheduler).withCUDAGraph();
+            plan.withDevice(device).withGridScheduler(gridScheduler).withGraphCapture();
             start.await();
             for (int execution = 0; execution < EXECUTIONS; execution++) {
                 input.init(execution);

@@ -409,7 +409,7 @@ public class TestCUDAStreams extends TornadoTestBase {
 
         ImmutableTaskGraph itg = tg.snapshot();
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg)) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int i = 0; i < GRAPH_REPLAYS; i++) {
                 plan.execute();
             }
@@ -446,7 +446,7 @@ public class TestCUDAStreams extends TornadoTestBase {
 
         ImmutableTaskGraph itg = tg.snapshot();
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg)) {
-            plan.withIntraPlanConcurrency().withCUDAGraph();
+            plan.withIntraPlanConcurrency().withGraphCapture();
             for (int i = 0; i < GRAPH_REPLAYS; i++) {
                 float xValue = 1.0f + i;
                 float yValue = 2.0f + i;
@@ -486,7 +486,7 @@ public class TestCUDAStreams extends TornadoTestBase {
 
         ImmutableTaskGraph itg = tg.snapshot();
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg)) {
-            plan.withIntraPlanConcurrency().withCUDAGraph().withProfiler(ProfilerMode.SILENT);
+            plan.withIntraPlanConcurrency().withGraphCapture().withProfiler(ProfilerMode.SILENT);
             for (int i = 0; i < GRAPH_REPLAYS; i++) {
                 float xValue = 1.0f + i;
                 float yValue = 2.0f + i;

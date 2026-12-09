@@ -70,7 +70,7 @@ public class BenchmarkNcclAllReduce {
 
     private static TornadoExecutionPlan graphIfRequested(TornadoExecutionPlan plan) {
         if (CUDA_GRAPH) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
         }
         return plan;
     }

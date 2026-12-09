@@ -20,6 +20,13 @@ package uk.ac.manchester.tornado.api.plan.types;
 import uk.ac.manchester.tornado.api.ExecutionPlanType;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 
+/**
+ * The plan type returned by the deprecated {@link TornadoExecutionPlan#withCUDAGraph()}.
+ *
+ * @deprecated since 8.3.0. Graph capture is not CUDA-only: use {@link TornadoExecutionPlan#withGraphCapture()}, which
+ *     returns {@link WithGraphCapture}. Kept so that {@code instanceof WithCUDAGraph} checks keep working.
+ */
+@Deprecated(since = "8.3.0")
 public final class WithCUDAGraph extends ExecutionPlanType {
 
     public WithCUDAGraph(TornadoExecutionPlan parent) {

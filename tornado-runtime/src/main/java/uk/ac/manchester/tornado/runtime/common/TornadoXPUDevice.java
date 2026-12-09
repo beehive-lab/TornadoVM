@@ -301,6 +301,14 @@ public interface TornadoXPUDevice extends TornadoDevice {
     }
 
     /**
+     * The public form of {@link #supportsExecutionGraphs()}: true for the CUDA and HIP backends.
+     */
+    @Override
+    default boolean supportsGraphCapture() {
+        return supportsExecutionGraphs();
+    }
+
+    /**
      * Begin capturing device operations into an execution graph.
      * After this call, all device operations submitted through the normal
      * transfer and launch paths are recorded rather than executed,

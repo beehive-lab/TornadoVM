@@ -354,7 +354,7 @@ public class TestArrays extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.withCUDAGraph();
+            executionPlan.withGraphCapture();
             executionPlan.execute();
         }
 
@@ -390,7 +390,7 @@ public class TestArrays extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.withCUDAGraph();
+            executionPlan.withGraphCapture();
             for (int i = 0; i < 10; i++) {
                 executionPlan.execute();
             }
@@ -463,7 +463,7 @@ public class TestArrays extends TornadoTestBase {
         grid.addWorkerGrid("g1.t2", wg1);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg0, itg1)) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
 
             for (int iter = 0; iter < 3; iter++) {
                 final float val = iter + 1;
@@ -527,7 +527,7 @@ public class TestArrays extends TornadoTestBase {
         grid.addWorkerGrid("g1.t1", wg);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg0, itg1)) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
 
             for (int iter = 0; iter < 3; iter++) {
                 final float val = iter + 1;

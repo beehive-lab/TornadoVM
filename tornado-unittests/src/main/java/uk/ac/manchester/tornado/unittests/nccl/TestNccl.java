@@ -182,7 +182,7 @@ public class TestNccl extends TornadoTestBase {
                 plans[rank] = new TornadoExecutionPlan(graphOfRank.apply(rank, name).snapshot());
                 plans[rank].withDevice(devices[rank]).withGridScheduler(gridScheduler);
                 if (cudaGraph) {
-                    plans[rank].withCUDAGraph();
+                    plans[rank].withGraphCapture();
                 }
             }
             try (NcclPlanGroup ranks = new NcclPlanGroup(plans)) {
@@ -716,7 +716,7 @@ public class TestNccl extends TornadoTestBase {
                 gridScheduler.addWorkerGrid(name + "a.k0", worker(SIZE));
                 gridScheduler.addWorkerGrid(name + "b.k0", worker(SIZE));
                 plans[rank] = new TornadoExecutionPlan(fill.snapshot(), sum.snapshot());
-                plans[rank].withDevice(pair[rank]).withGridScheduler(gridScheduler).withCUDAGraph();
+                plans[rank].withDevice(pair[rank]).withGridScheduler(gridScheduler).withGraphCapture();
             }
             try (NcclPlanGroup ranks = new NcclPlanGroup(plans)) {
                 for (int step = 0; step < 3; step++) {

@@ -970,7 +970,7 @@ public class TornadoVMInterpreter {
             // there is nothing to compile and no kernel stack frame is needed.
             // The native context (e.g., cuBLAS handle + workspace) is created
             // eagerly here: this method also runs in the pre-compile pass before
-            // CUDA graph capture starts, and native handle creation allocates
+            // execution-graph (CUDA/HIP) capture starts, and native handle creation allocates
             // device memory, which is illegal inside a capture region.
             libraryTasks.prepare(libraryTask);
             return new XPUExecutionFrame(null, waitList);

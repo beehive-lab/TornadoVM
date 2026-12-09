@@ -60,9 +60,13 @@ class TornadoExecutor {
         }
     }
 
-    public void withCUDAGraph() {
-        refuseDeviceViews("withCUDAGraph");
-        immutableTaskGraphList.forEach(ImmutableTaskGraph::withCUDAGraph);
+    public void withGraphCapture() {
+        refuseDeviceViews("graph capture (withGraphCapture)");
+        immutableTaskGraphList.forEach(ImmutableTaskGraph::withGraphCapture);
+    }
+
+    public void withoutGraphCapture() {
+        immutableTaskGraphList.forEach(ImmutableTaskGraph::withoutGraphCapture);
     }
 
     /**

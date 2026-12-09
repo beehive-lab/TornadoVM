@@ -333,7 +333,7 @@ public class TestCuFft extends TornadoTestBase {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, restored);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 for (int i = 0; i < 2 * N; i++) {
                     input.set(i, original.get(i));

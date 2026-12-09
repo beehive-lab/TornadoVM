@@ -207,7 +207,7 @@ public class TestTileMixedPipelines extends TornadoTestBase {
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(grid);
             if (cudaGraph) {
-                plan.withCUDAGraph();
+                plan.withGraphCapture();
             }
             plan.execute();
             if (cudaGraph) {

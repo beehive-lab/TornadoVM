@@ -354,7 +354,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = buildGraph("copyInCudaGraph", weights, input, output).snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.withCUDAGraph();
+            executionPlan.withGraphCapture();
             executionPlan.transferToDevice();
 
             // Iteration 0 captures, the rest replay; the upload must not have disturbed either.
@@ -395,7 +395,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
         GridScheduler gridScheduler = new GridScheduler("copyInCudaGraphContext.t", workerGrid);
 
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            executionPlan.withCUDAGraph().withGridScheduler(gridScheduler);
+            executionPlan.withGraphCapture().withGridScheduler(gridScheduler);
             executionPlan.transferToDevice();
 
             for (int iteration = 0; iteration < 4; iteration++) {
@@ -425,7 +425,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = buildGraph("copyInCudaGraphTargeted", weights, input, output).snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.withCUDAGraph();
+            executionPlan.withGraphCapture();
 
             // Captures on the first execution.
             executionPlan.execute();

@@ -498,7 +498,7 @@ public class TestDynamicParallelism extends TornadoTestBase {
                 .task("t0", TestDynamicParallelism::singleLaunchParent, new KernelContext(), a, n) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, a);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withGridScheduler(grid("t0", 32, 32)).withCUDAGraph();
+            plan.withGridScheduler(grid("t0", 32, 32)).withGraphCapture();
             for (int iteration = 0; iteration < 3; iteration++) {
                 plan.execute();
             }

@@ -29,7 +29,7 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 
 /**
- * The execution graphs (CUDA graphs) of one interpreter: the region being captured, if any, and
+ * The execution graphs (CUDA or HIP graphs) of one interpreter: the region being captured, if any, and
  * the instantiated graphs by id. The first execution captures the bytecodes between
  * CUDA_GRAPH_BEGIN_CAPTURE and CUDA_GRAPH_END_CAPTURE; later executions skip the region and
  * relaunch the graph.

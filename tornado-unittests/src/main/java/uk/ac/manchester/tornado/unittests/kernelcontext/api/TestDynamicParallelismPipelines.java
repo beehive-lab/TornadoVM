@@ -330,7 +330,7 @@ public class TestDynamicParallelismPipelines extends TornadoTestBase {
         grid.addWorkerGrid("chain.consume", worker(n, 256));
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withGridScheduler(grid).withCUDAGraph();
+            plan.withGridScheduler(grid).withGraphCapture();
             for (int iteration = 0; iteration < 5; iteration++) {
                 c.init(-1);
                 plan.execute();
@@ -377,7 +377,7 @@ public class TestDynamicParallelismPipelines extends TornadoTestBase {
         grid.addWorkerGrid("lib.compact", worker(32, 32));
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withGridScheduler(grid).withCUDAGraph();
+            plan.withGridScheduler(grid).withGraphCapture();
             for (int iteration = 0; iteration < 4; iteration++) {
                 for (int i = 0; i < n; i++) {
                     x.set(i, random.nextFloat() - 0.5f);

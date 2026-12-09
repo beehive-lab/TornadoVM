@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.api.plan.types.WithAllGraphs;
 import uk.ac.manchester.tornado.api.plan.types.WithBatch;
 import uk.ac.manchester.tornado.api.plan.types.WithCUDAGraph;
 import uk.ac.manchester.tornado.api.plan.types.WithCUDAPendingLaunchCount;
+import uk.ac.manchester.tornado.api.plan.types.WithGraphCapture;
 import uk.ac.manchester.tornado.api.plan.types.WithClearProfiles;
 import uk.ac.manchester.tornado.api.plan.types.WithCompilerFlags;
 import uk.ac.manchester.tornado.api.plan.types.WithStrictFloatingPoint;
@@ -1158,9 +1159,59 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         return new WithCUDAPendingLaunchCount(this);
     }
 
+    /**
+     * Captures the device work of this plan into an execution graph on its first run, and replays the
+     * captured graph on every later run instead of issuing each copy and kernel launch again. This
+     * removes most of the host-side launch cost of plans with many small kernels.
+     *
+     * <p>
+     * Where it runs:
+     * </p>
+     * <ul>
+     * <li><b>CUDA</b> (NVIDIA): CUDA stream capture, replayed as one CUDA graph launch.</li>
+     * <li><b>HIP</b> (AMD ROCm): HIP stream capture, replayed as one HIP graph launch.</li>
+     * <li><b>Metal, OpenCL, SPIR-V</b>: not supported. The plan runs without capture, with the same
+     * results, and TornadoVM prints one warning per device. Use
+     * {@link uk.ac.manchester.tornado.api.common.TornadoDevice#supportsGraphCapture()} to ask first.</li>
+     * </ul>
+     *
+     * <p>
+     * A captured graph replays the device addresses and launch parameters it was captured with, so
+     * device views ({@link #bindDeviceBuffer}) and {@link #withBatch} are refused together with graph
+     * capture. Allocations and the first upload of each buffer run outside the capture. Default is off.
+     * </p>
+     *
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.3.0
+     */
+    public TornadoExecutionPlan withGraphCapture() {
+        tornadoExecutor.withGraphCapture();
+        return new WithGraphCapture(this);
+    }
+
+    /**
+     * Turns graph capture off for this plan (see {@link #withGraphCapture()}). A plan that has already
+     * run is compiled again without capture at its next run, and its captured graphs are released.
+     *
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.3.0
+     */
+    public TornadoExecutionPlan withoutGraphCapture() {
+        tornadoExecutor.withoutGraphCapture();
+        return this;
+    }
+
+    /**
+     * Enables execution-graph capture. Despite its name this is not CUDA-only: it is the same as
+     * {@link #withGraphCapture()}, and runs on CUDA and HIP, and uncaptured (with a warning) on Metal and
+     * OpenCL.
+     *
+     * @return {@link WithCUDAGraph}, so that existing {@code instanceof} checks keep working.
+     * @deprecated since 8.3.0, use {@link #withGraphCapture()}.
+     */
+    @Deprecated(since = "8.3.0")
     public TornadoExecutionPlan withCUDAGraph() {
-        //TODO: include a check to verify that the BACKEND is CUDA
-        tornadoExecutor.withCUDAGraph();
+        tornadoExecutor.withGraphCapture();
         return new WithCUDAGraph(this);
     }
 

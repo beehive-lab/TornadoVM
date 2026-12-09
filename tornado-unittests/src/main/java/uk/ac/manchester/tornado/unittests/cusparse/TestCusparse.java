@@ -330,7 +330,7 @@ public class TestCusparse extends TornadoTestBase {
                 .libraryTask("spmv", Cusparse::cusparseSpMV, a.rows, a.cols, a.nnz, a.rowOffsets, a.colInd, a.values, x, y) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 assertClose(256, expected, y);

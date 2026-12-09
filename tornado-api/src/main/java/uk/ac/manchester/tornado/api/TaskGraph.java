@@ -1165,8 +1165,12 @@ public class TaskGraph implements TaskGraphInterface {
         taskGraphImpl.withPreCompilation(executionPackage);
     }
 
-    void withCUDAGraph() {
-        taskGraphImpl.withCUDAGraph();
+    void withGraphCapture() {
+        taskGraphImpl.withGraphCapture();
+    }
+
+    void withoutGraphCapture() {
+        taskGraphImpl.withoutGraphCapture();
     }
 
     void withCUDAPendingLaunchCount(int count) {

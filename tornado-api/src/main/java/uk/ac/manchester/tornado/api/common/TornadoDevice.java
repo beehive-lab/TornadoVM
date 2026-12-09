@@ -31,6 +31,18 @@ import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 public interface TornadoDevice {
 
     /**
+     * Whether this device can capture a plan's device work into an execution graph and replay it, as
+     * requested with {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#withGraphCapture()}. True on
+     * the CUDA and HIP backends. On other devices a plan with graph capture runs without it.
+     *
+     * @return true if graph capture takes effect on this device
+     * @since 8.3.0
+     */
+    default boolean supportsGraphCapture() {
+        return false;
+    }
+
+    /**
      * Whether this device shares memory with the host and its backend supports
      * {@link uk.ac.manchester.tornado.api.TaskGraph#consumeFromUnifiedMemory(Object...)}. When false,
      * a task graph that consumes from unified memory on this device fails when the plan compiles;

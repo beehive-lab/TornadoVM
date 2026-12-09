@@ -121,7 +121,7 @@ public final class LibraryInvocation {
     }
 
     /**
-     * Whether this call is being recorded into a CUDA graph rather than executed
+     * Whether this call is being recorded into an execution graph (CUDA or HIP graph) rather than executed
      * immediately. Device allocations, host synchronisation and stream queries are
      * not capture-safe, so a provider that would need one must reject the call
      * instead of performing it. Sizing work of that kind belongs in

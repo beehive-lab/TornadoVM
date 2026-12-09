@@ -187,7 +187,7 @@ public class TestNvtx extends TornadoTestBase {
                         CuBlasOperation.CUBLAS_OP_T.operation(), SIZE, SIZE, 1.0f, matrix, SIZE, vector, 1, 0.0f, output, 1) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 assertClose(SIZE, expected, output);

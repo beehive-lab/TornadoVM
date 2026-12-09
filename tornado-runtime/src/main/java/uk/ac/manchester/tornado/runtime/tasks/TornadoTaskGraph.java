@@ -147,7 +147,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
-    private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
+    private static final String DEVICE_VIEWS_REFUSE_GRAPH_CAPTURE = "Device views do not support graph capture (withGraphCapture): a captured graph would ignore a rebinding, and replay it without checking the binding";
     private static final CompileInfo COMPILE_ONLY = new CompileInfo(true, false);
     private static final CompileInfo COMPILE_AND_UPDATE = new CompileInfo(true, true);
     private static final CompileInfo NOT_COMPILE_UPDATE = new CompileInfo(false, false);
@@ -213,6 +213,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
+    private boolean graphCaptureModeChanged;
     private boolean isFinished;
     private GridScheduler gridScheduler;
     private ProfilerMode profilerMode;
@@ -1117,6 +1118,15 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private boolean compileComputeGraphToTornadoVMBytecode() {
         CompileInfo compileInfo = extractCompileInfo();
+        if (graphCaptureModeChanged) {
+            graphCaptureModeChanged = false;
+            for (TornadoVM compiledVM : vmTable.values()) {
+                compiledVM.destroyExecutionGraphs();
+            }
+            if (!compileInfo.compile) {
+                compileInfo = COMPILE_ONLY;
+            }
+        }
         if (compileInfo.compile) {
             timeProfiler.start(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
             executionContext.scheduleTaskToDevices();
@@ -1373,9 +1383,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     /**
      * Refuses the execution modes that cannot honour a device view's binding, before any bytecode for
-     * them exists. A batch splits an allocation TornadoVM does not own. A captured CUDA graph keeps the
-     * address it was captured with and replays without allocating, so a rebinding would be ignored and
-     * its binding would not be checked again. {@link #withBatch} and {@link #withCUDAGraph} refuse a
+     * them exists. A batch splits an allocation TornadoVM does not own. A captured execution graph keeps
+     * the address it was captured with and replays without allocating, so a rebinding would be ignored
+     * and its binding would not be checked again. {@link #withBatch} and {@link #withGraphCapture} refuse a
      * graph that has its views by then; this covers views the graph got afterwards.
      */
     private void validateDeviceViews() {
@@ -1386,7 +1396,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_BATCH);
         }
         if (executionContext.isExecutionGraphEnabled()) {
-            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_CUDA_GRAPH);
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_GRAPH_CAPTURE);
         }
     }
 
@@ -2581,12 +2591,28 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     @Override
-    public void withCUDAGraph() {
-        // A plan that has run does not compile again for this, so validateDeviceViews would be too late.
+    public void withGraphCapture() {
+        // validateDeviceViews runs only when the graph compiles, so refuse here too.
         if (hasDeviceViews()) {
-            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_CUDA_GRAPH);
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_GRAPH_CAPTURE);
         }
-        executionContext.setExecutionGraphEnabled(true);
+        setGraphCapture(true);
+    }
+
+    @Override
+    public void withoutGraphCapture() {
+        setGraphCapture(false);
+    }
+
+    /**
+     * Sets the graph-capture mode. The mode is compiled into the bytecode, so a change after the graph
+     * has compiled makes the next run compile it again; the graphs captured so far are released then.
+     */
+    private void setGraphCapture(boolean enabled) {
+        if (executionContext.isExecutionGraphEnabled() != enabled && vm != null) {
+            graphCaptureModeChanged = true;
+        }
+        executionContext.setExecutionGraphEnabled(enabled);
     }
 
     @Override

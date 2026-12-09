@@ -643,7 +643,7 @@ public class TestCuBlas extends TornadoTestBase {
         matrixVectorJava(matrixPlusOne, vector, expected, SIZE, SIZE);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             // Iteration 0 captures, the rest replay
             for (int it = 0; it < 5; it++) {
                 for (int i = 0; i < SIZE * SIZE; i++) {
@@ -994,7 +994,7 @@ public class TestCuBlas extends TornadoTestBase {
                 .libraryTask("dot", CuBlas::cublasSdot, n, x, 1, y, 1, result) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, result);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 assertEquals(expected, result.get(0), 1e-3f * Math.max(1.0f, Math.abs(expected)));
@@ -1066,7 +1066,7 @@ public class TestCuBlas extends TornadoTestBase {
                 .libraryTask("amax", CuBlas::cublasIsamax, n, x, 1, result) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, result);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 assertEquals(peakAt + 1, result.get(0));

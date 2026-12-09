@@ -134,7 +134,7 @@ public class TileChainBenchmark {
     private static double time(TaskGraph graph, GridScheduler grid, int iterations, boolean cudaGraph) throws TornadoExecutionPlanException {
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             TornadoExecutionPlan configured = cudaGraph
-                    ? plan.withGridScheduler(grid).withCUDAGraph()
+                    ? plan.withGridScheduler(grid).withGraphCapture()
                     : plan.withGridScheduler(grid);
             // Warm up: JIT, nvcc for the tile kernel, and the capture itself.
             for (int i = 0; i < 20; i++) {

@@ -168,7 +168,7 @@ public class TestTcDynamicShapes extends TornadoTestBase {
             scheduler.addWorkerGrid("graph" + k + ".t0", grid);
             scheduler.addWorkerGrid("graph" + k + ".t1", grid);
             try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-                plan.withDynamicShapes().withCUDAGraph().withGridScheduler(scheduler);
+                plan.withDynamicShapes().withGraphCapture().withGridScheduler(scheduler);
                 for (int iteration = 0; iteration < 3; iteration++) {
                     for (int i = 0; i < n; i++) {
                         in.set(i, i * 0.25f + iteration);

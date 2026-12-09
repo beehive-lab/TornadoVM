@@ -306,7 +306,7 @@ public class TileTransformerBlock {
             return TileExamples.time(graph, grid, iterations);
         }
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-            plan.withGridScheduler(grid).withCUDAGraph();
+            plan.withGridScheduler(grid).withGraphCapture();
             plan.execute();
             long start = System.nanoTime();
             for (int i = 0; i < iterations; i++) {

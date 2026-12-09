@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.plan.types.WithDevice;
 import uk.ac.manchester.tornado.api.plan.types.WithDynamicShapes;
 import uk.ac.manchester.tornado.api.plan.types.WithFreeDeviceMemory;
 import uk.ac.manchester.tornado.api.plan.types.WithGraph;
+import uk.ac.manchester.tornado.api.plan.types.WithGraphCapture;
 import uk.ac.manchester.tornado.api.plan.types.WithGridScheduler;
 import uk.ac.manchester.tornado.api.plan.types.WithIntraPlanConcurrency;
 import uk.ac.manchester.tornado.api.plan.types.WithMemoryLimit;
@@ -54,7 +55,7 @@ public abstract sealed class ExecutionPlanType extends TornadoExecutionPlan //
         OffThreadInfo, WithAllGraphs, WithPreCompilation, WithBatch, WithClearProfiles, WithCompilerFlags, WithStrictFloatingPoint, WithDynamicShapes, //
         WithConcurrentDevices, WithDefaultScheduler, WithDevice,  //
         WithFreeDeviceMemory, WithGraph, WithGridScheduler, WithMemoryLimit, WithPrintKernel, WithProfiler, //
-        WithResetDevice, WithThreadInfo, WithWarmUpIterations, WithWarmUpTime, WithCUDAGraph, WithCUDAPendingLaunchCount, WithIntraPlanConcurrency, //
+        WithResetDevice, WithThreadInfo, WithWarmUpIterations, WithWarmUpTime, WithCUDAGraph, WithGraphCapture, WithCUDAPendingLaunchCount, WithIntraPlanConcurrency, //
         WithStagedTransfers, WithPlanResultsHistory, OffPlanResultsHistory { //
 
     public ExecutionPlanType(TornadoExecutionPlan parentNode) {

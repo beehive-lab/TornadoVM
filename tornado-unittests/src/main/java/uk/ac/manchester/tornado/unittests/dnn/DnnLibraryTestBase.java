@@ -725,7 +725,7 @@ public abstract class DnnLibraryTestBase extends TornadoTestBase {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 for (int i = 0; i < expected.getSize(); i++) {
@@ -764,7 +764,7 @@ public abstract class DnnLibraryTestBase extends TornadoTestBase {
         }
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graphs[0].snapshot(), graphs[1].snapshot(), graphs[2].snapshot(), graphs[3].snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 3; it++) {
                 plan.execute();
                 for (int g = 0; g < count; g++) {

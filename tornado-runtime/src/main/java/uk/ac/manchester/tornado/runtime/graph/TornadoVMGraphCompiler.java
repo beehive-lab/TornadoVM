@@ -23,6 +23,8 @@ package uk.ac.manchester.tornado.runtime.graph;
 import java.nio.BufferOverflowException;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -46,6 +48,8 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.TaskNode;
 
 public class TornadoVMGraphCompiler {
     private static final AtomicInteger nextGraphId = new AtomicInteger(0);
+    /** Devices already warned that they run graph-capture plans uncaptured: one warning per device. */
+    private static final Set<String> devicesWarnedWithoutGraphCapture = ConcurrentHashMap.newKeySet();
     /**
      * It generates the TornadoVM byte-codes from a Tornado Task Graph.
      *
@@ -80,6 +84,10 @@ public class TornadoVMGraphCompiler {
 
         new TornadoLogger().debug("Compiling bytecodes...");
 
+        // Graph capture is requested per plan but implemented only by some backends (CUDA, HIP). On a
+        // device without it the plan compiles to the ordinary, uncaptured bytecode.
+        final boolean useGraphCapture = executionContext.isExecutionGraphEnabled() && shouldEmitExecutionGraphBytecodes(executionContext);
+
         int graphId = nextGraphId.getAndIncrement();
         for (int i = 0; i < tornadoVMBytecodeResults.length; i++) {
 
@@ -89,9 +97,8 @@ public class TornadoVMGraphCompiler {
             try {
                 // Generate Context + BEGIN bytecode
                 tornadoVMBytecodeBuilder.begin(1, 1, intermediateTornadoGraph.getNumberOfDependencies() + 1);
-                boolean useCUDAGraphs = executionContext.isExecutionGraphEnabled();
                 boolean noBatches = executionContext.getBatchSize() == TornadoExecutionContext.INIT_VALUE;
-                if (noBatches && useCUDAGraphs) {
+                if (noBatches && useGraphCapture) {
                     // Phase 1: Emit allocation nodes outside the capture region.
                     scheduleAndEmitFilteredBytecodes(tornadoVMBytecodeBuilder, graph,
                             intermediateTornadoGraph, 0, 0, 0, i, executionContext,
@@ -141,7 +148,7 @@ public class TornadoVMGraphCompiler {
                 }
 
                 // Last operation -> perform synchronisation
-                if (!useCUDAGraphs) {
+                if (!useGraphCapture) {
                     if (TornadoOptions.ENABLE_STREAM_OUT_BLOCKING) {
                         synchronizeOperationLastByteCode(tornadoVMBytecodeBuilder, intermediateTornadoGraph.getNumberOfDependencies());
                     } else {
@@ -391,11 +398,22 @@ public class TornadoVMGraphCompiler {
         return singleContext || (id >= 0 && id < executionContext.getDevices().size() && asyncNode.getContext().getDevice() == executionContext.getDevices().get(id));
     }
 
+    /**
+     * Whether the device of this graph can capture and replay execution graphs. When it cannot, it
+     * prints one warning per device, and the caller compiles the graph without capture: graph capture
+     * is a performance option, so a plan that asks for it must still run, with the same results, on
+     * Metal, OpenCL and SPIR-V.
+     */
     private static boolean shouldEmitExecutionGraphBytecodes(TornadoExecutionContext executionContext) {
         // Check if the first device supports execution graphs.
-        TornadoDevice device = executionContext.getDeviceOfFirstTask();
-        if (device instanceof TornadoXPUDevice xpuDevice) {
-            return xpuDevice.supportsExecutionGraphs();
+        TornadoDevice device = executionContext.getTaskCount() > 0 ? executionContext.getDeviceOfFirstTask() : null;
+        if (device instanceof TornadoXPUDevice xpuDevice && xpuDevice.supportsExecutionGraphs()) {
+            return true;
+        }
+        String deviceName = device == null ? "unknown device" : device.getDeviceName() + " (" + device.getTornadoVMBackend() + ")";
+        if (devicesWarnedWithoutGraphCapture.add(deviceName)) {
+            System.err.println("[TornadoVM] WARNING: graph capture (withGraphCapture/withCUDAGraph) is supported on the CUDA and HIP backends only; " //
+                    + "plans on " + deviceName + " run without it.");
         }
         return false;
     }

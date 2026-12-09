@@ -101,7 +101,7 @@ public class TestPinnedTransfers extends TornadoTestBase {
             plan = new TornadoExecutionPlan(producer.snapshot(), consumer.snapshot());
             plan.withGridScheduler(grid);
             if (cudaGraph) {
-                plan.withCUDAGraph();
+                plan.withGraphCapture();
             }
         }
 

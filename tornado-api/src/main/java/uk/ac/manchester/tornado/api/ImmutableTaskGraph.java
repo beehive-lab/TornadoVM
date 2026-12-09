@@ -54,8 +54,12 @@ public class ImmutableTaskGraph {
         taskGraph.withPreCompilation(executionPackage);
     }
 
-    void withCUDAGraph() {
-        taskGraph.withCUDAGraph();
+    void withGraphCapture() {
+        taskGraph.withGraphCapture();
+    }
+
+    void withoutGraphCapture() {
+        taskGraph.withoutGraphCapture();
     }
 
     void withCUDAPendingLaunchCount(int count) {

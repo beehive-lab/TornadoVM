@@ -50,7 +50,7 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
  * <li><b>fp16 MMA + cp.async</b> -- {@code asyncCopyToLocal}/{@code asyncCopyCommit}/
  * {@code asyncCopyWaitGroup}: global-to-shared staging bypassing registers (Ampere
  * {@code cp.async}).</li>
- * <li><b>fp16 MMA + CUDA Graphs</b> -- same kernel, executed under {@code withCUDAGraph()} so the
+ * <li><b>fp16 MMA + CUDA Graphs</b> -- same kernel, executed under {@code withGraphCapture()} so the
  * launch sequence is captured once and replayed. Isolates per-launch CPU overhead from kernel
  * time; the win grows as kernels get shorter and more numerous.</li>
  * <li><b>fp16 MMA + XOR swizzle</b> -- {@code swizzleStoreFp16Stride32} + {@code mmaLoadBSwizzled},
@@ -681,7 +681,7 @@ public class LowPrecisionGemmBenchmark {
 
         long[] graphTimes;
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(cudaGraphTaskGraph.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             graphTimes = timePlan(plan, cudaGraphGrid);
         }
         report("fp16 MMA + CUDA Graph", graphTimes[1], graphTimes[0], maxError(cGraph, refA, refB, 2));

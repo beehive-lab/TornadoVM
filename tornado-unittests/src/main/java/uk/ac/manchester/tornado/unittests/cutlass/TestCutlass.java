@@ -625,7 +625,7 @@ public class TestCutlass extends TornadoTestBase {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 assertClose(m * n, expected, c, 1e-4f);
@@ -972,7 +972,7 @@ public class TestCutlass extends TornadoTestBase {
                 .libraryTask("fused", Cutlass::cutlassGemmBiasRelu, m, n, k, a, b, bias, d) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, d);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             for (int it = 0; it < 5; it++) {
                 plan.execute();
                 for (int i = 0; i < m; i++) {

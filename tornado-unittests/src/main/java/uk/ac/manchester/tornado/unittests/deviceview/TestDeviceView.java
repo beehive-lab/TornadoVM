@@ -1047,7 +1047,7 @@ public class TestDeviceView extends TornadoTestBase {
             TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot());
             plan.bindDeviceBuffer(in, pointer, 4L * Float.BYTES, 4, -1, true);
             plan.bindDeviceBuffer(out, pointer, 4L * Float.BYTES, 4, -1, false);
-            assertFails(RuntimeException.class, () -> plan.withCUDAGraph().execute(), "withCUDAGraph");
+            assertFails(RuntimeException.class, () -> plan.withGraphCapture().execute(), "graph capture");
             memory.synchronize();
             assertArrayEquals(filled(4, UNTOUCHED), memory.copyFloatsToHost(pointer, 4), 0.0f);
         } finally {
@@ -1098,7 +1098,7 @@ public class TestDeviceView extends TornadoTestBase {
             memory.synchronize();
             assertArrayEquals(filled(rows, 4.0f), memory.copyFloatsToHost(outPointer, rows), DELTA);
 
-            assertFails(RuntimeException.class, plan::withCUDAGraph, "withCUDAGraph");
+            assertFails(RuntimeException.class, plan::withCUDAGraph, "graph capture");
             assertFails(RuntimeException.class, () -> plan.withBatch("1MB"), "withBatch");
 
             memory.copyToDevice(inPointer, filled(rows, 3.0f));
@@ -1147,7 +1147,7 @@ public class TestDeviceView extends TornadoTestBase {
                 plan.bindDeviceBuffer(in, inPointer, bytes, rows, -1, true);
                 plan.bindDeviceBuffer(out, outPointer, bytes, rows, -1, false);
 
-                assertFails(RuntimeException.class, plan::withCUDAGraph, "withCUDAGraph");
+                assertFails(RuntimeException.class, plan::withGraphCapture, "graph capture");
                 assertFails(RuntimeException.class, () -> plan.withBatch("1MB"), "withBatch");
 
                 plan.execute();

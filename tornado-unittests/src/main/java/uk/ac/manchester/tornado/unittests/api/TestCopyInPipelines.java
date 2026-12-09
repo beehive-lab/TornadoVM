@@ -360,7 +360,7 @@ public class TestCopyInPipelines extends TornadoTestBase {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(producer.snapshot(), consumer.snapshot())) {
-            plan.withCUDAGraph();
+            plan.withGraphCapture();
             plan.transferToDevice();
 
             // Iteration 0 captures both graphs, the rest replay them.
@@ -423,7 +423,7 @@ public class TestCopyInPipelines extends TornadoTestBase {
         gridScheduler.addWorkerGrid("ctxConsumer.consume", workerGrid);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(producer.snapshot(), consumer.snapshot())) {
-            plan.withCUDAGraph().withGridScheduler(gridScheduler);
+            plan.withGraphCapture().withGridScheduler(gridScheduler);
             plan.transferToDevice();
 
             for (int iteration = 0; iteration < 4; iteration++) {

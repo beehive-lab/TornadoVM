@@ -65,7 +65,24 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
 
     void withBatch(String batchSize);
 
-    void withCUDAGraph();
+    /**
+     * Captures this task-graph's device work into an execution graph on its first run and replays it
+     * afterwards, on devices that support it. See {@code TornadoExecutionPlan.withGraphCapture}.
+     */
+    void withGraphCapture();
+
+    /**
+     * Turns graph capture off again: the task-graph is compiled again without capture at its next run.
+     */
+    void withoutGraphCapture();
+
+    /**
+     * @deprecated since 8.3.0, use {@link #withGraphCapture()}.
+     */
+    @Deprecated(since = "8.3.0")
+    default void withCUDAGraph() {
+        withGraphCapture();
+    }
 
     /**
      * Sets the number of device-side kernel launches that may be pending at once (CUDA Dynamic

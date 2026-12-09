@@ -188,7 +188,7 @@ public class TestTileChaining extends TornadoTestBase {
      * Whether a tile kernel can be captured into a CUDA graph is undocumented by NVIDIA, so it
      * is measured rather than assumed. Mechanically it should work: a tile kernel is an ordinary
      * cuLaunchKernel on a stream. If this ever starts failing, the fix is to refuse
-     * withCUDAGraph() on a graph containing a tile task with a clear message, rather than to let
+     * withGraphCapture() on a graph containing a tile task with a clear message, rather than to let
      * it fail obscurely.
      */
     @Test
@@ -208,9 +208,9 @@ public class TestTileChaining extends TornadoTestBase {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-            plan.withGridScheduler(grid).withCUDAGraph().execute();
+            plan.withGridScheduler(grid).withGraphCapture().execute();
             // Execute twice: the second run is the one that replays the captured graph.
-            plan.withGridScheduler(grid).withCUDAGraph().execute();
+            plan.withGridScheduler(grid).withGraphCapture().execute();
         }
 
         for (int i = 0; i < SIZE; i++) {
@@ -261,7 +261,7 @@ public class TestTileChaining extends TornadoTestBase {
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             // First execution captures and instantiates; the rest replay.
             for (int replay = 0; replay < 3; replay++) {
-                plan.withGridScheduler(grid).withCUDAGraph().execute();
+                plan.withGridScheduler(grid).withGraphCapture().execute();
 
                 for (int i = 0; i < SIZE; i++) {
                     float expectedProjection = 0.0f;

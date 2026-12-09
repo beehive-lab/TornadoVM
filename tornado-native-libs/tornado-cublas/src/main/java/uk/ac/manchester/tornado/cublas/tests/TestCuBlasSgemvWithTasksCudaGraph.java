@@ -107,7 +107,7 @@ public class TestCuBlasSgemvWithTasksCudaGraph {
         boolean allCorrect = true;
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
 
-            executionPlan.withCUDAGraph();
+            executionPlan.withGraphCapture();
 
             int it = 0;
             while (it < 10) {
