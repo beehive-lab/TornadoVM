@@ -45,15 +45,6 @@ __TORNADOVM_ENABLE_CONCURRENT__DEVICES__ = " -Dtornado.concurrent.devices=True "
 __TORNADOVM_DUMP_BYTECODES_DIR__ = " -Dtornado.print.bytecodes=True -Dtornado.dump.bytecodes.dir="
 
 # ########################################################
-# LIST OF TORNADOVM PROVIDERS: Set of Java Classes that
-# will be loaded at runtime.
-# ########################################################
-__TORNADOVM_PROVIDERS__ = """\
--Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph \
--Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime \
--Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado """
-
-# ########################################################
 # BACKEND FILES AND MODULES
 # ########################################################
 __COMMON_EXPORTS__ = "/etc/exportLists/common-exports"
@@ -61,7 +52,7 @@ __OPENCL_EXPORTS__ = "/etc/exportLists/opencl-exports"
 __METAL_EXPORTS__ = "/etc/exportLists/metal-exports"
 __CUDA_EXPORTS__ = "/etc/exportLists/cuda-exports"
 __HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
-__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
+__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
 __METAL_MODULE__ = "tornado.drivers.metal"
 __CUDA_MODULE__ = "tornado.drivers.cuda"
@@ -1044,7 +1035,6 @@ class TornadoVMRunnerTool():
         if (args.dump_profiler != None):
             tornadoFlags = tornadoFlags + __TORNADOVM_DUMP_PROFILER__ + args.dump_profiler + " "
 
-        tornadoFlags = tornadoFlags + "-Djava.library.path=" + self.sdk + "/lib "
         if (self.java_version == 8):
             tornadoFlags = tornadoFlags + " -Djava.ext.dirs=" + self.sdk + "/share/java/tornado "
         else:
@@ -1254,7 +1244,7 @@ class TornadoVMRunnerTool():
             javaFlags = javaFlags + __JAVA_PREVIEW_OPTION__
         javaFlags = javaFlags + self.aotCacheFlags(args)
 
-        javaFlags = javaFlags + tornadoFlags + __TORNADOVM_PROVIDERS__ + " "
+        javaFlags = javaFlags + tornadoFlags + " "
 
         common = self.sdk + __COMMON_EXPORTS__
         opencl = self.sdk + __OPENCL_EXPORTS__

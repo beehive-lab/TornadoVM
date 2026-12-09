@@ -148,6 +148,9 @@ final class MetalDialect implements CDialect {
     @Override
     public Optional<String> typeName(Type type, Set<Feature> features) {
         return switch (type) {
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_A) -> Optional.of("tc_frag_a");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_B) -> Optional.of("tc_frag_b");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_ACC) -> Optional.of("tc_frag_acc");
             case Type.FloatType f when f.kind() == Type.FloatType.Kind.F16 -> Optional.of("half");
             case Type.ObjectType o when o.equals(ApiTypes.MATRIX_8X8_FLOAT) -> Optional.of("simdgroup_float8x8");
             case Type.ObjectType o when o.equals(ApiTypes.MATRIX_8X8_HALF) -> Optional.of("simdgroup_half8x8");

@@ -466,7 +466,7 @@ public class CUDACommandQueue extends CommandQueue {
             long start = beginEvent(queue);
             queue.markPending();
             long dispatchStart = System.nanoTime();
-            int result = CUDADriverAPI.cuLaunchKernel(kernel.function, grid[0], grid[1], grid[2], block[0], block[1], block[2], 0, queue.stream(), kernelParameters(arena, kernel),
+            int result = CUDADriverAPI.cuLaunchKernel(kernel.function, grid[0], grid[1], grid[2], block[0], block[1], block[2], kernel.dynamicSharedMemoryBytes, queue.stream(), kernelParameters(arena, kernel),
                     MemorySegment.NULL);
             long launchEvent = endEvent(start, queue, dispatchStart);
             // A failed launch leaves the kernel's outputs untouched. Surfacing it makes the caller
@@ -514,6 +514,7 @@ public class CUDACommandQueue extends CommandQueue {
      */
     private static long transferToDevice(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
+        checkTransfer("cuMemcpyHtoDAsync", queue, hostPointer + hostOffset, devicePointer + deviceOffset, numBytes);
         NVTXAPI.rangePush(transferLabel(WRITE_LABELS, "H2D", numBytes));
         try {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
@@ -542,6 +543,7 @@ public class CUDACommandQueue extends CommandQueue {
     /** Device-to-host counterpart of {@link #transferToDevice}. */
     private static long transferToHost(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
+        checkTransfer("cuMemcpyDtoHAsync", queue, hostPointer + hostOffset, devicePointer + deviceOffset, numBytes);
         NVTXAPI.rangePush(transferLabel(READ_LABELS, "D2H", numBytes));
         try {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
@@ -567,6 +569,19 @@ public class CUDACommandQueue extends CommandQueue {
             return event;
         } finally {
             NVTXAPI.rangePop();
+        }
+    }
+
+    /**
+     * Refuses a copy whose arguments cannot be valid before it reaches the driver, which does not
+     * check them and dies with SIGSEGV instead. User-space host addresses and CUDA device addresses
+     * are positive on every platform the backend runs on, so a zero or negative address -- in
+     * particular the {@code -1} sentinel of a released buffer -- is never a real one (#1373).
+     */
+    private static void checkTransfer(String call, CUDAHandles.Queue queue, long host, long device, long numBytes) throws CUDAException {
+        if (host <= 0 || device <= 0 || numBytes < 0 || queue.stream() == 0) {
+            throw new CUDAException(String.format("%s refused: invalid argument (host=0x%x, device=0x%x, bytes=%d, stream=0x%x, thread=%s)", call, host, device, numBytes, queue.stream(),
+                    Thread.currentThread().getName()));
         }
     }
 

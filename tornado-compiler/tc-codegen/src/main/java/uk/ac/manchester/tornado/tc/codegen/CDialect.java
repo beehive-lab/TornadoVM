@@ -155,6 +155,14 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         return false;
     }
 
+    /**
+     * Whether a loop TC marked {@code [unroll]} (a constant trip count, too large for TC's own
+     * unroller) is written with {@code #pragma unroll}, so the target compiler unrolls it fully.
+     */
+    default boolean unrollHints() {
+        return false;
+    }
+
     /** The same regions as arguments, passed on by a device launch. */
     String abiArguments();
 
@@ -189,6 +197,20 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
      */
     default Optional<String> tableQualifier() {
         return Optional.empty();
+    }
+
+    /**
+     * The declaration of one dynamic shared-memory buffer of bytes named {@code name}, aligned to
+     * {@code alignment} bytes and sized by the runtime at launch, for kernels whose local arrays exceed the
+     * static shared-memory limit; empty when the dialect has none (the arrays then stay static).
+     */
+    default Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.empty();
+    }
+
+    /** A local array of {@code element} named {@code name} placed {@code offset} bytes into the dynamic buffer {@code buffer}. */
+    default String dynamicSharedArray(String element, String name, String buffer, long offset) {
+        return element + " *" + name + " = (" + element + " *) (" + buffer + " + " + offset + ");";
     }
 
     /** A type the C core does not spell itself (half, bfloat16, vectors); empty if unsupported. */

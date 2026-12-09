@@ -238,6 +238,17 @@ public class CUDADevice implements CUDATargetDevice {
         // Unknown / unsupported info key: leave the buffer zeroed.
     }
 
+    private int maxSharedMemoryPerBlockOptin = -1;
+
+    /** The most shared memory one block may use once its function opts in; 0 if the driver does not say. */
+    public int getMaxSharedMemoryPerBlockOptin() {
+        if (maxSharedMemoryPerBlockOptin < 0) {
+            CUDAHandles.Device boxed = CUDAHandles.resolve(devicePtr, CUDAHandles.Device.class);
+            maxSharedMemoryPerBlockOptin = boxed == null ? 0 : attribute(boxed.device(), CUDADriverAPI.CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN);
+        }
+        return maxSharedMemoryPerBlockOptin;
+    }
+
     private static int attribute(int device, int attribute) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment value = FFMSupport.allocateInt(arena);

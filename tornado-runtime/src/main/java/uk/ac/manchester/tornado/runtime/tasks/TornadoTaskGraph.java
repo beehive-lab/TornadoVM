@@ -207,6 +207,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
+    /**
+     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
+     * running a first execute at once cannot race on its initialisation.
+     */
+    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -1769,22 +1774,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void free() {
-
-        if (vm == null) {
-            return;
-        }
-
-        if (!crossPlanObjects.isEmpty()) {
-            synchronized (executionLock) {
+        // Serialised with execute(): an execution in flight on another thread finishes before its
+        // buffers and queues are released (#1373).
+        synchronized (executionLock) {
+            if (vm == null) {
+                return;
+            }
+            if (!crossPlanObjects.isEmpty()) {
                 // Another plan may still read or write these buffers on the device: wait for its
                 // last use before releasing anything. A later run of that plan finds no buffer to
                 // bind and reports it.
                 SharedBufferFences.retire(crossPlanBuffers(meta().getXPUDevice()));
-                freeResources();
             }
-            return;
+            freeResources();
         }
-        freeResources();
     }
 
     private void freeResources() {
@@ -2089,7 +2092,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         isFinished = true;
     }
 
-    private boolean isArgumentIgnorable(Object parameter) {
+    /**
+     * Whether the argument check leaves {@code parameter} alone: scalars, the intrinsified contexts,
+     * and native arrays, which may be intermediates of the graph that are never transferred.
+     */
+    static boolean isArgumentIgnorable(Object parameter) {
         // TileContext, like KernelContext, exists to be intrinsified by the backend: it has no
         // device representation, so it is never transferred and must not be demanded here.
         return parameter instanceof Number || parameter instanceof Boolean || parameter instanceof KernelContext || //
@@ -2146,15 +2153,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void setupProfiler() {
-        if (isProfilerEnabled()) {
-            this.timeProfiler = new TimeProfiler();
-        } else {
-            this.timeProfiler = new EmptyProfiler();
+        if (!isProfilerEnabled()) {
+            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
+            this.timeProfiler = emptyProfiler;
+            executionContext.withProfiler(timeProfiler);
+            return;
         }
+        this.timeProfiler = new TimeProfiler();
         executionContext.withProfiler(timeProfiler);
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);
         }
+    }
+
+    /**
+     * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
+     * profiler it installed.
+     */
+    TornadoProfiler setupProfilerForTest() {
+        setupProfiler();
+        return timeProfiler;
+    }
+
+    /**
+     * Test probe, package-private: adds a task to the execution context only, without building bytecode.
+     */
+    void addTaskForTest(SchedulableTask task) {
+        executionContext.addTask(task);
     }
 
     private void bailout() {
@@ -2212,12 +2237,16 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         updatePersistedObjectState();
 
-        if (crossPlanObjects.isEmpty()) {
-            return executeBoundGraph();
-        }
-        // Buffers shared with another execution plan: wait for that plan's last use of them, run,
-        // then leave a fence that plan's next use waits for. The device does not order two queues.
+        // free() takes the same lock. Without it, a plan closed on one thread while it executes on
+        // another releases the device buffers and queues the running execution is still issuing
+        // transfers to: a released buffer's address is the -1 sentinel, which reaches
+        // cuMemcpyHtoDAsync as its destination and crashes the JVM inside libcuda (#1373).
         synchronized (executionLock) {
+            if (crossPlanObjects.isEmpty()) {
+                return executeBoundGraph();
+            }
+            // Buffers shared with another execution plan: wait for that plan's last use of them, run,
+            // then leave a fence that plan's next use waits for. The device does not order two queues.
             TornadoXPUDevice device = meta().getXPUDevice();
             SharedBufferFences.acquire(crossPlanBuffers(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
             TornadoTaskGraphInterface result = executeBoundGraph();
