@@ -849,8 +849,11 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
     public int readBuffer(long executionPlanId, long bufferId, long offset, long bytes, long hostPointer, long hostOffset, int[] waitEvents) {
         CUDACommandQueue commandQueue = getCommandQueue(executionPlanId, CUDAStreamType.DATA_TRANSFER_D2H);
         CUDAEventPool eventPool = getCUDAEventPool(executionPlanId);
-        // non-blocking/async copy-out for off-heap (and therefore pinned) buffers when we go multi-stream
-        boolean blocking = (isMultiStreamEnabled(executionPlanId) && waitEvents != null) ? CUDABlocking.FALSE : CUDABlocking.TRUE;
+        // This is the blocking copy-out (the graph's last one, partial copies, or an on-demand transferToHost), which
+        // promises the host data on return. It must block also under intra-plan concurrency: with tornado.vmflush=false
+        // no end-of-execution flush follows it. Blocking synchronises only the D2H stream, where every copy-out of the
+        // plan runs in order after its producers' events, so earlier asynchronous copy-outs are complete as well.
+        boolean blocking = CUDABlocking.TRUE;
         return eventPool.registerEvent(commandQueue.enqueueRead(bufferId, blocking, offset, bytes, hostPointer, hostOffset, eventPool.serialiseEvents(waitEvents, commandQueue, isMultiStreamEnabled(executionPlanId))
                 ? eventPool.waitEventsBuffer
                 : null), EventDescriptor.DESC_READ_SEGMENT, commandQueue);
