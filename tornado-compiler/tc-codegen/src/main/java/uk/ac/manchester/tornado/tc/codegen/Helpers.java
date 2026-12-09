@@ -285,6 +285,59 @@ final class Helpers {
                       return make_int2(tc_tf32(__int_as_float(b.x)), tc_tf32(__int_as_float(b.y)));
                     }
                     """),
+            // A from a tile whose 16-byte chunks sit at o ^ (((o >> 7) & 7) << 4), o counted from the tile start.
+            Map.entry("tc_mma_load_a_swz", """
+                    __device__ static inline int4 tc_mma_load_a_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_swz", TF32_COMMON_CUDA + """
+                    __device__ static inline int4 tc_mma_load_a_tf32_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
+                    }
+                    """),
+            // Two B fragments from a row-major k x n tile (rows of rowBytes, a power of two), 16-byte chunks XOR-permuted by
+            // the row: chunk c of row r sits at chunk c ^ (r & 7). Lanes 0-15 read rows 0-15 of the chunk at byteOffset,
+            // lanes 16-31 those of the next chunk. The row is a shift, not a division: rowBytes is a power of two.
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned shift = (unsigned) (__ffs(rowBytes) - 1);
+                      unsigned o = (unsigned) byteOffset + (lane & 15u) * (unsigned) rowBytes + ((lane >> 4) << 4);
+                      o ^= ((o >> shift) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
+                      return b;
+                    }
+                    """),
+            // Two B fragments: lanes 0-15 address the 16 rows of the first k x 8 sub-tile, lanes 16-31 those of the second.
+            Map.entry("tc_mma_load_b_pair", """
+                    __device__ static inline int4 tc_mma_load_b_pair(const int *tile, int second) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned o = ((lane & 15u) << 4) + ((lane & 16u) ? (unsigned) second : 0u);
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
+                      return b;
+                    }
+                    """),
             // Rounds four floats of a local array to TF32 in place (one 16-byte load and store).
             Map.entry("tc_round_local_tf32", TF32_COMMON_CUDA + """
                     __device__ static inline void tc_round_local_tf32(float *p) {
@@ -776,6 +829,32 @@ final class Helpers {
                       return make_int2(tc_tf32(p[0]), tc_tf32(p[4]));
                     }
                     """),
+            Map.entry("tc_mma_load_a_swz", """
+                    // As the CUDA helper, without ldmatrix: register j holds row 8(j%2) + g, bytes 16(j/2) + 4t, each chunk XOR-permuted.
+                    __device__ static inline int4 tc_mma_load_a_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int4 a;
+                      int *r = (int *) &a;
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        o ^= ((o >> 7) & 7u) << 4;
+                        r[j] = *(const int *) ((const char *) tile + o);
+                      }
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_swz", TF32_COMMON_HIP + """
+                    __device__ static inline int4 tc_mma_load_a_tf32_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        o ^= ((o >> 7) & 7u) << 4;
+                        v[j] = tc_tf32(*(const float *) ((const char *) tile + o));
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
             Map.entry("tc_mma_load_a_tf32_raw", """
                     __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
                       unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
@@ -791,6 +870,36 @@ final class Helpers {
             Map.entry("tc_round_local_tf32", TF32_COMMON_HIP + """
                     __device__ static inline void tc_round_local_tf32(float *p) {
                       for (int lane4 = 0; lane4 < 4; lane4++) p[lane4] = tc_tf32_exact(p[lane4]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    // As the CUDA helper, without ldmatrix: fragment frag (chunk frag), register j holds column g of rows 8j + 2t and
+                    // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u, shift = (unsigned) (__ffs(rowBytes) - 1);
+                      int v[4];
+                      for (unsigned frag = 0; frag < 2u; frag++) {
+                        for (unsigned j = 0; j < 2u; j++) {
+                          unsigned short half16[2];
+                          for (unsigned elem = 0; elem < 2u; elem++) {
+                            unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + elem) * (unsigned) rowBytes + 16u * frag;
+                            o ^= ((o >> shift) & 7u) << 4;
+                            half16[elem] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
+                          }
+                          v[2 * frag + j] = (int) (half16[0] | ((unsigned) half16[1] << 16));
+                        }
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_pair", """
+                    // Two tc_mma_load_b reads: register j of a fragment holds column g of rows 8j + 2t and 8j + 2t + 1.
+                    __device__ static inline int4 tc_mma_load_b_pair(const int *tile, int second) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const unsigned short *p = (const unsigned short *) tile + g;
+                      const unsigned short *q = (const unsigned short *) ((const char *) tile + second) + g;
+                      return make_int4((int) (p[16u * t] | ((unsigned) p[16u * t + 8u] << 16)), (int) (p[16u * t + 64u] | ((unsigned) p[16u * t + 72u] << 16)),
+                                       (int) (q[16u * t] | ((unsigned) q[16u * t + 8u] << 16)), (int) (q[16u * t + 64u] | ((unsigned) q[16u * t + 72u] << 16)));
                     }
                     """),
             Map.entry("tc_mma_m16n8k8_tf32", """

@@ -112,7 +112,17 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.m16n8k8_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k8_tf32($0, $1, $2)", "tc_mma_m16n8k8_tf32"));
         TABLE.put(new Key("tornado.mma.round_local_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_round_local_tf32((float *) $0 + $1)", "tc_round_local_tf32"));
         TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 0)", "tc_mma_load_a_tf32_raw"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 1)", "tc_mma_load_a_tf32_raw"));
         TABLE.put(new Key("tornado.mma.fragment_b_tf32.unrounded", Dialect.CUDA, ""), Spelling.of("make_int2(__float_as_int($0), __float_as_int($1))"));
+        TABLE.put(new Key("tornado.mma.load_a.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_a_swz"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_swz((const int *) $0, $2, $1 * 4)", "tc_mma_load_a_tf32_swz"));
+        TABLE.put(new Key("tornado.mma.load_b.pair", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_b_pair"));
+        TABLE.put(new Key("tornado.mma.load_b.pair.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_b_pair_swz"));
+        TABLE.put(new Key("tornado.mma.pair_low", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
+        TABLE.put(new Key("tornado.mma.pair_high", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
+        // The same split for TF32 B pairs, named apart so that HIP allows it without matrix cores, as the rest of TF32.
+        TABLE.put(new Key("tornado.mma.pair_low_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
+        TABLE.put(new Key("tornado.mma.pair_high_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.CUDA, ""), Spelling.of("(*(const float4 *) ((const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.OPENCL, ""), Spelling.of("(*(__local const float4 *) ((__local const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.local.load_float4", Dialect.METAL, ""), Spelling.of("(*(threadgroup const float4 *) ((threadgroup const float *) ($0) + ($1)))"));

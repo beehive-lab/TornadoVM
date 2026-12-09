@@ -21,6 +21,7 @@ import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.MMAShape;
 import uk.ac.manchester.tornado.api.annotations.Reduce;
+import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat;
@@ -174,6 +175,23 @@ public final class RegressionKernels {
         ctx.localBarrier();
         float[] acc = ctx.mmaFragment(0.0f);
         acc = ctx.mmaTF32(ctx.mmaLoadATF32(aTile, 8, 0), ctx.mmaLoadBTF32(bTile, 8, 0), acc, MMAShape.M16N8K8);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    /** mmaLoadBPairSwizzled with a valid row length (64 halves) compiles; with 96 it is refused (TC-E1017). */
+    public static void swizzledPairRow64(KernelContext ctx, FloatArray c) {
+        int[] bTile = ctx.allocateIntLocalArray(16 * 32);
+        float[] acc = ctx.mmaFragment(0.0f);
+        HalfFloat[] pair = ctx.mmaLoadBPairSwizzled(bTile, 64, 0);
+        acc = ctx.mma(ctx.mmaLoadA(bTile, 16), ctx.mmaPairLow(pair), acc, MMAShape.M16N8K16);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    public static void swizzledPairRow96(KernelContext ctx, FloatArray c) {
+        int[] bTile = ctx.allocateIntLocalArray(16 * 48);
+        float[] acc = ctx.mmaFragment(0.0f);
+        HalfFloat[] pair = ctx.mmaLoadBPairSwizzled(bTile, 96, 0);
+        acc = ctx.mma(ctx.mmaLoadA(bTile, 16), ctx.mmaPairLow(pair), acc, MMAShape.M16N8K16);
         ctx.mmaStore(acc, c, 0, 0, 8);
     }
 

@@ -142,7 +142,8 @@ public class TcCompilerTest {
         // copies staged for MMA run synchronously on any AMD GPU
         assertEquals(List.of(), legality("tornado.async_copy.commit", hip("gfx906")));
         // TF32 is FP32 arithmetic on HIP: no matrix cores needed
-        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32")) {
+        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32",
+                "tornado.mma.load_a_tf32.swizzled", "tornado.mma.pair_low_tf32", "tornado.mma.pair_high_tf32")) {
             assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
         }
         // the accumulator fill and store a TF32 kernel shares with the other MMA kernels
@@ -560,6 +561,17 @@ public class TcCompilerTest {
         }
         assertTrue(reviewLoaded("tf32LocalTiles").succeeded());
         assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
+    }
+
+    /** mmaLoadBPairSwizzled takes a constant tileN only when it is a power of two of at least 64. */
+    @Test
+    public void swizzledPairNeedsAPowerOfTwoRow() {
+        var ok = reviewLoaded("swizzledPairRow64");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_load_b_pair_swz("), ok.source());
+        var wrong = reviewLoaded("swizzledPairRow96");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1017", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
     }
 
     /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
