@@ -195,7 +195,10 @@ public abstract sealed class TornadoNativeArray //
     /**
      * Whether this array is a device view created by a {@code cudaDeviceView} factory, the
      * compatibility form of {@link #isDeviceView()} for code written against the CUDA-only API.
+     *
+     * @deprecated since 8.3.0, use {@link #isDeviceView()}. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public final boolean isCUDADeviceView() {
         return deviceView instanceof CUDADeviceViewBinding;
     }
@@ -206,7 +209,10 @@ public abstract sealed class TornadoNativeArray //
      *
      * @throws IllegalStateException
      *         if this array is not a device view, or if a {@code deviceView} factory created it.
+     *
+     * @deprecated since 8.3.0, use {@link #deviceViewBinding()}. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public final CUDADeviceViewBinding cudaDeviceViewBinding() {
         if (deviceView instanceof CUDADeviceViewBinding binding) {
             return binding;

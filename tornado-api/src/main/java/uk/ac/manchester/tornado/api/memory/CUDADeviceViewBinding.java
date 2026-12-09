@@ -25,7 +25,10 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceViewNotSupported;
  * {@link DeviceViewBinding} for code written against the CUDA-only API. Its handle is always a CUDA
  * device address, so it cannot be bound for another backend; a view for Metal comes from a
  * {@code deviceView} factory.
+ *
+ * @deprecated since 8.3.0, use the {@link DeviceViewBinding} of a view created by a {@code deviceView} factory, which binds CUDA, HIP and Metal handles. To be removed in 9.0.
  */
+@Deprecated(since = "8.3.0")
 public final class CUDADeviceViewBinding extends DeviceViewBinding {
 
     public CUDADeviceViewBinding(long capacityElements, int elementSize) {

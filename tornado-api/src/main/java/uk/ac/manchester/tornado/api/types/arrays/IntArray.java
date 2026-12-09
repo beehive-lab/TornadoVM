@@ -341,14 +341,20 @@ public final class IntArray extends TornadoNativeArray {
      * Compatibility form of {@link #deviceView(long)} for code written against the CUDA-only API. The
      * view can only be bound to a CUDA device address; a view for another backend comes from
      * {@link #deviceView(long)}.
+     *
+     * @deprecated since 8.3.0, use {@link #deviceView(long)}; a view made by the vendor-neutral factory binds CUDA, HIP and Metal handles. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public static IntArray cudaDeviceView(long capacityElements) {
         return new IntArray(new CUDADeviceViewBinding(checkNumElements(capacityElements), INT_BYTES));
     }
 
     /**
      * Compatibility form of {@link #deviceView(int)}. See {@link #cudaDeviceView(long)}.
+     *
+     * @deprecated since 8.3.0, use {@link #deviceView(int)}; a view made by the vendor-neutral factory binds CUDA, HIP and Metal handles. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public static IntArray cudaDeviceView(int capacityElements) {
         return cudaDeviceView((long) capacityElements);
     }

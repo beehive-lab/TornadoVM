@@ -428,7 +428,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * @throws TornadoDeviceViewNotSupported
      *     if this plan does not run on the CUDA backend.
      * @since 8.0.1
+     * @deprecated since 8.3.0, use {@link #bindDeviceBuffer(TornadoNativeArray, long, long)}; the vendor-neutral form also binds HIP and Metal handles. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public TornadoExecutionPlan bindCUDADeviceBuffer(TornadoNativeArray view, long devicePointer, long byteLength) {
         return bindCUDADeviceBuffer(view, devicePointer, byteLength, -1, -1, false);
     }
@@ -453,7 +455,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * @throws TornadoDeviceViewNotSupported
      *     if this plan does not run on the CUDA backend.
      * @since 8.0.1
+     * @deprecated since 8.3.0, use {@link #bindDeviceBuffer(TornadoNativeArray, long, long, long, int, boolean)}; the vendor-neutral form also binds HIP and Metal handles. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public TornadoExecutionPlan bindCUDADeviceBuffer(TornadoNativeArray view, long devicePointer, long byteLength, long logicalLength, int deviceIndex, boolean readOnly) {
         Objects.requireNonNull(view, "view");
         if (!view.isDeviceView()) {
@@ -482,7 +486,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      *     The device view to unbind.
      * @return {@link TornadoExecutionPlan}
      * @since 8.0.1
+     * @deprecated since 8.3.0, use {@link #unbindDeviceBuffer(TornadoNativeArray)}, which releases a binding of any backend. To be removed in 9.0.
      */
+    @Deprecated(since = "8.3.0")
     public TornadoExecutionPlan unbindCUDADeviceBuffer(TornadoNativeArray view) {
         return unbindDeviceBuffer(view);
     }
