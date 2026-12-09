@@ -628,10 +628,13 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
     }
 
     private MetalCodeCache getMetalCodeCache(long executionPlanId) {
-        if (!codeCache.containsKey(executionPlanId)) {
-            codeCache.put(executionPlanId, new MetalCodeCache(this));
-        }
-        return codeCache.get(executionPlanId);
+        // Atomic: background compilations (prefetch) ask for the plan's cache too.
+        return codeCache.computeIfAbsent(executionPlanId, id -> new MetalCodeCache(this));
+    }
+
+    @Override
+    public void prefetchSource(long executionPlanId, TaskDataContext meta, byte[] source) {
+        getMetalCodeCache(executionPlanId).prefetchSource(meta, source);
     }
 
     @Override

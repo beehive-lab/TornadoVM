@@ -39,6 +39,13 @@ public interface MetalDeviceContextInterface extends TornadoDeviceContext {
 
     MetalInstalledCode installCode(long executionPlanId, TaskDataContext meta, String id, String entryPoint, byte[] code);
 
+    /**
+     * Compiles the generated source for the device ahead of its installation, on the calling
+     * (background) thread, so that the later {@link #installCode} takes the compiled library. No-op by default.
+     */
+    default void prefetchSource(long executionPlanId, TaskDataContext meta, byte[] source) {
+    }
+
 
     boolean isKernelAvailable(long executionPlanId);
 

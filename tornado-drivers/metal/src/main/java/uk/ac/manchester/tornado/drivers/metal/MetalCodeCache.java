@@ -29,7 +29,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
@@ -247,10 +250,67 @@ public class MetalCodeCache {
         }
     }
 
+    /** Programs compiled ahead of installation (prefetchSource), by strictness, build flags and source. */
+    private final ConcurrentHashMap<String, CompletableFuture<MetalProgram>> prebuilt = new ConcurrentHashMap<>();
+
+    private static String prebuiltKey(TaskDataContext meta, byte[] source) {
+        String flags = meta.getCompilerFlags(TornadoVMBackendType.METAL);
+        return meta.isStrictFloatingPoint() + "\n" + (flags == null ? "" : flags) + "\n" + new String(source, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Compiles a library for {@code source} ({@code newLibraryWithSource:}) on the calling
+     * (background) thread; the installSource of the same source, strictness and flags then takes it
+     * instead of compiling its own.
+     */
+    public void prefetchSource(TaskDataContext meta, byte[] source) {
+        var future = new CompletableFuture<MetalProgram>();
+        if (prebuilt.putIfAbsent(prebuiltKey(meta, source), future) != null) {
+            return;
+        }
+        try {
+            MetalProgram program = deviceContext.createProgramWithSource(source, new long[] { source.length }, meta.isStrictFloatingPoint());
+            program.build(meta.getCompilerFlags(TornadoVMBackendType.METAL));
+            if (program.getStatus(deviceContext.getDeviceId()) == METAL_BUILD_SUCCESS) {
+                future.complete(program);
+            } else {
+                // The in-order installation compiles it again and reports the error.
+                program.cleanup();
+                future.complete(null);
+            }
+        } catch (Throwable e) {
+            future.complete(null);
+        }
+    }
+
+    /** The program prefetchSource compiled for this source, waiting for it if it is compiling. */
+    private MetalProgram takePrebuilt(TaskDataContext meta, byte[] source) {
+        var future = prebuilt.remove(prebuiltKey(meta, source));
+        return future == null ? null : future.join();
+    }
+
+    /**
+     * Releases the programs a prefetch compiled that no installation took: the prefetch covers every
+     * graph of a plan, including graphs a run never executes. One still compiling is released when
+     * its compilation ends.
+     */
+    private void releasePrebuilt() {
+        var left = new ArrayList<>(prebuilt.values());
+        prebuilt.clear();
+        for (var future : left) {
+            future.thenAccept(program -> {
+                if (program != null) {
+                    program.cleanup();
+                }
+            });
+        }
+    }
+
     public MetalInstalledCode installSource(TaskDataContext meta, String id, String entryPoint, byte[] source) {
         logger.info("Installing code for %s into code cache", entryPoint);
 
-        final MetalProgram program = deviceContext.createProgramWithSource(source, new long[] { source.length }, meta.isStrictFloatingPoint());
+        final MetalProgram ready = takePrebuilt(meta, source);
+        final MetalProgram program = ready != null ? ready : deviceContext.createProgramWithSource(source, new long[] { source.length }, meta.isStrictFloatingPoint());
 
         if (METAL_DUMP_SOURCE) {
             final Path outDir = resolveSourceDirectory();
@@ -350,6 +410,7 @@ public class MetalCodeCache {
             code.invalidate();
         }
         cache.clear();
+        releasePrebuilt();
     }
 
     public boolean isCached(String key) {
