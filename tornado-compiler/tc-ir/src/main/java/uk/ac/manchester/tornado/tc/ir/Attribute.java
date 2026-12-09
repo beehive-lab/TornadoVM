@@ -40,6 +40,7 @@ public record Attribute(String name, Immediates values) {
 
     private static final Map<String, Def> DEFS = Map.ofEntries(
             def("parallel", Scope.BLOCK, "a @Parallel loop header; iv is the index of its induction-variable block argument", "iv"),
+            def("unroll", Scope.BLOCK, "a loop header with a constant trip count the target compiler should unroll fully (too large for TC's own unroller)"),
             def("grid", Scope.BLOCK, "a parallel loop lowered to a grid-stride loop over dimension dim", "dim"),
             def("domain", Scope.FUNCTION, "the launch domain of one dimension: offset, step and exclusive upper bound", "dim", "offset", "step", "upper"),
             def("atomic_slot", Scope.FUNCTION, "an AtomicInteger slot of the atomics region and its initial value", "slot", "init"),

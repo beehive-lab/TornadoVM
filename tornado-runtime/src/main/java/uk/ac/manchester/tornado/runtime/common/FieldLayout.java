@@ -30,6 +30,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -129,9 +130,18 @@ public final class FieldLayout {
         return handle(field).get(object);
     }
 
-    /** Writes {@code value}, boxed, to {@code field} of {@code object}. */
+    /**
+     * Writes {@code value}, boxed, to {@code field} of {@code object}. A final field that already
+     * holds {@code value} is left alone: a kernel cannot assign a final field, so copying an object back
+     * from a device finds its final fields unchanged, and writing them anyway is final-field mutation
+     * (JEP 500: a warning on JDK 26 and later, an error once it is denied by default, and never
+     * possible in a record or hidden class).
+     */
     public static void set(Field field, Object object, Object value) {
         if (Modifier.isFinal(field.getModifiers())) {
+            if (Objects.equals(get(field, object), value)) {
+                return;
+            }
             // A VarHandle cannot write a final field; deep reflection still can (not in a record or hidden class).
             try {
                 field.setAccessible(true);

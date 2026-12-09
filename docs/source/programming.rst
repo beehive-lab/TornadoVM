@@ -194,6 +194,17 @@ Both barriers synchronise a work-group (a CUDA block), not the whole grid.
 accesses visible to the rest of the block, so it is the correct mapping for
 ``globalBarrier()`` as well.
 
+On the CUDA backend, local arrays that add up to more than 48 KB per work-group
+are placed in dynamic shared memory: the kernel is compiled with one
+``extern __shared__`` buffer, opted in to the larger limit, and launched with
+the bytes it needs. The Java kernel does not change. The largest amount is the
+device's opt-in limit (99 KB on sm_86 and sm_89, 163 KB on sm_80, 227 KB on
+sm_90); a kernel that needs more is refused with an error naming the bytes
+requested and the limit. A larger block shrinks the L1 cache on GPUs that share
+the two, so it pays off mainly when the kernel reads global memory through
+``asyncCopyToLocal`` rather than through the cache. Kernels launched from the
+device keep static shared memory and the 48 KB limit.
+
 Backend support for the advanced operations
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -232,6 +243,31 @@ fallback, which would run without complaint and produce a wrong result.
 
 ``local only`` means the operation is supported when the array was allocated
 with ``KernelContext.allocateIntLocalArray(int)``; a global array is rejected.
+
+Scheduling barrier
+^^^^^^^^^^^^^^^^^^
+
+``kc.schedulingBarrier()`` stops the device compiler's instruction scheduler
+from moving instructions across that point. It synchronises no threads and
+orders nothing at run time. A kernel that loads the next step's operands into
+registers before it computes on the current ones places it after those loads:
+otherwise the scheduler may sink the loads to their uses and expose their
+latency again. On the HIP backend it is ``__builtin_amdgcn_sched_barrier(0)``,
+and the OpenCL backend emits the same fence when the OpenCL compiler targets an
+AMD GPU. CUDA, Metal and other OpenCL devices get no device instruction.
+TornadoVM's own compiler still keeps memory operations on their side of the
+call on every backend, so it can cost some load and store optimisations where
+the device has no such fence.
+
+.. code:: java
+
+   float next = in.get(i);
+   for (int s = 0; s < steps; s++) {
+       float current = next;
+       next = in.get((s + 1 < steps ? s + 1 : s) * n + i);
+       kc.schedulingBarrier();
+       sum += current;
+   }
 
 Warps on 64-lane AMD wavefronts (HIP backend)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -302,6 +338,62 @@ Compare MMA results with a relative tolerance rather than for bit equality.
   array with one 16-byte load; ``index`` must be a multiple of four.
 - ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
   store on the GPU backends; ``index`` must be a multiple of four.
+
+Matrix fragments
+^^^^^^^^^^^^^^^^
+
+The ``fragment*`` operations of ``KernelContext`` multiply 16 x 16 x 16 FP16
+tiles with FP32 accumulation on every backend, without the kernel knowing how a
+device spreads a tile over its threads. A *fragment group* is
+``kc.fragmentGroupSize()`` threads (32 on every current device) that hold one
+tile between them; ``kc.fragmentGroupId()`` numbers the groups of a work-group.
+
+- ``fragmentLoadA`` loads a 16 x 16 tile of A (row-major, from row ``row0`` and
+  column ``k0``, leading dimension ``ld``); ``fragmentLoadBKMajor`` and
+  ``fragmentLoadBNMajor`` load B stored with k or n contiguous. Each reads a
+  ``HalfFloatArray``, a ``HalfFloat[]`` local array, or an ``int[]`` local array
+  holding packed pairs of halves.
+- ``fragmentZero``, ``fragmentFill`` and ``fragmentMultiplyAccumulate`` make and
+  update an accumulator; ``fragmentStore`` writes it to a ``FloatArray`` or a
+  ``float[]`` local array.
+- ``fragmentElements``, ``fragmentRowOf``, ``fragmentColOf``, ``fragmentGet``
+  and ``fragmentSet`` reach the accumulator elements a thread holds, for an
+  epilogue (a scale, a bias, a softmax) applied in registers.
+
+On NVIDIA GPUs from sm_80 the multiply is an ``mma.sync`` and on RDNA3 and
+RDNA4 a ``v_wmma_f32_16x16x16_f16``. Everywhere else a portable lowering
+computes the same result with ordinary arithmetic. The host reads which one a
+device gets from ``TornadoDevice.getMatrixFragmentCaps()``, whose
+``matrixUnits()`` is false for the portable lowering and whose
+``localSizeFor(groups)`` gives the work-group size for a number of groups. A
+k-loop of fragment loads and multiplies is never fully unrolled by the
+compiler, so that the portable lowering does not run out of registers.
+
+For example, one fragment group computes ``C = A . B`` for 16 x 16 tiles with B
+stored k-major (row ``n`` of B holds column ``n`` of the product):
+
+.. code:: java
+
+   public static void tile(KernelContext kc, HalfFloatArray a, HalfFloatArray b, FloatArray c, int k) {
+       if (kc.fragmentGroupId() == 0) {
+           MatrixFragmentAcc acc = kc.fragmentZero();
+           for (int k0 = 0; k0 < k; k0 += 16) {
+               MatrixFragmentA fa = kc.fragmentLoadA(a, 0, k0, k);
+               MatrixFragmentB fb = kc.fragmentLoadBKMajor(b, 0, k0, k);
+               acc = kc.fragmentMultiplyAccumulate(fa, fb, acc);
+           }
+           kc.fragmentStore(acc, c, 0, 0, 16);
+       }
+   }
+
+   int groupSize = device.getMatrixFragmentCaps().groupSize();
+   WorkerGrid1D worker = new WorkerGrid1D(groupSize);
+   worker.setLocalWork(groupSize, 1, 1);
+   GridScheduler scheduler = new GridScheduler("s0.t0", worker);
+
+``tornado-examples`` has a tiled GEMM built on fragments
+(``kernelcontext.matrices.MatrixFragmentGemm``), with local-memory staging and
+double buffering.
 
 Launching kernels from the device (CUDA Dynamic Parallelism)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

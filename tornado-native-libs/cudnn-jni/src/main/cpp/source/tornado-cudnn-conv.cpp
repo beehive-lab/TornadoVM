@@ -131,7 +131,7 @@ float timePlan(cudnnHandle_t handle, conv_plan_t *plan, int64_t index, std::unor
 }
 
 conv_plan_t *buildConvPlan(cudnnHandle_t handle, int64_t n, int64_t c, int64_t h, int64_t w, int64_t k, int64_t r, int64_t s, int64_t pad, int64_t stride, bool half,
-        int epilogue, int plans) {
+        int epilogue, int plans, bool strictFp32) {
     int64_t oh = (h + 2 * pad - r) / stride + 1;
     int64_t ow = (w + 2 * pad - s) / stride + 1;
     fe::DataType_t io = half ? fe::DataType_t::HALF : fe::DataType_t::FLOAT;
@@ -165,11 +165,20 @@ conv_plan_t *buildConvPlan(cudnnHandle_t handle, int64_t n, int64_t c, int64_t h
     if (status.is_good()) {
         status = graph.create_execution_plans({fe::HeurMode_t::A, fe::HeurMode_t::FALLBACK});
     }
+    if (status.is_good() && strictFp32 && !half) {
+        // FP32 arithmetic only: drop the candidate engines that run on tensor cores (TF32)
+        graph.deselect_numeric_notes({fe::NumericalNote_t::TENSOR_CORE});
+    }
     if (status.is_good()) {
         status = graph.check_support(handle);
     }
     if (status.is_bad()) {
-        fprintf(stderr, "[tornado-cudnn] fused convolution graph failed: %s\n", status.get_message().c_str());
+        if (strictFp32 && !half) {
+            fprintf(stderr, "[tornado-cudnn] fused convolution: no engine without tensor cores (strict FP32, tornado.cudnn.fp32Math=fma): %s\n",
+                    status.get_message().c_str());
+        } else {
+            fprintf(stderr, "[tornado-cudnn] fused convolution graph failed: %s\n", status.get_message().c_str());
+        }
         return nullptr;
     }
 
@@ -230,14 +239,14 @@ extern "C" {
 /*
  * Class:     uk_ac_manchester_tornado_cudnn_provider_CuDnnNativeLib
  * Method:    createConvFusedPlan
- * Signature: (JIIIIIIIIIZII)J
+ * Signature: (JIIIIIIIIIZIIZ)J
  *
  * Returns an opaque plan pointer, or 0 when cuDNN takes no plan for the shape (the reason is
  * printed to stderr).
  */
 JNIEXPORT jlong JNICALL Java_uk_ac_manchester_tornado_cudnn_provider_CuDnnNativeLib_createConvFusedPlan
-        (JNIEnv *env, jclass clazz, jlong handle, jint n, jint c, jint h, jint w, jint k, jint r, jint s, jint pad, jint stride, jboolean half, jint epilogue, jint plans) {
-    return (jlong) buildConvPlan((cudnnHandle_t) handle, n, c, h, w, k, r, s, pad, stride, half, epilogue, plans);
+        (JNIEnv *env, jclass clazz, jlong handle, jint n, jint c, jint h, jint w, jint k, jint r, jint s, jint pad, jint stride, jboolean half, jint epilogue, jint plans, jboolean strictFp32) {
+    return (jlong) buildConvPlan((cudnnHandle_t) handle, n, c, h, w, k, r, s, pad, stride, half, epilogue, plans, strictFp32);
 }
 
 /*
@@ -293,7 +302,7 @@ JNIEXPORT void JNICALL Java_uk_ac_manchester_tornado_cudnn_provider_CuDnnNativeL
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_uk_ac_manchester_tornado_cudnn_provider_CuDnnNativeLib_createConvFusedPlan
-        (JNIEnv *env, jclass clazz, jlong handle, jint n, jint c, jint h, jint w, jint k, jint r, jint s, jint pad, jint stride, jboolean half, jint epilogue, jint plans) {
+        (JNIEnv *env, jclass clazz, jlong handle, jint n, jint c, jint h, jint w, jint k, jint r, jint s, jint pad, jint stride, jboolean half, jint epilogue, jint plans, jboolean strictFp32) {
     fprintf(stderr, "[tornado-cudnn] fused convolution unavailable: built against CUDA %d.%d (requires CUDA >= 12.0)\n", CUDA_VERSION / 1000, (CUDA_VERSION % 1000) / 10);
     return 0;
 }
