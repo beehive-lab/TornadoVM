@@ -147,7 +147,14 @@ class TornadoExecutor {
      * device idle for a launch latency per graph (3 graphs per call for a batch-1 ResNet-50 in
      * jitNN). A graph that copies to the host still waits for its copies when it is launched, and a
      * graph that cannot leave the device running (see
-     * {@link TornadoTaskGraphInterface#executeDeferringWait}) waits as usual.
+     * {@link TornadoTaskGraphInterface#executeDeferringWait}) waits for the device before the next
+     * graph is launched.
+     *
+     * <p>
+     * A device fault in one graph may surface while a later graph is launched or at the closing
+     * wait. The exception then carries, as a suppressed exception, the names of the graphs that were
+     * in flight, any of which may have caused it.
+     * </p>
      */
     private void executeWaitingOnce(ExecutorFrame executionPackage) {
         List<TornadoTaskGraphInterface> launched = new ArrayList<>(immutableTaskGraphList.size());
@@ -176,12 +183,33 @@ class TornadoExecutor {
                     failure.addSuppressed(e);
                 }
             }
+            if (running != null && !launched.isEmpty()) {
+                failure.addSuppressed(graphsInFlight("launching task-graph " + running.getTaskGraph().getTaskGraphName(), launched.size()));
+            }
             throw failure;
         }
         // the first wait drains the shared stream; the others return at once
-        for (TornadoTaskGraphInterface graph : launched) {
-            graph.waitOn();
+        try {
+            for (TornadoTaskGraphInterface graph : launched) {
+                graph.waitOn();
+            }
+        } catch (RuntimeException failure) {
+            failure.addSuppressed(graphsInFlight("waiting for the device at the end of execute()", launched.size()));
+            throw failure;
         }
+    }
+
+    /**
+     * Names the first {@code count} task-graphs of the plan, launched without waiting, for an
+     * exception raised while {@code when}: a device fault in any of them can surface there, not only
+     * in the task-graph being launched or waited for.
+     */
+    private TornadoRuntimeException graphsInFlight(String when, int count) {
+        String names = immutableTaskGraphList.subList(0, count).stream() //
+                .map(graph -> graph.getTaskGraph().getTaskGraphName()) //
+                .collect(Collectors.joining(", "));
+        return new TornadoRuntimeException("Raised while " + when + ", with task-graphs launched without waiting for the device: " + names
+                + ". A device fault in any of them can surface here.");
     }
 
     boolean withGridScheduler(GridScheduler gridScheduler) {

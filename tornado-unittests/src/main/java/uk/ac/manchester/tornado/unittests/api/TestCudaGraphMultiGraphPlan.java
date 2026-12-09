@@ -37,6 +37,8 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -103,6 +105,24 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
         return grid;
     }
 
+    /**
+     * Checks that every task-graph run of the plan left the device running for the plan's single
+     * closing wait, when the plan can take that path: CUDA device, profiler and
+     * {@code tornado.vm.deps} off.
+     */
+    private static void assertWaitedOnce(long runsBefore, long expectedRuns) {
+        TornadoVMBackendType backend = TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
+        if (backend != TornadoVMBackendType.CUDA || TornadoOptions.isProfilerEnabled() || TornadoOptions.VM_USE_DEPS) {
+            return;
+        }
+        assertEquals(expectedRuns, TornadoTaskGraph.getDeferredWaitRunCount() - runsBefore, "task-graph runs that deferred the wait for the device");
+    }
+
+    /** Checks that no task-graph run left the device running since {@code runsBefore}. */
+    private static void assertWaitedPerGraph(long runsBefore) {
+        assertEquals(0L, TornadoTaskGraph.getDeferredWaitRunCount() - runsBefore, "task-graph runs that deferred the wait for the device");
+    }
+
     private static void assertAll(FloatArray array, float expected) {
         for (int i = 0; i < SIZE; i += 1021) {
             assertEquals(expected, array.get(i), 0.0f, "element " + i);
@@ -140,6 +160,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g0.snapshot(), g1.snapshot(), g2.snapshot())) {
             plan.withCUDAGraph().withGridScheduler(scheduler);
+            long runsBefore = TornadoTaskGraph.getDeferredWaitRunCount();
             for (int it = 0; it < ITERATIONS; it++) {
                 float value = it % 7;
                 input.init(value);
@@ -147,6 +168,8 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 plan.execute();
                 assertAll(output, (value * 2.0f + 1.0f) * 3.0f);
             }
+            // every run of all three graphs, the first (capturing) one included
+            assertWaitedOnce(runsBefore, 3L * ITERATIONS);
         }
     }
 
@@ -181,6 +204,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(g0.snapshot(), g1.snapshot())) {
             plan.withCUDAGraph().withGridScheduler(scheduler);
+            long runsBefore = TornadoTaskGraph.getDeferredWaitRunCount();
             float expected = 0.0f;
             TornadoExecutionResult result = null;
             for (int it = 1; it <= ITERATIONS; it++) {
@@ -188,6 +212,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 result = plan.execute();
                 expected += it * 2.0f;
             }
+            assertWaitedOnce(runsBefore, 2L * ITERATIONS);
             result.transferToHost(sum);
             assertAll(sum, expected);
         }
@@ -245,6 +270,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
             if (planProfiler) {
                 plan.withProfiler(ProfilerMode.SILENT);
             }
+            long runsBefore = TornadoTaskGraph.getDeferredWaitRunCount();
             plan.execute();
             for (int it = 0; it < 4; it++) {
                 long start = System.nanoTime();
@@ -254,14 +280,15 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 assertTrue(total >= wall / 4, "total time " + total + " ns for " + wall + " ns of execute()");
             }
             assertAll(output, 8.0f);
+            assertWaitedPerGraph(runsBefore);
         }
     }
 
     /**
      * Graphs on two devices: the second device reads the first device's result only once it is
      * complete. The result crosses devices through the host, and a graph that copies to the host is
-     * always waited for, so this checks the results of a two-device plan, not which of the plan's
-     * wait strategies ran.
+     * always waited for, so the results alone cannot tell which wait strategy ran: the counter of
+     * deferred runs checks that the plan waited after every graph.
      */
     @Test
     public void testGraphsOnTwoDevices() throws TornadoExecutionPlanException {
@@ -291,6 +318,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
             plan.withCUDAGraph().withGridScheduler(scheduler) //
                     .withDevice("d0.scale", backend.getDevice(0)) //
                     .withDevice("d1.addOne", backend.getDevice(1));
+            long runsBefore = TornadoTaskGraph.getDeferredWaitRunCount();
             for (int it = 0; it < ITERATIONS; it++) {
                 float value = it % 5;
                 input.init(value);
@@ -298,6 +326,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 plan.execute();
                 assertAll(output, value * 2.0f + 1.0f);
             }
+            assertWaitedPerGraph(runsBefore);
         }
     }
 }

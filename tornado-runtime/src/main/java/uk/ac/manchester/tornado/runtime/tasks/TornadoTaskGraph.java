@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -148,6 +149,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
     private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
+    /** Task-graph runs that left the device running for the execution plan to wait once ({@link #getDeferredWaitRunCount()}). */
+    private static final AtomicLong DEFERRED_WAIT_RUNS = new AtomicLong();
     private static final CompileInfo COMPILE_ONLY = new CompileInfo(true, false);
     private static final CompileInfo COMPILE_AND_UPDATE = new CompileInfo(true, true);
     private static final CompileInfo NOT_COMPILE_UPDATE = new CompileInfo(false, false);
@@ -2283,9 +2286,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * its single stream orders the next task-graph of the plan after it, and the profiler's totals
      * need the device to have finished. This holds from the first execution on: the run that
      * compiles and captures the graph launches it without waiting too, and the stream orders the next
-     * task-graph's first run after it. Any other task-graph waits for the device before returning, as
-     * {@link #execute(ExecutorFrame)} does.
+     * task-graph's first run after it. Any other task-graph (intra-plan concurrency,
+     * {@code tornado.vm.deps}, several device contexts, another backend) waits for the device before
+     * returning, so that the next task-graph of the plan starts only once its queues and contexts have
+     * finished, as when the plan waited after every task-graph.
      */
+    /**
+     * Number of task-graph runs in this process that returned with the device still running, for the
+     * execution plan to wait once after its last task-graph. For tests and diagnostics: it shows
+     * whether a plan took that path.
+     */
+    public static long getDeferredWaitRunCount() {
+        return DEFERRED_WAIT_RUNS.get();
+    }
+
     @Override
     public TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executorFrame) {
         boolean defer = executorFrame.getProfilerMode() == null //
@@ -2296,8 +2310,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 && executionContext.getValidContextSize() == 1 //
                 && getDevice().getTornadoVMBackend() == TornadoVMBackendType.CUDA;
         if (!defer) {
-            return execute(executorFrame);
+            TornadoTaskGraphInterface graph = execute(executorFrame);
+            graph.waitOn();
+            return graph;
         }
+        DEFERRED_WAIT_RUNS.incrementAndGet();
         executionContext.setDeviceWaitDeferred(true);
         try {
             return execute(executorFrame);

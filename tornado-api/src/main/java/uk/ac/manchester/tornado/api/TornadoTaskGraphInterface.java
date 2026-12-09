@@ -122,10 +122,12 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
     /**
      * Runs the task-graph like {@link #execute(ExecutorFrame)}, but may return while the device is
      * still running it; {@link #waitOn()} waits. An implementation that cannot defer the wait
-     * returns once the device has finished, as {@link #execute(ExecutorFrame)} does.
+     * waits with {@link #waitOn()} before returning.
      */
     default TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executionPackage) {
-        return execute(executionPackage);
+        TornadoTaskGraphInterface graph = execute(executionPackage);
+        graph.waitOn();
+        return graph;
     }
 
     void addTask(TaskPackage taskPackage);
