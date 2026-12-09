@@ -19,6 +19,7 @@
 package uk.ac.manchester.tornado.unittests.curand;
 import static uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider.getTornadoRuntime;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.curand.CuRand;
+import uk.ac.manchester.tornado.curand.enums.CuRandRngType;
 import uk.ac.manchester.tornado.curand.provider.CuRandLibraryProvider;
 import uk.ac.manchester.tornado.curand.provider.HipRandLibraryProvider;
 import uk.ac.manchester.tornado.unittests.common.LibraryStreamPerThread;
@@ -206,6 +208,47 @@ public class TestCuRand extends TornadoTestBase {
             assertTrue(v > 0.0f && v <= 1.0f, "uniform value out of (0,1]: " + v);
         }
         assertEquals(0.5, mean(output, 0, NUM_ELEMENTS), 0.02, "sample mean");
+    }
+
+    /** Uniform values from a plan whose task asks for {@code rngType} (null: no {@code withGenerator}), seeded with {@code seed}. */
+    private static float[] uniformWith(CuRandRngType rngType, long seed) throws TornadoExecutionPlanException {
+        FloatArray output = new FloatArray(NUM_ELEMENTS);
+        TaskGraph taskGraph = new TaskGraph("rng") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, output) //
+                .libraryTask("uniform", (FloatArray out, Integer offset, Integer count, Long s) -> rngType == null //
+                        ? CuRand.generateUniform(out, offset, count, s) //
+                        : CuRand.withGenerator(CuRand.generateUniform(out, offset, count, s), rngType), //
+                        output, 0, NUM_ELEMENTS, seed) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+        return output.toHeapArray();
+    }
+
+    /**
+     * {@code CuRand.withGenerator} must select the generator: the same seed gives a different sequence on
+     * another generator type, and the same sequence again on the same type. Before 8.3.0 the type was
+     * ignored and every task used the default generator.
+     */
+    @Test
+    public void testWithGeneratorSelectsTheGenerator() throws TornadoExecutionPlanException {
+        final long seed = 1234L;
+        float[] byDefault = uniformWith(null, seed);
+        float[] xorwow = uniformWith(CuRandRngType.CURAND_RNG_PSEUDO_XORWOW, seed);
+        float[] philox = uniformWith(CuRandRngType.CURAND_RNG_PSEUDO_PHILOX4_32_10, seed);
+        float[] philoxAgain = uniformWith(CuRandRngType.CURAND_RNG_PSEUDO_PHILOX4_32_10, seed);
+
+        // The default generator is XORWOW on both cuRAND and hipRAND.
+        assertArrayEquals(byDefault, xorwow, "the default generator and XORWOW, same seed");
+        assertArrayEquals(philox, philoxAgain, "Philox twice with the same seed");
+        int same = 0;
+        for (int i = 0; i < NUM_ELEMENTS; i++) {
+            if (philox[i] == xorwow[i]) {
+                same++;
+            }
+        }
+        assertTrue(same < NUM_ELEMENTS / 100, "Philox and XORWOW gave the same values: the generator type was ignored (" + same + " equal)");
     }
 
     @Test

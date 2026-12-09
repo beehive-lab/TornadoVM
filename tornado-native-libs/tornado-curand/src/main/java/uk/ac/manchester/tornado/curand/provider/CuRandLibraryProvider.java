@@ -10,6 +10,7 @@
  */
 package uk.ac.manchester.tornado.curand.provider;
 
+import java.util.EnumMap;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
@@ -27,7 +28,7 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * Serves {@link CuRand} library tasks by calling NVIDIA cuRAND.
  *
  * <p>
- * One generator is created per execution plan and bound to that plan's CUDA stream, so generation
+ * One generator per execution plan and generator type ({@link CuRand#withGenerator}) is bound to that plan's CUDA stream, so generation
  * is ordered against the surrounding kernels and transfers. The generator carries its own sequence
  * position, which is what makes repeated dispatches produce fresh numbers rather than the same
  * block again: the seed is applied once, when the generator is created, and re-applying it would
@@ -36,16 +37,50 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  */
 public final class CuRandLibraryProvider implements TornadoLibraryProvider {
 
+    /**
+     * The generators of one (device, execution plan): one per generator type its library tasks ask for
+     * with {@link CuRand#withGenerator}, each with its own sequence position.
+     */
     private static final class CuRandContext implements LibraryContext {
-        private final long generator;
+        private final Map<CuRandRngType, Generator> generators = new EnumMap<>(CuRandRngType.class);
+        /** The stream a new generator is bound to; dispatch follows the plan's current stream. */
+        private final long stream;
+
+        private CuRandContext(long stream) {
+            this.stream = stream;
+        }
+    }
+
+    private static final class Generator {
+        private final long handle;
         /** The stream the generator is bound to. */
         private long stream;
         private boolean seeded;
 
-        private CuRandContext(long generator, long stream) {
-            this.generator = generator;
+        private Generator(long handle, long stream) {
+            this.handle = handle;
             this.stream = stream;
         }
+    }
+
+    /** The generator type a task asked for with {@link CuRand#withGenerator}, or the library default. */
+    private static CuRandRngType rngType(Object tuning) {
+        return tuning instanceof CuRandRngType type ? type : CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT;
+    }
+
+    /** The context's generator of {@code type}, created and bound to the context's stream on first use. */
+    private static Generator generator(CuRandContext context, CuRandRngType type) {
+        Generator generator = context.generators.get(type);
+        if (generator == null) {
+            long handle = CuRandNativeLib.curandCreateGenerator(type.value());
+            if (handle == 0) {
+                throw new TornadoRuntimeException("[ERROR] curandCreateGenerator failed for " + type);
+            }
+            CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetStream(handle, context.stream), "curandSetStream");
+            generator = new Generator(handle, context.stream);
+            context.generators.put(type, generator);
+        }
+        return generator;
     }
 
     @FunctionalInterface
@@ -87,12 +122,18 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CuRandNativeLib.load();
         long stream = ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId);
-        long generator = CuRandNativeLib.curandCreateGenerator(CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT.value());
-        if (generator == 0) {
-            throw new TornadoRuntimeException("[ERROR] curandCreateGenerator failed");
-        }
-        CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetStream(generator, stream), "curandSetStream");
-        return new CuRandContext(generator, stream);
+        CuRandContext context = new CuRandContext(stream);
+        generator(context, CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT);
+        return context;
+    }
+
+    /**
+     * Creates the generator type the task asks for, if this plan has none yet. It runs before graph
+     * capture starts, and creating a generator allocates device memory, which a capture would refuse.
+     */
+    @Override
+    public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
+        generator((CuRandContext) context, rngType(descriptor.getTuning()));
     }
 
     @Override
@@ -101,17 +142,17 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] Unknown cuRAND function: " + functionName);
         }
-        CuRandContext context = (CuRandContext) invocation.getContext();
+        Generator generator = generator((CuRandContext) invocation.getContext(), rngType(invocation.getTuning()));
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels around it.
         long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetStream(context.generator, stream), "curandSetStream");
-            context.stream = stream;
+        if (stream != generator.stream) {
+            CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetStream(generator.handle, stream), "curandSetStream");
+            generator.stream = stream;
         }
-        seedOnce(context, invocation);
-        CuRandNativeLib.checkStatus(call.invoke(context.generator, invocation), functionName);
+        seedOnce(generator, invocation);
+        CuRandNativeLib.checkStatus(call.invoke(generator.handle, invocation), functionName);
     }
 
     /**
@@ -119,13 +160,13 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
      * sequence whenever a seed is set, so seeding on every dispatch would hand out the same numbers
      * over and over.
      */
-    private static void seedOnce(CuRandContext context, LibraryInvocation invocation) {
-        if (context.seeded) {
+    private static void seedOnce(Generator generator, LibraryInvocation invocation) {
+        if (generator.seeded) {
             return;
         }
         long seed = ((Number) invocation.getArg(invocation.getNumArgs() - 1)).longValue();
-        CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetPseudoRandomGeneratorSeed(context.generator, seed), "curandSetPseudoRandomGeneratorSeed");
-        context.seeded = true;
+        CuRandNativeLib.checkStatus(CuRandNativeLib.curandSetPseudoRandomGeneratorSeed(generator.handle, seed), "curandSetPseudoRandomGeneratorSeed");
+        generator.seeded = true;
     }
 
     /** (output, elementOffset, count, mean, stddev, seed). */
@@ -164,15 +205,14 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
                 ((Number) invocation.getArg(2)).longValue());
     }
 
-    @Override
-    public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        // Generator type is fixed when the context is created; nothing to do per task.
-    }
 
     @Override
     public void destroyContext(LibraryContext context) {
         if (context instanceof CuRandContext c) {
-            CuRandNativeLib.curandDestroyGenerator(c.generator);
+            for (Generator generator : c.generators.values()) {
+                CuRandNativeLib.curandDestroyGenerator(generator.handle);
+            }
+            c.generators.clear();
         }
     }
 }

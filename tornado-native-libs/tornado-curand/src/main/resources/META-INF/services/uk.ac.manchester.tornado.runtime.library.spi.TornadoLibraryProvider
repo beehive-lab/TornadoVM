@@ -1,1 +1,2 @@
 uk.ac.manchester.tornado.curand.provider.CuRandLibraryProvider
+uk.ac.manchester.tornado.curand.provider.HipRandLibraryProvider

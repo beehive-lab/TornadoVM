@@ -10,6 +10,7 @@
  */
 package uk.ac.manchester.tornado.curand.provider;
 
+import java.util.EnumMap;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
@@ -30,16 +31,50 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  */
 public final class HipRandLibraryProvider implements TornadoLibraryProvider {
 
+    /**
+     * The generators of one (device, execution plan): one per generator type its library tasks ask for
+     * with {@link CuRand#withGenerator}, each with its own sequence position.
+     */
     private static final class HipRandContext implements LibraryContext {
-        private final long generator;
+        private final Map<CuRandRngType, Generator> generators = new EnumMap<>(CuRandRngType.class);
+        /** The stream a new generator is bound to; dispatch follows the plan's current stream. */
+        private final long stream;
+
+        private HipRandContext(long stream) {
+            this.stream = stream;
+        }
+    }
+
+    private static final class Generator {
+        private final long handle;
         /** The stream the generator is bound to. */
         private long stream;
         private boolean seeded;
 
-        private HipRandContext(long generator, long stream) {
-            this.generator = generator;
+        private Generator(long handle, long stream) {
+            this.handle = handle;
             this.stream = stream;
         }
+    }
+
+    /** The generator type a task asked for with {@link CuRand#withGenerator}, or the library default. */
+    private static CuRandRngType rngType(Object tuning) {
+        return tuning instanceof CuRandRngType type ? type : CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT;
+    }
+
+    /** The context's generator of {@code type}, created and bound to the context's stream on first use. */
+    private static Generator generator(HipRandContext context, CuRandRngType type) {
+        Generator generator = context.generators.get(type);
+        if (generator == null) {
+            long handle = HipRandNativeLib.hiprandCreateGenerator(hipRandRngType(type));
+            if (handle == 0) {
+                throw new TornadoRuntimeException("[ERROR] hiprandCreateGenerator failed for " + type);
+            }
+            HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetStream(handle, context.stream), "hiprandSetStream");
+            generator = new Generator(handle, context.stream);
+            context.generators.put(type, generator);
+        }
+        return generator;
     }
 
     @FunctionalInterface
@@ -89,12 +124,18 @@ public final class HipRandLibraryProvider implements TornadoLibraryProvider {
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         HipRandNativeLib.load();
         long stream = ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId);
-        long generator = HipRandNativeLib.hiprandCreateGenerator(hipRandRngType(CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT));
-        if (generator == 0) {
-            throw new TornadoRuntimeException("[ERROR] hiprandCreateGenerator failed");
-        }
-        HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetStream(generator, stream), "hiprandSetStream");
-        return new HipRandContext(generator, stream);
+        HipRandContext context = new HipRandContext(stream);
+        generator(context, CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT);
+        return context;
+    }
+
+    /**
+     * Creates the generator type the task asks for, if this plan has none yet. It runs before graph
+     * capture starts, and creating a generator allocates device memory, which a capture would refuse.
+     */
+    @Override
+    public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
+        generator((HipRandContext) context, rngType(descriptor.getTuning()));
     }
 
     @Override
@@ -103,17 +144,17 @@ public final class HipRandLibraryProvider implements TornadoLibraryProvider {
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] Unknown cuRAND function for hipRAND: " + functionName);
         }
-        HipRandContext context = (HipRandContext) invocation.getContext();
+        Generator generator = generator((HipRandContext) invocation.getContext(), rngType(invocation.getTuning()));
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels around it.
         long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetStream(context.generator, stream), "hiprandSetStream");
-            context.stream = stream;
+        if (stream != generator.stream) {
+            HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetStream(generator.handle, stream), "hiprandSetStream");
+            generator.stream = stream;
         }
-        seedOnce(context, invocation);
-        HipRandNativeLib.checkStatus(call.invoke(context.generator, invocation), functionName);
+        seedOnce(generator, invocation);
+        HipRandNativeLib.checkStatus(call.invoke(generator.handle, invocation), functionName);
     }
 
     /**
@@ -121,13 +162,13 @@ public final class HipRandLibraryProvider implements TornadoLibraryProvider {
      * sequence whenever a seed is set, so seeding on every dispatch would hand out the same numbers
      * over and over.
      */
-    private static void seedOnce(HipRandContext context, LibraryInvocation invocation) {
-        if (context.seeded) {
+    private static void seedOnce(Generator generator, LibraryInvocation invocation) {
+        if (generator.seeded) {
             return;
         }
         long seed = ((Number) invocation.getArg(invocation.getNumArgs() - 1)).longValue();
-        HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetPseudoRandomGeneratorSeed(context.generator, seed), "hiprandSetPseudoRandomGeneratorSeed");
-        context.seeded = true;
+        HipRandNativeLib.checkStatus(HipRandNativeLib.hiprandSetPseudoRandomGeneratorSeed(generator.handle, seed), "hiprandSetPseudoRandomGeneratorSeed");
+        generator.seeded = true;
     }
 
     /** (output, elementOffset, count, mean, stddev, seed). */
@@ -166,15 +207,14 @@ public final class HipRandLibraryProvider implements TornadoLibraryProvider {
                 ((Number) invocation.getArg(2)).longValue());
     }
 
-    @Override
-    public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        // Generator type is fixed when the context is created; nothing to do per task.
-    }
 
     @Override
     public void destroyContext(LibraryContext context) {
         if (context instanceof HipRandContext c) {
-            HipRandNativeLib.hiprandDestroyGenerator(c.generator);
+            for (Generator generator : c.generators.values()) {
+                HipRandNativeLib.hiprandDestroyGenerator(generator.handle);
+            }
+            c.generators.clear();
         }
     }
 }
