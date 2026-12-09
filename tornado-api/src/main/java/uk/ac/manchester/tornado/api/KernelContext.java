@@ -1503,6 +1503,9 @@ public class KernelContext implements ExecutionContext {
     /** Halves per lane in an m16n8k16 FP16/BF16 A fragment (four 32-bit registers), as {@link #mmaLoadA(int[], int)} returns. */
     private static final int FP16_A_FRAGMENT_HALVES = 8;
 
+    /** Smallest {@code tileN} of {@link #mmaLoadBPairSwizzled(int[], int, int)}: rows of 128 bytes. */
+    private static final int MIN_SWIZZLED_TILE_N = 64;
+
     /** Halves per lane in an m16n8k16 FP16/BF16 B fragment (two 32-bit registers), as {@link #mmaLoadB(int[], int)} returns. */
     private static final int FP16_B_FRAGMENT_HALVES = 4;
 
@@ -1535,12 +1538,16 @@ public class KernelContext implements ExecutionContext {
      * tile and the eight rows each {@code ldmatrix} phase reads in different banks. {@code byteOffset}
      * addresses the first fragment's chunk in row {@code k0}; the second fragment is the next chunk.
      * {@code tileN} must be a power of two of at least 64 (rows of at least 128 bytes, so that the XOR stays
-     * within the row; a power of two, so that the row of an offset is a shift). Take the fragments with
+     * within the row; a power of two, so that the row of an offset is a shift): the compiler refuses a
+     * constant {@code tileN} that is not (TC-E1017), and the Java form throws. Take the fragments with
      * {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}.
      *
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses
      */
     public HalfFloat[] mmaLoadBPairSwizzled(int[] bTile, int tileN, int byteOffset) {
+        if (tileN < MIN_SWIZZLED_TILE_N || Integer.bitCount(tileN) != 1) {
+            throw new IllegalArgumentException("mmaLoadBPairSwizzled tileN must be a power of two of at least " + MIN_SWIZZLED_TILE_N + ", got " + tileN);
+        }
         return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
     }
 

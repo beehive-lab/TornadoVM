@@ -58,6 +58,7 @@ public final class ErrorCodes {
             Map.entry("TC-E1014", new Entry(Category.INVALID_KERNEL, "shared memory belongs to the launching work-group; pass a global array to the child kernel")),
             Map.entry("TC-E1015", new Entry(Category.INVALID_KERNEL, "loadLocalFloat4 reads a local array: allocate the tile with KernelContext.allocateFloatLocalArray")),
             Map.entry("TC-E1016", new Entry(Category.INVALID_KERNEL, "pass the MMAShape the MMA method computes (MMAShape.M16N8K8 for mmaTF32)")),
+            Map.entry("TC-E1017", new Entry(Category.INVALID_KERNEL, "give mmaLoadBPairSwizzled a tileN that is a power of two of at least 64 (rows of at least 128 bytes)")),
             Map.entry("TC-E1012", new Entry(Category.UNSUPPORTED, "a helper method that changes a vector argument (setX, set) is not compiled by TC yet; return the changed vector")),
             Map.entry("TC-E1010", new Entry(Category.INVALID_KERNEL, "vector lanes and tensor-core accumulator elements are registers: index them with a constant")),
             // IR text and verifier: broken invariants inside TC.

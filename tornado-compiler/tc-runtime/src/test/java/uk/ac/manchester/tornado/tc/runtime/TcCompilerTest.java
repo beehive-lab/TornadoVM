@@ -563,6 +563,17 @@ public class TcCompilerTest {
         assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
     }
 
+    /** mmaLoadBPairSwizzled takes a constant tileN only when it is a power of two of at least 64. */
+    @Test
+    public void swizzledPairNeedsAPowerOfTwoRow() {
+        var ok = reviewLoaded("swizzledPairRow64");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_load_b_pair_swz("), ok.source());
+        var wrong = reviewLoaded("swizzledPairRow96");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1017", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
     /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
     @Test
     public void loadLocalFloat4NeedsALocalArray() {

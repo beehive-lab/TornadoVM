@@ -1582,6 +1582,7 @@ final class Translator {
             case Intrinsic(var name, var type, var immediates) -> {
                 var operands = insn.opcode() == INVOKESTATIC ? args : args.subList(1, args.size());
                 checkMmaShape(name, operands, insn.bci());
+                checkSwizzledRowLength(name, operands, insn.bci());
                 var result = builder.intrinsic(name, immediates, type, operands);
                 if (result.producesValue()) {
                     push(result);
@@ -1858,6 +1859,23 @@ final class Translator {
         var shapes = source.enumInfo(Bindings.MMA_SHAPE);
         if (shapes.isPresent() && ordinal != shapes.get().constants().indexOf(expected)) {
             throw error("TC-E1016", "this MMA computes MMAShape." + expected + "; the call passes MMAShape." + shapes.get().constants().get((int) ordinal), bci);
+        }
+    }
+
+    /** Smallest {@code tileN} of {@code mmaLoadBPairSwizzled}: rows of 128 bytes, so the XOR stays in the row. */
+    private static final int MIN_SWIZZLED_TILE_N = 64;
+
+    /**
+     * Refuses a constant {@code tileN} of {@code mmaLoadBPairSwizzled} that is not a power of two of at
+     * least 64: the device code takes the row of an offset as a shift by log2 of the row length, so
+     * another length would read the wrong chunks without a word.
+     */
+    private void checkSwizzledRowLength(String name, List<Value> operands, int bci) {
+        if (!name.equals("tornado.mma.load_b.pair.swizzled") || !(operands.get(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var tileN))) {
+            return;
+        }
+        if (tileN < MIN_SWIZZLED_TILE_N || Long.bitCount(tileN) != 1) {
+            throw error("TC-E1017", "mmaLoadBPairSwizzled needs tileN to be a power of two of at least " + MIN_SWIZZLED_TILE_N + "; the call passes " + tileN, bci);
         }
     }
 
