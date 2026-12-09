@@ -50,6 +50,7 @@ import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
+import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 
 public class CUDACodeCache {
 
@@ -321,6 +322,10 @@ public class CUDACodeCache {
         CUDAKernel kernel = null;
         if (status == CL_BUILD_SUCCESS) {
             kernel = program.clCreateKernel(entryPoint);
+            int dynamicSharedMemory = DynamicSharedMemory.requestedBytes(source, entryPoint);
+            if (dynamicSharedMemory > 0) {
+                kernel.setDynamicSharedMemory(dynamicSharedMemory);
+            }
             kernelAvailable = true;
         }
 

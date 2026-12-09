@@ -158,6 +158,25 @@ public final class RegressionKernels {
         ctx.mmaStore(acc, c, 0, 0, 8);
     }
 
+    /** A TF32 tile multiply as the GPU tests write it: local tiles, ldmatrix loads, mmaTF32 and mmaStore. */
+    public static void tf32LocalTiles(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c) {
+        float[] aTile = ctx.allocateFloatLocalArray(16 * 8);
+        float[] bTile = ctx.allocateFloatLocalArray(8 * 8);
+        int lane = ctx.localIdx;
+        if (lane < 32) {
+            for (int i = lane; i < 16 * 8; i += 32) {
+                aTile[i] = a.get(i);
+            }
+            for (int i = lane; i < 8 * 8; i += 32) {
+                bTile[i] = b.get(i);
+            }
+        }
+        ctx.localBarrier();
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaLoadATF32(aTile, 8, 0), ctx.mmaLoadBTF32(bTile, 8, 0), acc, MMAShape.M16N8K8);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
     public static void tf32WrongShape(KernelContext ctx, FloatArray c, float x) {
         float[] acc = ctx.mmaFragment(0.0f);
         acc = ctx.mmaTF32(ctx.mmaFragmentATF32(x, x, x, x), ctx.mmaFragmentBTF32(x, x), acc, MMAShape.M16N8K16);

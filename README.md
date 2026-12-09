@@ -270,7 +270,7 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
     <artifactId>tornado-runtime</artifactId>
     <version>8.2.0-jdk21</version>
   </dependency>
-  <!-- One or more backends: tornado-drivers-opencl, tornado-drivers-metal, tornado-drivers-cuda -->
+  <!-- One or more backends: tornado-drivers-opencl, tornado-drivers-metal, tornado-drivers-cuda, tornado-drivers-hip -->
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-drivers-opencl</artifactId>
@@ -279,7 +279,7 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
 </dependencies>
 ```
 
-**No SDK needed.** Every backend binds its native library (OpenCL, Metal, CUDA driver) through `java.lang.foreign`, so these jars are a complete runtime on the plain classpath. `tornado-drivers-opencl` and `tornado-drivers-metal` are on Maven Central from the release after 8.0.0. The JVM flags:
+**No SDK needed.** Every backend binds its native library (OpenCL, Metal, CUDA driver, ROCm HIP runtime) through `java.lang.foreign`, so these jars are a complete runtime on the plain classpath. `tornado-drivers-opencl` and `tornado-drivers-metal` are on Maven Central from the release after 8.0.0; `tornado-drivers-hip` from the release after 8.2.0 (it needs ROCm installed, but not the TornadoVM SDK). The JVM flags:
 
 - `--enable-native-access=ALL-UNNAMED`: silences the restricted-method warning.
 - `--enable-preview`: `-jdk21` artifacts only.

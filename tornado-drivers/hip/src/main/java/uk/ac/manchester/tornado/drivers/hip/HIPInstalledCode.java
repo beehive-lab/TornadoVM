@@ -85,10 +85,13 @@ public class HIPInstalledCode implements TornadoInstalledCode {
     private final int[] frameWritten = new int[1];
     /** Grid and block size of a single-thread launch. */
     private final long[] oneThread = { 1 };
+    /** Whether the kernel uses matrix fragments, whose launches need whole 32-thread fragment groups. */
+    private final boolean usesFragments;
 
     public HIPInstalledCode(String entryPoint, byte[] code, HIPDeviceContext deviceContext, HIPProgram program, HIPKernel kernel, boolean isSPIRVBinary) {
         this.name = entryPoint;
         this.code = code;
+        this.usesFragments = uk.ac.manchester.tornado.drivers.common.tc.TcKernels.usesFragments(code);
         this.deviceContext = deviceContext;
         this.program = program;
         this.kernel = kernel;
@@ -238,6 +241,9 @@ public class HIPInstalledCode implements TornadoInstalledCode {
     }
 
     private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents) {
+        if (usesFragments) {
+            uk.ac.manchester.tornado.drivers.common.tc.TcKernels.checkFragmentWorkGroup(name, local);
+        }
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 

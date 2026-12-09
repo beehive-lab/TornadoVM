@@ -146,6 +146,10 @@ public class TcCompilerTest {
                 "tornado.mma.load_a_tf32.swizzled", "tornado.mma.pair_low_tf32", "tornado.mma.pair_high_tf32")) {
             assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
         }
+        // the accumulator fill and store a TF32 kernel shares with the other MMA kernels
+        for (String accumulator : List.of("tornado.mma.fragment", "tornado.mma.store")) {
+            assertEquals(List.of(), legality(accumulator, hip("gfx1030")), accumulator);
+        }
         assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
     }
 
@@ -244,6 +248,30 @@ public class TcCompilerTest {
         // documented false positive: launched with rows of 56 threads, a writer in another row releases the
         // waiters, but the check sees no work-group shape and refuses the kernel
         assertEquals(List.of("TC-E4019"), localWaitKernel("rowsOfFiftySix"));
+    }
+
+    /**
+     * KernelContext.schedulingBarrier(): the HIP fence on HIP, the same fence behind __AMDGCN__ on OpenCL,
+     * nothing on CUDA and Metal. On HIP it survives optimisation once, between the next step's load and
+     * the current step's add.
+     */
+    @Test
+    public void schedulingBarrierIsEmittedPerDialect() {
+        var hipSource = schedulingKernel(hip("gfx1201"));
+        int fences = hipSource.split(java.util.regex.Pattern.quote("__builtin_amdgcn_sched_barrier(0)"), -1).length - 1;
+        assertEquals(1, fences, hipSource);
+        assertTrue(java.util.regex.Pattern.compile("= in_data\\[[^\\n]*\\n\\s*__builtin_amdgcn_sched_barrier\\(0\\);[^\\n]*\\n\\s*sum = sum \\+").matcher(hipSource).find(), hipSource);
+        var opencl = schedulingKernel(TargetCaps.OPENCL_GENERIC);
+        assertTrue(opencl.contains("#if defined(__AMDGCN__)") && opencl.contains("__builtin_amdgcn_sched_barrier(0);") && opencl.contains("tc_sched_barrier()"), opencl);
+        assertTrue(!schedulingKernel(TargetCaps.CUDA_SM89).contains("sched_barrier"));
+        assertTrue(!schedulingKernel(TargetCaps.METAL_APPLE).contains("sched_barrier"));
+    }
+
+    private static String schedulingKernel(TargetCaps target) {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.SchedulingKernels", "prefetchedSum", target, TcOptions.DEFAULTS, java.util.List.of());
+        assertTrue(c.succeeded(), c.diagnostics().toString());
+        return c.source();
     }
 
     private static List<String> localWaitKernel(String method) {
@@ -473,10 +501,14 @@ public class TcCompilerTest {
 
     /** As {@link #review}, from a class loader, which also resolves enum constants such as {@code MMAShape}. */
     private static TcCompiler.Compilation reviewLoaded(String kernel) {
+        return reviewLoaded(kernel, TargetCaps.CUDA_SM89);
+    }
+
+    private static TcCompiler.Compilation reviewLoaded(String kernel, TargetCaps target) {
         try {
             var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
             var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader()));
-            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, target, TcOptions.DEFAULTS, java.util.List.of());
         } catch (java.net.MalformedURLException e) {
             throw new IllegalStateException(e);
         }
@@ -514,6 +546,21 @@ public class TcCompilerTest {
         var wrong = reviewLoaded("tf32WrongShape");
         assertFalse(wrong.succeeded());
         assertEquals("TC-E1016", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /**
+     * Whole TF32 kernels (accumulator fill, fragments from registers or from local tiles, mmaTF32,
+     * mmaStore) compile for an AMD GPU without matrix cores; an FP16 MMA kernel is still refused there.
+     */
+    @Test
+    public void tf32KernelsCompileForHipWithoutMatrixCores() {
+        for (String kernel : List.of("tf32Shape", "tf32LocalTiles")) {
+            var c = reviewLoaded(kernel, hip("gfx1030"));
+            assertTrue(c.succeeded(), kernel + ": " + c.diagnostics());
+            assertTrue(c.source().contains("tc_mma_store("), c.source());
+        }
+        assertTrue(reviewLoaded("tf32LocalTiles").succeeded());
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
     }
 
     /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
