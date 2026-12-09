@@ -1,1 +1,2 @@
 uk.ac.manchester.tornado.cufft.provider.CuFftLibraryProvider
+uk.ac.manchester.tornado.cufft.provider.HipFftLibraryProvider

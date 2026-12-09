@@ -1,2 +1,4 @@
 uk.ac.manchester.tornado.cublas.provider.CuBlasLibraryProvider
 uk.ac.manchester.tornado.cublas.provider.CuBlasLtLibraryProvider
+uk.ac.manchester.tornado.cublas.provider.HipBlasLibraryProvider
+uk.ac.manchester.tornado.cublas.provider.HipBlasLtLibraryProvider

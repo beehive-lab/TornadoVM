@@ -1,1 +1,2 @@
 uk.ac.manchester.tornado.cudnn.provider.CuDnnLibraryProvider
+uk.ac.manchester.tornado.cudnn.provider.MIOpenLibraryProvider

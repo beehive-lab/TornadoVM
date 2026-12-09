@@ -1,1 +1,2 @@
 uk.ac.manchester.tornado.cusparse.provider.CusparseLibraryProvider
+uk.ac.manchester.tornado.cusparse.provider.HipsparseLibraryProvider

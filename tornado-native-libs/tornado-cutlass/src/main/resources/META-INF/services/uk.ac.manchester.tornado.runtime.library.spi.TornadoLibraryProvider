@@ -1,1 +1,2 @@
 uk.ac.manchester.tornado.cutlass.provider.CutlassLibraryProvider
+uk.ac.manchester.tornado.cutlass.provider.ComposableKernelLibraryProvider
