@@ -240,6 +240,30 @@ public class TcCompilerTest {
         assertEquals(List.of("TC-E4019"), localWaitKernel("rowsOfFiftySix"));
     }
 
+    /**
+     * KernelContext.schedulingBarrier(): the HIP fence on HIP, the same fence behind __AMDGCN__ on OpenCL,
+     * nothing on CUDA and Metal. On HIP it survives optimisation once, between the next step's load and
+     * the current step's add.
+     */
+    @Test
+    public void schedulingBarrierIsEmittedPerDialect() {
+        var hipSource = schedulingKernel(hip("gfx1201"));
+        int fences = hipSource.split(java.util.regex.Pattern.quote("__builtin_amdgcn_sched_barrier(0)"), -1).length - 1;
+        assertEquals(1, fences, hipSource);
+        assertTrue(java.util.regex.Pattern.compile("= in_data\\[[^\\n]*\\n\\s*__builtin_amdgcn_sched_barrier\\(0\\);[^\\n]*\\n\\s*sum = sum \\+").matcher(hipSource).find(), hipSource);
+        var opencl = schedulingKernel(TargetCaps.OPENCL_GENERIC);
+        assertTrue(opencl.contains("#if defined(__AMDGCN__)") && opencl.contains("__builtin_amdgcn_sched_barrier(0);") && opencl.contains("tc_sched_barrier()"), opencl);
+        assertTrue(!schedulingKernel(TargetCaps.CUDA_SM89).contains("sched_barrier"));
+        assertTrue(!schedulingKernel(TargetCaps.METAL_APPLE).contains("sched_barrier"));
+    }
+
+    private static String schedulingKernel(TargetCaps target) {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.SchedulingKernels", "prefetchedSum", target, TcOptions.DEFAULTS, java.util.List.of());
+        assertTrue(c.succeeded(), c.diagnostics().toString());
+        return c.source();
+    }
+
     private static List<String> localWaitKernel(String method) {
         var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
         var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.LocalWaitKernels", method, hip("gfx950"), TcOptions.DEFAULTS, java.util.List.of());
