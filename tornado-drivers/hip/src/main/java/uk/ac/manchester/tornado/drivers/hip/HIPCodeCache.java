@@ -43,6 +43,8 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPBuildStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
+import uk.ac.manchester.tornado.drivers.hip.ffm.HIPCompiler;
+import uk.ac.manchester.tornado.drivers.hip.ffm.HIPHandles;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
@@ -154,7 +156,10 @@ public class HIPCodeCache {
     }
 
     private void storeCachedModule(Path cacheFile, HIPProgram program, String entryPoint) {
-        final byte[] image = program.getModuleImage();
+        storeImage(cacheFile, program.getModuleImage(), entryPoint);
+    }
+
+    private void storeImage(Path cacheFile, byte[] image, String entryPoint) {
         if (image == null || image.length == 0) {
             return;
         }
@@ -225,6 +230,38 @@ public class HIPCodeCache {
         if ((OPENCL_CACHE_ENABLE || OPENCL_DUMP_BINS) && !deviceContext.getPlatformContext().getPlatform().getVendor().equalsIgnoreCase("Apple")) {
             final Path outDir = resolveCacheDirectory();
             program.dumpBinaries(outDir.toAbsolutePath() + "/" + entryPoint);
+        }
+    }
+
+    /**
+     * hipRTC-compiles {@code source} into the compiler's in-process image cache, on the calling
+     * (background) thread, unless the module cache on disk already has it. The later
+     * {@link #installSource} of the same source then finds the image and only loads the module.
+     */
+    public void prefetchSource(TaskDataContext meta, String entryPoint, byte[] source) {
+        if (isInputSourceSPIRVBinary(source)) {
+            return;
+        }
+        final HIPHandles.Device device = HIPHandles.resolve(deviceContext.getDeviceId(), HIPHandles.Device.class);
+        if (device == null) {
+            return;
+        }
+        final String compilerFlags = meta.getCompilerFlags(TornadoVMBackendType.HIP);
+        Path moduleCacheFile = null;
+        if (HIP_CODE_CACHE_ENABLE) {
+            final String key = moduleCacheKey(source, compilerFlags);
+            if (key != null) {
+                moduleCacheFile = resolveModuleCacheDirectory().resolve(entryPoint + "-" + key + CODE_OBJECT_SUFFIX);
+                if (Files.exists(moduleCacheFile)) {
+                    return;
+                }
+            }
+        }
+        final byte[] image = HIPCompiler.prebuild(new String(source, StandardCharsets.UTF_8), device.device(), compilerFlags);
+        // Stored now, not only when the kernel is installed: a plan's graphs that a run does not
+        // execute would otherwise be compiled again by every later run's prefetch.
+        if (moduleCacheFile != null) {
+            storeImage(moduleCacheFile, image, entryPoint);
         }
     }
 
