@@ -327,6 +327,18 @@ order in ``float``:
 
 Compare MMA results with a relative tolerance rather than for bit equality.
 
+16-byte local-memory access
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``asyncCopyToLocal`` and ``asyncCopyToLocal16`` also copy from a ``FloatArray``
+  into a ``float[]`` local array (one or four floats per copy) and from a
+  ``ShortArray`` (for example bf16 bits) into an ``int[]`` one (two or eight
+  values per copy), to stage FP32 and BF16 tiles with ``cp.async``.
+- ``loadLocalFloat4(tile, index)`` reads four consecutive floats of a local
+  array with one 16-byte load; ``index`` must be a multiple of four.
+- ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
+  store on the GPU backends; ``index`` must be a multiple of four.
+
 Matrix fragments
 ^^^^^^^^^^^^^^^^
 

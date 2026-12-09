@@ -50,6 +50,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * <li>TC-E4018: FP8 tensor-core MMA below sm_89, or with an NVRTC older than 12.4 (PTX ISA 8.4);</li>
  * <li>TC-E4019: on a 64-lane HIP wavefront, a loop that waits for a local-memory write from its own
  * wavefront ({@link #localWait});</li>
+ * <li>TC-E1015: {@code loadLocalFloat4} on an array that is not a KernelContext local array;</li>
  * <li>TC-E4010, TC-E4011: CUDA Tile kernels ({@link TileTyping#checkTarget}).</li>
  * </ul>
  */
@@ -101,6 +102,10 @@ public final class Legality {
         }
         insts(function).filter(i -> intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at")).findFirst()
                 .ifPresent(i -> problems.add(at(function, i, "TC-E1010", "vector lanes can only be accessed at a constant index (a loop over lanes must have a constant trip count to unroll)")));
+        // The OpenCL and Metal spellings cast the tile to a local pointer: any other array would only fail there,
+        // in the device compiler, so refuse it on every target.
+        insts(function).filter(i -> intrinsic(i, "tornado.local.load_float4") && !(root(i.operand(0)).type() instanceof Type.PointerType(var space) && space == AddressSpace.SHARED))
+                .findFirst().ifPresent(i -> problems.add(at(function, i, "TC-E1015", "loadLocalFloat4 reads a local array (KernelContext.allocateFloatLocalArray); this array is not one")));
                 if (TileTyping.usesTiles(function)) {
             if (target.dialect() != TargetCaps.Dialect.CUDA) {
                 problems.add(new Diagnostic("TC-E4010", "TileContext kernels are CUDA Tile C++: they run only on the CUDA backend", "@" + function.name(), Loc.UNKNOWN));

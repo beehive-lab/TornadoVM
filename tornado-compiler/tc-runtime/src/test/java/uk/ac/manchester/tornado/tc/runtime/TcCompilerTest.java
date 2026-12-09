@@ -512,6 +512,17 @@ public class TcCompilerTest {
         assertEquals("TC-E1010", written.diagnostics().get(0).code(), written.diagnostics().toString());
     }
 
+    /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
+    @Test
+    public void loadLocalFloat4NeedsALocalArray() {
+        var local = review("localFloat4", java.util.List.of());
+        assertTrue(local.succeeded(), local.diagnostics().toString());
+        assertTrue(local.source().contains("(*(const float4 *)"), local.source());
+        var priv = review("privateFloat4", java.util.List.of());
+        assertFalse(priv.succeeded());
+        assertEquals("TC-E1015", priv.diagnostics().get(0).code(), priv.diagnostics().toString());
+    }
+
     /** Sibling @Parallel loops share dimension x (they ran once per thread of each other). */
     @Test
     public void siblingParallelLoopsShareADimension() {
@@ -531,7 +542,7 @@ public class TcCompilerTest {
         var sum = review("sum", facts);
         assertTrue(sum.succeeded(), sum.diagnostics().toString());
         var src = sum.source();
-        assertTrue(src.contains("__shared__ float reduce_scratch[1024];") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
+        assertTrue(src.contains("__shared__ float reduce_scratch[1024] __attribute__((aligned(16)));") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
         var max = review("maxOf", facts);
         assertTrue(max.succeeded() && max.source().contains("java_fmaxf("), max.diagnostics().toString());
     }

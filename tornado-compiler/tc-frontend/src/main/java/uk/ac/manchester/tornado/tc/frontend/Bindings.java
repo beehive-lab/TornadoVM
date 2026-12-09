@@ -403,14 +403,17 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E4M3([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e4m3", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E5M2([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e5m2", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaBF16([" + half + "[" + half + "[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k16_bf16", vecC));
+        METHODS.put(KERNEL_CONTEXT + ".loadLocalFloat4([FI)L" + VECTOR_PACKAGE + "Float4;", new Intrinsic("tornado.local.load_float4", new Type.VectorType(Type.F32, 4)));
         // cp.async: global to shared copies of one packed b32 slot (4 bytes) or four of them (16 bytes).
-        for (var source : List.of("HalfFloatArray", "FP8Array", "ByteArray")) {
-            var bytes = source.equals("HalfFloatArray") ? 2 : 1;
+        for (var source : List.of("HalfFloatArray", "ShortArray", "FP8Array", "ByteArray")) {
+            var bytes = source.equals("HalfFloatArray") || source.equals("ShortArray") ? 2 : 1;
             METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", bytes)));
             if (!source.equals("FP8Array")) {
                 METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", bytes)));
             }
         }
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", 4)));
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyCommit()V", new Intrinsic("tornado.async_copy.commit", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyWaitGroup(I)V", new Intrinsic("tornado.async_copy.wait", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".mmaStoreInt([IL" + ARRAYS + "IntArray;III)V", new Intrinsic("tornado.mma.store_int", Type.VOID));
@@ -438,6 +441,7 @@ final class Bindings {
         }
         // Vector-width loads at an element index (a multiple of 4, so the access is aligned).
         METHODS.put(ARRAYS + "FloatArray.getFloat4(I)L" + VECTOR_PACKAGE + "Float4;", new ByteView(new Type.VectorType(Type.F32, 4), false));
+        METHODS.put(ARRAYS + "FloatArray.setFloat4(IL" + VECTOR_PACKAGE + "Float4;)V", new ByteView(new Type.VectorType(Type.F32, 4), true));
         METHODS.put(ARRAYS + "HalfFloatArray.getHalf4(I)L" + VECTOR_PACKAGE + "Half4;", new ByteView(new Type.VectorType(Type.F16, 4), false));
         METHODS.put(HALF_FLOAT + ".<init>(F)V", new ValueInit(Type.F32, ConvertOp.FTRUNC, Type.F16));
         METHODS.put(HALF_FLOAT + ".<init>(S)V", new ValueInit(Type.I16, ConvertOp.BITCAST, Type.F16));
