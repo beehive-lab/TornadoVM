@@ -115,8 +115,8 @@ public final class ErrorCodes {
             Map.entry("TC-E4018", new Entry(Category.UNSUPPORTED, "FP8 MMA needs an Ada (sm_89) or newer GPU and CUDA 12.4+; use F16 or BF16 MMA on this device")),
             Map.entry("TC-E4019", new Entry(Category.UNSUPPORTED, "synchronise the threads with KernelContext.localBarrier() instead of waiting on a local-memory flag")),
             // Code generation.
-            Map.entry("TC-E4001", new Entry(Category.UNSUPPORTED, "this type or operation has no CUDA spelling in TC yet")),
-            Map.entry("TC-E4002", new Entry(Category.UNSUPPORTED, "this intrinsic has no CUDA spelling in TC yet")),
+            Map.entry("TC-E4001", new Entry(Category.UNSUPPORTED, "this type or operation has no spelling for the target backend in TC yet; the message names the backend")),
+            Map.entry("TC-E4002", new Entry(Category.UNSUPPORTED, "this intrinsic has no spelling for the target backend (named in the message) in TC yet")),
             // Internal.
             Map.entry("TC-E9001", new Entry(Category.INTERNAL, "a pass produced invalid IR")),
             Map.entry("TC-E9002", new Entry(Category.INTERNAL, "")),

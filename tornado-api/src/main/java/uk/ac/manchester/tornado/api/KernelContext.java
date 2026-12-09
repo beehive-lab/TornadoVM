@@ -264,7 +264,12 @@ public class KernelContext implements ExecutionContext {
      * Returns the sum of {@code val} across all active SIMD lanes.
      * <p>
      * Metal equivalent: {@code simd_sum(val)}<br>
-     * CUDA equivalent: butterfly reduction with {@code shfl.sync.down.b32}
+     * CUDA equivalent: butterfly reduction with {@code shfl.sync.down.b32}<br>
+     * HIP equivalent: the same butterfly with {@code __shfl_xor(val, mask, 32)}
+     * <p>
+     * The SIMD group is 32 lanes on every backend that supports it: a CUDA warp, half a 64-lane AMD
+     * wavefront or a whole 32-lane one on HIP, and an Apple SIMD group on Metal. The OpenCL backend
+     * rejects the {@code simd*} calls at compile time.
      */
     public float simdSum(float val) {
         return val;
@@ -274,7 +279,8 @@ public class KernelContext implements ExecutionContext {
      * Returns the value held by the thread {@code delta} lanes ahead in the SIMD group.
      * <p>
      * Metal equivalent: {@code simd_shuffle_down(val, delta)}<br>
-     * CUDA equivalent: {@code shfl.sync.down.b32 dest, val, delta, 31, 0xFFFFFFFF}
+     * CUDA equivalent: {@code shfl.sync.down.b32 dest, val, delta, 31, 0xFFFFFFFF}<br>
+     * HIP equivalent: {@code __shfl_down(val, delta, 32)}
      * <p>
      * Note this only has a {@code float} overload (no {@code int}/{@code double}), and it only
      * pulls from a HIGHER lane index -- there is no {@code shfl_up} equivalent. A conventional
@@ -294,7 +300,8 @@ public class KernelContext implements ExecutionContext {
      * word of lane 0, and lanes 2 and 3 the word of lane 1.
      * <p>
      * Metal equivalent: {@code simd_shuffle(val, srcLane)}<br>
-     * CUDA equivalent: {@code __shfl_sync(0xffffffff, val, srcLane)} ({@code shfl.sync.idx.b32})
+     * CUDA equivalent: {@code __shfl_sync(0xffffffff, val, srcLane)} ({@code shfl.sync.idx.b32})<br>
+     * HIP equivalent: {@code __shfl(val, srcLane, 32)}
      */
     public int simdShuffle(int val, int srcLane) {
         return val;
@@ -312,7 +319,8 @@ public class KernelContext implements ExecutionContext {
      * Broadcasts the value from lane 0 to all active SIMD lanes.
      * <p>
      * Metal equivalent: {@code simd_broadcast_first(val)}<br>
-     * CUDA equivalent: {@code shfl.sync.idx.b32 dest, val, 0, 31, 0xFFFFFFFF}
+     * CUDA equivalent: {@code shfl.sync.idx.b32 dest, val, 0, 31, 0xFFFFFFFF}<br>
+     * HIP equivalent: {@code __shfl(val, 0, 32)}
      */
     public float simdBroadcastFirst(float val) {
         return val;
@@ -430,7 +438,8 @@ public class KernelContext implements ExecutionContext {
      * Warp/SIMD-group vote. Useful to skip work that no lane in the group needs, without a
      * shared-memory round trip: every lane gets the same answer.
      * <p>
-     * CUDA equivalent: {@code __any_sync(0xffffffff, predicate)}
+     * CUDA equivalent: {@code __any_sync(0xffffffff, predicate)}<br>
+     * HIP equivalent: {@code __ballot(predicate)}, restricted to the lane's 32-lane group, tested for non-zero
      *
      * @param predicate
      *     per-lane condition
@@ -443,7 +452,9 @@ public class KernelContext implements ExecutionContext {
     /**
      * Returns whether {@code predicate} holds for every active lane of the SIMD group.
      * <p>
-     * CUDA equivalent: {@code __all_sync(0xffffffff, predicate)}
+     * CUDA equivalent: {@code __all_sync(0xffffffff, predicate)}<br>
+     * HIP equivalent: {@code __ballot(predicate)}, restricted to the lane's 32-lane group and compared
+     * with the group's active lanes
      *
      * @param predicate
      *     per-lane condition
@@ -462,7 +473,8 @@ public class KernelContext implements ExecutionContext {
      * {@code Integer.bitCount(simdBallot(p) & ((1 << laneId) - 1))} gives each lane its rank among
      * them, so one lane can reserve space for the whole group with a single atomic.
      * <p>
-     * CUDA equivalent: {@code __ballot_sync(0xffffffff, predicate)}
+     * CUDA equivalent: {@code __ballot_sync(0xffffffff, predicate)}<br>
+     * HIP equivalent: the lane's 32-lane half of {@code __ballot(predicate)}
      *
      * @param predicate
      *     per-lane condition
@@ -1076,7 +1088,8 @@ public class KernelContext implements ExecutionContext {
      * intended for staging matrix tiles for future MMA support. It is, however, a general
      * bank-conflict-free layout usable by any kernel with the same access shape.
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1099,7 +1112,8 @@ public class KernelContext implements ExecutionContext {
      * {@link #swizzleLoadFp16Stride32} for the full derivation of the constants
      * (7 = source bits, 0b111 = mask, 4 = 16-byte target boundary).
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1142,7 +1156,8 @@ public class KernelContext implements ExecutionContext {
      * for the halved row stride, but have not yet been validated against a live consumer,
      * treat as provisional.
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1164,7 +1179,8 @@ public class KernelContext implements ExecutionContext {
      * {@link #swizzleLoadFp16Stride16} for the constant derivation (6 = source bits,
      * 0b111 = mask, 3 = 8-byte target boundary) and the validation caveat.
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1207,7 +1223,8 @@ public class KernelContext implements ExecutionContext {
      * tiles for future MMA support, but is a general bank-conflict-free layout usable by
      * any kernel with the same access shape.
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1229,7 +1246,8 @@ public class KernelContext implements ExecutionContext {
      * index is the byte offset directly. See {@link #swizzleLoadInt8} for the constant
      * derivation and the dual-stride (32 / 16) usage.
      *
-     * <p><b>Note:</b> Currently lowered on the CUDA backend only.
+     * <p>Runs on every backend: the Java body is compiled as the device code, so the permutation is
+     * the same on CUDA, HIP, Metal and OpenCL.
      *
      * @param arr    the shared-memory tile, addressed in logical element coordinates
      * @param row    the row index within the tile
@@ -1268,13 +1286,13 @@ public class KernelContext implements ExecutionContext {
         return new float[]{ v, v, v, v };
     }
 
-    public HalfFloat[] mmaLoadA(int[] aTile, int wmmaK) {
+    public HalfFloat[] mmaLoadA(int[] aTile, int tileK) {
         // CPU fallback: return an 8-element fragment.
         // On GPU this is replaced by an MMALoadANode by the plugin.
         return new HalfFloat[8];
     }
 
-    public HalfFloat[] mmaLoadB(int[] bTile, int wmmaK) {
+    public HalfFloat[] mmaLoadB(int[] bTile, int tileK) {
         // CPU fallback: return a 4-element fragment.
         // On GPU this is replaced by an MMALoadBNode by the plugin.
         return new HalfFloat[4];
@@ -1386,7 +1404,7 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent: ldmatrix.sync.aligned.m8n8.x2.trans.shared.b16 with
      * per-lane addresses XOR-permuted by the FP16 stride-32 swizzle.
      */
-    public HalfFloat[] mmaLoadBSwizzled(HalfFloat[] bTile, int wmmaK) {
+    public HalfFloat[] mmaLoadBSwizzled(HalfFloat[] bTile, int tileK) {
         // CPU fallback: return a 4-element fragment.
         // On GPU this is replaced by an MMALoadBSwizzledNode by the plugin.
         return new HalfFloat[4];
@@ -1432,8 +1450,10 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent:
      *   mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32
      *
-     * <p><b>Note:</b> CUDA backend only, compute capability 8.0+ (same floor as the
-     * fp16/int8 MMA ops).
+     * <p><b>Note:</b> runs on the CUDA backend, compute capability 8.0+ (same floor as the
+     * fp16/int8 MMA ops), and on the HIP backend on AMD GPUs with matrix cores (MFMA on CDNA,
+     * WMMA on RDNA3/RDNA4), which emulate the PTX fragment layout. Metal and OpenCL refuse the
+     * kernel at compile time (TC-E4002); use the {@code fragment*} API for portable code.
      */
     public float[] mmaBF16(HalfFloat[] fragA, HalfFloat[] fragB, float[] fragC, MMAShape mmaShape) {
         return fragC; // CPU fallback: accumulator unchanged
@@ -1501,8 +1521,9 @@ public class KernelContext implements ExecutionContext {
      * load is format-agnostic; the FP8 interpretation happens in
      * {@link #mmaFP8E4M3}/{@link #mmaFP8E5M2}.
      *
-     * <p><b>Note:</b> CUDA backend only; FP8 MMA requires compute capability 8.9+
-     * (Ada/Hopper).
+     * <p><b>Note:</b> FP8 MMA runs on the CUDA backend from compute capability 8.9 (Ada/Hopper),
+     * and on the HIP backend on AMD GPUs with FP8 matrix cores. Metal and OpenCL refuse the
+     * kernel at compile time (TC-E4002).
      */
     public byte[] mmaLoadAFP8(int[] aTile, int tileK) {
         return new byte[16]; // CPU fallback
@@ -1522,8 +1543,10 @@ public class KernelContext implements ExecutionContext {
      * PTX equivalent:
      *   mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32
      *
-     * <p><b>Note:</b> CUDA backend only, compute capability 8.9+ (Ada/Hopper);
-     * on older devices the compiler raises TornadoDeviceMMANotSupported.
+     * <p><b>Note:</b> runs on the CUDA backend from compute capability 8.9 (Ada/Hopper), and on
+     * the HIP backend on AMD GPUs with FP8 matrix cores; on older devices the compiler raises
+     * TornadoDeviceMMANotSupported. Metal and OpenCL refuse the kernel at compile time
+     * (TC-E4002).
      */
     public float[] mmaFP8E4M3(byte[] fragA, byte[] fragB, float[] fragC, MMAShape shape) {
         return fragC; // CPU fallback: accumulator unchanged
@@ -1550,11 +1573,11 @@ public class KernelContext implements ExecutionContext {
      * {@code byteOffset = m * 16 * 32}.
      *
      * @param aTile      shared-memory A-tile (int-packed)
-     * @param wmmaK      K dimension of the MMA instruction (16 for fp16 m16n8k16)
+     * @param tileK      K dimension of the MMA tile (16 for fp16 m16n8k16)
      * @param byteOffset base byte offset into aTile
      * @return per-lane A fragment
      */
-    public HalfFloat[] mmaLoadA(int[] aTile, int wmmaK, int byteOffset) {
+    public HalfFloat[] mmaLoadA(int[] aTile, int tileK, int byteOffset) {
         return new HalfFloat[4]; // CPU fallback
     }
 
@@ -1562,7 +1585,7 @@ public class KernelContext implements ExecutionContext {
      * MMA B-operand load from a shared-memory tile with a byte-offset base.
      * See {@link #mmaLoadA(int[], int, int)} for offset semantics.
      */
-    public HalfFloat[] mmaLoadB(int[] bTile, int wmmaK, int byteOffset) {
+    public HalfFloat[] mmaLoadB(int[] bTile, int tileK, int byteOffset) {
         return new HalfFloat[4]; // CPU fallback
     }
 
@@ -1573,7 +1596,7 @@ public class KernelContext implements ExecutionContext {
      * <p>The byteOffset is added to the swizzled tile base; the per-lane XOR
      * permutation is still applied as in {@link #mmaLoadBSwizzled(HalfFloat[], int)}.
      */
-    public HalfFloat[] mmaLoadBSwizzled(HalfFloat[] bTile, int wmmaK, int byteOffset) {
+    public HalfFloat[] mmaLoadBSwizzled(HalfFloat[] bTile, int tileK, int byteOffset) {
         return new HalfFloat[4]; // CPU fallback
     }
 
@@ -1590,7 +1613,10 @@ public class KernelContext implements ExecutionContext {
      * {@link #asyncCopyCommit()} once and {@link #asyncCopyWaitGroup(int)} (with 0)
      * before the barrier that publishes the tile.
      *
-     * <p>On non-CUDA backends the Java fallback performs the copy synchronously.
+     * <p>Where it runs: on the CUDA backend as {@code cp.async}; on the HIP backend as an ordinary
+     * synchronous copy (the commit and wait calls then do nothing). The Metal and OpenCL backends
+     * refuse a kernel that calls it at compile time (TC-E4002): stage the tile with plain loads
+     * there. The Java body is only what runs when the method is called from host code.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, HalfFloatArray src, int srcIndex) {
         int lo = src.get(srcIndex).getHalfFloatValue() & 0xFFFF;
@@ -1652,8 +1678,9 @@ public class KernelContext implements ExecutionContext {
 
     /**
      * Commits the cp.async copies issued since the last commit as one group
-     * (CUDA {@code cp.async.commit_group}). No-op on other backends, where
-     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} copies synchronously.
+     * (CUDA {@code cp.async.commit_group}). Nothing to do on the HIP backend, where
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} copies synchronously; refused
+     * at compile time (TC-E4002) on Metal and OpenCL, like the copies.
      */
     public void asyncCopyCommit() {
         // CPU fallback: no-op; the async copies are synchronous off-GPU.
@@ -1662,7 +1689,8 @@ public class KernelContext implements ExecutionContext {
     /**
      * Waits until at most {@code groups} committed cp.async groups are still in flight
      * (CUDA {@code cp.async.wait_group N}; 0 waits for all). Must be a compile-time
-     * constant. No-op on other backends.
+     * constant. Nothing to do on the HIP backend; refused at compile time (TC-E4002) on Metal and
+     * OpenCL.
      */
     public void asyncCopyWaitGroup(int groups) {
         // CPU fallback: no-op.
