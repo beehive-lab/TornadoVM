@@ -210,6 +210,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
+    /**
+     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
+     * running a first execute at once cannot race on its initialisation.
+     */
+    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -496,7 +501,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void withGridScheduler(GridScheduler gridScheduler) {
         this.gridScheduler = gridScheduler;
-        checkGridSchedulerNames();
     }
 
     /** The grid scheduler set on this graph, or null: the reduction rewrite carries it over. */
@@ -2151,15 +2155,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void setupProfiler() {
-        if (isProfilerEnabled()) {
-            this.timeProfiler = new TimeProfiler();
-        } else {
-            this.timeProfiler = new EmptyProfiler();
+        if (!isProfilerEnabled()) {
+            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
+            this.timeProfiler = emptyProfiler;
+            executionContext.withProfiler(timeProfiler);
+            return;
         }
+        this.timeProfiler = new TimeProfiler();
         executionContext.withProfiler(timeProfiler);
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);
         }
+    }
+
+    /**
+     * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
+     * profiler it installed.
+     */
+    TornadoProfiler setupProfilerForTest() {
+        setupProfiler();
+        return timeProfiler;
+    }
+
+    /**
+     * Test probe, package-private: adds a task to the execution context only, without building bytecode.
+     */
+    void addTaskForTest(SchedulableTask task) {
+        executionContext.addTask(task);
     }
 
     private void bailout() {

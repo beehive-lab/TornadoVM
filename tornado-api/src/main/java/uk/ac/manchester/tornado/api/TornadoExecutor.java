@@ -212,6 +212,13 @@ class TornadoExecutor {
                 + ". A device fault in any of them can surface here.");
     }
 
+    /**
+     * Attaches an already validated grid scheduler to the selected graphs, without checking the task names again.
+     */
+    void attachGridScheduler(GridScheduler gridScheduler) {
+        immutableTaskGraphList.forEach(immutableTaskGraph -> immutableTaskGraph.withGridScheduler(gridScheduler));
+    }
+
     boolean withGridScheduler(GridScheduler gridScheduler) {
         boolean checkGridRegistered = false;
         for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {

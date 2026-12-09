@@ -93,6 +93,9 @@ public final class IntrinsicRegistry {
         add("tornado.vector.store_param", EnumSet.of(Effect.WRITES), "writes a changed vector parameter back to its lanes in memory");
         // Synchronisation, warp and tensor-core operations.
         add("tornado.barrier.", EnumSet.of(Effect.CONVERGENT, Effect.READS, Effect.WRITES), "work-group barrier");
+        // A fence for the device compiler's scheduler: memory operations stay on their side of it, and
+        // it is never removed, merged or moved, though it has no operands and no result.
+        add("tornado.sched_barrier", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "device-compiler scheduling fence");
         add("tornado.simd.", EnumSet.of(Effect.CONVERGENT), "warp (SIMD-group) operations");
         pure("tornado.mma.fragment_a", "a tensor-core A fragment from four registers of packed halves");
         pure("tornado.mma.fragment_b", "a tensor-core B fragment from two registers of packed halves");
@@ -100,6 +103,17 @@ public final class IntrinsicRegistry {
         add("tornado.mma.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "tensor-core fragments and multiply-accumulate (warp-collective)");
         add("tornado.simdgroup_matrix.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores an Apple simdgroup-matrix fragment");
         add("tornado.simdgroup_matrix.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "Apple simdgroup-matrix fragments and multiply-accumulate (SIMD-group collective)");
+        pure("tornado.fragment.group_size", "lanes in a matrix-fragment group (a constant of the target)");
+        pure("tornado.fragment.group_id", "the thread's matrix-fragment group in its work-group");
+        pure("tornado.fragment.group_lane", "the thread's lane in its matrix-fragment group");
+        pure("tornado.fragment.elements", "accumulator elements per lane (a constant of the target)");
+        pure("tornado.fragment.row_of", "the tile row of one of the lane's accumulator elements");
+        pure("tornado.fragment.col_of", "the tile column of the lane's accumulator elements");
+        pure("tornado.fragment.get", "one of the lane's accumulator elements");
+        pure("tornado.fragment.set", "an accumulator with one of the lane's elements replaced");
+        add("tornado.fragment.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator");
+        add("tornado.fragment.store.local", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator to local memory");
+        add("tornado.fragment.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "matrix fragments: zero, fill, loads and multiply-accumulate (fragment-group collective)");
         // Atomics and other effects.
         add("tornado.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "atomic read-modify-write on memory");
         add("tornado.atomic_int.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "AtomicInteger counter in the atomics region");
