@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.unittests.tasks;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -24,10 +25,13 @@ import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
+import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.cublas.CuBlas;
+import uk.ac.manchester.tornado.nccl.provider.NcclLibraryProvider;
+import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -68,6 +72,21 @@ public class TestLibraryProviderSelection extends TornadoTestBase {
         } catch (Exception e) {
             assertTrue(mentions(e, "is not supported on device"), "Expected the registry's 'not supported on device' error, got: " + describe(e));
         }
+    }
+
+    /**
+     * NCCL (on CUDA) and RCCL (on HIP) are served by one provider. Every backend implements
+     * TornadoNativeStreamSupport, so the provider must check the backend: on Metal and OpenCL it must
+     * leave the device to the registry's "not supported on device" error rather than load NCCL for
+     * that device's queue. Runs on every backend, and needs no NCCL library: it only asks the provider.
+     */
+    @Test
+    public void testNcclProviderClaimsOnlyCudaAndHipDevices() {
+        TornadoDevice device = getTornadoRuntime().getDefaultDevice();
+        TornadoVMBackendType backend = device.getTornadoVMBackend();
+        boolean expected = backend == TornadoVMBackendType.CUDA || backend == TornadoVMBackendType.HIP;
+        assertTrue(device instanceof TornadoXPUDevice, "The default device is a runtime device");
+        assertEquals(expected, new NcclLibraryProvider().canHandle((TornadoXPUDevice) device), "NcclLibraryProvider.canHandle on " + backend);
     }
 
     private static boolean mentions(Throwable t, String text) {

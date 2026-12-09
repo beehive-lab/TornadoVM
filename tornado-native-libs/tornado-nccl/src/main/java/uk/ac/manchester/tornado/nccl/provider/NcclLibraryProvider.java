@@ -91,7 +91,10 @@ public final class NcclLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public boolean canHandle(TornadoXPUDevice device) {
-        return device instanceof TornadoNativeStreamSupport;
+        // NCCL on CUDA devices, RCCL on HIP devices. Metal and OpenCL implement TornadoNativeStreamSupport too, and
+        // must get the registry's "not supported on device" error instead of NCCL being loaded for their queues.
+        TornadoVMBackendType backend = device.getTornadoVMBackend();
+        return (backend == TornadoVMBackendType.CUDA || backend == TornadoVMBackendType.HIP) && device instanceof TornadoNativeStreamSupport;
     }
 
     /** Called with the device's context current, so the CUDA runtime reports this device's ordinal. */
