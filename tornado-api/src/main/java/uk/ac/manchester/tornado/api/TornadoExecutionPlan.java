@@ -1144,7 +1144,8 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * It sets {@code CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT} on the device's CUDA context before
      * the plan runs, so it holds for everything that runs on that device from then on. Without it,
      * {@code -Dtornado.cuda.dp.pendingLaunchCount} applies, or else the driver's default (2048).
-     * CUDA backend only; a no-op on other backends.
+     * CUDA backend only, because device-side launch exists only there: a no-op on HIP, Metal,
+     * OpenCL and SPIR-V. The vendor name is kept on purpose.
      * </p>
      *
      * @param count
@@ -1220,8 +1221,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * (e.g. H2D copies, kernels, D2H copies) are routed to separate role streams so they
      * may overlap, with cross-stream ordering preserved via device events derived from the
      * bytecode dependency DAG.
-     * Currently realised on the CUDA backend with CUDA streams.
-     * A no-op for OPENCL and METAL backends.
+     * Realised with CUDA streams on the CUDA backend (NVIDIA) and with HIP streams on the HIP
+     * backend (AMD). A no-op on the OpenCL, Metal and SPIR-V backends, where the plan runs on one
+     * queue with the same results.
      * Default is off (single stream).
      *
      * @return {@link TornadoExecutionPlan}
@@ -1250,8 +1252,8 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * Only transfers that are non-batched, read-only and at least
      * {@code -Dtornado.staged.min.size} bytes (default 16MB) are staged; every other buffer keeps
      * the default direct path, including host pinning.
-     * Currently realised on the CUDA backend.
-     * A no-op for OPENCL and METAL backends.
+     * Realised on the CUDA and HIP backends, with pinned host staging buffers on each.
+     * A no-op on the OpenCL, Metal and SPIR-V backends.
      * Default is off, and can also be enabled process-wide with
      * {@code -Dtornado.staged.transfers=true}.
      *

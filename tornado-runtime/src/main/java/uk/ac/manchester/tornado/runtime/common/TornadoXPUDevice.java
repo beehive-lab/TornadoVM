@@ -249,7 +249,7 @@ public interface TornadoXPUDevice extends TornadoDevice {
      * Informs the backend whether the given execution plan should run with intra-plan
      * concurrency (DAG-independent ops routed to separate role streams). Called by the
      * interpreter before issuing a plan's bytecodes. Per-plan (keyed by executionPlanId),
-     * replacing any process-global flag. No-op by default; the CUDA backend overrides it.
+     * replacing any process-global flag. No-op by default; the CUDA and HIP backends override it.
      *
      * @param executionPlanId the execution plan
      * @param enabled whether intra-plan concurrency is enabled for this plan
@@ -271,7 +271,7 @@ public interface TornadoXPUDevice extends TornadoDevice {
      * Informs the backend whether large one-shot host-to-device uploads should be routed through
      * the pinned staging ring. Called by the interpreter before issuing a plan's bytecodes, so the
      * setting is in place for the plan's allocations (which decide host pinning) and transfers.
-     * No-op by default; the CUDA backend overrides it.
+     * No-op by default; the CUDA and HIP backends override it.
      *
      * @param enabled whether staged transfers are enabled
      */
@@ -282,8 +282,9 @@ public interface TornadoXPUDevice extends TornadoDevice {
     /**
      * Sets how many kernel launches from device code may be pending at once on this device, as
      * requested with {@code withCUDAPendingLaunchCount}. Called by the interpreter before issuing a
-     * plan's bytecodes, so it is in place before any launch or CUDA-graph capture. No-op by
-     * default; the CUDA backend overrides it.
+     * plan's bytecodes, so it is in place before any launch or graph capture. No-op by default;
+     * the CUDA backend overrides it. The HIP backend overrides it as a deliberate no-op, since
+     * HIP has no device-side kernel launch.
      *
      * @param count the maximum number of pending device-side launches
      */
