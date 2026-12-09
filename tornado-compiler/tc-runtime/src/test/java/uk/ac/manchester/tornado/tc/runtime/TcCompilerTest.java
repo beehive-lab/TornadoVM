@@ -145,6 +145,10 @@ public class TcCompilerTest {
         for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32")) {
             assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
         }
+        // the accumulator fill and store a TF32 kernel shares with the other MMA kernels
+        for (String accumulator : List.of("tornado.mma.fragment", "tornado.mma.store")) {
+            assertEquals(List.of(), legality(accumulator, hip("gfx1030")), accumulator);
+        }
         assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
     }
 
@@ -496,10 +500,14 @@ public class TcCompilerTest {
 
     /** As {@link #review}, from a class loader, which also resolves enum constants such as {@code MMAShape}. */
     private static TcCompiler.Compilation reviewLoaded(String kernel) {
+        return reviewLoaded(kernel, TargetCaps.CUDA_SM89);
+    }
+
+    private static TcCompiler.Compilation reviewLoaded(String kernel, TargetCaps target) {
         try {
             var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
             var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader()));
-            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, target, TcOptions.DEFAULTS, java.util.List.of());
         } catch (java.net.MalformedURLException e) {
             throw new IllegalStateException(e);
         }
@@ -537,6 +545,21 @@ public class TcCompilerTest {
         var wrong = reviewLoaded("tf32WrongShape");
         assertFalse(wrong.succeeded());
         assertEquals("TC-E1016", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /**
+     * Whole TF32 kernels (accumulator fill, fragments from registers or from local tiles, mmaTF32,
+     * mmaStore) compile for an AMD GPU without matrix cores; an FP16 MMA kernel is still refused there.
+     */
+    @Test
+    public void tf32KernelsCompileForHipWithoutMatrixCores() {
+        for (String kernel : List.of("tf32Shape", "tf32LocalTiles")) {
+            var c = reviewLoaded(kernel, hip("gfx1030"));
+            assertTrue(c.succeeded(), kernel + ": " + c.diagnostics());
+            assertTrue(c.source().contains("tc_mma_store("), c.source());
+        }
+        assertTrue(reviewLoaded("tf32LocalTiles").succeeded());
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
     }
 
     /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */

@@ -92,9 +92,10 @@ public final class Legality {
             }
         }
         // HIP copies asynchronously-staged tiles synchronously, which any AMD GPU can do; MMA needs matrix cores,
-        // except TF32, which HIP computes in FP32 from the rounded operands without matrix instructions.
+        // except TF32, which HIP computes in FP32 from the rounded operands without matrix instructions, and the
+        // accumulator operations a TF32 kernel shares with the others (mmaFragment, mmaStore).
         if (target.dialect() == TargetCaps.Dialect.HIP && !target.mma()) {
-            insts(function).filter(i -> intrinsic(i, "tornado.mma.") && !tf32(i)).findFirst()
+            insts(function).filter(i -> intrinsic(i, "tornado.mma.") && !tf32(i) && !accumulatorOnly(i)).findFirst()
                     .ifPresent(i -> problems.add(at(function, i, "TC-E4017", hipNoMatrixCores(target))));
         }
         if (target.dialect() == TargetCaps.Dialect.HIP && target.warpSize() == 64) {
@@ -120,6 +121,14 @@ public final class Legality {
     /** A TF32 MMA intrinsic ({@code tornado.mma.*_tf32*}): on HIP, FP32 arithmetic and lane shuffles only. */
     private static boolean tf32(Inst inst) {
         return inst.opcode() instanceof Opcode.Intrinsic(var name) && name.startsWith("tornado.mma.") && name.contains("_tf32");
+    }
+
+    /**
+     * An MMA intrinsic that only makes or stores an m16n8 accumulator ({@code tornado.mma.fragment},
+     * {@code tornado.mma.store}): register fills and ordinary stores, which any AMD GPU runs.
+     */
+    private static boolean accumulatorOnly(Inst inst) {
+        return inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.equals("tornado.mma.fragment") || name.equals("tornado.mma.store"));
     }
 
     private static String hipNoMatrixCores(TargetCaps target) {
