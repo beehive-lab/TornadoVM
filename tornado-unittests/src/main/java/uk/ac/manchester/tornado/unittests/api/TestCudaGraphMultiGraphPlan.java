@@ -168,8 +168,8 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 plan.execute();
                 assertAll(output, (value * 2.0f + 1.0f) * 3.0f);
             }
-            // every run of all three graphs, the first (capturing) one included
-            assertWaitedOnce(runsBefore, 3L * ITERATIONS);
+            // every run of all three graphs but the first, which compiles and captures them and waits
+            assertWaitedOnce(runsBefore, 3L * (ITERATIONS - 1));
         }
     }
 
@@ -212,7 +212,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 result = plan.execute();
                 expected += it * 2.0f;
             }
-            assertWaitedOnce(runsBefore, 2L * ITERATIONS);
+            assertWaitedOnce(runsBefore, 2L * (ITERATIONS - 1));
             result.transferToHost(sum);
             assertAll(sum, expected);
         }
@@ -277,7 +277,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
                 TornadoExecutionResult result = plan.execute();
                 long wall = System.nanoTime() - start;
                 long total = result.getProfilerResult().getTotalTime();
-                assertTrue(total >= wall / 4, "total time " + total + " ns for " + wall + " ns of execute()");
+                assertTrue(total >= wall / 2, "total time " + total + " ns for " + wall + " ns of execute()");
             }
             assertAll(output, 8.0f);
             assertWaitedPerGraph(runsBefore);

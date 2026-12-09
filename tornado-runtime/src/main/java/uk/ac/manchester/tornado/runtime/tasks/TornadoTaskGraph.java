@@ -2306,9 +2306,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * Leaves the device running only for a task-graph replayed as a CUDA graph on one CUDA device,
      * with the profiler off (neither {@code withProfiler} on the plan nor {@code -Dtornado.profiler}):
      * its single stream orders the next task-graph of the plan after it, and the profiler's totals
-     * need the device to have finished. This holds from the first execution on: the run that
-     * compiles and captures the graph launches it without waiting too, and the stream orders the next
-     * task-graph's first run after it. Any other task-graph (intra-plan concurrency,
+     * need the device to have finished. The first execution, which compiles and captures the graph,
+     * still waits: its device contexts are only known once it has compiled. Any other task-graph (intra-plan concurrency,
      * {@code tornado.vm.deps}, several device contexts, another backend) waits for the device before
      * returning, so that the next task-graph of the plan starts only once its queues and contexts have
      * finished, as when the plan waited after every task-graph.
