@@ -1035,9 +1035,17 @@ public class TestDeviceView extends TornadoTestBase {
         }
     }
 
-    /** A captured CUDA graph would replay an old address without looking at the binding again. */
+    /** Whether graph capture takes effect on the test device; elsewhere a plan runs uncaptured. */
+    private static boolean capturesGraphs() {
+        return getTornadoRuntime().getDefaultDevice().supportsGraphCapture();
+    }
+
+    /** A captured CUDA or HIP graph would replay an old address without looking at the binding again. */
     @Test
     public void testCUDAGraphCaptureIsRefused() {
+        if (!capturesGraphs()) {
+            throw new UnsupportedConfigurationException("Graph capture has no effect on this device, so device views are not refused");
+        }
         long pointer = memory.allocate(4L * Float.BYTES);
         try {
             memory.copyToDevice(pointer, filled(4, UNTOUCHED));
@@ -1098,7 +1106,12 @@ public class TestDeviceView extends TornadoTestBase {
             memory.synchronize();
             assertArrayEquals(filled(rows, 4.0f), memory.copyFloatsToHost(outPointer, rows), DELTA);
 
-            assertFails(RuntimeException.class, plan::withCUDAGraph, "graph capture");
+            if (capturesGraphs()) {
+                assertFails(RuntimeException.class, plan::withCUDAGraph, "graph capture");
+            } else {
+                // No capture on this device: the plan runs uncaptured and the view is read again.
+                plan.withGraphCapture();
+            }
             assertFails(RuntimeException.class, () -> plan.withBatch("1MB"), "withBatch");
 
             memory.copyToDevice(inPointer, filled(rows, 3.0f));
@@ -1113,8 +1126,8 @@ public class TestDeviceView extends TornadoTestBase {
 
     /**
      * A plan-wide mode that a view graph refuses reaches no other graph of the plan. The first graph
-     * here consumes host storage from unified memory, which refuses both modes when it compiles, so
-     * if either had reached it the plan could not run.
+     * here consumes host storage from unified memory, which refuses both modes when it compiles (graph
+     * capture only where it takes effect), so if either had reached it the plan could not run.
      */
     @Test
     public void testARefusedModeLeavesTheOtherGraphsAsTheyWere() throws TornadoExecutionPlanException {
@@ -1147,7 +1160,12 @@ public class TestDeviceView extends TornadoTestBase {
                 plan.bindDeviceBuffer(in, inPointer, bytes, rows, -1, true);
                 plan.bindDeviceBuffer(out, outPointer, bytes, rows, -1, false);
 
-                assertFails(RuntimeException.class, plan::withGraphCapture, "graph capture");
+                if (capturesGraphs()) {
+                    assertFails(RuntimeException.class, plan::withGraphCapture, "graph capture");
+                } else {
+                    // No capture on this device: both graphs take the mode and run uncaptured.
+                    plan.withGraphCapture();
+                }
                 assertFails(RuntimeException.class, () -> plan.withBatch("1MB"), "withBatch");
 
                 plan.execute();

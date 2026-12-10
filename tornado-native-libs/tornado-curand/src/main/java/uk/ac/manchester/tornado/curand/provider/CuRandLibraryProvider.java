@@ -63,9 +63,16 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
         }
     }
 
-    /** The generator type a task asked for with {@link CuRand#withGenerator}, or the library default. */
+    /**
+     * The generator type a task asked for with {@link CuRand#withGenerator}, or the library default.
+     * The default is XORWOW in cuRAND, so the two share one generator: tasks that leave the type out and
+     * tasks that ask for XORWOW draw from the same sequence rather than repeating each other's numbers.
+     */
     private static CuRandRngType rngType(Object tuning) {
-        return tuning instanceof CuRandRngType type ? type : CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT;
+        if (tuning instanceof CuRandRngType type && type != CuRandRngType.CURAND_RNG_PSEUDO_XORWOW) {
+            return type;
+        }
+        return CuRandRngType.CURAND_RNG_PSEUDO_DEFAULT;
     }
 
     /** The context's generator of {@code type}, created and bound to the context's stream on first use. */

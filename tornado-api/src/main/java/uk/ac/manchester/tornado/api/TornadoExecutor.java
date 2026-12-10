@@ -61,7 +61,13 @@ class TornadoExecutor {
     }
 
     public void withGraphCapture() {
-        refuseDeviceViews("graph capture (withGraphCapture)");
+        // Refuse before any task-graph of this plan takes the mode, so the refusal leaves all of them as they were.
+        for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+            if (immutableTaskGraph.getTaskGraphImplementation().hasDeviceViewsOnGraphCaptureDevice()) {
+                throw new TornadoRuntimeException("Device views do not support graph capture (withGraphCapture) on a device that captures, and task graph "
+                        + immutableTaskGraph.getTaskGraph().getTaskGraphName() + " of this plan has some");
+            }
+        }
         immutableTaskGraphList.forEach(ImmutableTaskGraph::withGraphCapture);
     }
 

@@ -23,6 +23,7 @@ package uk.ac.manchester.tornado.runtime.graph;
 import java.nio.BufferOverflowException;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Deque;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -84,12 +85,17 @@ public class TornadoVMGraphCompiler {
 
         new TornadoLogger().debug("Compiling bytecodes...");
 
-        // Graph capture is requested per plan but implemented only by some backends (CUDA, HIP). On a
-        // device without it the plan compiles to the ordinary, uncaptured bytecode.
-        final boolean useGraphCapture = executionContext.isExecutionGraphEnabled() && shouldEmitExecutionGraphBytecodes(executionContext);
+        // The devices of the contexts, in the order TornadoVM binds the bytecodes to interpreters.
+        final Deque<Integer> contextDeviceIndexes = executionContext.getActiveDeviceIndexes();
 
         int graphId = nextGraphId.getAndIncrement();
         for (int i = 0; i < tornadoVMBytecodeResults.length; i++) {
+
+            // Graph capture is requested per plan but implemented only by some backends (CUDA, HIP), so it
+            // is decided per context: on a device without it, that context compiles to the ordinary,
+            // uncaptured bytecode, while the plan's other devices still capture.
+            final TornadoDevice contextDevice = contextDeviceIndexes.isEmpty() ? null : executionContext.getDevice(contextDeviceIndexes.pop());
+            final boolean useGraphCapture = executionContext.isExecutionGraphEnabled() && shouldEmitExecutionGraphBytecodes(contextDevice);
 
             TornadoVMBytecodeBuilder tornadoVMBytecodeBuilder = new TornadoVMBytecodeBuilder(isSingleContextCompilation, //
                     TornadoVMBytecodeBuilder.estimateBytecodeSize(executionContext.getTaskCount(), executionContext.getObjects().size()));
@@ -395,22 +401,23 @@ public class TornadoVMGraphCompiler {
      *     context, otherwise false.
      */
     private static boolean shouldEmitAsyncNodeForTheCurrentContext(int id, ContextOpNode asyncNode, boolean singleContext, TornadoExecutionContext executionContext) throws IndexOutOfBoundsException {
-        return singleContext || (id >= 0 && id < executionContext.getDevices().size() && asyncNode.getContext().getDevice() == executionContext.getDevices().get(id));
+        return singleContext || (id >= 0 && id < executionContext.getDevices().size() && asyncNode.getContext().getDevice().equals(executionContext.getDevices().get(id)));
     }
 
     /**
-     * Whether the device of this graph can capture and replay execution graphs. When it cannot, it
-     * prints one warning per device, and the caller compiles the graph without capture: graph capture
-     * is a performance option, so a plan that asks for it must still run, with the same results, on
+     * Whether a context's device can capture and replay execution graphs. When it cannot, it prints
+     * one warning per device, and the caller compiles that context without capture: graph capture is
+     * a performance option, so a plan that asks for it must still run, with the same results, on
      * Metal, OpenCL and SPIR-V.
      */
-    private static boolean shouldEmitExecutionGraphBytecodes(TornadoExecutionContext executionContext) {
-        // Check if the first device supports execution graphs.
-        TornadoDevice device = executionContext.getTaskCount() > 0 ? executionContext.getDeviceOfFirstTask() : null;
+    private static boolean shouldEmitExecutionGraphBytecodes(TornadoDevice device) {
         if (device instanceof TornadoXPUDevice xpuDevice && xpuDevice.supportsExecutionGraphs()) {
             return true;
         }
-        String deviceName = device == null ? "unknown device" : device.getDeviceName() + " (" + device.getTornadoVMBackend() + ")";
+        if (device == null) {
+            return false;
+        }
+        String deviceName = device.getDeviceName() + " (" + device.getTornadoVMBackend() + ")";
         if (devicesWarnedWithoutGraphCapture.add(deviceName)) {
             System.err.println("[TornadoVM] WARNING: graph capture (withGraphCapture/withCUDAGraph) is supported on the CUDA and HIP backends only; " //
                     + "plans on " + deviceName + " run without it.");

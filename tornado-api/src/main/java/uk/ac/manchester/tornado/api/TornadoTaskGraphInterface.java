@@ -156,6 +156,13 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
      */
     boolean hasDeviceViews();
 
+    /**
+     * Whether a task of this graph takes a device view and runs on a device where graph capture takes
+     * effect (CUDA, HIP). A captured graph would ignore a rebinding of the view, so graph capture is
+     * refused there; on other devices the graph runs uncaptured, and views are fine.
+     */
+    boolean hasDeviceViewsOnGraphCaptureDevice();
+
     Collection<?> getOutputs();
 
     TornadoTaskGraphInterface createImmutableTaskGraph();

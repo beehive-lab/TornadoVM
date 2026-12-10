@@ -1185,7 +1185,8 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * A captured graph replays the device addresses and launch parameters it was captured with, so
      * device views ({@link #bindDeviceBuffer}) and {@link #withBatch} are refused together with graph
-     * capture. Allocations and the first upload of each buffer run outside the capture. Default is off.
+     * capture on the devices where it takes effect; elsewhere the plan runs uncaptured and they work as usual.
+     * A plan whose tasks run on several devices captures on those that support it. Allocations and the first upload of each buffer run outside the capture. Default is off.
      * </p>
      *
      * @return {@link TornadoExecutionPlan}

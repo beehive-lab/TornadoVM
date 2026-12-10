@@ -251,6 +251,33 @@ public class TestCuRand extends TornadoTestBase {
         assertTrue(same < NUM_ELEMENTS / 100, "Philox and XORWOW gave the same values: the generator type was ignored (" + same + " equal)");
     }
 
+    /**
+     * In one plan, a task without {@code withGenerator} and a task that asks for XORWOW, the default,
+     * draw from the same generator: the second continues the first one's sequence instead of repeating it.
+     */
+    @Test
+    public void testDefaultAndXorwowShareTheGenerator() throws TornadoExecutionPlanException {
+        final long seed = 1234L;
+        FloatArray first = new FloatArray(NUM_ELEMENTS);
+        FloatArray second = new FloatArray(NUM_ELEMENTS);
+        TaskGraph taskGraph = new TaskGraph("rngShared") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, first, second) //
+                .libraryTask("byDefault", (FloatArray out, Integer offset, Integer count, Long s) -> CuRand.generateUniform(out, offset, count, s), first, 0, NUM_ELEMENTS, seed) //
+                .libraryTask("xorwow", (FloatArray out, Integer offset, Integer count, Long s) -> CuRand.withGenerator(CuRand.generateUniform(out, offset, count, s),
+                        CuRandRngType.CURAND_RNG_PSEUDO_XORWOW), second, 0, NUM_ELEMENTS, seed) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, first, second);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+        int same = 0;
+        for (int i = 0; i < NUM_ELEMENTS; i++) {
+            if (first.get(i) == second.get(i)) {
+                same++;
+            }
+        }
+        assertTrue(same < NUM_ELEMENTS / 100, "the XORWOW task repeated the default task's numbers (" + same + " equal)");
+    }
+
     @Test
     public void testGenerateNormalDouble() throws TornadoExecutionPlanException {
         DoubleArray output = new DoubleArray(NUM_ELEMENTS);

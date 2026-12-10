@@ -13,7 +13,7 @@ TornadoVM 8.3.0 (unreleased)
 Vendor-neutral API
 ~~~~~~~~~~~~~~~~~~
 
-- New ``TornadoExecutionPlan.withGraphCapture()`` / ``withoutGraphCapture()`` and plan type ``plan.types.WithGraphCapture``: capture and replay a plan as a CUDA graph (CUDA backend) or a HIP graph (HIP backend). On Metal, OpenCL and SPIR-V the plan now runs uncaptured, with the same results and one warning per device, instead of failing with ``EXECUTION_GRAPH_BEGIN_CAPTURE bytecode reached a device that does not support execution graphs``.
+- New ``TornadoExecutionPlan.withGraphCapture()`` / ``withoutGraphCapture()`` and plan type ``plan.types.WithGraphCapture``: capture and replay a plan as a CUDA graph (CUDA backend) or a HIP graph (HIP backend). On Metal, OpenCL and SPIR-V the plan now runs uncaptured, with the same results and one warning per device, instead of failing with ``EXECUTION_GRAPH_BEGIN_CAPTURE bytecode reached a device that does not support execution graphs``. A plan spread over several devices decides per device, so its CUDA or HIP part is still captured; device views and ``consumeFromUnifiedMemory`` are refused with graph capture only where it takes effect.
 - New ``TornadoDevice.supportsGraphCapture()``: true on the CUDA and HIP backends.
 - New ``MMAShape.shapeName()``. The ``wmmaK`` parameters of ``KernelContext.mmaLoadA/B`` are now named ``tileK``.
 - New property ``-Dtornado.dnn.deterministic``, read by the cuDNN (CUDA) and MIOpen (HIP) providers.

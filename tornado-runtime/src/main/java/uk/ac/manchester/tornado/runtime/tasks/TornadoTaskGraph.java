@@ -213,7 +213,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
-    private boolean graphCaptureModeChanged;
+    /**
+     * The graph-capture mode each VM in {@link #vmTable} was compiled with. The mode is compiled into the
+     * bytecode, so a VM compiled with the other mode is compiled again before it runs.
+     */
+    private final Map<TornadoXPUDevice, Boolean> vmGraphCaptureModes = new HashMap<>();
     private boolean isFinished;
     private GridScheduler gridScheduler;
     private ProfilerMode profilerMode;
@@ -1118,13 +1122,14 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private boolean compileComputeGraphToTornadoVMBytecode() {
         CompileInfo compileInfo = extractCompileInfo();
-        if (graphCaptureModeChanged) {
-            graphCaptureModeChanged = false;
-            for (TornadoVM compiledVM : vmTable.values()) {
-                compiledVM.destroyExecutionGraphs();
-            }
+        final boolean graphCapture = executionContext.isExecutionGraphEnabled();
+        final TornadoVM compiledVM = vmTable.get(meta().getXPUDevice());
+        if (compiledVM != null && !Objects.equals(vmGraphCaptureModes.get(meta().getXPUDevice()), graphCapture)) {
+            // Compiled with the other graph-capture mode: release its graphs and compile again. A plan
+            // going back to a device it ran on before compiles for it as for a device change.
+            compiledVM.destroyExecutionGraphs();
             if (!compileInfo.compile) {
-                compileInfo = COMPILE_ONLY;
+                compileInfo = compiledVM == vm ? COMPILE_ONLY : COMPILE_AND_UPDATE;
             }
         }
         if (compileInfo.compile) {
@@ -1132,6 +1137,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             executionContext.scheduleTaskToDevices();
             TornadoVM tornadoVM = compileGraphAndBuildVM(compileInfo.updateDevice);
             vmTable.put(meta().getXPUDevice(), tornadoVM);
+            vmGraphCaptureModes.put(meta().getXPUDevice(), graphCapture);
             timeProfiler.stop(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
         }
         executionContext.addLastDevice(meta().getXPUDevice());
@@ -1395,9 +1401,30 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
             throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_BATCH);
         }
-        if (executionContext.isExecutionGraphEnabled()) {
+        if (executionContext.isExecutionGraphEnabled() && runsOnGraphCaptureDevice()) {
             throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_GRAPH_CAPTURE);
         }
+    }
+
+    @Override
+    public boolean hasDeviceViewsOnGraphCaptureDevice() {
+        return hasDeviceViews() && runsOnGraphCaptureDevice();
+    }
+
+    /**
+     * Whether a task of this graph runs on a device where graph capture takes effect. Elsewhere a plan
+     * with graph capture runs uncaptured, so a device view's binding is honoured as usual.
+     */
+    private boolean runsOnGraphCaptureDevice() {
+        if (executionContext.getTaskCount() == 0) {
+            return meta().getXPUDevice().supportsGraphCapture();
+        }
+        for (SchedulableTask task : executionContext.getTasks()) {
+            if (task.getDevice() != null && task.getDevice().supportsGraphCapture()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void validateUnifiedMemory() {
@@ -1408,7 +1435,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support withBatch memory chunking");
             }
-            if (executionContext.isExecutionGraphEnabled()) {
+            if (executionContext.isExecutionGraphEnabled() && runsOnGraphCaptureDevice()) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support execution-graph capture");
             }
             if (executionContext.isIntraPlanConcurrencyEnabled()) {
@@ -2593,7 +2620,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void withGraphCapture() {
         // validateDeviceViews runs only when the graph compiles, so refuse here too.
-        if (hasDeviceViews()) {
+        if (hasDeviceViewsOnGraphCaptureDevice()) {
             throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_GRAPH_CAPTURE);
         }
         setGraphCapture(true);
@@ -2605,13 +2632,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     /**
-     * Sets the graph-capture mode. The mode is compiled into the bytecode, so a change after the graph
-     * has compiled makes the next run compile it again; the graphs captured so far are released then.
+     * Sets the graph-capture mode. The mode is compiled into the bytecode, so the next run on a device
+     * whose VM was compiled with the other mode compiles it again, and releases the graphs it captured.
+     * Turning capture off and on again before a run changes nothing.
      */
     private void setGraphCapture(boolean enabled) {
-        if (executionContext.isExecutionGraphEnabled() != enabled && vm != null) {
-            graphCaptureModeChanged = true;
-        }
         executionContext.setExecutionGraphEnabled(enabled);
     }
 
