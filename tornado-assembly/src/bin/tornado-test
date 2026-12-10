@@ -617,7 +617,7 @@ else:
 
 ENABLE_ASSERTIONS = "-ea "
 
-__VERSION__ = "8.2.1-dev"
+__VERSION__ = "8.3.0"
 
 try:
     javaHome = os.environ["JAVA_HOME"]
