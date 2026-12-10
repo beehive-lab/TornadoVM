@@ -1161,6 +1161,19 @@ public class TaskGraph implements TaskGraphInterface {
         taskGraphImpl.execute(executionPackage).waitOn();
     }
 
+    /**
+     * Runs the graph, possibly without waiting for the device; the caller waits with
+     * {@link TornadoTaskGraphInterface#waitOn()} on the returned graph.
+     */
+    TornadoTaskGraphInterface executeWithoutWaiting(ExecutorFrame executionPackage) {
+        return taskGraphImpl.executeDeferringWait(executionPackage);
+    }
+
+    /** Waits for the device work of this graph's last execution. */
+    void waitOn() {
+        taskGraphImpl.waitOn();
+    }
+
     void withPreCompilation(ExecutorFrame executionPackage) {
         taskGraphImpl.withPreCompilation(executionPackage);
     }

@@ -37,6 +37,8 @@ import uk.ac.manchester.tornado.tc.ir.Type;
 final class Bindings {
 
     static final String KERNEL_CONTEXT = "uk/ac/manchester/tornado/api/KernelContext";
+    /** The MMA shape enum: kernels see its constants as ordinals. */
+    static final String MMA_SHAPE = "uk/ac/manchester/tornado/api/enums/MMAShape";
     static final String DEVICE_KERNEL = "uk/ac/manchester/tornado/api/DeviceKernel";
     static final String DEBUG = "uk/ac/manchester/tornado/api/exceptions/Debug";
     static final String DEVICE_LAUNCH_MODE = "uk/ac/manchester/tornado/api/enums/DeviceLaunchMode";
@@ -403,14 +405,38 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E4M3([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e4m3", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaFP8E5M2([B[B[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k32_e5m2", vecC));
         METHODS.put(KERNEL_CONTEXT + ".mmaBF16([" + half + "[" + half + "[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k16_bf16", vecC));
+        // TF32 (m16n8k8): A four and B two 32-bit registers, each one value rounded to TF32.
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32([FII)[F", new Intrinsic("tornado.mma.load_a_tf32", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadBTF32([FII)[F", new Intrinsic("tornado.mma.load_b_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentATF32(FFFF)[F", new Intrinsic("tornado.mma.fragment_a_tf32", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaTF32([F[F[FLuk/ac/manchester/tornado/api/enums/MMAShape;)[F", new Intrinsic("tornado.mma.m16n8k8_tf32", vecC));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32Swizzled([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.swizzled", new Type.VectorType(Type.I32, 4)));
+        // Operands already rounded in local memory (roundLocalTF32): fragments without a second rounding.
+        METHODS.put(KERNEL_CONTEXT + ".roundLocalTF32([FI)V", new Intrinsic("tornado.mma.round_local_tf32", Type.VOID));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32Unrounded([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.unrounded", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadATF32SwizzledUnrounded([FII)[F", new Intrinsic("tornado.mma.load_a_tf32.unrounded.swizzled", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBTF32Unrounded(FF)[F", new Intrinsic("tornado.mma.fragment_b_tf32.unrounded", new Type.VectorType(Type.I32, 2)));
+        // two TF32 B fragments from one ldmatrix.x4 (an A-style load of a transposed B tile)
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairLowTF32([F)[F", new Intrinsic("tornado.mma.pair_low_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairHighTF32([F)[F", new Intrinsic("tornado.mma.pair_high_tf32", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadASwizzled([III)[" + half, new Intrinsic("tornado.mma.load_a.swizzled", new Type.VectorType(Type.I32, 4)));
+        // Two B fragments from one ldmatrix.x4.trans, and the halves of that pair.
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPair([III)[" + half, new Intrinsic("tornado.mma.load_b.pair", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaLoadBPairSwizzled([III)[" + half, new Intrinsic("tornado.mma.load_b.pair.swizzled", new Type.VectorType(Type.I32, 4)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairLow([" + half + ")[" + half, new Intrinsic("tornado.mma.pair_low", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".mmaPairHigh([" + half + ")[" + half, new Intrinsic("tornado.mma.pair_high", new Type.VectorType(Type.I32, 2)));
+        METHODS.put(KERNEL_CONTEXT + ".loadLocalFloat4([FI)L" + VECTOR_PACKAGE + "Float4;", new Intrinsic("tornado.local.load_float4", new Type.VectorType(Type.F32, 4)));
         // cp.async: global to shared copies of one packed b32 slot (4 bytes) or four of them (16 bytes).
-        for (var source : List.of("HalfFloatArray", "FP8Array", "ByteArray")) {
-            var bytes = source.equals("HalfFloatArray") ? 2 : 1;
+        for (var source : List.of("HalfFloatArray", "ShortArray", "FP8Array", "ByteArray")) {
+            var bytes = source.equals("HalfFloatArray") || source.equals("ShortArray") ? 2 : 1;
             METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", bytes)));
             if (!source.equals("FP8Array")) {
                 METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", bytes)));
             }
         }
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", 4)));
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyCommit()V", new Intrinsic("tornado.async_copy.commit", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyWaitGroup(I)V", new Intrinsic("tornado.async_copy.wait", Type.VOID));
         METHODS.put(KERNEL_CONTEXT + ".mmaStoreInt([IL" + ARRAYS + "IntArray;III)V", new Intrinsic("tornado.mma.store_int", Type.VOID));
@@ -438,6 +464,7 @@ final class Bindings {
         }
         // Vector-width loads at an element index (a multiple of 4, so the access is aligned).
         METHODS.put(ARRAYS + "FloatArray.getFloat4(I)L" + VECTOR_PACKAGE + "Float4;", new ByteView(new Type.VectorType(Type.F32, 4), false));
+        METHODS.put(ARRAYS + "FloatArray.setFloat4(IL" + VECTOR_PACKAGE + "Float4;)V", new ByteView(new Type.VectorType(Type.F32, 4), true));
         METHODS.put(ARRAYS + "HalfFloatArray.getHalf4(I)L" + VECTOR_PACKAGE + "Half4;", new ByteView(new Type.VectorType(Type.F16, 4), false));
         METHODS.put(HALF_FLOAT + ".<init>(F)V", new ValueInit(Type.F32, ConvertOp.FTRUNC, Type.F16));
         METHODS.put(HALF_FLOAT + ".<init>(S)V", new ValueInit(Type.I16, ConvertOp.BITCAST, Type.F16));

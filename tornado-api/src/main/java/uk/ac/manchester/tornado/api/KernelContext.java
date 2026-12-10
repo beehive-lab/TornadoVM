@@ -27,11 +27,13 @@ import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Float;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix8x8Half;
 import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentA;
 import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentAcc;
 import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentB;
+import uk.ac.manchester.tornado.api.types.vectors.Float4;
 import uk.ac.manchester.tornado.api.types.vectors.Half2;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1459,6 +1461,264 @@ public class KernelContext implements ExecutionContext {
         return fragC; // CPU fallback: accumulator unchanged
     }
 
+    /** 32-bit registers per lane in an m16n8k8 TF32 A fragment (16 x 8 values over 32 lanes). */
+    private static final int TF32_A_FRAGMENT_REGISTERS = 4;
+
+    /** 32-bit registers per lane in an m16n8k8 TF32 B fragment (8 x 8 values over 32 lanes). */
+    private static final int TF32_B_FRAGMENT_REGISTERS = 2;
+
+    /** The exponent bits of a float: all set for infinities and NaNs. */
+    private static final int FLOAT_EXPONENT_MASK = 0x7f800000;
+
+    /** Half a unit in the last place of TF32 (10-bit mantissa), added to round to nearest, ties away from zero. */
+    private static final int TF32_HALF_ULP = 0x1000;
+
+    /** The bits of a float that TF32 keeps: sign, exponent and the top 10 mantissa bits. */
+    private static final int TF32_KEPT_BITS = 0xffffe000;
+
+    /**
+     * Rounds {@code tile[index]} to {@code tile[index + 3]} to TF32 in place (to nearest, ties away from
+     * zero; infinities and NaNs unchanged), with one 16-byte load and store. {@code index} must be a
+     * multiple of four (the Java form throws {@link IllegalArgumentException} otherwise). A kernel that rounds each value of a staged tile once can then read its TF32
+     * fragments with {@link #mmaLoadATF32Unrounded(float[], int, int)} and
+     * {@link #mmaFragmentBTF32Unrounded(float, float)} instead of rounding every fragment it loads.
+     */
+    public void roundLocalTF32(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "roundLocalTF32 index");
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            int bits = Float.floatToRawIntBits(tile[index + i]);
+            if ((bits & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK) {
+                tile[index + i] = Float.intBitsToFloat((bits + TF32_HALF_ULP) & TF32_KEPT_BITS);
+            }
+        }
+    }
+
+    /** {@link #mmaLoadATF32(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32Unrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /** {@link #mmaLoadATF32Swizzled(float[], int, int)} for a tile already rounded to TF32: no rounding on the way. */
+    public float[] mmaLoadATF32SwizzledUnrounded(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /** {@link #mmaFragmentBTF32(float, float)} for values already rounded to TF32: no rounding. */
+    public float[] mmaFragmentBTF32Unrounded(float b0, float b1) {
+        return new float[] { b0, b1 }; // CPU fallback
+    }
+
+    /**
+     * Reads four consecutive floats of a local array with one 16-byte load: {@code tile[index]} to
+     * {@code tile[index + 3]}. {@code index} must be a multiple of four; the Java form throws
+     * {@link IllegalArgumentException} otherwise.
+     *
+     * <p>CUDA equivalent: {@code *(const float4 *) (tile + index)} ({@code LDS.128}).
+     */
+    public Float4 loadLocalFloat4(float[] tile, int index) {
+        requireMultiple(index, WORDS_PER_16_BYTES, "loadLocalFloat4 index");
+        return new Float4(tile[index], tile[index + 1], tile[index + 2], tile[index + 3]);
+    }
+
+    /** Halves per lane in an m16n8k16 FP16/BF16 A fragment (four 32-bit registers), as {@link #mmaLoadA(int[], int)} returns. */
+    private static final int FP16_A_FRAGMENT_HALVES = 8;
+
+    /** Smallest {@code tileN} of {@link #mmaLoadBPairSwizzled(int[], int, int)}: rows of 128 bytes. */
+    private static final int MIN_SWIZZLED_TILE_N = 64;
+
+    /** Halves per lane in an m16n8k16 FP16/BF16 B fragment (two 32-bit registers), as {@link #mmaLoadB(int[], int)} returns. */
+    private static final int FP16_B_FRAGMENT_HALVES = 4;
+
+    /**
+     * Loads the m16n8k16 B fragments of two 16x8 sub-tiles with one {@code ldmatrix.x4.trans}. Each
+     * sub-tile is laid out as {@link #mmaLoadB(int[], int, int)} reads it (16 rows of 16 bytes); the
+     * first starts {@code byteOffset} bytes into {@code bTile}, the second {@code secondTileBytes} bytes
+     * after the first. Take the two fragments with {@link #mmaPairLow(HalfFloat[])} and
+     * {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * <p>Unlike the other fragment loads, the middle argument is not a row stride: for two sub-tiles
+     * of 256 bytes stored one after the other, {@code mmaLoadBPair(bTile, 256, byteOffset)}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16
+     *
+     * @param bTile           the local-memory tile holding both sub-tiles
+     * @param secondTileBytes the distance in bytes from the first sub-tile to the second
+     * @param byteOffset      the byte offset of the first sub-tile in {@code bTile}
+     * @return both B fragments; take them with {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}
+     */
+    public HalfFloat[] mmaLoadBPair(int[] bTile, int secondTileBytes, int byteOffset) {
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * Loads two adjacent m16n8k16 B fragments (16 k by 16 n) from a row-major local tile of B, one row
+     * of {@code tileN} halves per k, with one {@code ldmatrix.x4.trans}. The 16-byte chunks of each row
+     * are XOR-permuted by the row: chunk {@code c} of row {@code r} is stored at chunk {@code c ^ (r & 7)}
+     * (with offsets counted from the start of {@code bTile}), which keeps both the copies that fill the
+     * tile and the eight rows each {@code ldmatrix} phase reads in different banks. {@code byteOffset}
+     * addresses the first fragment's chunk in row {@code k0}; the second fragment is the next chunk.
+     * {@code tileN} must be a power of two of at least 64 (rows of at least 128 bytes, so that the XOR stays
+     * within the row; a power of two, so that the row of an offset is a shift): the compiler refuses a
+     * constant {@code tileN} that is not (TC-E1017), and the Java form throws. Take the fragments with
+     * {@link #mmaPairLow(HalfFloat[])} and {@link #mmaPairHigh(HalfFloat[])}.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadBPairSwizzled(int[] bTile, int tileN, int byteOffset) {
+        if (tileN < MIN_SWIZZLED_TILE_N || Integer.bitCount(tileN) != 1) {
+            throw new IllegalArgumentException("mmaLoadBPairSwizzled tileN must be a power of two of at least " + MIN_SWIZZLED_TILE_N + ", got " + tileN);
+        }
+        return new HalfFloat[2 * FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /** The first B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairLow(HalfFloat[] pair) {
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /** The second B fragment of a {@link #mmaLoadBPair(int[], int, int)} result. */
+    public HalfFloat[] mmaPairHigh(HalfFloat[] pair) {
+        return new HalfFloat[FP16_B_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * The first of two m16n8k8 TF32 B fragments held in one four-register result: registers 0 and 1.
+     * {@link #mmaLoadATF32(float[], int, int)} returns such a pair when it reads a transposed B tile (rows of
+     * k, one per n) whose row bit 3 and 16-byte chunk bit 0 are swapped: its four 8x8 matrices are then
+     * (n 0-7, k 0-3), (n 0-7, k 4-7), (n 8-15, k 0-3), (n 8-15, k 4-7), so one {@code ldmatrix.x4} loads the
+     * B fragments of two adjacent n tiles.
+     */
+    public float[] mmaPairLowTF32(float[] pair) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /** The second of two TF32 B fragments held in one four-register result: registers 2 and 3. See {@link #mmaPairLowTF32(float[])}. */
+    public float[] mmaPairHighTF32(float[] pair) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadA(int[], int, int)} from a tile stored with a 128-byte XOR swizzle: the 16-byte
+     * chunk at byte offset {@code o} (counted from the start of {@code aTile}) is stored at
+     * {@code o ^ (((o >> 7) & 7) << 4)}. With rows of 32, 64 or 128 bytes the eight rows an
+     * {@code ldmatrix} reads then fall in different banks, without padding the rows. Store the tile
+     * with the same permutation, for example by applying it to the destination of
+     * {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)} (in bytes, then divided by four).
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 with XOR-permuted lane addresses
+     */
+    public HalfFloat[] mmaLoadASwizzled(int[] aTile, int tileK, int byteOffset) {
+        return new HalfFloat[FP16_A_FRAGMENT_HALVES]; // CPU fallback
+    }
+
+    /**
+     * {@link #mmaLoadATF32(float[], int, int)} from a tile stored with the 128-byte XOR swizzle of
+     * {@link #mmaLoadASwizzled(int[], int, int)}.
+     */
+    public float[] mmaLoadATF32Swizzled(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * Loads the lane's m16n8k8 TF32 A fragment from a row-major {@code float} tile in local memory
+     * and rounds it to TF32.
+     *
+     * <p>The fragment covers the 16x8 sub-matrix at {@code byteOffset} bytes into {@code aTile},
+     * whose rows are {@code tileK} floats apart. {@code tileK} only sets the row stride, so a padded
+     * tile (for example {@code tileK = 8 * n + 4}) avoids bank conflicts. For lane {@code L},
+     * register {@code i} holds row {@code L / 4 + 8 * (i % 2)}, column {@code L % 4 + 4 * (i / 2)}.
+     * Each value is rounded to TF32 (10-bit mantissa) to the nearest, ties away from zero, as
+     * {@code cvt.rna.tf32.f32} does.
+     *
+     * <p>The call is warp-collective. The row stride and {@code byteOffset} must be multiples of 16
+     * bytes.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x4.shared.b16 + cvt.rna.tf32.f32 (x4)
+     *
+     * @param aTile      the local-memory tile
+     * @param tileK      the number of floats between two consecutive rows of the tile
+     * @param byteOffset the byte offset of the sub-matrix's first element in the tile
+     * @return the lane's A fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaLoadATF32(float[] aTile, int tileK, int byteOffset) {
+        return new float[TF32_A_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * Loads the lane's m16n8k8 TF32 B fragment from a local-memory tile that holds B column by
+     * column ({@code n}-major: row {@code j} of the tile is column {@code j} of B, its {@code k}
+     * values {@code tileK} floats apart), and rounds it to TF32.
+     *
+     * <p>The fragment covers the 8x8 ({@code k x n}) sub-matrix at {@code byteOffset} bytes into
+     * {@code bTile}. For lane {@code L}, register {@code i} holds column {@code L / 4}, row
+     * {@code L % 4 + 4 * i}. To multiply by a row-major ({@code k}-major) B, build the fragment from
+     * registers with {@link #mmaFragmentBTF32(float, float)} instead.
+     *
+     * <p>The call is warp-collective. The row stride and {@code byteOffset} must be multiples of 16
+     * bytes.
+     *
+     * PTX equivalent: ldmatrix.sync.aligned.m8n8.x2.shared.b16 + cvt.rna.tf32.f32 (x2)
+     *
+     * @param bTile      the local-memory tile, one row per column of B
+     * @param tileK      the number of floats between two consecutive rows of the tile
+     * @param byteOffset the byte offset of the sub-matrix's first element in the tile
+     * @return the lane's B fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaLoadBTF32(float[] bTile, int tileK, int byteOffset) {
+        return new float[TF32_B_FRAGMENT_REGISTERS]; // CPU fallback
+    }
+
+    /**
+     * Builds the lane's m16n8k8 TF32 A fragment from four values the kernel holds, rounded to TF32.
+     * The layout is the one {@link #mmaLoadATF32(float[], int, int)} produces: for lane {@code L},
+     * {@code a}{@code i} is row {@code L / 4 + 8 * (i % 2)}, column {@code L % 4 + 4 * (i / 2)}.
+     *
+     * PTX equivalent: cvt.rna.tf32.f32 (x4)
+     *
+     * @return the lane's A fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaFragmentATF32(float a0, float a1, float a2, float a3) {
+        return new float[] { a0, a1, a2, a3 }; // CPU fallback
+    }
+
+    /**
+     * Builds the lane's m16n8k8 TF32 B fragment from two values the kernel holds, rounded to TF32:
+     * for lane {@code L}, {@code b0} is row ({@code k}) {@code L % 4} and {@code b1} row
+     * {@code L % 4 + 4}, both of column {@code L / 4}. This is how a kernel multiplies by a
+     * row-major B: each lane reads its two values from the local-memory tile itself.
+     *
+     * PTX equivalent: cvt.rna.tf32.f32 (x2)
+     *
+     * @return the lane's B fragment, an opaque register tuple for {@link #mmaTF32(float[], float[], float[], MMAShape)}
+     */
+    public float[] mmaFragmentBTF32(float b0, float b1) {
+        return new float[] { b0, b1 }; // CPU fallback
+    }
+
+    /**
+     * Warp-collective TF32 matrix multiply-accumulate on tensor cores: D = A * B + C, with A 16x8
+     * and B 8x8 in TF32 (FP32 range, 10-bit mantissa) and C/D in FP32. Only
+     * {@link MMAShape#M16N8K8} is accepted: the compiler refuses another shape (TC-E1016) and the Java
+     * form throws {@link IllegalArgumentException}.
+     *
+     * <p>The accumulator has the layout of {@link #mmaFragment(float)} and is stored with
+     * {@link #mmaStore(float[], FloatArray, int, int, int)}. The A and B fragments come from
+     * {@link #mmaLoadATF32}, {@link #mmaLoadBTF32}, {@link #mmaFragmentATF32} or
+     * {@link #mmaFragmentBTF32}, which round to TF32.
+     *
+     * PTX equivalent:
+     *   mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32
+     *
+     * <p><b>Note:</b> compute capability 8.0+ on the CUDA backend. On HIP the product is computed
+     * in FP32 from the TF32-rounded operands, without matrix instructions.
+     */
+    public float[] mmaTF32(float[] fragA, float[] fragB, float[] fragC, MMAShape mmaShape) {
+        if (mmaShape != MMAShape.M16N8K8) {
+            throw new IllegalArgumentException("mmaTF32 computes MMAShape.M16N8K8, not " + mmaShape);
+        }
+        return fragC; // CPU fallback: accumulator unchanged
+    }
+
     /**
      * Allocates a 4xs32 accumulator fragment for int8 MMA, initialised to the given value.
      *
@@ -1604,6 +1864,7 @@ public class KernelContext implements ExecutionContext {
      * Asynchronous 4-byte global-to-shared copy (CUDA {@code cp.async}, Ampere+/sm_80):
      * copies two adjacent fp16 elements ({@code src[srcIndex]}, {@code src[srcIndex+1]})
      * into {@code dstTile[dstIndex]} as one packed b32, bypassing the register file.
+     * {@code srcIndex} must be even: the copy is a 4-byte access.
      *
      * <p>The packed layout matches the cooperative-load idiom
      * {@code lo | (hi << 16)} used by the MMA GEMM kernels (little-endian), so an
@@ -1619,9 +1880,77 @@ public class KernelContext implements ExecutionContext {
      * there. The Java body is only what runs when the method is called from host code.
      */
     public void asyncCopyToLocal(int[] dstTile, int dstIndex, HalfFloatArray src, int srcIndex) {
+        requireMultiple(srcIndex, HALVES_PER_WORD, "asyncCopyToLocal srcIndex");
         int lo = src.get(srcIndex).getHalfFloatValue() & 0xFFFF;
         int hi = src.get(srcIndex + 1).getHalfFloatValue() & 0xFFFF;
         dstTile[dstIndex] = lo | (hi << 16);
+    }
+
+    /** 32-bit words moved by one 16-byte copy or load. */
+    private static final int WORDS_PER_16_BYTES = 4;
+
+    /** 16-bit values packed in one 32-bit local-array word, low half first. */
+    private static final int HALVES_PER_WORD = 2;
+
+    /** Width and mask of one packed 16-bit value. */
+    private static final int HALF_BITS = 16;
+    private static final int HALF_MASK = 0xFFFF;
+
+    /**
+     * Rejects an index the device form cannot take: the GPU backends compile these accesses to 16-byte
+     * loads, stores and copies, which fault on a misaligned address, so the Java form fails the same call.
+     */
+    private static void requireMultiple(int index, int multiple, String what) {
+        if (index % multiple != 0) {
+            throw new IllegalArgumentException(what + " must be a multiple of " + multiple + ", got " + index);
+        }
+    }
+
+    /**
+     * Asynchronous 4-byte global-to-shared copy of two adjacent 16-bit values (for example bf16 bits)
+     * into {@code dstTile[dstIndex]} as one packed b32, low half first; {@code srcIndex} must be even.
+     * See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        requireMultiple(srcIndex, HALVES_PER_WORD, "asyncCopyToLocal srcIndex");
+        dstTile[dstIndex] = (src.get(srcIndex) & HALF_MASK) | (src.get(srcIndex + 1) << HALF_BITS);
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of eight adjacent 16-bit values into
+     * {@code dstTile[dstIndex .. dstIndex + 3]} (CUDA {@code cp.async.cg}); {@code dstIndex} a multiple of
+     * four, {@code srcIndex} of eight. See {@link #asyncCopyToLocal16(int[], int, HalfFloatArray, int)}.
+     */
+    public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ShortArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, HALVES_PER_WORD * WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + HALVES_PER_WORD * i);
+        }
+    }
+
+    /**
+     * Asynchronous 4-byte global-to-shared copy of one float ({@code src[srcIndex]}) into
+     * {@code dstTile[dstIndex]}. See {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)}
+     * for the synchronization contract.
+     */
+    public void asyncCopyToLocal(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        dstTile[dstIndex] = src.get(srcIndex);
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of four adjacent floats into
+     * {@code dstTile[dstIndex .. dstIndex + 3]} (CUDA {@code cp.async.cg}). {@code dstIndex} and
+     * {@code srcIndex} must be multiples of four. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal16(float[] dstTile, int dstIndex, FloatArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            dstTile[dstIndex + i] = src.get(srcIndex + i);
+        }
     }
 
     /**

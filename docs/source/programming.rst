@@ -228,7 +228,7 @@ fallback, which would run without complaint and produce a wrong result.
 +-----------------------------------------------------------------+------------+------------+--------+-------+
 | ``allocateHalf2LocalArray``                                     | yes        | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+------------+--------+-------+
-| ``mma*`` Tensor Core ops (FP16/BF16/INT8/FP8)                   | yes [2]_   | yes [3]_   | no     | no    |
+| ``mma*`` Tensor Core ops (FP16/BF16/TF32/INT8/FP8)              | yes [2]_   | yes [3]_   | no     | no    |
 +-----------------------------------------------------------------+------------+------------+--------+-------+
 | ``asyncCopyToLocal`` and friends                                | yes [4]_   | yes [5]_   | no     | no    |
 +-----------------------------------------------------------------+------------+------------+--------+-------+
@@ -340,6 +340,65 @@ order in ``float``:
   the magnitudes of the products. Its 16-bit forms behave like RDNA4.
 
 Compare MMA results with a relative tolerance rather than for bit equality.
+
+``mmaTF32`` has no AMD matrix instruction behind it: on HIP it multiplies the
+TF32-rounded operands in single precision, without matrix cores.
+
+16-byte local-memory access
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``asyncCopyToLocal`` and ``asyncCopyToLocal16`` also copy from a ``FloatArray``
+  into a ``float[]`` local array (one or four floats per copy) and from a
+  ``ShortArray`` (for example bf16 bits) into an ``int[]`` one (two or eight
+  values per copy), to stage FP32 and BF16 tiles with ``cp.async``.
+- ``loadLocalFloat4(tile, index)`` reads four consecutive floats of a local
+  array with one 16-byte load; ``index`` must be a multiple of four.
+- ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
+  store on the GPU backends; ``index`` must be a multiple of four.
+
+TF32 Tensor Core MMA
+^^^^^^^^^^^^^^^^^^^^
+
+``mmaTF32`` (``MMAShape.M16N8K8``, compute capability 8.0+) multiplies FP32
+data on Tensor Cores with a 10-bit mantissa and accumulates in FP32. The A and B
+fragments are rounded to TF32 (to nearest, ties away from zero) when they are
+made:
+
+- ``mmaLoadATF32(float[] tile, int tileK, int byteOffset)`` reads a 16x8 A
+  fragment from a row-major local ``float`` tile with ``ldmatrix``. ``tileK``
+  is only the row stride, so a padded tile (for example ``tileK = BK + 4``)
+  avoids bank conflicts.
+- ``mmaLoadBTF32(float[] tile, int tileK, int byteOffset)`` reads an 8x8 B
+  fragment from a tile that holds B column by column.
+- ``mmaFragmentATF32(a0, a1, a2, a3)`` and ``mmaFragmentBTF32(b0, b1)`` build the
+  fragments from values each lane holds, for example to read a row-major B tile
+  directly: lane ``L`` passes ``B[L % 4][L / 4]`` and ``B[L % 4 + 4][L / 4]``.
+- ``roundLocalTF32(tile, index)`` rounds four floats of a local tile in place;
+  a kernel that rounds each staged value once then reads its fragments with
+  ``mmaLoadATF32Unrounded`` and ``mmaFragmentBTF32Unrounded``.
+
+The accumulator is an ordinary ``mmaFragment`` and is stored with ``mmaStore``.
+
+Swizzled and paired fragment loads
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These loads keep ``ldmatrix`` free of shared-memory bank conflicts without
+padding the tiles, and load two B fragments with one instruction:
+
+- ``mmaLoadASwizzled`` and ``mmaLoadATF32Swizzled`` (and
+  ``mmaLoadATF32SwizzledUnrounded``) read an A fragment from a tile stored with
+  a 128-byte XOR swizzle: the 16-byte chunk at byte offset ``o`` is stored at
+  ``o ^ (((o >> 7) & 7) << 4)``. Apply the same permutation to the copy that
+  fills the tile.
+- ``mmaLoadBPair`` loads the FP16/BF16 B fragments of two 16x8 sub-tiles with
+  one ``ldmatrix.x4.trans``; ``mmaLoadBPairSwizzled`` does the same on a
+  row-major B tile whose 16-byte chunk ``c`` of row ``r`` is stored at chunk
+  ``c ^ (r & 7)``. ``mmaPairLow`` and ``mmaPairHigh`` take the two fragments.
+- ``mmaPairLowTF32(pair)`` and ``mmaPairHighTF32(pair)`` split a four-register
+  result into two TF32 B fragments. For ``A x B^T`` with B stored transposed
+  (rows of k), store the B tile like an A tile with bit 3 of the row swapped
+  with bit 0 of the 16-byte chunk: ``mmaLoadATF32`` on it then returns the B
+  fragments of two adjacent n tiles in one ``ldmatrix.x4``.
 
 Matrix fragments
 ^^^^^^^^^^^^^^^^

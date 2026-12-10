@@ -31,6 +31,7 @@ package uk.ac.manchester.tornado.api.enums;
  *   <li>{@code M16N8K32} - int8 ({@code mmaInt8}, s32 accumulator, sm_80+) or
  *       FP8 E4M3/E5M2 ({@code mmaFP8E4M3}/{@code mmaFP8E5M2}, f32 accumulator,
  *       sm_89+ on CUDA, FP8 matrix cores on HIP)</li>
+ *   <li>{@code M16N8K8} - TF32 ({@code mmaTF32}, f32 accumulator, sm_80+ on CUDA; on HIP without matrix cores)</li>
  * </ul>
  *
  * PTX instruction emitted on the CUDA backend:
@@ -38,7 +39,8 @@ package uk.ac.manchester.tornado.api.enums;
  */
 public enum MMAShape {
     M16N8K16("m16n8k16"),
-    M16N8K32("m16n8k32");
+    M16N8K32("m16n8k32"),
+    M16N8K8("m16n8k8");
 
     private final String shapeName;
 

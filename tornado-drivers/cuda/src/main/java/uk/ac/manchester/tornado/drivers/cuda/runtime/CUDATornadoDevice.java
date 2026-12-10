@@ -765,6 +765,11 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
+    public int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        return getDeviceContext().launchExecutionGraph(executionPlanId, executionGraphHandle, waitForCompletion);
+    }
+
+    @Override
     public void destroyExecutionGraph(long executionGraphHandle) {
         getDeviceContext().destroyExecutionGraph(executionGraphHandle);
     }

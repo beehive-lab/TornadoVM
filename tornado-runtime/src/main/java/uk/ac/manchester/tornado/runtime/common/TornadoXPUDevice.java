@@ -344,6 +344,20 @@ public interface TornadoXPUDevice extends TornadoDevice {
     }
 
     /**
+     * Replay a previously captured execution graph, optionally without waiting for it. A device
+     * that cannot launch without waiting waits, as {@link #launchExecutionGraph(long, long)} does.
+     *
+     * @param executionPlanId the execution plan that owns the device stream
+     * @param executionGraphHandle the handle returned by {@link #endExecutionGraphCaptureAndInstantiate}
+     * @param waitForCompletion whether to wait for the graph before returning. A graph that copies to
+     *     the host is always waited for. Otherwise the next {@link #sync} waits for it.
+     * @return an event ID for the graph launch, or -1
+     */
+    default int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        return launchExecutionGraph(executionPlanId, executionGraphHandle);
+    }
+
+    /**
      * Destroy a previously instantiated execution graph and free its resources.
      *
      * @param executionGraphHandle the handle to destroy

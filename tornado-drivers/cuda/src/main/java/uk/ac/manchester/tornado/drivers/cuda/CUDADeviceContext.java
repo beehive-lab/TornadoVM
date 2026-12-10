@@ -1117,6 +1117,17 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
     }
 
     /**
+     * Replays a CUDA graph like {@link #launchExecutionGraph(long, long)}; with
+     * {@code waitForCompletion} false, a graph that copies nothing to the host is not waited for,
+     * and the next synchronise of the stream waits for it.
+     */
+    @Override
+    public int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        getCommandQueue(executionPlanId).launchGraph(executionGraphHandle, waitForCompletion);
+        return -1;
+    }
+
+    /**
      * @return whether the execution-plan stream is currently capturing.
      */
     public boolean isStreamCapturing(long executionPlanId) {

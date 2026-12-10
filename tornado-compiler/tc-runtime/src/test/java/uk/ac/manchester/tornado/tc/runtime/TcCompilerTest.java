@@ -102,6 +102,7 @@ public class TcCompilerTest {
         assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", cuda(75, 12060)));
         assertEquals(List.of("TC-E4017"), legality("tornado.async_copy.commit", cuda(75, 12060)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k16", cuda(80, 12060)));
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k8_tf32", cuda(75, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(80, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e5m2", cuda(86, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(89, 12003)));
@@ -140,6 +141,15 @@ public class TcCompilerTest {
         }
         // copies staged for MMA run synchronously on any AMD GPU
         assertEquals(List.of(), legality("tornado.async_copy.commit", hip("gfx906")));
+        // TF32 is FP32 arithmetic on HIP: no matrix cores needed
+        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32",
+                "tornado.mma.load_a_tf32.swizzled", "tornado.mma.pair_low_tf32", "tornado.mma.pair_high_tf32")) {
+            assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
+        }
+        // the accumulator fill and store a TF32 kernel shares with the other MMA kernels
+        for (String accumulator : List.of("tornado.mma.fragment", "tornado.mma.store")) {
+            assertEquals(List.of(), legality(accumulator, hip("gfx1030")), accumulator);
+        }
         assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
     }
 
@@ -489,6 +499,21 @@ public class TcCompilerTest {
         }
     }
 
+    /** As {@link #review}, from a class loader, which also resolves enum constants such as {@code MMAShape}. */
+    private static TcCompiler.Compilation reviewLoaded(String kernel) {
+        return reviewLoaded(kernel, TargetCaps.CUDA_SM89);
+    }
+
+    private static TcCompiler.Compilation reviewLoaded(String kernel, TargetCaps target) {
+        try {
+            var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
+            var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader()));
+            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, target, TcOptions.DEFAULTS, java.util.List.of());
+        } catch (java.net.MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static TcCompiler.Compilation review(String kernel, java.util.List<uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact> facts) {
         var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource
                 .classpath("../tc-frontend/target/test-classes" + java.io.File.pathSeparator + "../../tornado-api/target/classes");
@@ -512,6 +537,54 @@ public class TcCompilerTest {
         assertEquals("TC-E1010", written.diagnostics().get(0).code(), written.diagnostics().toString());
     }
 
+    /** mmaTF32 computes only m16n8k8: another MMAShape is refused instead of being ignored. */
+    @Test
+    public void mmaTF32NeedsItsShape() {
+        var ok = reviewLoaded("tf32Shape");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_m16n8k8_tf32("), ok.source());
+        var wrong = reviewLoaded("tf32WrongShape");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1016", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /**
+     * Whole TF32 kernels (accumulator fill, fragments from registers or from local tiles, mmaTF32,
+     * mmaStore) compile for an AMD GPU without matrix cores; an FP16 MMA kernel is still refused there.
+     */
+    @Test
+    public void tf32KernelsCompileForHipWithoutMatrixCores() {
+        for (String kernel : List.of("tf32Shape", "tf32LocalTiles")) {
+            var c = reviewLoaded(kernel, hip("gfx1030"));
+            assertTrue(c.succeeded(), kernel + ": " + c.diagnostics());
+            assertTrue(c.source().contains("tc_mma_store("), c.source());
+        }
+        assertTrue(reviewLoaded("tf32LocalTiles").succeeded());
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
+    }
+
+    /** mmaLoadBPairSwizzled takes a constant tileN only when it is a power of two of at least 64. */
+    @Test
+    public void swizzledPairNeedsAPowerOfTwoRow() {
+        var ok = reviewLoaded("swizzledPairRow64");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_load_b_pair_swz("), ok.source());
+        var wrong = reviewLoaded("swizzledPairRow96");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1017", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
+    @Test
+    public void loadLocalFloat4NeedsALocalArray() {
+        var local = review("localFloat4", java.util.List.of());
+        assertTrue(local.succeeded(), local.diagnostics().toString());
+        assertTrue(local.source().contains("(*(const float4 *)"), local.source());
+        var priv = review("privateFloat4", java.util.List.of());
+        assertFalse(priv.succeeded());
+        assertEquals("TC-E1015", priv.diagnostics().get(0).code(), priv.diagnostics().toString());
+    }
+
     /** Sibling @Parallel loops share dimension x (they ran once per thread of each other). */
     @Test
     public void siblingParallelLoopsShareADimension() {
@@ -531,7 +604,7 @@ public class TcCompilerTest {
         var sum = review("sum", facts);
         assertTrue(sum.succeeded(), sum.diagnostics().toString());
         var src = sum.source();
-        assertTrue(src.contains("__shared__ float reduce_scratch[1024];") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
+        assertTrue(src.contains("__shared__ float reduce_scratch[1024] __attribute__((aligned(16)));") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
         var max = review("maxOf", facts);
         assertTrue(max.succeeded() && max.source().contains("java_fmaxf("), max.diagnostics().toString());
     }
