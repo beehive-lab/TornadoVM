@@ -180,9 +180,23 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
      * {@link #LOCAL_ARRAY_ALIGNMENT} bytes: KernelContext's 16-byte local loads, 16-byte asynchronous
      * copies and tensor-core fragment loads read whole 16-byte chunks, which the element type alone (4 bytes
      * for float or int) does not guarantee when a kernel declares several local arrays.
+     *
+     * @param wideAccess whether the kernel reads this array with a 16-byte access (see
+     *            {@link #alignsEveryLocalArray()})
      */
-    default String arrayAlignment(AddressSpace space) {
-        return space == AddressSpace.SHARED ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    default String arrayAlignment(AddressSpace space, boolean wideAccess) {
+        return space == AddressSpace.SHARED && (wideAccess || alignsEveryLocalArray()) ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    }
+
+    /**
+     * Whether every local array is aligned, or only those read with a 16-byte access. CUDA, HIP and Metal
+     * align them all (their asynchronous copies and fragment loads go through helpers that take any local
+     * pointer). OpenCL's only 16-byte local access is {@code tornado.local.load_float4}, and NVIDIA's OpenCL
+     * compiler rejects some kernels with an aligned local {@code short} array ("unsupported operation":
+     * HAT's flashAttentionF16 through the Babylon frontend), so it aligns only the arrays such a load reads.
+     */
+    default boolean alignsEveryLocalArray() {
+        return true;
     }
 
     /**
