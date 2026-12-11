@@ -2024,6 +2024,11 @@ final class BabylonTranslator {
                 if (a.accumulator() != null || bt.accumulator() != null || acc.accumulator() == null) {
                     throw new Unsupported("TC-E1003", "Tensor.mma takes two loaded tensors and an accumulator");
                 }
+                if (!tensorCoreMma()) {
+                    fragmentMma(b, a, bt, acc);
+                    tensors.put(op.result(), acc);
+                    return null;
+                }
                 var fragmentA = b.intrinsic(a.columnMajor() ? "tornado.mma.load_a.global_col" : "tornado.mma.load_a.global", new Type.VectorType(Type.I32, 4),
                         List.of(a.matrix(), a.row(), a.col(), a.ld()));
                 for (int half = 0; half < 2; half++) {
@@ -2052,6 +2057,10 @@ final class BabylonTranslator {
                 } else {
                     col = b.add(col, header);
                 }
+                if (!tensorCoreMma()) {
+                    fragmentStore(b, acc, matrix, row, col, v(operands.get(4)), columnMajor);
+                    return null;
+                }
                 for (int half = 0; half < 2; half++) {
                     var d = loadAcc(b, b.pointerOffset(acc.accumulator(), b.constInt(Type.I64, 16L * half)));
                     b.intrinsic(columnMajor ? "tornado.mma.store_col" : "tornado.mma.store", Type.VOID,
@@ -2064,6 +2073,129 @@ final class BabylonTranslator {
         }
         throw new Unsupported("TC-E1003", "hat.types.Tensor." + name + " is not supported yet");
     }
+
+    // ---- HAT tensors on targets without CUDA's mma.sync: TornadoVM's portable 16 x 16 matrix fragments
+
+    /**
+     * Whether this kernel's fragment accumulators hold C^T (its Tensor.mma operands are both column-major:
+     * C^T = B^T A^T), decided once from the whole model: blocks are not translated in program order, so a
+     * store can be translated before the mma that fixes the accumulator's orientation.
+     */
+    private Boolean fragmentTransposed;
+
+    private boolean fragmentTransposed() {
+        if (fragmentTransposed == null) {
+            var forms = new java.util.HashSet<Boolean>();
+            model.elements().forEach(element -> {
+                if (element instanceof JavaOp.InvokeOp invoke && invoke.invokeReference().refType().toString().equals("hat.types.Tensor")
+                        && invoke.invokeReference().name().equals("mma") && invoke.operands().size() == 3) {
+                    boolean aColumnMajor = loadedColumnMajor(invoke.operands().get(0));
+                    boolean bColumnMajor = loadedColumnMajor(invoke.operands().get(1));
+                    if (aColumnMajor && !bColumnMajor) {
+                        throw new Unsupported("TC-E4002", "Tensor.mma with a column-major A and a row-major B has no matrix-fragment form on this device (it runs on CUDA)");
+                    }
+                    forms.add(aColumnMajor);
+                }
+            });
+            if (forms.size() > 1) {
+                throw new Unsupported("TC-E4002", "a kernel mixing Tensor.mma with column-major and row-major A operands has no matrix-fragment form on this device (it runs on CUDA)");
+            }
+            fragmentTransposed = forms.contains(Boolean.TRUE);
+        }
+        return fragmentTransposed;
+    }
+
+    /** Whether a Tensor.mma operand is a Tensor.loadF16(..., Tensor.ofColumnMajor()). */
+    private static boolean loadedColumnMajor(Value operand) {
+        if (operand instanceof Op.Result r && r.op() instanceof JavaOp.InvokeOp load && load.invokeReference().name().equals("loadF16") && load.operands().size() == 6) {
+            var access = load.operands().get(5);
+            return access instanceof Op.Result ar && ar.op() instanceof JavaOp.InvokeOp layout && layout.invokeReference().name().equals("ofColumnMajor");
+        }
+        return false;
+    }
+
+    /**
+     * Whether HAT tensors lower to CUDA's m16n8k16 tensor-core instructions (the tuned path) or to the
+     * portable matrix fragments every dialect implements (OpenCL, Metal, HIP). Without a target (the
+     * runtime's target-independent questions) the CUDA form is translated; both read and write the
+     * same buffers.
+     */
+    private static boolean tensorCoreMma() {
+        return Frontend.targetDialect().map(d -> d == uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect.CUDA).orElse(true);
+    }
+
+    /**
+     * acc += A x B on fragments. The fragment API loads A row-major and B either way, so a column-major A is
+     * handled by computing C^T = B^T x A^T when B is column-major too: B^T is a row-major A operand and A^T a
+     * row-major (N-major) B operand. The accumulator stays in its private slot (8 floats per lane, the
+     * fragment's elements on every dialect) and remembers which orientation it holds.
+     */
+    private void fragmentMma(IrBuilder b, TensorValue a, TensorValue bt, TensorValue acc) {
+        uk.ac.manchester.tornado.tc.ir.Value fa;
+        uk.ac.manchester.tornado.tc.ir.Value fb;
+        boolean transposed;
+        if (!a.columnMajor()) {
+            fa = b.intrinsic("tornado.fragment.load_a", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_A, List.of(a.matrix(), a.row(), a.col(), a.ld()));
+            fb = bt.columnMajor()
+                    ? b.intrinsic("tornado.fragment.load_b_k", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_B, List.of(bt.matrix(), bt.col(), bt.row(), bt.ld()))
+                    : b.intrinsic("tornado.fragment.load_b_n", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_B, List.of(bt.matrix(), bt.row(), bt.col(), bt.ld()));
+            transposed = false;
+        } else if (bt.columnMajor()) {
+            // B^T[n][k] = B[k][n] at n * ldb + k: row-major; A^T[k][m] = A[m][k] at k * lda + m: row-major K x M.
+            fa = b.intrinsic("tornado.fragment.load_a", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_A, List.of(bt.matrix(), bt.col(), bt.row(), bt.ld()));
+            fb = b.intrinsic("tornado.fragment.load_b_n", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_B, List.of(a.matrix(), a.col(), a.row(), a.ld()));
+            transposed = true;
+        } else {
+            throw new Unsupported("TC-E4002", "Tensor.mma with a column-major A and a row-major B has no matrix-fragment form on this device (it runs on CUDA)");
+        }
+        if (transposed != fragmentTransposed()) {
+            throw new Unsupported("TC-E4002", "Tensor.mma operand layouts could not be followed to their loads; this kernel has no matrix-fragment form on this device (it runs on CUDA)");
+        }
+        var c = fragmentFromSlot(b, acc.accumulator());
+        var d = b.intrinsic("tornado.fragment.mma", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_ACC, List.of(fa, fb, c));
+        for (int i = 0; i < FRAGMENT_ELEMENTS; i++) {
+            b.store(b.pointerOffset(acc.accumulator(), b.constInt(Type.I64, 4L * i)), b.intrinsic("tornado.fragment.get", Type.F32, List.of(d, b.constInt(Type.I32, i))));
+        }
+    }
+
+    /** The lane's elements of an accumulator slot as a fragment value. */
+    private static uk.ac.manchester.tornado.tc.ir.Value fragmentFromSlot(IrBuilder b, uk.ac.manchester.tornado.tc.ir.Value slot) {
+        var f = b.intrinsic("tornado.fragment.zero", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_ACC, List.of());
+        for (int i = 0; i < FRAGMENT_ELEMENTS; i++) {
+            var x = b.load(b.pointerOffset(slot, b.constInt(Type.I64, 4L * i)), Type.F32);
+            f = b.intrinsic("tornado.fragment.set", uk.ac.manchester.tornado.tc.ir.ApiTypes.MATRIX_FRAGMENT_ACC, List.of(f, b.constInt(Type.I32, i), x));
+        }
+        return f;
+    }
+
+    /**
+     * Stores a fragment accumulator element by element at (row + r, col + c), each lane its own elements
+     * (fragment row_of/col_of), in either layout; {@code row}/{@code col} already hold HAT's header
+     * offset. An accumulator holding C^T swaps the coordinates.
+     */
+    private void fragmentStore(IrBuilder b, TensorValue acc, uk.ac.manchester.tornado.tc.ir.Value matrix, uk.ac.manchester.tornado.tc.ir.Value row,
+            uk.ac.manchester.tornado.tc.ir.Value col, uk.ac.manchester.tornado.tc.ir.Value ld, boolean columnMajor) {
+        boolean transposed = fragmentTransposed();
+        for (int i = 0; i < FRAGMENT_ELEMENTS; i++) {
+            var index = b.constInt(Type.I32, i);
+            var r = b.intrinsic("tornado.fragment.row_of", Type.I32, List.of(index));
+            var c = b.intrinsic("tornado.fragment.col_of", Type.I32, List.of(index));
+            if (transposed) {
+                var t = r;
+                r = c;
+                c = t;
+            }
+            var m = b.add(row, r);
+            var n = b.add(col, c);
+            var element = columnMajor ? b.add(b.binary(BinaryOp.MUL, n, ld), m) : b.add(b.binary(BinaryOp.MUL, m, ld), n);
+            var value = b.load(b.pointerOffset(acc.accumulator(), b.constInt(Type.I64, 4L * i)), Type.F32);
+            var byteOffset = b.binary(BinaryOp.MUL, b.convert(ConvertOp.SEXT, element, Type.I64), b.constInt(Type.I64, 4));
+            b.arrayStore(matrix, byteOffset, value);
+        }
+    }
+
+    /** Accumulator elements per lane of a portable matrix fragment (tornado.fragment.elements on every dialect). */
+    private static final int FRAGMENT_ELEMENTS = 8;
 
     private uk.ac.manchester.tornado.tc.ir.Value entrySlot(Type.VectorType type) {
         return slotFor(type);

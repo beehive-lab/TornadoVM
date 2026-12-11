@@ -348,7 +348,7 @@ public final class TcCompiler {
             }
         }
         var modes = options.deviceFunction() ? options.deviceFunctionModes() : Frontend.DeviceFunctionModes.NONE;
-        var translated = Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor));
+        var translated = Frontend.withTargetDialect(target.dialect(), () -> Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor)));
         java.util.Optional<Function> kernel = translated.module().map(m -> m.functions().get(0));
         if (rename != null) {
             kernel.ifPresent(k -> k.rename(rename));

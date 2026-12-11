@@ -422,6 +422,32 @@ public final class Frontend {
         }
     }
 
+    private static final ThreadLocal<uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect> TARGET_DIALECT = new ThreadLocal<>();
+
+    /**
+     * For model frontends: the dialect the kernel being translated on this thread is compiled for, when a
+     * compilation for a device is running (empty for the runtime's target-independent questions). A frontend
+     * may pick a lowering per target, e.g. tensor-core instructions on CUDA and portable fragments elsewhere.
+     */
+    public static java.util.Optional<uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect> targetDialect() {
+        return java.util.Optional.ofNullable(TARGET_DIALECT.get());
+    }
+
+    /** Runs {@code body}, a translation for {@code dialect} (see {@link #targetDialect()}). */
+    public static <T> T withTargetDialect(uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect dialect, java.util.function.Supplier<T> body) {
+        var outer = TARGET_DIALECT.get();
+        TARGET_DIALECT.set(dialect);
+        try {
+            return body.get();
+        } finally {
+            if (outer == null) {
+                TARGET_DIALECT.remove();
+            } else {
+                TARGET_DIALECT.set(outer);
+            }
+        }
+    }
+
     /** The model frontends' keys for a task of {@code method} (see {@link ModelFrontend#taskKey}); empty when none has one. */
     public static List<Object> taskKeys(java.lang.reflect.Method method, Object[] arguments) {
         if (MODEL_FRONTENDS.isEmpty()) {
