@@ -762,6 +762,7 @@ public class CUDACommandQueue extends CommandQueue {
         if (queue == null) {
             return 0;
         }
+        waitEvents(queue, events);
         return recordEvent(queue);
     }
 
