@@ -12,7 +12,7 @@ __kernel void maxReduction(__global long *_kernel_context, __constant uchar *_co
   // BLOCK 0
   ul_0  =  (ulong) input;
   ul_1  =  (ulong) result;
-  __local float adf_2[2048] __attribute__((aligned(16)));
+  __local float adf_2[2048];
   i_3  =  get_global_size(0);
   i_4  =  i_3 + 8191;
   i_5  =  i_4 / i_3;
