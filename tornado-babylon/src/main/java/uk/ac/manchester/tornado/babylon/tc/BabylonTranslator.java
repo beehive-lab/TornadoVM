@@ -1580,12 +1580,25 @@ final class BabylonTranslator {
             throw new Unsupported("TC-E1003", "HAT tiles over " + array.elementLayout() + " tensors are not supported");
         }
         long offset = layout.byteOffset(MemoryLayout.PathElement.groupElement(array.name().orElseThrow())) / elementBytes;
-        var m = field(b, buffer, layout, "m");
+        // The extents as constants when the task's buffer is known on the host (the kernel is specialised on
+        // them through BabylonFrontend.taskKey, as HAT specialises on tensor extents): constant extents that
+        // the tile divides give unmasked, TMA-eligible loads. Read from memory otherwise.
+        var m = hostExtent(b, index, layout, "m").orElseGet(() -> field(b, buffer, layout, "m"));
         var two = layout.memberLayouts().stream().anyMatch(l -> l.name().orElse("").equals("n"));
         var rows = two ? m : b.constInt(Type.I32, 1);
-        var cols = two ? field(b, buffer, layout, "n") : m;
+        var cols = two ? hostExtent(b, index, layout, "n").orElseGet(() -> field(b, buffer, layout, "n")) : m;
         return b.intrinsic("tile.view_strided", uk.ac.manchester.tornado.tc.ir.ApiTypes.TENSOR_VIEW,
                 List.of(buffer, b.constInt(Type.I32, dtype(dtype)), b.constInt(Type.I32, offset), rows, cols, cols));
+    }
+
+    /** A tensor extent of task argument {@code index} as a constant, when compiling for a task (see {@link Frontend#taskArguments()}). */
+    private static java.util.Optional<uk.ac.manchester.tornado.tc.ir.Value> hostExtent(IrBuilder b, Integer index, GroupLayout layout, String name) {
+        var arguments = Frontend.taskArguments();
+        if (index == null || arguments == null || index >= arguments.length) {
+            return java.util.Optional.empty();
+        }
+        var value = HatLayouts.scalarMember(arguments[index], layout, name);
+        return value.isPresent() ? java.util.Optional.of(b.constInt(Type.I32, value.getAsLong())) : java.util.Optional.empty();
     }
 
     private uk.ac.manchester.tornado.tc.ir.Value field(IrBuilder b, uk.ac.manchester.tornado.tc.ir.Value buffer, GroupLayout layout, String name) {

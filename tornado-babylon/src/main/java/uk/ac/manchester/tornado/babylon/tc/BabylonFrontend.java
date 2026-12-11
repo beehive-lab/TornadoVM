@@ -308,7 +308,9 @@ public final class BabylonFrontend implements ModelFrontend {
                 if (key == null) {
                     key = new java.util.ArrayList<>(java.util.Collections.nCopies(arguments.length, null));
                 }
-                key.set(i, layout);
+                // ...and on its scalar header members (a tensor's m and n, an array's length): tile views
+                // are specialised on them, as HAT specialises on tensor extents.
+                key.set(i, java.util.List.of(layout, HatLayouts.scalarMembers(arguments[i], layout)));
             }
         }
         return key;
