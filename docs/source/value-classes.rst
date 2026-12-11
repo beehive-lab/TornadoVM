@@ -123,7 +123,7 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
        ``ACC_STRICT_INIT``). They are assigned in the constructor before ``super()`` and can never
        change afterwards.
      - A value constructor is compiled as a function of its arguments that returns the new object.
-       ``this(...)`` delegates. A field assignment anywhere else is refused (``TC-E1015``).
+       ``this(...)`` delegates. A field assignment anywhere else is refused (``TC-E1018``).
      - ``constructorDelegation``, ``chainedFieldAssignment``, ``fieldAssignedAcrossBranches``,
        ``constructorArgumentAcrossBranches``, ``explicitSuperAfterTheFields`` (JEP 513 prologue);
        ``constructorsWriteStrictFieldsBeforeSuper`` (``putfield`` before the super ``<init>``)
@@ -144,13 +144,13 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
    * - ... a reference field that holds an **identity object** is compared by identity.
      - TornadoVM's vector types (``Float4``, ...) and ``HalfFloat`` are identity classes, and a
        kernel holds a *copy* of them, so their identity is lost. ``==`` on a value class that holds
-       one, directly or nested, is refused (``TC-E1015``) rather than answered differently from Java.
+       one, directly or nested, is refused (``TC-E1018``) rather than answered differently from Java.
      - ``equalityRefusedForVectorFields``, ``equalityRefusedForHalfFloatFields``,
        ``equalityRefusedForNestedVectorFields``
    * - A value object that holds a mutable identity object shares it: a change through any
        reference is seen through the value object.
      - The kernel's copy would not see the change, so changing (``setX``, ...) a vector that a
-       value object holds is refused (``TC-E1015``). That includes a vector that reaches the change
+       value object holds is refused (``TC-E1018``). That includes a vector that reaches the change
        through a loop, a ``?:`` or a merge. A vector of the kernel's own, next to a value object,
        can change freely.
      - ``vectorChangedWhileAValueObjectHoldsIt``, ``heldVectorChangedInALoop``,
@@ -163,11 +163,11 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
        anything is allocated on the device. The message names the parameter and the field path.
      - ``nullValueObjectInAKernel``; ``ValueObjectArgumentsTest``
    * - A value class may have a field of its own type (it must be nullable).
-     - Refused (``TC-E1015``): a scalarized value object must be finite.
+     - Refused (``TC-E1018``): a scalarized value object must be finite.
      - ``valueClassContainingItself``
    * - A value object can be used as ``Object`` or through an interface. Record ``equals``,
        ``hashCode`` and ``toString`` are generated through ``invokedynamic``.
-     - Refused (``TC-E1015``): a scalarized value has no object header to dispatch on.
+     - Refused (``TC-E1018``): a scalarized value has no object header to dispatch on.
      - ``valueObjectAsObject``, ``recordEqualsIsNotCompiled``
    * - Under preview, 30 Java Platform classes are value classes, including the boxes
        (``Integer``, ``Float``, ...) and ``LocalDate``.
@@ -176,7 +176,7 @@ older JDKs. ``ValueObjectsTest`` (``tc-frontend``) works on IR text and runs on 
      - existing box handling (no new case)
    * - A concrete value class is final. Its superclass is ``Object``, ``Record`` or an abstract
        value class.
-     - Abstract value superclasses are not supported yet (``TC-E1015``).
+     - Abstract value superclasses are not supported yet (``TC-E1018``).
      - ``valueClassWithAValueSuperclass``
    * - Identity-sensitive operations (``synchronized``, ``System.identityHashCode``, weak
        references) fail on value objects.

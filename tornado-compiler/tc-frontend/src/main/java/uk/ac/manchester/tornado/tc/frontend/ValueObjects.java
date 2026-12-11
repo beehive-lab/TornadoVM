@@ -44,7 +44,7 @@ import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
  * each {@code tornado.value.get} becomes the field's value, and each block argument becomes one
  * argument per scalar field. Code generation never sees an object.
  *
- * <p>Error code: {@code TC-E1015} such a value used where it cannot be split (returned from the
+ * <p>Error code: {@code TC-E1018} such a value used where it cannot be split (returned from the
  * kernel, passed to a call that was not inlined, printed or stored).</p>
  *
  * <p>For value objects this is JEP 401's <em>reference scalarization</em>, done for every reference
@@ -260,6 +260,6 @@ public final class ValueObjects {
     }
 
     private static Diagnostic escape(Function function, String message, Inst at) {
-        return new Diagnostic("TC-E1015", message, "@" + function.name(), at == null ? uk.ac.manchester.tornado.tc.ir.Loc.UNKNOWN : at.loc());
+        return new Diagnostic("TC-E1018", message, "@" + function.name(), at == null ? uk.ac.manchester.tornado.tc.ir.Loc.UNKNOWN : at.loc());
     }
 }

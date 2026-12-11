@@ -46,7 +46,7 @@ public final class ErrorCodes {
             // Frontend: Java bytecode the kernel model cannot express.
             Map.entry("TC-E1001", new Entry(Category.INVALID_KERNEL, "kernels cannot catch exceptions; check inputs on the host before the launch")),
             Map.entry("TC-E1002", new Entry(Category.INVALID_KERNEL, "kernels cannot use null, strings, arrays of references, or objects other than those they "
-                    + "allocate and keep (TC-E1011) or value objects (TC-E1015); pass data in arrays or TornadoVM types")),
+                    + "allocate and keep (TC-E1011) or value objects (TC-E1018); pass data in arrays or TornadoVM types")),
             Map.entry("TC-E1003", new Entry(Category.UNSUPPORTED, "this call or field is not compiled by TC yet")),
             Map.entry("TC-E1004", new Entry(Category.INVALID_KERNEL, "the size of a kernel-local array must be a constant or a task argument")),
             Map.entry("TC-E1006", new Entry(Category.INTERNAL, "the frontend lost track of a local variable")),
@@ -63,7 +63,7 @@ public final class ErrorCodes {
             Map.entry("TC-E1017", new Entry(Category.INVALID_KERNEL, "give mmaLoadBPairSwizzled a tileN that is a power of two of at least 64 (rows of at least 128 bytes)")),
             Map.entry("TC-E1012", new Entry(Category.UNSUPPORTED, "a helper method that changes a vector argument (setX, set) is not compiled by TC yet; return the changed vector")),
             Map.entry("TC-E1010", new Entry(Category.INVALID_KERNEL, "vector lanes and tensor-core accumulator elements are registers: index them with a constant")),
-            Map.entry("TC-E1015", new Entry(Category.UNSUPPORTED, "an object the kernel creates (a value object, or an object escape analysis keeps in the kernel) lives in the kernel: "
+            Map.entry("TC-E1018", new Entry(Category.UNSUPPORTED, "an object the kernel creates (a value object, or an object escape analysis keeps in the kernel) lives in the kernel: "
                     + "use its fields and methods (and == for value objects); keep it out of arrays, Object-typed code and host-visible results")),
             // IR text and verifier: broken invariants inside TC.
             Map.entry("TC-E2001", new Entry(Category.INTERNAL, "")), Map.entry("TC-E2002", new Entry(Category.INTERNAL, "")),

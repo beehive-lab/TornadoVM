@@ -505,7 +505,7 @@ public class ValhallaKernelsTest {
 
     @Test
     public void valueClassContainingItself() {
-        fails("selfContaining", "TC-E1015", "contains itself");
+        fails("selfContaining", "TC-E1018", "contains itself");
     }
 
     /** An identity record needs escape analysis to prove what a value record guarantees; this one stays in the kernel. */
@@ -518,32 +518,32 @@ public class ValhallaKernelsTest {
 
     @Test
     public void vectorChangedWhileAValueObjectHoldsIt() {
-        fails("sharedVector", "TC-E1015", "vector held by a value object");
+        fails("sharedVector", "TC-E1018", "vector held by a value object");
     }
 
     @Test
     public void equalityRefusedForVectorFields() {
-        fails("eqVector", "TC-E1015", "holds a TornadoVM vector");
+        fails("eqVector", "TC-E1018", "holds a TornadoVM vector");
     }
 
     @Test
     public void equalityRefusedForHalfFloatFields() {
-        fails("eqHalf", "TC-E1015", "holds a HalfFloat");
+        fails("eqHalf", "TC-E1018", "holds a HalfFloat");
     }
 
     @Test
     public void equalityRefusedForNestedVectorFields() {
-        fails("eqNestedVector", "TC-E1015", "holds a TornadoVM vector");
+        fails("eqNestedVector", "TC-E1018", "holds a TornadoVM vector");
     }
 
     @Test
     public void heldVectorChangedInALoop() {
-        fails("loopChangesHeldVector", "TC-E1015", "vector held by a value object");
+        fails("loopChangesHeldVector", "TC-E1018", "vector held by a value object");
     }
 
     @Test
     public void heldVectorChangedAfterAConditional() {
-        fails("ternaryChangesHeldVector", "TC-E1015", "vector held by a value object");
+        fails("ternaryChangesHeldVector", "TC-E1018", "vector held by a value object");
     }
 
     @Test
@@ -563,17 +563,17 @@ public class ValhallaKernelsTest {
 
     @Test
     public void valueObjectAsObject() {
-        fails("boxed", "TC-E1015", "as obj<java.lang.Object>");
+        fails("boxed", "TC-E1018", "as obj<java.lang.Object>");
     }
 
     @Test
     public void valueClassWithAValueSuperclass() {
-        fails("superclass", "TC-E1015", "extends");
+        fails("superclass", "TC-E1018", "extends");
     }
 
     @Test
     public void recordEqualsIsNotCompiled() {
-        fails("equalsCall", "TC-E1015", "as obj<java.lang.Object>");
+        fails("equalsCall", "TC-E1018", "as obj<java.lang.Object>");
     }
 
     /** {@code ACC_STRICT_INIT} (JEP 539): set by javac on every field of a value class. */

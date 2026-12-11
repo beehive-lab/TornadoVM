@@ -167,7 +167,7 @@ public class ValueObjectsTest {
                 }
                 """.replace("CTYPE", C));
         var problems = ValueObjects.run(f);
-        assertEquals("TC-E1015", problems.get(0).code(), problems.toString());
+        assertEquals("TC-E1018", problems.get(0).code(), problems.toString());
     }
 
     @Test
@@ -181,6 +181,6 @@ public class ValueObjectsTest {
                 }
                 """.replace("CTYPE", C));
         var problems = ValueObjects.run(f);
-        assertEquals("TC-E1015", problems.get(0).code(), problems.toString());
+        assertEquals("TC-E1018", problems.get(0).code(), problems.toString());
     }
 }

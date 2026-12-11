@@ -152,7 +152,7 @@ final class Translator {
     /**
      * Vector values a value object holds (stored into one, or read from one). In Java the value object
      * holds a reference to the mutable vector, while the kernel copies it: changing such a vector with a
-     * setter would make the two differ, so it is refused (TC-E1015).
+     * setter would make the two differ, so it is refused (TC-E1018).
      */
     private final Set<Value> vectorsInValues = Collections.newSetFromMap(new IdentityHashMap<>());
     /**
@@ -233,7 +233,7 @@ final class Translator {
             slot = 1;
         } else if (!method.isStatic()) {
             if (function.kind() == Function.Kind.KERNEL && classFile.isValueClass()) {
-                throw error("TC-E1015", "an instance method of value class " + classFile.name().replace('/', '.') + " cannot be a task: make it static and pass the object as a parameter", 0);
+                throw error("TC-E1018", "an instance method of value class " + classFile.name().replace('/', '.') + " cannot be a task: make it static and pass the object as a parameter", 0);
             }
             var self = entry.addArg(typeOf("L" + classFile.name() + ";"), "this");
             ssa.write(localKey(0, 'A'), entry, self);
@@ -776,7 +776,7 @@ final class Translator {
                     var valueType = valueClass(ref.owner(), insn.bci()).get().type();
                     int index = valueType.index(ref.name());
                     if (index < 0) {
-                        throw error("TC-E1015", "value class " + valueType.className() + " has no instance field " + ref.name(), insn.bci());
+                        throw error("TC-E1018", "value class " + valueType.className() + " has no instance field " + ref.name(), insn.bci());
                     }
                     var field = b.intrinsic(VALUE_GET, Immediates.of("field", ref.name()), valueType.fields().get(index).type(), List.of(receiver));
                     if (field.type() instanceof Type.VectorType) {
@@ -848,11 +848,11 @@ final class Translator {
                     // always on `this`: the object in local 0 is replaced by one with the field set. The
                     // receiver on the stack is not used, as it may be a copy merged across a branch.
                     if (constructing == null || !ref.owner().replace('/', '.').equals(constructing.className())) {
-                        throw error("TC-E1015", "a field of value class " + ref.owner().replace('/', '.') + " is set outside its constructor", insn.bci());
+                        throw error("TC-E1018", "a field of value class " + ref.owner().replace('/', '.') + " is set outside its constructor", insn.bci());
                     }
                     int index = constructing.index(ref.name());
                     if (index < 0) {
-                        throw error("TC-E1015", "value class " + constructing.className() + " has no instance field " + ref.name(), insn.bci());
+                        throw error("TC-E1018", "value class " + constructing.className() + " has no instance field " + ref.name(), insn.bci());
                     }
                     var self = localKey(0, 'A');
                     var current = ssa.read(self, block, constructing, "this");
@@ -987,7 +987,7 @@ final class Translator {
                     // ordinals): it is inlined. Kernels return void; the verifier checks the type.
                     var result = pop();
                     if (result.type() instanceof Type.ValueType && !result.type().equals(function.returnType())) {
-                        throw error("TC-E1015", "a value object (" + ((Type.ValueType) result.type()).className() + ") is returned as " + function.returnType().text()
+                        throw error("TC-E1018", "a value object (" + ((Type.ValueType) result.type()).className() + ") is returned as " + function.returnType().text()
                                 + ": value objects cannot be used as Object or an interface in kernels", insn.bci());
                     }
                     b.ret(result);
@@ -1123,7 +1123,7 @@ final class Translator {
     /**
      * A vector a value object holds is a reference to a mutable {@code Float4} (an identity object) in
      * Java, but a copy in the kernel: changing it with a setter would change the value object's vector
-     * in Java and not in the kernel, so it is refused (TC-E1015). The held vectors are followed through
+     * in Java and not in the kernel, so it is refused (TC-E1018). The held vectors are followed through
      * block arguments (loops, {@code ?:}, merges) and selects to every setter they can reach.
      */
     private void checkVectorsInValuesUnchanged() {
@@ -1152,7 +1152,7 @@ final class Translator {
         }
         for (var changed : changedVectors.entrySet()) {
             if (held.contains(changed.getKey())) {
-                throw error("TC-E1015", "a vector held by a value object is changed: in Java the value object holds a reference to the vector (an identity object)"
+                throw error("TC-E1018", "a vector held by a value object is changed: in Java the value object holds a reference to the vector (an identity object)"
                         + " and would see the change, the kernel holds a copy and would not; build a new vector (and value object) instead", changed.getValue());
             }
         }
@@ -1433,7 +1433,7 @@ final class Translator {
 
     // ---------------------------------------------------------------- value objects (JEP 401)
 
-    /** The value class {@code internalName} (empty for an identity class); TC-E1015 for one TC cannot compile. */
+    /** The value class {@code internalName} (empty for an identity class); TC-E1018 for one TC cannot compile. */
     private Optional<ValueClasses.ValueClass> valueClass(String internalName, int bci) {
         var known = valueClasses.get(internalName);
         if (known != null) {
@@ -1444,7 +1444,7 @@ final class Translator {
             valueClasses.put(internalName, found);
             return found;
         } catch (ValueClasses.Unsupported e) {
-            throw error("TC-E1015", e.getMessage(), bci);
+            throw error("TC-E1018", e.getMessage(), bci);
         }
     }
 
@@ -1475,7 +1475,7 @@ final class Translator {
             if (ref.owner().equals("java/lang/Object") || ref.owner().equals("java/lang/Record")) {
                 return;
             }
-            throw error("TC-E1015", "value class " + ((Type.ValueType) receiver.type()).className() + " calls the constructor of " + ref.owner().replace('/', '.'), bci);
+            throw error("TC-E1018", "value class " + ((Type.ValueType) receiver.type()).className() + " calls the constructor of " + ref.owner().replace('/', '.'), bci);
         }
         var constructorArgs = new ArrayList<>(args.subList(1, args.size()));
         constructorArgs.stream().filter(a -> a.type() instanceof Type.VectorType).forEach(vectorsInValues::add);
@@ -1491,13 +1491,13 @@ final class Translator {
             ssa.write(localKey(0, 'A'), builder.block(), value);
             replaceOnStack(v -> v == receiver, value);
         } else {
-            throw error("TC-E1015", "a value object of " + made.get().type().className() + " is constructed twice", bci);
+            throw error("TC-E1018", "a value object of " + made.get().type().className() + " is constructed twice", bci);
         }
     }
 
     /**
      * A value object passed where the callee does not take that value class (as {@code Object}, an
-     * interface or a type variable) cannot be split into fields: TC-E1015.
+     * interface or a type variable) cannot be split into fields: TC-E1018.
      */
     private void checkValueArguments(uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, List<Value> args, boolean isStatic, int bci) {
         var params = new ArrayList<Type>();
@@ -1507,7 +1507,7 @@ final class Translator {
         parameterDescriptors(ref.descriptor()).forEach(d -> params.add(typeOf(d)));
         for (int k = 0; k < args.size() && k < params.size(); k++) {
             if (args.get(k).type() instanceof Type.ValueType value && params.get(k) != null && !value.equals(params.get(k))) {
-                throw error("TC-E1015", "a value object (" + value.className() + ") is passed to " + ref.owner().replace('/', '.') + "." + ref.name()
+                throw error("TC-E1018", "a value object (" + value.className() + ") is passed to " + ref.owner().replace('/', '.') + "." + ref.name()
                         + " as " + params.get(k).text() + ": value objects cannot be used as Object or an interface in kernels", bci);
             }
         }
@@ -1553,11 +1553,11 @@ final class Translator {
      * (so NaN equals the same NaN, and 0.0 is not -0.0), and their value-object fields are
      * indistinguishable in turn. Objects of different classes are never equal. A field of an identity class ({@code Float4} and the other
      * vectors, {@code HalfFloat}) is compared by identity in Java, which the kernel's copy of it does
-     * not have: {@code ==} on such a value class is refused (TC-E1015).
+     * not have: {@code ==} on such a value class is refused (TC-E1018).
      */
     private Value valueEquals(Value lhs, Value rhs, int bci) {
         if (!(lhs.type() instanceof Type.ValueType left) || !(rhs.type() instanceof Type.ValueType right)) {
-            throw error("TC-E1015", "a value object is compared with == to something that is not one", bci);
+            throw error("TC-E1018", "a value object is compared with == to something that is not one", bci);
         }
         if (!left.equals(right)) {
             return builder.constInt(Type.I1, 0);
@@ -1570,7 +1570,7 @@ final class Translator {
             if (field.type() instanceof Type.ValueType) {
                 all = and(all, valueEquals(a, c, bci)); // a value object's fields compare as == would
             } else if (field.type() instanceof Type.VectorType || field.type() instanceof Type.FloatType f && f.bits() == 16) {
-                throw error("TC-E1015", "== on value class " + left.className() + ": its field " + field.name() + " holds a "
+                throw error("TC-E1018", "== on value class " + left.className() + ": its field " + field.name() + " holds a "
                         + (field.type() instanceof Type.VectorType ? "TornadoVM vector" : "HalfFloat")
                         + ", an identity object that Java's == compares by identity, which a kernel cannot do; compare the fields you mean instead", bci);
             } else {
