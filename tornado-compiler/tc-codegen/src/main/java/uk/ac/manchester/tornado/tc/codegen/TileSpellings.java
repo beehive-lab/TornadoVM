@@ -124,6 +124,22 @@ final class TileSpellings {
         throw new CEmitter.EmitException("TC-E3401", "a tile fill value must be a compile-time constant");
     }
 
+    private static final Map<String, Integer> ELEMENT_BYTES = Map.of("F16", 2, "BF16", 2, "F32", 4, "F64", 8, "S8", 1, "S32", 4, "FP8_E4M3", 1, "FP8_E5M2", 1);
+
+    /**
+     * Whether a strided view {@code (array[, dtype], offset, rows, columns, row stride)} is contiguous with
+     * constant extents and a 16-byte aligned constant element offset (the array's payload is 32-byte aligned).
+     */
+    private static boolean contiguousAligned(List<Value> values, int first, String dtype) {
+        var offset = Constants.integer(values.get(first));
+        var columns = Constants.integer(values.get(first + 2));
+        var stride = Constants.integer(values.get(first + 3));
+        var rows = Constants.integer(values.get(first + 1));
+        var bytes = ELEMENT_BYTES.get(dtype);
+        return bytes != null && offset.isPresent() && rows.isPresent() && columns.isPresent() && stride.isPresent() && columns.getAsLong() == stride.getAsLong()
+                && (offset.getAsLong() * bytes) % 16 == 0;
+    }
+
     private static boolean isConstant(Value v) {
         return v instanceof Inst c && (c.opcode() instanceof Opcode.ConstFloat || c.opcode() instanceof Opcode.ConstInt);
     }
@@ -178,6 +194,13 @@ final class TileSpellings {
         var type = inst.type() instanceof TileType t ? t : null;
         // A view's element type is an immediate, or else a DType operand after the array.
         int first = inst.immediates().has("elem") ? 1 : 2;
+        if (name.equals("tile.view_strided") && contiguousAligned(values, first, type.dtype())) {
+            // A strided view whose rows are contiguous (row stride = columns) at a 16-byte aligned constant
+            // offset is an ordinary aligned tensor: the plain spelling keeps loads TMA eligible, where the
+            // strided mapping hides the layout (a HAT F16 GEMM ran 5x slower that way).
+            var pointer = "ct::assume_aligned(reinterpret_cast<" + cpp(type.dtype()) + " *>(" + ops.get(0) + ") + " + ops.get(first) + ", 16_ic)";
+            return "ct::tensor_span{" + pointer + ", ct::extents{" + ops.get(first + 1) + ", " + ops.get(first + 2) + "}}";
+        }
         if (name.equals("tile.view_strided")) {
             var pointer = "(reinterpret_cast<" + cpp(type.dtype()) + " *>(" + ops.get(0) + ") + " + ops.get(first) + ")";
             return "ct::tensor_span{" + pointer + ", ct::layout_strided_mapping<" + STRIDED_EXTENTS + ", " + STRIDED_EXTENTS + ">{" + STRIDED_EXTENTS + "{(uint32_t) "
