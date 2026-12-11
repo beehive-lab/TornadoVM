@@ -730,6 +730,11 @@ final class BabylonTranslator {
             parallelInits.add(op.result());
             return v(operands.get(0));
         }
+        if (name.equals("valueOf") && operands.size() == 1 && BOXES.contains(owner) && !descriptor(operands.get(0).type()).startsWith("L")) {
+            // Boxing a scalar for an API that takes a Number (HAT's Tile.add(T extends Number, Tile),
+            // lessThan(Tile, Number)): in a kernel the box is the primitive value.
+            return v(operands.get(0));
+        }
         if (owner.equals("hat.types.Tensor")) {
             return hatTensor(b, op, name);
         }
@@ -1661,7 +1666,9 @@ final class BabylonTranslator {
             case "store" -> {
                 var view = tensorView(b, operands.get(0));
                 var where = tuple(b, operands.get(1));
-                var value = v(operands.get(2));
+                var stored = v(operands.get(2));
+                // HAT converts a stored tile to the tensor's element type (an INT arange into an F32 tensor).
+                var value = tile(b, "tile.cast", List.of(stored, ((Inst) view).operand(1)), dims(stored));
                 var parts = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(view));
                 parts.addAll(rank2(b, dims(value), false));
                 var partition = b.intrinsic("tile.partition", uk.ac.manchester.tornado.tc.ir.ApiTypes.PARTITION_VIEW, parts);
@@ -1672,8 +1679,9 @@ final class BabylonTranslator {
             }
             case "zeros" -> {
                 // zeros(shape(m, n)); earlier HAT: zeros(m, n)
-                var dims = operands.size() == 1 && tileTuples.containsKey(resolve(operands.get(0))) ? tuple(b, operands.get(0)) : args(operands);
-                var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("F32"))));
+                boolean typed = operands.size() == 2 && isCodeType(operands.get(1));
+                var dims = (operands.size() == 1 || typed) && tileTuples.containsKey(resolve(operands.get(0))) ? tuple(b, operands.get(0)) : args(operands);
+                var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype(typed ? hatDType(operands.get(1)) : "F32"))));
                 ops.addAll(rank2(b, dims, false));
                 return tile(b, "tile.zeros", ops, dims);
             }
@@ -1693,31 +1701,105 @@ final class BabylonTranslator {
                 return tile(b, "tile.unary.transpose", List.of(t), d.size() == 2 ? List.of(d.get(1), d.get(0)) : d);
             }
             case "arange" -> {
-                // arange(size[, codeType]) and arange(size, start, step[, codeType]): 0, 1, ... (times step, plus start), as F32
+                // arange(size[, dType[, start[, step]]]): start + step * (0, 1, ...), INT by default
+                // (HAT before Dec 2026: arange(size, start, step[, codeType]), as F32).
                 var size = v(operands.get(0));
                 var dims = List.of(size);
-                // CUDA Tile's iota is integral: S32, then cast to F32
                 var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("S32"))));
                 ops.addAll(rank2(b, dims, false));
-                var iota = tile(b, "tile.cast", List.of(tile(b, "tile.iota", ops, dims), b.constInt(Type.I32, dtype("F32"))), dims);
-                // HAT before Dec 2026: arange(size, start, step[, codeType]); since (babylon 1792c001f45):
-                // arange(size[, dType[, start[, step]]]). Result stays F32 (TC's HAT tile path is F32-only).
+                var t = tile(b, "tile.iota", ops, dims);
+                boolean legacy = operands.size() >= 3 && descriptor(operands.get(1).type()).equals("I");
                 uk.ac.manchester.tornado.tc.ir.Value start = null;
                 uk.ac.manchester.tornado.tc.ir.Value step = null;
-                if (operands.size() >= 3 && descriptor(operands.get(1).type()).equals("I")) {
+                String target;
+                if (legacy) {
                     start = v(operands.get(1));
                     step = v(operands.get(2));
-                } else if (operands.size() >= 3) {
-                    start = v(operands.get(2));
-                    step = operands.size() >= 4 ? v(operands.get(3)) : b.constInt(Type.I32, 1);
+                    target = "F32";
+                } else {
+                    target = operands.size() >= 2 ? hatDType(operands.get(1)) : "S32";
+                    start = operands.size() >= 3 ? v(operands.get(2)) : null;
+                    step = operands.size() >= 4 ? v(operands.get(3)) : null;
+                }
+                if (step != null) {
+                    t = tile(b, "tile.binary_scalar.mul", List.of(t, step), dims);
                 }
                 if (start != null) {
-                    var scaled = tile(b, "tile.scale", List.of(iota, toF64(b, step)), dims);
-                    var fullOps = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("F32")), toF64(b, start)));
-                    fullOps.addAll(rank2(b, dims, false));
-                    return tile(b, "tile.binary.add", List.of(scaled, tile(b, "tile.full", fullOps, dims)), dims);
+                    t = tile(b, "tile.binary_scalar.add", List.of(t, start), dims);
                 }
-                return iota;
+                return target.equals("S32") ? t : tile(b, "tile.cast", List.of(t, b.constInt(Type.I32, dtype(target))), dims);
+            }
+            case "ones" -> {
+                var dims = tuple(b, operands.get(0));
+                var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype(operands.size() > 1 ? hatDType(operands.get(1)) : "F32"))));
+                ops.addAll(rank2(b, dims, false));
+                return tile(b, "tile.ones", ops, dims);
+            }
+            case "asType" -> {
+                var t = v(operands.get(0));
+                return tile(b, "tile.cast", List.of(t, b.constInt(Type.I32, dtype(hatDType(operands.get(1))))), dims(t));
+            }
+            case "BLOCKSX", "BLOCKSY", "BLOCKSZ" -> {
+                return b.intrinsic("tile.num_blocks", Immediates.of("dim", "XYZ".indexOf(name.charAt(6))), Type.I32, List.of());
+            }
+            case "lessThan", "greaterThan" -> {
+                var x = v(operands.get(0));
+                var y = v(operands.get(1));
+                if (tileDims.containsKey(y)) {
+                    return tile(b, "tile.compare." + name, List.of(x, y), broadcast(dims(x), dims(y)));
+                }
+                return tile(b, "tile.compare_scalar." + name, List.of(x, toF64(b, y)), dims(x));
+            }
+            case "and", "or" -> {
+                var x = v(operands.get(0));
+                var y = v(operands.get(1));
+                return tile(b, "tile.binary.logical" + (name.equals("and") ? "And" : "Or"), List.of(x, y), broadcast(dims(x), dims(y)));
+            }
+            case "indices" -> {
+                // indices(tiles...) or indices(row, tiles...): kept as the index tiles, a scalar row as an
+                // S32 (1, 1) tile that broadcasts.
+                var list = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>();
+                for (var o : operands) {
+                    var x = v(o);
+                    if (tileDims.containsKey(x)) {
+                        list.add(x);
+                    } else {
+                        list.add(scalarIndexTile(b, x));
+                    }
+                }
+                indexTuples.put(op.result(), list);
+                return null;
+            }
+            case "gather" -> {
+                var view = tensorView(b, operands.get(0));
+                var idx = indexTiles(b, operands.get(1));
+                var shape = broadcast(dims(idx.get(0)), dims(idx.get(1)));
+                if (operands.size() == 4) {
+                    var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(view));
+                    ops.addAll(idx);
+                    ops.add(v(operands.get(2)));
+                    ops.add(toF64(b, v(operands.get(3))));
+                    var r = b.intrinsic("tile.gather_masked", Immediates.of("rank", 2), uk.ac.manchester.tornado.tc.ir.ApiTypes.TILE, ops);
+                    tileDims.put(r, shape);
+                    return r;
+                }
+                var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(view));
+                ops.addAll(idx);
+                var r = b.intrinsic("tile.gather", Immediates.of("rank", 2), uk.ac.manchester.tornado.tc.ir.ApiTypes.TILE, ops);
+                tileDims.put(r, shape);
+                return r;
+            }
+            case "scatter" -> {
+                var view = tensorView(b, operands.get(0));
+                var idx = indexTiles(b, operands.get(1));
+                var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(view));
+                ops.addAll(idx);
+                ops.add(v(operands.get(2)));
+                if (operands.size() == 4) {
+                    ops.add(v(operands.get(3)));
+                }
+                b.intrinsic(operands.size() == 4 ? "tile.scatter_masked" : "tile.scatter", Immediates.of("rank", 2), Type.VOID, ops);
+                return null;
             }
             case "reshape" -> {
                 var t = v(operands.get(0));
@@ -1771,18 +1853,69 @@ final class BabylonTranslator {
                 }
                 var t = tileDims.containsKey(x) ? x : y;
                 var scalar = t == x ? y : x;
-                if (name.equals("mul")) {
-                    return tile(b, "tile.scale", List.of(t, toF64(b, scalar)), dims(t));
-                }
-                var fullOps = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("F32")), toF64(b, scalar)));
-                fullOps.addAll(rank2(b, dims(t), false));
-                var full = tile(b, "tile.full", fullOps, dims(t));
-                return tile(b, intrinsic, t == x ? List.of(t, full) : List.of(full, t), dims(t));
+                var op2 = name.equals("truediv") ? "div" : name;
+                // tile op scalar; scalar op tile is the same operator with the operands reversed.
+                var r = b.intrinsic("tile.binary_scalar." + op2, t == x ? Immediates.NONE : Immediates.of("reversed", 1), uk.ac.manchester.tornado.tc.ir.ApiTypes.TILE,
+                        List.of(t, scalar));
+                tileDims.put(r, dims(t));
+                return r;
             }
             default -> {
             }
         }
         throw new Unsupported("TC-E1003", "HAT tile operation " + name + " is not supported yet");
+    }
+
+    private static final java.util.Set<String> BOXES = java.util.Set.of("java.lang.Integer", "java.lang.Float", "java.lang.Double", "java.lang.Long", "java.lang.Short",
+            "java.lang.Byte");
+
+    /** HAT gather/scatter index tuples (indices(...)), as TC index tiles. */
+    private final Map<Value, List<uk.ac.manchester.tornado.tc.ir.Value>> indexTuples = new HashMap<>();
+
+    private static boolean isCodeType(Value operand) {
+        return descriptor(operand.type()).startsWith("Ljdk/incubator/code/");
+    }
+
+    /** A HAT DType constant (DType.FLOAT, ...) as TC's tile element type. */
+    private String hatDType(Value operand) {
+        if (resolve(operand) instanceof Op.Result r && r.op() instanceof JavaOp.FieldAccessOp.FieldLoadOp f) {
+            return switch (f.fieldReference().name()) {
+                case "FLOAT" -> "F32";
+                case "FLOAT16" -> "F16";
+                case "DOUBLE" -> "F64";
+                case "INT" -> "S32";
+                case "BYTE" -> "S8";
+                case "BOOLEAN" -> "PRED";
+                default -> throw new Unsupported("TC-E1003", "HAT tile element type " + f.fieldReference().name() + " is not supported");
+            };
+        }
+        throw new Unsupported("TC-E1003", "a HAT tile element type must be a DType constant");
+    }
+
+    /** A scalar row index as an S32 tile of extent one, which broadcasts against the column indices. */
+    private uk.ac.manchester.tornado.tc.ir.Value scalarIndexTile(IrBuilder b, uk.ac.manchester.tornado.tc.ir.Value x) {
+        var one = List.<uk.ac.manchester.tornado.tc.ir.Value>of(b.constInt(Type.I32, 1));
+        var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("S32")), toF64(b, x)));
+        ops.addAll(rank2(b, one, false));
+        return tile(b, "tile.full", ops, one);
+    }
+
+    /**
+     * The (row, column) index tiles of a HAT gather or scatter: a tensor is a rank-2 view in TC (a 1D
+     * tensor is one row), so a single index tile addresses columns of row 0.
+     */
+    private List<uk.ac.manchester.tornado.tc.ir.Value> indexTiles(IrBuilder b, Value indices) {
+        var list = indexTuples.get(resolve(indices));
+        if (list == null) {
+            list = List.of(v(indices));
+        }
+        if (list.size() == 1) {
+            return List.of(scalarIndexTile(b, b.constInt(Type.I32, 0)), list.get(0));
+        }
+        if (list.size() != 2) {
+            throw new Unsupported("TC-E1003", "HAT gather/scatter with " + list.size() + " index tiles (rank > 2) is not supported");
+        }
+        return list;
     }
 
     /** A scalar for a tile operand, as a double; a constant stays a constant (CUDA Tile fill values are literals). */
