@@ -156,6 +156,10 @@ public final class IntrinsicRegistry {
         add("tile.store_masked", EnumSet.of(Effect.WRITES), "masked tile store");
         add("tile.atomic_store", EnumSet.of(Effect.WRITES, Effect.SIDE_EFFECT), "atomic tile store");
         add("tile.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "tile atomic read-modify-write");
+        add("tile.gather", EnumSet.of(Effect.READS), "tile load from element indices of a tensor view", "rank");
+        add("tile.gather_masked", EnumSet.of(Effect.READS), "masked tile load from element indices", "rank");
+        add("tile.scatter", EnumSet.of(Effect.WRITES), "tile store to element indices of a tensor view", "rank");
+        add("tile.scatter_masked", EnumSet.of(Effect.WRITES), "masked tile store to element indices", "rank");
         pure("tile.", "tile values, views and arithmetic (CUDA Tile)");
         // Frontend markers that never reach code generation.
         add("tc.vector_param_unchanged", EnumSet.of(Effect.SIDE_EFFECT), "frontend check: a device function must not change a vector argument");

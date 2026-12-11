@@ -80,6 +80,15 @@ public final class ValueSpecialisation {
         record WorkerGrid() implements Fact {
         }
 
+        /**
+         * Not an argument: the array arguments at these positions occupy memory no other argument of
+         * the task overlaps, so a kernel may declare them non-aliasing ({@code __restrict__}). Given
+         * after the argument facts; part of the kernel's key, so a task passing one array twice gets
+         * its own kernel.
+         */
+        record NoAlias(java.util.List<Integer> parameters) implements Fact {
+        }
+
         /** A {@code @Reduce} array: the runtime gives the kernel one partial-result slot per work-group (see {@link ReductionLowering}). */
         record Reduce(long elements) implements Fact {
         }

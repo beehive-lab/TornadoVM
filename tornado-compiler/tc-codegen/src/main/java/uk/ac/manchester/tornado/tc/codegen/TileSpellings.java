@@ -124,6 +124,95 @@ final class TileSpellings {
         throw new CEmitter.EmitException("TC-E3401", "a tile fill value must be a compile-time constant");
     }
 
+    /** The kernel parameters (by name) the runtime found non-aliasing (attribute {@code noalias}). */
+    static java.util.Set<String> noAliasParameters(uk.ac.manchester.tornado.tc.ir.Function f) {
+        return f.attributes().stream().filter(a -> a.name().equals("noalias")).flatMap(a -> a.values().string("params").stream())
+                .flatMap(text -> java.util.Arrays.stream(text.split(","))).map(String::trim).filter(t -> !t.isEmpty()).collect(Collectors.toSet());
+    }
+
+    /** {@code unsigned char *a} as {@code unsigned char *__restrict__ a}. */
+    static String restrict(String declaration, String name) {
+        return declaration.endsWith(name) ? declaration.substring(0, declaration.length() - name.length()) + "__restrict__ " + name : declaration;
+    }
+
+    private static final String RANGE_LOOPS = System.getProperty("tornado.cuda.tile.rangeLoops", "auto");
+
+    /**
+     * Whether a counted tile loop is emitted as a {@code ct::irange} loop. {@code auto} (the default): when it
+     * multiplies 16-bit or narrower tiles. Measured on sm_89 (nvcc 13.3) with {@code __restrict__} arrays: an F16
+     * GEMM (64 x 64 x 16 tiles) runs 64 -> 29.9 us at 1024 and 4.13 -> 1.75 ms at 4096 as a range loop (Babylon
+     * HAT's spelling, and its speed), while an F32 GEMM runs 192 -> 238 us and 12.9 -> 14.4 ms, so it stays a
+     * while loop. {@code always} / {@code never} override.
+     */
+    static boolean rangeLoop(boolean narrowMultiply) {
+        return switch (RANGE_LOOPS) {
+            case "always" -> true;
+            case "never" -> false;
+            default -> narrowMultiply;
+        };
+    }
+
+    /** 16-bit or narrower floating-point elements. */
+    static boolean narrow(String dtype) {
+        return dtype.equals("F16") || dtype.equals("BF16") || dtype.startsWith("FP8");
+    }
+
+    /** A CUDA Tile range loop header: {@code for (auto it : ct::irange(lo, hi))}. */
+    static String rangeLoop(String iterator, String lo, String hi) {
+        return "for (auto " + iterator + " : ct::irange(" + lo + ", " + hi + "))";
+    }
+
+    private static final Map<String, Integer> ELEMENT_BYTES = Map.of("F16", 2, "BF16", 2, "F32", 4, "F64", 8, "S8", 1, "S32", 4, "FP8_E4M3", 1, "FP8_E5M2", 1);
+
+    /**
+     * Whether a strided view {@code (array[, dtype], offset, rows, columns, row stride)} is contiguous with
+     * constant extents and a 16-byte aligned constant element offset (the array's payload is 32-byte aligned).
+     */
+    private static boolean contiguousAligned(List<Value> values, int first, String dtype) {
+        var offset = Constants.integer(values.get(first));
+        var columns = Constants.integer(values.get(first + 2));
+        var stride = Constants.integer(values.get(first + 3));
+        var rows = Constants.integer(values.get(first + 1));
+        var bytes = ELEMENT_BYTES.get(dtype);
+        return bytes != null && offset.isPresent() && rows.isPresent() && columns.isPresent() && stride.isPresent() && columns.getAsLong() == stride.getAsLong()
+                && (offset.getAsLong() * bytes) % 16 == 0;
+    }
+
+    private static boolean isConstant(Value v) {
+        return v instanceof Inst c && (c.opcode() instanceof Opcode.ConstFloat || c.opcode() instanceof Opcode.ConstInt);
+    }
+
+    /** The axis order of a permute: an "order" immediate, or its constant axis operands. */
+    private static String permutation(Inst inst, List<Value> values) {
+        var order = inst.immediates().string("order");
+        if (order.isPresent()) {
+            return order.get().replace(",", ", ");
+        }
+        return values.subList(1, values.size()).stream().map(v -> Long.toString(intConstant(v))).collect(Collectors.joining(", "));
+    }
+
+    /**
+     * A tile of element pointers for a gather or scatter: {@code base + offset + (rows * pitch + columns)}
+     * over the broadcast {@code shape}. The appended operands start at {@code tail}: the array, then for
+     * a strided view its element offset and row stride, for a plain rank-2 view its column extent.
+     */
+    private static String elementPointers(Inst inst, List<String> ops, String dtype, int rank, int tail, List<Integer> shape) {
+        boolean strided = inst.immediates().integer("strided").orElse(0L) == 1;
+        var base = "reinterpret_cast<" + cpp(dtype) + " *>(" + ops.get(tail) + ")";
+        if (strided) {
+            base = "(" + base + " + " + ops.get(tail + 1) + ")";
+        }
+        var full = shapeType(shape) + "{}";
+        String linear;
+        if (rank == 1) {
+            linear = "ct::broadcast(" + ops.get(1) + ", " + full + ")";
+        } else {
+            var pitch = strided ? ops.get(tail + 2) : ops.get(tail + 1);
+            linear = "(ct::broadcast(" + ops.get(1) + ", " + full + ") * (int) (" + pitch + ") + ct::broadcast(" + ops.get(2) + ", " + full + "))";
+        }
+        return base + " + " + linear;
+    }
+
     /** A {@code ct::full} fill value in the tile's element type (it is part of the source, so it must fold). */
     private static String literal(String dtype, double value) {
         return switch (dtype) {
@@ -143,6 +232,13 @@ final class TileSpellings {
         var type = inst.type() instanceof TileType t ? t : null;
         // A view's element type is an immediate, or else a DType operand after the array.
         int first = inst.immediates().has("elem") ? 1 : 2;
+        if (name.equals("tile.view_strided") && contiguousAligned(values, first, type.dtype())) {
+            // A strided view whose rows are contiguous (row stride = columns) at a 16-byte aligned constant
+            // offset is an ordinary aligned tensor: the plain spelling keeps loads TMA eligible, where the
+            // strided mapping hides the layout (a HAT F16 GEMM ran 5x slower that way).
+            var pointer = "ct::assume_aligned(reinterpret_cast<" + cpp(type.dtype()) + " *>(" + ops.get(0) + ") + " + ops.get(first) + ", 16_ic)";
+            return "ct::tensor_span{" + pointer + ", ct::extents{" + ops.get(first + 1) + ", " + ops.get(first + 2) + "}}";
+        }
         if (name.equals("tile.view_strided")) {
             var pointer = "(reinterpret_cast<" + cpp(type.dtype()) + " *>(" + ops.get(0) + ") + " + ops.get(first) + ")";
             return "ct::tensor_span{" + pointer + ", ct::layout_strided_mapping<" + STRIDED_EXTENTS + ", " + STRIDED_EXTENTS + ">{" + STRIDED_EXTENTS + "{(uint32_t) "
@@ -183,7 +279,41 @@ final class TileSpellings {
                 return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), 1) + ")";
             }
             case "tile.full" -> {
-                return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), floatConstant(values.get(1))) + ")";
+                // A constant fill folds into a literal; a run-time value (a kernel argument, a block
+                // index) is converted to the element type, as ct::full takes any scalar.
+                if (isConstant(values.get(1))) {
+                    return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), floatConstant(values.get(1))) + ")";
+                }
+                if (fp8(type.dtype())) {
+                    return "ct::element_cast<" + cpp(type.dtype()) + ">(ct::full<" + tileType(new TileType("F32", type.shape(), false)) + ">((float) (" + ops.get(1) + ")))";
+                }
+                return "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(1) + "))";
+            }
+            case "tile.permute" -> {
+                return "ct::permute(" + ops.get(0) + ", ct::dimension_map<" + permutation(inst, values) + ">{})";
+            }
+            case "tile.gather", "tile.gather_masked" -> {
+                // gather(view, indices...[, mask, padding], array, offset|extent...): element pointers
+                // from the index tiles, then a pointer-tile load (masked lanes read the padding).
+                int rank = inst.immediates().requireInt("rank");
+                var pointers = elementPointers(inst, ops, type.dtype(), rank, rank + 1 + (name.endsWith("masked") ? 2 : 0), type.shape());
+                if (name.endsWith("masked")) {
+                    var padding = "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(rank + 2) + "))";
+                    return "ct::load_masked(" + pointers + ", " + ops.get(rank + 1) + ", " + padding + ")";
+                }
+                return "ct::load(" + pointers + ")";
+            }
+            case "tile.scatter", "tile.scatter_masked" -> {
+                // scatter(view, indices..., values[, mask], array, offset|extent...)
+                int rank = inst.immediates().requireInt("rank");
+                var valuesType = tile(values.get(1 + rank));
+                var viewType = tile(values.get(0));
+                var pointers = elementPointers(inst, ops, viewType.dtype(), rank, rank + 2 + (name.endsWith("masked") ? 1 : 0), valuesType.shape());
+                var stored = valuesType.dtype().equals(viewType.dtype()) ? ops.get(1 + rank) : "ct::element_cast<" + cpp(viewType.dtype()) + ">(" + ops.get(1 + rank) + ")";
+                if (name.endsWith("masked")) {
+                    return "ct::store_masked(" + pointers + ", " + stored + ", " + ops.get(rank + 2) + ")";
+                }
+                return "ct::store(" + pointers + ", " + stored + ")";
             }
             case "tile.iota" -> {
                 return "ct::iota<" + tileType(type) + ">()";
@@ -215,6 +345,9 @@ final class TileSpellings {
                 return ops.get(0) + " * (" + cpp(d) + ") " + ops.get(1);
             }
             case "tile.cast" -> {
+                if (tile(values.get(0)).dtype().equals(type.dtype())) {
+                    return ops.get(0); // a cast to the tile's own element type (a front end's implicit conversion)
+                }
                 return "ct::element_cast<" + cpp(type.dtype()) + ">(" + ops.get(0) + ")";
             }
             case "tile.bitcast" -> {
@@ -235,6 +368,19 @@ final class TileSpellings {
             }
             var expression = operand(d, ops.get(0)) + " " + required(OPERATORS, op, "operator") + " " + operand(d, ops.get(1));
             return op.startsWith("logical") ? expression : result(d, expression);
+        }
+        if (name.startsWith("tile.binary_scalar.")) {
+            // tile op scalar (reversed=1: scalar op tile); the scalar takes the tile's element type.
+            var op = name.substring("tile.binary_scalar.".length());
+            var d = tile(values.get(0)).dtype();
+            var scalar = "(" + (fp8(d) ? "float" : cpp(d)) + ") (" + ops.get(1) + ")";
+            boolean reversed = inst.immediates().integer("reversed").orElse(0L) == 1;
+            if (CALLS.containsKey(op)) {
+                var call = "ct::" + required(CALLS, op, "call") + "(" + (reversed ? scalar + ", " + operand(d, ops.get(0)) : operand(d, ops.get(0)) + ", " + scalar) + ")";
+                return result(d, call);
+            }
+            var operator = " " + required(OPERATORS, op, "operator") + " ";
+            return result(d, reversed ? scalar + operator + operand(d, ops.get(0)) : operand(d, ops.get(0)) + operator + scalar);
         }
         if (name.startsWith("tile.compare.")) {
             var d = tile(values.get(0)).dtype();

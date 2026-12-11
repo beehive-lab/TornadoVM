@@ -360,6 +360,7 @@ public final class CEmitter {
         var entry = entryName(f);
         var header = new StringBuilder();
         var tiles = f.blocks().stream().flatMap(b -> b.insts().stream()).anyMatch(i -> i.opcode() instanceof Opcode.Intrinsic(var n) && n.startsWith("tile."));
+        tileKernel = tiles;
         if (tiles) {
             tileFeatures(f);
         }
@@ -421,8 +422,13 @@ public final class CEmitter {
         } else if (f.kind() == Function.Kind.KERNEL) {
             header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
+            var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
             for (var p : k.params()) {
-                header.append(", ").append(dialect.kernelParameter(p.type(), declaration(p.type(), names.get(p)), names.get(p), index++));
+                var declaration = declaration(p.type(), names.get(p));
+                if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
+                    declaration = TileSpellings.restrict(declaration, names.get(p));
+                }
+                header.append(", ").append(dialect.kernelParameter(p.type(), declaration, names.get(p), index++));
             }
             header.append(dialect.trailingKernelParameters(index));
         } else {
@@ -898,6 +904,9 @@ public final class CEmitter {
             condition = negate(c);
             inner = e;
         }
+        if (tileKernel && condition != null && countedTileLoop(body, inner, depth, fallthrough, label, start)) {
+            return;
+        }
         var latch = latch(label, inner);
         if ((unroll && dialect.unrollHints()) || (dialect.unrollPrivateStoreLoops() && storesPrivateAtVariableAddress(inner))) {
             line(depth, "#pragma unroll");
@@ -926,6 +935,98 @@ public final class CEmitter {
             out.insert(start, "  ".repeat(depth) + label + ":\n");
         }
         repeatFlagged(frame.flagged(), depth);
+    }
+
+    /** Whether the kernel being emitted is a CUDA Tile kernel (its counted loops become ct::irange). */
+    private boolean tileKernel;
+
+    /**
+     * A counted loop of a tile kernel, {@code while (i < hi) { ...; i = i + 1; }} with {@code i} assigned
+     * nowhere else and {@code hi} unchanged by the body, as {@code for (auto i_it : ct::irange(i, hi)) { i = i_it; ... }}
+     * when {@link TileSpellings#rangeLoop} says so for its multiplies. The tile compiler pipelines the two forms
+     * differently. {@code i} keeps the value the while loop leaves (hi, or its start when the loop does not run).
+     * False when the loop has another shape or stays a while loop; nothing is emitted then.
+     */
+    private boolean countedTileLoop(List<S.Stmt> body, List<S.Stmt> inner, int depth, Set<String> fallthrough, String label, int start) {
+        // while (i < hi) { body }: either if (i < hi) { body } else break, or if (i >= hi) break else { body }.
+        if (!(body.get(0) instanceof S.If(var c, var t, var e)) || !(c instanceof S.Op(var cmp, var cmpOps)) || !(cmp.opcode() instanceof Opcode.ICmp(var p))
+                || !(cmpOps.get(0) instanceof S.VarRef(var index)) || inner.isEmpty()
+                || !((p == Opcode.IntPredicate.SLT && t == inner) || (p == Opcode.IntPredicate.SGE && e == inner))) {
+            return false;
+        }
+        var hi = cmpOps.get(1);
+        if (!(inner.get(inner.size() - 1) instanceof S.Assign(var target, var value, var loc)) || !target.equals(index) || !(value instanceof S.Op(var add, var addOps))
+                || !(add.opcode() instanceof Opcode.Binary(var op)) || op != Opcode.BinaryOp.ADD || !(addOps.get(0) instanceof S.VarRef(var self)) || !self.equals(index)
+                || !(addOps.get(1) instanceof S.Const(var one)) || !(one.opcode() instanceof Opcode.ConstInt(var step)) || step != 1) {
+            return false;
+        }
+        var rest = inner.subList(0, inner.size() - 1);
+        if (!TileSpellings.rangeLoop(narrowMultiply(rest))) {
+            return false;
+        }
+        if (assigns(rest, index) || (hi instanceof S.VarRef(var bound) && assigns(rest, bound)) || continues(label, rest) || !(hi instanceof S.VarRef || hi instanceof S.Const)) {
+            return false;
+        }
+        var name = expr(new S.VarRef(index)).text;
+        var bound = expr(hi).text;
+        var frame = new LoopFrame(label, fallthrough, Set.of(), new ArrayList<>());
+        frames.push(frame);
+        line(depth, TileSpellings.rangeLoop(name + "_it", name, bound) + " {");
+        line(depth + 1, name + " = " + name + "_it;");
+        statements(rest, Set.of(), depth + 1);
+        line(depth, "}");
+        frames.pop();
+        line(depth, "if (" + name + " < " + bound + ") " + name + " = " + bound + ";");
+        if (neededLabels.contains(label)) {
+            out.insert(start, "  ".repeat(depth) + label + ":\n");
+        }
+        repeatFlagged(frame.flagged(), depth);
+        return true;
+    }
+
+    /** Whether {@code stmts} multiply tiles of 16-bit or narrower elements ({@code tile.mma} on F16/BF16/FP8). */
+    private static boolean narrowMultiply(List<S.Stmt> stmts) {
+        for (var stmt : stmts) {
+            boolean found = switch (stmt) {
+                case S.Assign(var target, var value, var loc) -> narrowMultiply(value);
+                case S.If(var c, var t, var e) -> narrowMultiply(t) || narrowMultiply(e);
+                case S.Labelled(var l, var b) -> narrowMultiply(b);
+                default -> false;
+            };
+            if (found) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean narrowMultiply(S.Expr expr) {
+        if (expr instanceof S.Op(var inst, var operands)) {
+            if (inst.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.mma") && inst.operandCount() > 0
+                    && inst.operand(0).type() instanceof Type.TileType t && TileSpellings.narrow(t.dtype())) {
+                return true;
+            }
+            return operands.stream().anyMatch(CEmitter::narrowMultiply);
+        }
+        return false;
+    }
+
+    /** Whether {@code stmts} assign {@code v} anywhere (nested bodies included). */
+    private static boolean assigns(List<S.Stmt> stmts, S.Var v) {
+        for (var stmt : stmts) {
+            boolean found = switch (stmt) {
+                case S.Assign(var target, var value, var loc) -> target.equals(v);
+                case S.If(var c, var t, var e) -> assigns(t, v) || assigns(e, v);
+                case S.Loop(var l, var b, var u) -> assigns(b, v);
+                case S.Labelled(var l, var b) -> assigns(b, v);
+                case S.Switch(var sel, var cases, var d) -> assigns(d, v) || cases.stream().anyMatch(cs -> assigns(cs.body(), v));
+                default -> false;
+            };
+            if (found) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

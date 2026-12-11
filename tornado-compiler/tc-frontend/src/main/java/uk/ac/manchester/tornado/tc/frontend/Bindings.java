@@ -635,6 +635,22 @@ final class Bindings {
         METHODS.put(ctx + "cast(" + tile + dtype + ")" + tile, new Intrinsic("tile.cast", tileType));
         METHODS.put(ctx + "bitcast(" + tile + dtype + ")" + tile, new Intrinsic("tile.bitcast", tileType));
         METHODS.put(ctx + "concat(" + tile + tile + "I)" + tile, new Intrinsic("tile.concat", tileType));
+        // tile op scalar: CUDA Tile broadcasts a scalar operand; its type is the tile's, which is
+        // known only after TileTyping, so the scalar is cast at emission.
+        for (var op : List.of("add", "sub", "mul", "div", "maximum", "minimum")) {
+            METHODS.put(ctx + op + "(" + tile + "D)" + tile, new Intrinsic("tile.binary_scalar." + op, tileType));
+        }
+        METHODS.put(ctx + "permute(" + tile + "II)" + tile, new Intrinsic("tile.permute", tileType));
+        METHODS.put(ctx + "permute(" + tile + "III)" + tile, new Intrinsic("tile.permute", tileType));
+        // Gather and scatter: element indices (one index tile per view axis) instead of tile blocks.
+        for (int rank = 1; rank <= 2; rank++) {
+            var indices = tile.repeat(rank);
+            var r = Immediates.of("rank", rank);
+            METHODS.put(ctx + "gather(" + view + indices + ")" + tile, new Intrinsic("tile.gather", tileType, r));
+            METHODS.put(ctx + "gatherMasked(" + view + indices + tile + "D)" + tile, new Intrinsic("tile.gather_masked", tileType, r));
+            METHODS.put(ctx + "scatter(" + view + indices + tile + ")V", new Intrinsic("tile.scatter", Type.VOID, r));
+            METHODS.put(ctx + "scatterMasked(" + view + indices + tile + tile + ")V", new Intrinsic("tile.scatter_masked", Type.VOID, r));
+        }
         var pv = TILE_API + "PartitionView.";
         for (var dims : List.of("I", "II", "III")) {
             METHODS.put(pv + "load(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load", tileType));

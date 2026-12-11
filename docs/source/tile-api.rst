@@ -628,16 +628,54 @@ any extra synchronisation:
 The intermediates never leave the device. ``withCUDAGraph()`` captures the whole pipeline into one
 CUDA graph, tile task included, and ``withIntraPlanConcurrency()`` works as usual.
 
+Gather, scatter and scalar operands
+***********************************
+
+A partition load reads whole tiles at block coordinates. ``gather`` and ``scatter`` instead
+address single elements: each takes one ``S32`` index tile per view axis, and the index tiles
+(and a mask) broadcast against each other. They lower to CUDA Tile's pointer-tile
+``ct::load``/``ct::load_masked``/``ct::store``/``ct::store_masked`` over
+``base + rows * pitch + columns``, for plain and strided views.
+
+.. code-block:: java
+
+   // out[i] = in[n - 1 - i]
+   TensorView iv = tc.view(in, n);
+   TensorView ov = tc.view(out, n);
+   Tile i = tc.add(tc.iota(DType.S32, 64), tc.bidX() * 64);      // tile + scalar
+   tc.scatter(ov, i, tc.gather(iv, tc.add(tc.mul(i, -1.0), n - 1)));
+
+   // A rank-2 block transposed through indices: (m, 1) rows and (1, n) columns broadcast to m x n,
+   // and swapping them in the scatter writes the transpose.
+   Tile rows = tc.reshape(tc.add(tc.iota(DType.S32, 32), tc.bidX() * 32), 32, 1);
+   Tile cols = tc.reshape(tc.add(tc.iota(DType.S32, 32), tc.bidY() * 32), 1, 32);
+   tc.scatter(outView, cols, rows, tc.gather(inView, rows, cols));
+
+   // Ragged tail: masked lanes read the padding and are not written.
+   Tile inside = tc.lessThan(i, n);
+   tc.scatterMasked(ov, i, tc.mul(tc.gatherMasked(iv, i, inside, -1.0), 2.0), inside);
+
+* Nothing is bounds-checked on the device for the unmasked forms; the JVM fallback throws.
+* A scatter writes only the elements its indices name, so the array is copied to the device as
+  well as back.
+* ``add``, ``sub``, ``mul``, ``div``, ``maximum`` and ``minimum`` take a scalar second operand,
+  converted to the tile's element type (``tc.maximum(x, 0.0)`` is ReLU on any float tile).
+* ``full`` accepts a run-time fill value (a kernel argument or a value derived from the block
+  index), not only a constant.
+* ``permute(tile, axes...)`` reorders the axes of a rank-2 or rank-3 tile (``ct::permute``).
+
+``TestTileGatherScatter`` covers each form against a host reference.
+
 Known limitations
 *****************
 
 Measured against the ``__tile_builtin__`` set of CUDA 13.3 (84 operations, excluding the
-``assume_*`` hints and the tag-enumerator helpers), this API covers **71 of them**. The
-remaining 13 are: the ten ``_masked`` atomic variants whose unmasked forms exist;
-``atomic_compare_exchange`` in both forms; and ``permute``, which needs a ``dimension_map``
-argument and only becomes meaningful above rank 2. Note that CUDA Tile's Python DSL is a
-larger surface again - it adds autotuning, device-side printing, static metaprogramming,
-gather/scatter and block-scaled matmul, none of which appear among the C++ builtins - so
+``assume_*`` hints and the tag-enumerator helpers), this API covers **72 of them**. The
+remaining 12 are: the ten ``_masked`` atomic variants whose unmasked forms exist; and
+``atomic_compare_exchange`` in both forms. ``permute`` and the pointer-tile ``load``/``store``
+(gather and scatter, see *Gather, scatter and scalar operands*) are covered. Note that CUDA Tile's Python DSL is a
+larger surface again - it adds autotuning, device-side printing, static metaprogramming
+and block-scaled matmul, none of which appear among the C++ builtins - so
 coverage against C++ is the narrower claim of the two.
 
 The table above is the covered surface. What CUDA Tile has and this API does not, in rough
@@ -678,13 +716,8 @@ order of how much it costs:
      - the eight unmasked read-modify-write atomics exist, as do the view's ``atomic_load`` and
        ``atomic_store``; the ``_masked`` forms and the compare-and-exchange do not, nor does a
        choice of memory order and scope (relaxed and device are hardcoded).
-   * - ``permute``
-     - on a rank-2 tile the only non-identity permutation is ``transpose``, which exists, so
-       this would add surface without capability. ``reshape``, ``broadcast`` and ``extract`` are
-       implemented.
-
-   * - ``view_padding`` modes other than zero, and a masked load with an explicit pad value
-     - ``loadMasked`` zero-pads. A softmax over a ragged tail therefore needs a comparison and
+   * - ``view_padding`` modes other than zero on partition loads
+     - ``loadMasked`` zero-pads (``gatherMasked`` takes an explicit padding value). A softmax over a ragged tail therefore needs a comparison and
        a ``select`` to keep the padding out of the denominator, as
        ``TestTileMasking#raggedKeyTail`` shows.
    * - rounding and NaN-propagation modes
