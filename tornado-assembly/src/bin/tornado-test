@@ -413,6 +413,9 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.memory.TestConsumeFromUnifiedMemory"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestByteArrayTypedAccess"),
     TestEntry("uk.ac.manchester.tornado.unittests.streams.TestCUDAStreams"),
+    TestEntry("uk.ac.manchester.tornado.unittests.streams.TestCUDAReadbackOrdering"),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.streams.TestCUDAReadbackOrdering",
+              testParameters=["-Dtornado.vmflush=false"]),
 
     ## Test for function calls - We force not to inline methods
     TestEntry(testName="uk.ac.manchester.tornado.unittests.tasks.TestMultipleFunctions",
