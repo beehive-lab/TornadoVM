@@ -21,6 +21,10 @@
 package uk.ac.manchester.tornado.unittests.streams;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.lang.reflect.Method;
 
 import org.junit.jupiter.api.Test;
 
@@ -170,6 +174,31 @@ public class TestCUDAStreams extends TornadoTestBase {
     // -------------------------------------------------------------------------
     // Stream correctness tests
     // -------------------------------------------------------------------------
+
+    @Test
+    public void testRoleQueueJoinReleasesEvents() throws ReflectiveOperationException, TornadoExecutionPlanException {
+        assumeTrue(getTornadoRuntime().getDefaultDevice().getTornadoVMBackend() == TornadoVMBackendType.CUDA);
+        // Resolve the optional CUDA driver only when running on CUDA.
+        Method liveEvents = Class.forName("uk.ac.manchester.tornado.drivers.cuda.ffm.CUDAHandles").getMethod("liveEventCount");
+        FloatArray input = new FloatArray(64);
+        FloatArray output = new FloatArray(64);
+        TaskGraph graph = new TaskGraph("joinEvents")
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input)
+                .task("scale", TestCUDAStreams::scale, input, output, 2.0f)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+
+        long before = (long) liveEvents.invoke(null);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withIntraPlanConcurrency();
+            for (int i = 1; i <= 16; i++) {
+                input.init(i);
+                plan.execute();
+                assertEquals(2.0f * i, output.get(0), DELTA);
+            }
+            assertTrue((long) liveEvents.invoke(null) > before, "Expected live events in the plan's event pool");
+        }
+        assertEquals(before, (long) liveEvents.invoke(null), "Closing the plan must release all its event handles");
+    }
 
     /** 1. Baseline sequential execution without intra-plan concurrency (single stream). */
     @Test
