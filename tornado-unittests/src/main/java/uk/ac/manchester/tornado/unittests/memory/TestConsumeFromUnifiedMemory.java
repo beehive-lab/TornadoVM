@@ -220,6 +220,10 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         }
     }
 
+    /**
+     * Two plans that consume the same memory share one Metal buffer, which stays valid until the last of them releases
+     * it: Metal counts each buffer whole against the device's memory.
+     */
     @Test
     public void testBindingsReleaseIndependentlyInEitherOrder() throws Exception {
         requireMetalUnifiedMemory();
@@ -236,7 +240,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 first.execute();
                 assertEquals(before + 1, liveMetalBuffers());
                 second.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 TornadoExecutionPlan released = releaseFirst ? first : second;
                 TornadoExecutionPlan retained = releaseFirst ? second : first;
                 released.freeDeviceMemory();
@@ -246,7 +250,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 retained.execute();
                 assertEquals(6.0f, (releaseFirst ? outB : outA).get(0), 0.0f);
                 released.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 assertEquals(6.0f, (releaseFirst ? outA : outB).get(0), 0.0f);
             }
             assertEquals(before, liveMetalBuffers());
