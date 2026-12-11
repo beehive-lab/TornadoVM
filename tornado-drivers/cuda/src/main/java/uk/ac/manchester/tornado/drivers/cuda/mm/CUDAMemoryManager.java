@@ -23,8 +23,10 @@ package uk.ac.manchester.tornado.drivers.cuda.mm;
 import static uk.ac.manchester.tornado.drivers.cuda.mm.CUDAKernelStackFrame.RESERVED_SLOTS;
 import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEVICE_AVAILABLE_MEMORY;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
@@ -38,7 +40,7 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final CUDADeviceContext deviceContext;
-    private Map<Long, CUDAKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
+    private final Map<Long, List<CUDAKernelStackFrame>> kernelStackFrames = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
     private long NON_EXISTING_ADDRESS = -1;
     private long atomicsRegionPointer = -1;
@@ -52,19 +54,25 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
         return DEVICE_AVAILABLE_MEMORY;
     }
 
+    /**
+     * Creates a new stack frame on each call. The interpreter keeps one frame per task, so tasks of the same execution
+     * plan do not share a frame: a shared frame could be rewritten by a later task while an earlier task's
+     * asynchronous frame upload or kernel still read it. All frames of a plan are released together by
+     * {@link #releaseKernelStackFrame(long)}.
+     */
     public CUDAKernelStackFrame createKernelStackFrame(long executionPlanId, final int numberOfArguments) {
-        if (!oclKernelStackFrame.containsKey(executionPlanId)) {
-            // Create one stack frame per execution plan ID 
-            long kernelStackFramePtr = createBuffer(RESERVED_SLOTS * Long.BYTES, CUDAMemFlags.CL_MEM_READ_ONLY).getBuffer();
-            oclKernelStackFrame.put(executionPlanId, new CUDAKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext));
-        }
-        return oclKernelStackFrame.get(executionPlanId);
+        long kernelStackFramePtr = createBuffer(RESERVED_SLOTS * Long.BYTES, CUDAMemFlags.CL_MEM_READ_ONLY).getBuffer();
+        CUDAKernelStackFrame stackFrame = new CUDAKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext);
+        kernelStackFrames.computeIfAbsent(executionPlanId, id -> new CopyOnWriteArrayList<>()).add(stackFrame);
+        return stackFrame;
     }
 
     public void releaseKernelStackFrame(long executionPlanId) {
-        CUDAKernelStackFrame stackFrame = oclKernelStackFrame.remove(executionPlanId);
-        if (stackFrame != null) {
-            stackFrame.invalidate();
+        List<CUDAKernelStackFrame> stackFrames = kernelStackFrames.remove(executionPlanId);
+        if (stackFrames != null) {
+            for (CUDAKernelStackFrame stackFrame : stackFrames) {
+                stackFrame.invalidate();
+            }
         }
     }
 

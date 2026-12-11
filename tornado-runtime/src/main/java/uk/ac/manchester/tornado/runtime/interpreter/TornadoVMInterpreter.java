@@ -977,7 +977,9 @@ public class TornadoVMInterpreter {
             return new XPUExecutionFrame(null, waitList);
         }
 
-        final KernelStackFrame kernelStackFrame = resolveCallWrapper(launch.stackFrame(), launch.argumentCount(), this.kernelStackFrame, interpreterDevice, redeployOnDevice);
+        // The stack frame table is per task: index it by the task, not by the device, so that tasks on the same device
+        // do not share one frame.
+        final KernelStackFrame kernelStackFrame = resolveCallWrapper(taskIndex, launch.argumentCount(), this.kernelStackFrame, interpreterDevice, redeployOnDevice);
 
         int currentBatch = task.getBatchNumber();
         TaskContextInterface meta = task.meta();
