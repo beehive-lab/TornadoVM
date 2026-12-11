@@ -284,6 +284,9 @@ final class TileSpellings {
                 return ops.get(0) + " * (" + cpp(d) + ") " + ops.get(1);
             }
             case "tile.cast" -> {
+                if (tile(values.get(0)).dtype().equals(type.dtype())) {
+                    return ops.get(0); // a cast to the tile's own element type (a front end's implicit conversion)
+                }
                 return "ct::element_cast<" + cpp(type.dtype()) + ">(" + ops.get(0) + ")";
             }
             case "tile.bitcast" -> {
