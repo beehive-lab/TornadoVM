@@ -43,6 +43,11 @@ final class OpenClDialect implements CDialect {
     }
 
     @Override
+    public boolean alignsEveryLocalArray() {
+        return false;
+    }
+
+    @Override
     public Dialect id() {
         return Dialect.OPENCL;
     }

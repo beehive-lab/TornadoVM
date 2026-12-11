@@ -348,7 +348,7 @@ public final class TcCompiler {
             }
         }
         var modes = options.deviceFunction() ? options.deviceFunctionModes() : Frontend.DeviceFunctionModes.NONE;
-        var translated = Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor));
+        var translated = Frontend.withTargetDialect(target.dialect(), () -> Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor)));
         java.util.Optional<Function> kernel = translated.module().map(m -> m.functions().get(0));
         if (rename != null) {
             kernel.ifPresent(k -> k.rename(rename));
@@ -526,6 +526,12 @@ public final class TcCompiler {
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("abi", c -> true, c -> AbiLowering.run(c.function, c.target, c.layouts(), ValueSpecialisation.headerlessParameters(c.facts)), Verifier.Stage.POST_ABI),
+            new Step("vector-memory", c -> c.target.dialect() != TargetCaps.Dialect.CUDA && c.target.dialect() != TargetCaps.Dialect.OPENCL
+                    && (c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.LOAD) || c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.STORE)),
+                    c -> {
+                        uk.ac.manchester.tornado.tc.tornado.VectorMemory.split(c.function);
+                        return List.of();
+                    }, Verifier.Stage.POST_ABI),
             new Step("optimize.post-abi", c -> true, c -> {
                 PassManager.standard(Verifier.Stage.POST_ABI).verifyEach(c.options.verifyEach())
                         .observe((run, fn) -> TcTrace.current().ir("optimize.post-abi", run.pass(), run.changed(), run.nanos(), fn)).run(c.function);
@@ -571,6 +577,18 @@ public final class TcCompiler {
     }
 
     private List<Diagnostic> tiles() {
+        // Tile kernels declare non-aliasing arrays __restrict__ (the tile compiler then pipelines their
+        // loads as it does for Babylon HAT's kernels, whose parameters are always __restrict__).
+        // The fact counts the task's arguments; the attribute names the parameters, which survive the
+        // removal of host-only ones (TileContext) before emission.
+        facts.stream().filter(f -> f instanceof ValueSpecialisation.Fact.NoAlias).findFirst().ifPresent(f -> {
+            var params = function.params();
+            var names = ((ValueSpecialisation.Fact.NoAlias) f).parameters().stream().filter(i -> i < params.size()).map(i -> params.get(i).name()).filter(n -> n != null && !n.isEmpty())
+                    .toList();
+            if (names.size() >= 2) {
+                function.addAttribute(new uk.ac.manchester.tornado.tc.ir.Attribute("noalias", uk.ac.manchester.tornado.tc.ir.Immediates.of("params", String.join(",", names))));
+            }
+        });
         return TileTyping.run(function);
     }
 

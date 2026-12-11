@@ -10,7 +10,7 @@ static inline float java_fmaxf(float a, float b) {
 
 __kernel void TestVirtualDeviceKernel_maxReduction(__global long *_kernel_context, __constant uchar *_constant_region, __local uchar *_local_region, __global int *_atomics, __global unsigned char *input, __global unsigned char *result)
 {
-  __local float reduce_scratch[1024] __attribute__((aligned(16)));
+  __local float reduce_scratch[1024];
   long v3, v7, v13;
   __global float *input_data, *result_data;
   int i, lid_x, active, half_;
