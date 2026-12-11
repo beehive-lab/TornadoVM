@@ -1660,7 +1660,8 @@ final class BabylonTranslator {
                 var layout = context.bufferLayout(bufferParams.get(buffer));
                 int dim = (int) uk.ac.manchester.tornado.tc.ir.analysis.Constants.integer(v(operands.get(1))).orElseThrow(
                         () -> new Unsupported("TC-E1003", "Tile.numTiles needs a constant dimension"));
-                var extent = field(b, buffer, layout, dim == 0 ? "m" : "n");
+                var extentName = dim == 0 ? "m" : "n";
+                var extent = hostExtent(b, bufferParams.get(buffer), layout, extentName).orElseGet(() -> field(b, buffer, layout, extentName));
                 var shape = tuple(b, operands.get(2));
                 var size = shape.get(Math.min(dim, shape.size() - 1));
                 return b.binary(BinaryOp.DIV, b.binary(BinaryOp.SUB, b.binary(BinaryOp.ADD, extent, size), b.constInt(Type.I32, 1)), size);
