@@ -1700,9 +1700,20 @@ final class BabylonTranslator {
                 var ops = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("S32"))));
                 ops.addAll(rank2(b, dims, false));
                 var iota = tile(b, "tile.cast", List.of(tile(b, "tile.iota", ops, dims), b.constInt(Type.I32, dtype("F32"))), dims);
+                // HAT before Dec 2026: arange(size, start, step[, codeType]); since (babylon 1792c001f45):
+                // arange(size[, dType[, start[, step]]]). Result stays F32 (TC's HAT tile path is F32-only).
+                uk.ac.manchester.tornado.tc.ir.Value start = null;
+                uk.ac.manchester.tornado.tc.ir.Value step = null;
                 if (operands.size() >= 3 && descriptor(operands.get(1).type()).equals("I")) {
-                    var scaled = tile(b, "tile.scale", List.of(iota, toF64(b, v(operands.get(2)))), dims);
-                    var fullOps = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("F32")), toF64(b, v(operands.get(1)))));
+                    start = v(operands.get(1));
+                    step = v(operands.get(2));
+                } else if (operands.size() >= 3) {
+                    start = v(operands.get(2));
+                    step = operands.size() >= 4 ? v(operands.get(3)) : b.constInt(Type.I32, 1);
+                }
+                if (start != null) {
+                    var scaled = tile(b, "tile.scale", List.of(iota, toF64(b, step)), dims);
+                    var fullOps = new ArrayList<uk.ac.manchester.tornado.tc.ir.Value>(List.of(b.constInt(Type.I32, dtype("F32")), toF64(b, start)));
                     fullOps.addAll(rank2(b, dims, false));
                     return tile(b, "tile.binary.add", List.of(scaled, tile(b, "tile.full", fullOps, dims)), dims);
                 }
