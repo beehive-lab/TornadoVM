@@ -948,8 +948,10 @@ public final class CEmitter {
      * False when the loop has another shape or stays a while loop; nothing is emitted then.
      */
     private boolean countedTileLoop(List<S.Stmt> body, List<S.Stmt> inner, int depth, Set<String> fallthrough, String label, int start) {
+        // while (i < hi) { body }: either if (i < hi) { body } else break, or if (i >= hi) break else { body }.
         if (!(body.get(0) instanceof S.If(var c, var t, var e)) || !(c instanceof S.Op(var cmp, var cmpOps)) || !(cmp.opcode() instanceof Opcode.ICmp(var p))
-                || p != Opcode.IntPredicate.SLT || !(cmpOps.get(0) instanceof S.VarRef(var index)) || inner.isEmpty() || t != inner) {
+                || !(cmpOps.get(0) instanceof S.VarRef(var index)) || inner.isEmpty()
+                || !((p == Opcode.IntPredicate.SLT && t == inner) || (p == Opcode.IntPredicate.SGE && e == inner))) {
             return false;
         }
         var hi = cmpOps.get(1);
