@@ -577,6 +577,18 @@ public final class TcCompiler {
     }
 
     private List<Diagnostic> tiles() {
+        // Tile kernels declare non-aliasing arrays __restrict__ (the tile compiler then pipelines their
+        // loads as it does for Babylon HAT's kernels, whose parameters are always __restrict__).
+        // The fact counts the task's arguments; the attribute names the parameters, which survive the
+        // removal of host-only ones (TileContext) before emission.
+        facts.stream().filter(f -> f instanceof ValueSpecialisation.Fact.NoAlias).findFirst().ifPresent(f -> {
+            var params = function.params();
+            var names = ((ValueSpecialisation.Fact.NoAlias) f).parameters().stream().filter(i -> i < params.size()).map(i -> params.get(i).name()).filter(n -> n != null && !n.isEmpty())
+                    .toList();
+            if (names.size() >= 2) {
+                function.addAttribute(new uk.ac.manchester.tornado.tc.ir.Attribute("noalias", uk.ac.manchester.tornado.tc.ir.Immediates.of("params", String.join(",", names))));
+            }
+        });
         return TileTyping.run(function);
     }
 
