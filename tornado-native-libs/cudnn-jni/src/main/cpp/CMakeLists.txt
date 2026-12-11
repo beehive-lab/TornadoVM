@@ -29,29 +29,73 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # "unable to create file ...: Filename too long" even with core.longpaths=true
 # set - confirmed in CI, this git-for-windows install doesn't fully honor that
 # flag for the checkout inside git clone.
-set(CUDNN_FRONTEND_SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/cudnn_frontend-src")
+#
+# The checkout is cached outside the build tree, as cutlass-jni's is, because `make` runs
+# `mvn clean` and would otherwise fetch cudnn-frontend again on every build: on the CI runners'
+# congested uplink that fetch was the step most CUDA builds died in ("RPC failed; curl 56",
+# "fatal: early EOF"). Cache root: $TORNADOVM_DEPS_CACHE if set, else ~/.cache/tornadovm
+# (Linux/macOS) or %LOCALAPPDATA%\tornadovm (Windows), else the build directory.
+set(CUDNN_FRONTEND_VERSION "v1.25.0")
+if(DEFINED ENV{TORNADOVM_DEPS_CACHE} AND NOT "$ENV{TORNADOVM_DEPS_CACHE}" STREQUAL "")
+    set(_cudnn_frontend_cache_root "$ENV{TORNADOVM_DEPS_CACHE}")
+elseif(WIN32 AND DEFINED ENV{LOCALAPPDATA})
+    set(_cudnn_frontend_cache_root "$ENV{LOCALAPPDATA}/tornadovm")
+elseif(NOT WIN32 AND DEFINED ENV{HOME})
+    set(_cudnn_frontend_cache_root "$ENV{HOME}/.cache/tornadovm")
+else()
+    set(_cudnn_frontend_cache_root "${CMAKE_BINARY_DIR}/_deps")
+endif()
+file(TO_CMAKE_PATH "${_cudnn_frontend_cache_root}" _cudnn_frontend_cache_root)
+set(CUDNN_FRONTEND_SOURCE_DIR "${_cudnn_frontend_cache_root}/cudnn-frontend-${CUDNN_FRONTEND_VERSION}")
+
 if(NOT EXISTS "${CUDNN_FRONTEND_SOURCE_DIR}/include/cudnn_frontend.h")
     find_package(Git REQUIRED)
-    file(REMOVE_RECURSE "${CUDNN_FRONTEND_SOURCE_DIR}")
-    file(MAKE_DIRECTORY "${CUDNN_FRONTEND_SOURCE_DIR}")
+    file(MAKE_DIRECTORY "${_cudnn_frontend_cache_root}")
+    # Several builds can share the cache (CI runners, parallel builds), so fetch under a lock into
+    # a temporary directory and only rename it into place once the checkout succeeded: the final
+    # directory is never partial.
+    file(LOCK "${CUDNN_FRONTEND_SOURCE_DIR}.lock" GUARD PROCESS TIMEOUT 1800)
+    if(NOT EXISTS "${CUDNN_FRONTEND_SOURCE_DIR}/include/cudnn_frontend.h")
+        set(_cudnn_frontend_tmp "${CUDNN_FRONTEND_SOURCE_DIR}.tmp")
+        file(REMOVE_RECURSE "${_cudnn_frontend_tmp}" "${CUDNN_FRONTEND_SOURCE_DIR}")
+        file(MAKE_DIRECTORY "${_cudnn_frontend_tmp}")
+        message(STATUS "Fetching cudnn-frontend ${CUDNN_FRONTEND_VERSION} into ${CUDNN_FRONTEND_SOURCE_DIR}")
 
-    macro(cudnn_frontend_git)
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} ${ARGN}
-            WORKING_DIRECTORY "${CUDNN_FRONTEND_SOURCE_DIR}"
-            RESULT_VARIABLE _cudnn_frontend_git_rc
-        )
-        if(NOT _cudnn_frontend_git_rc EQUAL 0)
-            message(FATAL_ERROR "cudnn-frontend sparse checkout failed: git ${ARGN}")
-        endif()
-    endmacro()
-
-    cudnn_frontend_git(init -q)
-    cudnn_frontend_git(remote add origin https://github.com/NVIDIA/cudnn-frontend.git)
-    cudnn_frontend_git(sparse-checkout init --cone)
-    cudnn_frontend_git(sparse-checkout set include)
-    cudnn_frontend_git(fetch --depth 1 origin v1.25.0)
-    cudnn_frontend_git(checkout FETCH_HEAD)
+        # As for CUTLASS: abort a transfer that stays below 1 KB/s for 60 s rather than hang, and
+        # retry each step up to 3 times. --filter=blob:none makes the fetch a partial clone, so the
+        # checkout downloads only the blobs under include/.
+        set(_cudnn_frontend_git ${GIT_EXECUTABLE} -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+        # One git command per entry, arguments separated by spaces (a CMake list of lists would
+        # flatten).
+        set(_cudnn_frontend_steps
+            "init -q"
+            "remote add origin https://github.com/NVIDIA/cudnn-frontend.git"
+            "sparse-checkout init --cone"
+            "sparse-checkout set include"
+            "fetch --depth 1 --filter=blob:none origin ${CUDNN_FRONTEND_VERSION}"
+            "checkout -q FETCH_HEAD")
+        foreach(_cudnn_frontend_step_str IN LISTS _cudnn_frontend_steps)
+            separate_arguments(_cudnn_frontend_step UNIX_COMMAND "${_cudnn_frontend_step_str}")
+            foreach(_cudnn_frontend_attempt RANGE 1 3)
+                execute_process(
+                    COMMAND ${_cudnn_frontend_git} ${_cudnn_frontend_step}
+                    WORKING_DIRECTORY "${_cudnn_frontend_tmp}"
+                    RESULT_VARIABLE _cudnn_frontend_git_rc
+                )
+                if(_cudnn_frontend_git_rc EQUAL 0)
+                    break()
+                endif()
+                message(WARNING "cudnn-frontend: git ${_cudnn_frontend_step_str} failed (attempt ${_cudnn_frontend_attempt}/3)")
+                execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 10)
+            endforeach()
+            if(NOT _cudnn_frontend_git_rc EQUAL 0)
+                file(REMOVE_RECURSE "${_cudnn_frontend_tmp}")
+                message(FATAL_ERROR "cudnn-frontend sparse checkout failed: git ${_cudnn_frontend_step_str}")
+            endif()
+        endforeach()
+        file(RENAME "${_cudnn_frontend_tmp}" "${CUDNN_FRONTEND_SOURCE_DIR}")
+    endif()
+    file(LOCK "${CUDNN_FRONTEND_SOURCE_DIR}.lock" RELEASE)
 endif()
 set(cudnn_frontend_SOURCE_DIR "${CUDNN_FRONTEND_SOURCE_DIR}")
 
@@ -141,11 +185,11 @@ if(NOT CUDA_INCLUDE_DIR OR NOT CUDNN_LIB)
     return()
 endif()
 
-# Only the fused SDPA path still needs a compiled shim: it is built on cudnn-frontend, a
-# header-only C++ graph API with no C ABI, so java.lang.foreign cannot call it. The rest of the
-# cuDNN surface is bound directly from Java (see CuDnnNativeLib), and its former translation
-# unit has been deleted.
-set(SOURCE_FILES "source/tornado-cudnn-sdpa.cpp")
+# Only the graph-API paths (fused SDPA and fused convolutions) still need a compiled shim: they are
+# built on cudnn-frontend, a header-only C++ graph API with no C ABI, so java.lang.foreign cannot
+# call it. The rest of the cuDNN surface is bound directly from Java (see CuDnnNativeLib), and its
+# former translation unit has been deleted.
+set(SOURCE_FILES "source/tornado-cudnn-sdpa.cpp" "source/tornado-cudnn-conv.cpp")
 # Keeps the shim loadable on a glibc older than the build host's (see source/glibc_compat.cpp).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND SOURCE_FILES "source/glibc_compat.cpp")

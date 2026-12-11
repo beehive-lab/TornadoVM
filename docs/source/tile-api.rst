@@ -695,9 +695,6 @@ Beyond the operation set:
 * Batch processing (``withBatch``) is rejected for tile tasks.
 * Tile intrinsics are not yet handled in ``TornadoCUDAIntrinsicsReplacements``, so a
   reflectively resolved tile kernel fails with an explanation instead of miscompiling.
-* An ``@Reduce`` task cannot share a ``TaskGraph`` with a tile task: the reduction rewrite
-  renames the graph, so a ``GridScheduler`` keyed on the original task id stops matching and
-  the tile task silently runs as one block. Use ``tc.sum`` inside the tile instead.
 * TMA does not appear in the generated SASS on Ada (sm_89) because TMA is a Hopper unit; the
   alignment hint only pays off on sm_90 and newer.
 * Launch hints can be set but are not derived. See *Launch hints* above.

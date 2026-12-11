@@ -15,6 +15,7 @@ open module tornado.unittests {
     requires tornado.cutlass;
     requires tornado.cuvs;
     requires tornado.mlx;
+    requires tornado.portable;
     requires java.desktop;
     requires jdk.incubator.vector;
 
@@ -31,9 +32,10 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.curand;
     exports uk.ac.manchester.tornado.unittests.nvtx;
     exports uk.ac.manchester.tornado.unittests.cufft;
-    exports uk.ac.manchester.tornado.unittests.cudnn;
+    exports uk.ac.manchester.tornado.unittests.dnn;
     exports uk.ac.manchester.tornado.unittests.cusparse;
     exports uk.ac.manchester.tornado.unittests.cudf;
+    exports uk.ac.manchester.tornado.unittests.portable;
     exports uk.ac.manchester.tornado.unittests.cutlass;
     exports uk.ac.manchester.tornado.unittests.cuvs;
     exports uk.ac.manchester.tornado.unittests.mlx;
@@ -65,7 +67,8 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.memory.leak;
 
     provides uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider with //
-            uk.ac.manchester.tornado.unittests.tasks.TestLibraryNativeBuffers.NativeBufferTestProvider;
+            uk.ac.manchester.tornado.unittests.tasks.TestLibraryNativeBuffers.NativeBufferTestProvider, //
+            uk.ac.manchester.tornado.unittests.deviceview.TestDeviceView.HostCopyProvider;
     provides uk.ac.manchester.tornado.api.ObjectAdapter with //
             uk.ac.manchester.tornado.unittests.api.TestObjectAdapters.HolderAdapter;
 }

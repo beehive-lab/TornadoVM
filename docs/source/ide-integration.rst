@@ -195,7 +195,7 @@ To build TornadoVM for a different backend from IntelliJ, simply change the ``BA
 1. Go to **Run > Edit Configurations > Python > TornadoVM-Build**
 2. In the **Environment variables** section, modify the ``BACKEND`` value:
 
-   - Single backend: ``opencl`` or ``cuda``
+   - Single backend: ``opencl``, ``cuda``, ``metal`` or ``hip``
    - Two backends: ``opencl,cuda`` (comma-separated)
    - All backends (full): ``opencl,cuda, metal``
 
@@ -252,11 +252,10 @@ The output will differ depending on the backends you've built. For example, if y
    .. code:: bash
 
       <JAVA_HOME>/bin/java
-      -server --enable-preview -Djava.library.path=<path-to-TornadoVM-directory>/bin/sdk/lib  --module-path .:<path-to-TornadoVM-directory>/bin/sdk/share/java/tornado
-      -Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph -Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime -Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado
+      -server --enable-preview  --module-path .:<path-to-TornadoVM-directory>/bin/sdk/share/java/tornado
       @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/common-exports --enable-native-access=tornado.runtime
       @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/opencl-exports
-      @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/cuda-exports --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda
+      @<path-to-TornadoVM-directory>/bin/sdk/etc/exportLists/cuda-exports --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda
 
 Copy the flags starting from `-server` to the end.
 

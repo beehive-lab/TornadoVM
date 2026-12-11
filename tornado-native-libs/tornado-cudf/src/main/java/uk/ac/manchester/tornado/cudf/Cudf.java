@@ -697,6 +697,9 @@ public final class Cudf {
     }
 
     public static long[] parquetMetadata(String path) {
+        if (!uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider.isAvailable()) {
+            return (long[]) hostParquet("metadata", new Class<?>[] { String.class }, path);
+        }
         return CudfNativeLib.parquetMetadata(path);
     }
 
@@ -708,7 +711,30 @@ public final class Cudf {
      * twice or not at all, and a row count of the right total would not show it.
      */
     public static long[] parquetRowGroupRows(String path, int rowGroups) {
+        if (!uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider.isAvailable()) {
+            return (long[]) hostParquet("rowGroupRows", new Class<?>[] { String.class, int.class }, path, rowGroups);
+        }
         return CudfNativeLib.parquetRowGroupRows(path, rowGroups);
+    }
+
+    /**
+     * A footer query on the host, through tier C (tornado-portable-parquet), for a machine without
+     * the cuDF shim. Reflective because tier C depends on this module, not the other way round.
+     */
+    private static Object hostParquet(String method, Class<?>[] types, Object... args) {
+        try {
+            Class<?> host = Class.forName("uk.ac.manchester.tornado.portable.parquet.HostParquet");
+            return host.getMethod(method, types).invoke(null, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof RuntimeException runtime ? runtime : new IllegalStateException(e.getCause());
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return nativeFallback(method, args);
+        }
+    }
+
+    private static Object nativeFallback(String method, Object[] args) {
+        // no tier C on the module path: the shim's own error, as before
+        return method.equals("metadata") ? CudfNativeLib.parquetMetadata((String) args[0]) : CudfNativeLib.parquetRowGroupRows((String) args[0], (Integer) args[1]);
     }
 
     /** Whether the shim on this machine exports the Parquet reader. */

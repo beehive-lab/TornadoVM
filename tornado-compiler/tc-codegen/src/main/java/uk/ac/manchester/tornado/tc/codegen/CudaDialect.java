@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.tc.codegen;
 
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +36,11 @@ final class CudaDialect implements CDialect {
     @Override
     public Dialect id() {
         return Dialect.CUDA;
+    }
+
+    @Override
+    public boolean unrollHints() {
+        return true;
     }
 
     @Override
@@ -83,9 +90,21 @@ final class CudaDialect implements CDialect {
         return "__device__ static ";
     }
 
+    /** Above 48 KB per block, local arrays need dynamic shared memory (up to the device's opt-in limit). */
+    @Override
+    public Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.of("extern __shared__ __align__(" + alignment + ") unsigned char " + name + "[];");
+    }
+
     @Override
     public String arrayQualifier(AddressSpace space) {
         return space == AddressSpace.SHARED ? "__shared__ " : "";
+    }
+
+    /** A function-scope static: initialised once with the module, not per thread. */
+    @Override
+    public Optional<String> tableQualifier() {
+        return Optional.of("static const ");
     }
 
     @Override
@@ -96,6 +115,9 @@ final class CudaDialect implements CDialect {
     @Override
     public Optional<String> typeName(Type type, Set<Feature> features) {
         return switch (type) {
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_A) -> Optional.of("tc_frag_a");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_B) -> Optional.of("tc_frag_b");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_ACC) -> Optional.of("tc_frag_acc");
             case Type.FloatType f when f.kind() == Type.FloatType.Kind.F16 -> {
                 features.add(Feature.HALF);
                 yield Optional.of("half");
@@ -234,13 +256,38 @@ final class CudaDialect implements CDialect {
         return lines;
     }
 
+    /**
+     * NVRTC contracts {@code a * b + c} unless it is given {@code --fmad=false}, and has no pragma to
+     * forbid it in the source. The runtime adds the flag for a strict plan, but source printed by
+     * {@code tc emit} is compiled by whoever takes it (cudf's JIT, say) with their own flags, so the
+     * source has to be strict by itself: the {@code _rn} multiplies are never contracted.
+     */
+    @Override
+    public Optional<String> strictMultiply(boolean dbl) {
+        return Optional.of(dbl ? "__dmul_rn" : "__fmul_rn");
+    }
+
+    /**
+     * As for {@code float}, a half product may be contracted with an add into {@code __hfma} unless
+     * the plan is strict: {@code __hadd}, {@code __hsub} and {@code __hmul} let nvcc fuse them
+     * (cuda_fp16.h), the {@code _rn} forms used under {@link Feature#NO_CONTRACT} never do, so a strict
+     * plan rounds after every operation as Java's HalfFloat does.
+     */
     @Override
     public Optional<String> halfArithmetic(String op, Set<Feature> features) {
-        // The _rn forms: correctly rounded, and never contracted into __hfma (cuda_fp16.h).
-        return Optional.of(switch (op) {
+        return Optional.of(features.contains(Feature.NO_CONTRACT) ? roundedHalfArithmetic(op) : switch (op) {
+            case "+" -> "__hadd";
+            case "-" -> "__hsub";
+            default -> "__hmul";
+        });
+    }
+
+    /** The {@code _rn} form of a half {@code +}, {@code -} or {@code *}: correctly rounded, never contracted into {@code __hfma}. */
+    static String roundedHalfArithmetic(String op) {
+        return switch (op) {
             case "+" -> "__hadd_rn";
             case "-" -> "__hsub_rn";
             default -> "__hmul_rn";
-        });
+        };
     }
 }

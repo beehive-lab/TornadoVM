@@ -20,6 +20,7 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda.runtime;
 
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
@@ -136,6 +137,11 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
+    public void checkDeviceView(TornadoNativeArray view, Access access) {
+        CUDAExternalDeviceBuffer.validateBinding(view.deviceViewBinding(), getDeviceContext().getDeviceIndex(), access);
+    }
+
+    @Override
     public boolean isUnifiedMemorySupported() {
         // Not implemented yet. CUDA support needs hardware where the GPU shares memory with the
         // host (an integrated GPU or coherent CPU-GPU memory), not driver-managed page migration.
@@ -242,6 +248,15 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             return deviceContext.getInstalledCode(executionPlanId, task.getId(), name);
         }
         return TcKernels.compile(executable, tcTarget(), deviceContext, (entry, source) -> deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), entry, source));
+    }
+
+    /**
+     * {@inheritDoc} Matrix fragments run on the tensor cores from compute capability 8.0 (two mma.sync m16n8k16 per
+     * multiply), and portably before it or with {@code -Dtornado.fragment.portable=true}.
+     */
+    @Override
+    public MatrixFragmentCaps getMatrixFragmentCaps() {
+        return new MatrixFragmentCaps(32, 8, tcTarget().mma() && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
@@ -419,7 +434,7 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         } else if (!type.isPrimitive()) {
             // A device view stands for memory another library owns: borrow its address instead of
             // allocating, transferring or freeing anything (see CUDAExternalDeviceBuffer).
-            if (object instanceof TornadoNativeArray nativeArray && nativeArray.isCUDADeviceView()) {
+            if (object instanceof TornadoNativeArray nativeArray && nativeArray.isDeviceView()) {
                 return new CUDAExternalDeviceBuffer(deviceContext, nativeArray, access);
             }
             if (object instanceof AtomicInteger) {
@@ -654,6 +669,35 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
+    public Object recordFence(long executionPlanId) {
+        if (getDeviceContext() instanceof CUDADeviceContext context) {
+            return context.recordFence(executionPlanId);
+        }
+        return TornadoXPUDevice.super.recordFence(executionPlanId);
+    }
+
+    @Override
+    public void waitFence(long executionPlanId, Object fence) {
+        if (fence instanceof Long handle && getDeviceContext() instanceof CUDADeviceContext context) {
+            context.waitFence(executionPlanId, handle);
+        }
+    }
+
+    @Override
+    public void awaitFence(Object fence) {
+        if (fence instanceof Long handle) {
+            CUDADeviceContext.awaitFence(handle);
+        }
+    }
+
+    @Override
+    public void releaseFence(Object fence) {
+        if (fence instanceof Long handle) {
+            CUDADeviceContext.releaseFence(handle);
+        }
+    }
+
+    @Override
     public int enqueueMarker(long executionPlanId) {
         return getDeviceContext().enqueueMarker(executionPlanId);
     }
@@ -718,6 +762,11 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     @Override
     public int launchExecutionGraph(long executionPlanId, long executionGraphHandle) {
         return getDeviceContext().launchExecutionGraph(executionPlanId, executionGraphHandle);
+    }
+
+    @Override
+    public int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        return getDeviceContext().launchExecutionGraph(executionPlanId, executionGraphHandle, waitForCompletion);
     }
 
     @Override

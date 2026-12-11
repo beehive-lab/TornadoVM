@@ -33,6 +33,9 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * Shared plumbing for the Panama (java.lang.foreign) bindings, which replace the
@@ -92,15 +95,61 @@ public final class FFMSupport {
     }
 
     /**
-     * Opens a library TornadoVM ships itself, searching {@code java.library.path} before falling
-     * back to {@link #loadLibrary}. dlopen does not read that property, so a shim unpacked into
-     * the SDK's {@code lib/} is not found by soname alone.
+     * The SDK's {@code lib/} directory, where it unpacks the native libraries it ships: found from
+     * where this module was loaded ({@code <sdk>/share/java/tornado/tornado-runtime-*.jar}), so the
+     * launcher need not set {@code java.library.path}. Empty when TornadoVM was not loaded from an
+     * SDK (from Maven, say, or in a native image) or the SDK has no such directory.
+     */
+    public static Optional<Path> sdkLibraryDirectory() {
+        try {
+            var source = FFMSupport.class.getProtectionDomain().getCodeSource();
+            if (source == null || source.getLocation() == null) {
+                return Optional.empty();
+            }
+            Path jar = Path.of(source.getLocation().toURI());
+            Path tornado = jar.getParent();
+            if (tornado == null || tornado.getParent() == null || tornado.getParent().getParent() == null) {
+                return Optional.empty();
+            }
+            Path lib = tornado.getParent().getParent().resolveSibling("lib");
+            return Files.isDirectory(lib) ? Optional.of(lib) : Optional.empty();
+        } catch (SecurityException | java.net.URISyntaxException | IllegalArgumentException | java.nio.file.FileSystemNotFoundException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** The directories a library TornadoVM ships is searched in: {@code java.library.path}, then the SDK's {@code lib/}. */
+    private static List<String> bundledLibraryDirectories() {
+        var directories = new ArrayList<String>(List.of(System.getProperty("java.library.path", "").split(java.io.File.pathSeparator)));
+        sdkLibraryDirectory().ifPresent(lib -> directories.add(lib.toString()));
+        return directories;
+    }
+
+    /**
+     * Loads a JNI library TornadoVM ships ({@code name} as for {@link System#loadLibrary}), from
+     * {@code java.library.path} or, failing that, from the SDK's {@code lib/}.
+     *
+     * @throws UnsatisfiedLinkError
+     *     if neither has it
+     */
+    public static void loadBundledJniLibrary(String name) {
+        try {
+            System.loadLibrary(name);
+        } catch (UnsatisfiedLinkError e) {
+            Path library = sdkLibraryDirectory().map(lib -> lib.resolve(System.mapLibraryName(name))).filter(Files::isRegularFile).orElseThrow(() -> e);
+            System.load(library.toString());
+        }
+    }
+
+    /**
+     * Opens a library TornadoVM ships itself, searching {@code java.library.path} and the SDK's
+     * {@code lib/} before falling back to {@link #loadLibrary}. dlopen does not read that property,
+     * so a shim unpacked into the SDK's {@code lib/} is not found by soname alone.
      *
      * @return the lookup, or {@code null} if none of the candidates could be loaded.
      */
     public static SymbolLookup loadBundledLibrary(String... sonames) {
-        String libraryPath = System.getProperty("java.library.path", "");
-        for (String directory : libraryPath.split(java.io.File.pathSeparator)) {
+        for (String directory : bundledLibraryDirectories()) {
             if (directory.isEmpty()) {
                 continue;
             }
@@ -325,5 +374,38 @@ public final class FFMSupport {
     /** Turns a raw address into a segment of the given size that can be read and written. */
     public static MemorySegment asSegment(long address, long byteSize) {
         return MemorySegment.ofAddress(address).reinterpret(byteSize);
+    }
+
+    /**
+     * An arena for memory that outlives the allocating call and is used from any thread, closed
+     * explicitly by its owner. On the JVM this is {@link Arena#ofShared()}. In a GraalVM native
+     * image it is an automatic arena whose {@code close()} leaves the memory to the garbage
+     * collector: shared arenas there need {@code -H:+SharedArenaSupport}, which the image builder
+     * cannot combine with its Vector API support.
+     */
+    public static Arena sharedArena() {
+        if (System.getProperty("org.graalvm.nativeimage.imagecode") == null) {
+            return Arena.ofShared();
+        }
+        return new AutoArena();
+    }
+
+    private static final class AutoArena implements Arena {
+        private final Arena arena = Arena.ofAuto();
+
+        @Override
+        public MemorySegment allocate(long byteSize, long byteAlignment) {
+            return arena.allocate(byteSize, byteAlignment);
+        }
+
+        @Override
+        public MemorySegment.Scope scope() {
+            return arena.scope();
+        }
+
+        @Override
+        public void close() {
+            // freed by the garbage collector once unreachable
+        }
     }
 }

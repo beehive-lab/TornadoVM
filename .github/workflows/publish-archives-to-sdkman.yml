@@ -57,10 +57,6 @@ jobs:
         include:
           # ---- jdk21 ----
           - jdk: jdk21
-            sdk_suffix: full
-            platform: LINUX_64
-            variant: full-linux-amd64
-          - jdk: jdk21
             sdk_suffix: opencl
             platform: LINUX_64
             variant: opencl-linux-amd64
@@ -76,13 +72,16 @@ jobs:
             sdk_suffix: cuda
             platform: LINUX_64
             variant: cuda-linux-amd64
+          - jdk: jdk21
+            sdk_suffix: hip
+            platform: LINUX_64
+            variant: hip-linux-amd64
+            # Built only when an amd-builder runner was online (build-release-sdks.yml), so a
+            # release may have no HIP archive: then this leg is skipped, not failed.
+            optional: true
 
           # ---- jdk22plus (one SDK, covers every JDK from 22 up) ----
           - jdk: jdk22plus
-            sdk_suffix: full
-            platform: LINUX_64
-            variant: full-linux-amd64
-          - jdk: jdk22plus
             sdk_suffix: opencl
             platform: LINUX_64
             variant: opencl-linux-amd64
@@ -98,6 +97,13 @@ jobs:
             sdk_suffix: cuda
             platform: LINUX_64
             variant: cuda-linux-amd64
+          - jdk: jdk22plus
+            sdk_suffix: hip
+            platform: LINUX_64
+            variant: hip-linux-amd64
+            # Built only when an amd-builder runner was online (build-release-sdks.yml), so a
+            # release may have no HIP archive: then this leg is skipped, not failed.
+            optional: true
 
     steps:
       - name: Derive versions and URLs
@@ -124,6 +130,7 @@ jobs:
           echo "  URL:            ${URL}"
 
       - name: Verify asset exists on the Release
+        id: asset
         # Deliberately gated on draft_release_test, NOT on publish: a plain
         # manual dry run (publish=false against a real, already-uploaded tag)
         # should still verify the asset — that's the whole point of a dry
@@ -138,13 +145,18 @@ jobs:
         run: |
           set -euo pipefail
           if ! curl -fsSL -I "${{ steps.vars.outputs.url }}" > /dev/null; then
+            if [ "${{ matrix.optional }}" = "true" ]; then
+              echo "::warning::No asset at ${{ steps.vars.outputs.url }}. This SDK is optional (its builder may have been offline), so it is not published to SDKMAN."
+              echo "missing=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::Asset not found at ${{ steps.vars.outputs.url }} — the archive-naming contract between scripts/build-release-sdks.py and this workflow has drifted, or build-release-sdks.yml hasn't uploaded it yet."
             exit 1
           fi
           echo "Asset confirmed present."
 
       - name: Release to SDKMAN!
-        if: ${{ github.event_name == 'release' || inputs.publish == 'true' }}
+        if: ${{ (github.event_name == 'release' || inputs.publish == 'true') && steps.asset.outputs.missing != 'true' }}
         uses: sdkman/sdkman-release-action@v0.2.0
         with:
           consumer-key: ${{ secrets.SDKMAN_CONSUMER_KEY }}
@@ -248,6 +260,45 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+      # The TornadoVM AI connector (https://mcp.tornadovm.org) indexes the docs and examples of the
+      # latest release. Its deploy.yml rebuilds the index from this tag and redeploys the server.
+      # It runs before the site dispatch, so the site's rebuild picks up the connector's new
+      # version and document counts. Neither step may fail the release: the site, the downstream
+      # bumps and Docker below must still run, and the connector can be redeployed by hand
+      # (`gh workflow run deploy.yml -f tag=vX.Y.Z` in beehive-lab/tornadovm-mcp).
+      - name: Dispatch to beehive-lab/tornadovm-mcp
+        id: mcp
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+          TAG: ${{ steps.vars.outputs.tag }}
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api repos/beehive-lab/tornadovm-mcp/dispatches --input - <<EOF
+          {"event_type":"tornadovm-release","client_payload":{"tag":"${TAG}","version":"${VERSION}"}}
+          EOF
+
+      - name: Wait for the AI connector to serve the new release
+        if: steps.mcp.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          set -uo pipefail
+          for _ in $(seq 1 36); do
+            SERVED=$(curl -fsS https://mcp.tornadovm.org/manifest.json | jq -r '.tornadovmVersion' 2>/dev/null || true)
+            if [ "$SERVED" = "$VERSION" ]; then
+              echo "✅ mcp.tornadovm.org serves TornadoVM ${VERSION}"
+              exit 0
+            fi
+            echo "mcp.tornadovm.org serves '${SERVED}', waiting for ${VERSION}..."
+            sleep 30
+          done
+          echo "::warning::mcp.tornadovm.org still does not serve ${VERSION}; check deploy.yml in beehive-lab/tornadovm-mcp"
+          exit 1
+
       - name: Dispatch to beehive-lab/tornadovm-site
         env:
           GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
@@ -260,7 +311,7 @@ jobs:
       # actually publish it and sync it to repo.maven.apache.org. The downstream bump
       # workflows resolve the new coordinate straight away, so dispatching them before
       # it is live makes them fail. Poll the exact coordinates they consume first, plus
-      # the OpenCL and Metal drivers that the README's no-SDK instructions point at, so a
+      # the OpenCL, Metal and HIP drivers that the README's no-SDK instructions point at, so a
       # release missing a driver stops here rather than announcing a coordinate that 404s.
       - name: Wait for the release to be resolvable from Maven Central
         env:
@@ -270,7 +321,7 @@ jobs:
           BASE="https://repo.maven.apache.org/maven2/io/github/beehive-lab"
           DEADLINE=$(( $(date +%s) + 3 * 3600 ))
           for jdk in jdk21 jdk22plus; do
-            for artifact in tornado-api tornado-runtime tornado-matrices tornado-drivers-cuda tornado-drivers-opencl tornado-drivers-metal; do
+            for artifact in tornado-api tornado-runtime tornado-matrices tornado-drivers-cuda tornado-drivers-opencl tornado-drivers-metal tornado-drivers-hip; do
               URL="${BASE}/${artifact}/${VERSION}-${jdk}/${artifact}-${VERSION}-${jdk}.pom"
               until curl -fsSI -o /dev/null "$URL"; do
                 if [ "$(date +%s)" -ge "$DEADLINE" ]; then
@@ -305,12 +356,12 @@ jobs:
           done
 
       # docker-tornadovm's build-test-push-docker.yml is workflow_dispatch-only (it
-      # needs explicit platform/push_images/build_jdk22plus inputs and runs on
-      # self-hosted GPU runners, so a bare repository_dispatch listener isn't a fit).
-      # push_images=true here means a successful run also pushes the new images
-      # publicly to the beehivelab Docker Hub org and commits the version bump back to
-      # that repo — intentional, not a dry run. build_jdk22plus stays off: those images
-      # remain best-effort/experimental (see that repo's jdk22plus Dockerfiles).
+      # needs explicit version/push_images inputs and runs on self-hosted GPU runners,
+      # so a bare repository_dispatch listener isn't a fit). It takes only those two
+      # inputs and builds every image it knows (NVIDIA cuda/opencl x JDK 21/25/27); any
+      # other -f is rejected with HTTP 422. push_images=true here means a successful run
+      # also pushes the new images publicly to the beehivelab Docker Hub org and commits
+      # the version bump back to that repo — intentional, not a dry run.
       - name: Dispatch docker-tornadovm build/test/push
         env:
           GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
@@ -321,6 +372,4 @@ jobs:
           gh workflow run build-test-push-docker.yml \
             --repo beehive-lab/docker-tornadovm \
             -f version="${TAG}" \
-            -f platform=all \
-            -f build_jdk22plus=false \
             -f push_images=true

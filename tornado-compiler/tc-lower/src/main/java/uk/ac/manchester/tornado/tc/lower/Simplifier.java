@@ -56,7 +56,7 @@ final class Simplifier {
         for (var stmt : body) {
             out.add(switch (stmt) {
                 case S.If(var c, var t, var e) -> new S.If(c, rewrite(t), rewrite(e));
-                case S.Loop(var label, var b) -> new S.Loop(label, dropTail(rewrite(b), new S.Continue(label)));
+                case S.Loop(var label, var b, var unroll) -> new S.Loop(label, dropTail(rewrite(b), new S.Continue(label)), unroll);
                 case S.Labelled(var label, var b) -> new S.Labelled(label, dropTail(rewrite(b), new S.Break(label)));
                 case S.Switch(var sel, var cases, var d) -> new S.Switch(sel, cases.stream().map(k -> new S.Case(k.key(), rewrite(k.body()))).toList(), rewrite(d));
                 default -> stmt;
@@ -91,7 +91,7 @@ final class Simplifier {
                     collectBreakTargets(t, targets);
                     collectBreakTargets(e, targets);
                 }
-                case S.Loop(var label, var b) -> collectBreakTargets(b, targets);
+                case S.Loop(var label, var b, var unroll) -> collectBreakTargets(b, targets);
                 case S.Labelled(var label, var b) -> collectBreakTargets(b, targets);
                 case S.Switch(var sel, var cases, var d) -> {
                     cases.forEach(k -> collectBreakTargets(k.body(), targets));
@@ -111,7 +111,7 @@ final class Simplifier {
                 case S.Labelled(var label, var b) when !targets.contains(label) -> out.addAll(splice(b, targets));
                 case S.Labelled(var label, var b) -> out.add(new S.Labelled(label, splice(b, targets)));
                 case S.If(var c, var t, var e) -> out.add(new S.If(c, splice(t, targets), splice(e, targets)));
-                case S.Loop(var label, var b) -> out.add(new S.Loop(label, splice(b, targets)));
+                case S.Loop(var label, var b, var unroll) -> out.add(new S.Loop(label, splice(b, targets), unroll));
                 case S.Switch(var sel, var cases, var d) -> out.add(new S.Switch(sel, cases.stream().map(k -> new S.Case(k.key(), splice(k.body(), targets))).toList(), splice(d, targets)));
                 default -> out.add(stmt);
             }

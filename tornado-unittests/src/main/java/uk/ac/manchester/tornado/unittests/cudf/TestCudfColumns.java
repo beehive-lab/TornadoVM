@@ -50,6 +50,7 @@ import uk.ac.manchester.tornado.cudf.enums.ParquetColumnType;
 import uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
+import uk.ac.manchester.tornado.unittests.common.TornadoVMHIPNotSupported;
 
 /**
  * Typed, nullable Parquet reads and set membership: the two cuDF primitives a lakehouse scan needs
@@ -89,17 +90,48 @@ public class TestCudfColumns extends TornadoTestBase {
 
     @BeforeEach
     public void cudfMustBeAvailable() throws IOException {
+        requireProvider();
+        loadFixture();
+    }
+
+    /**
+     * Refuses the test, as unsupported, when no provider serves it here. A subclass that runs the
+     * same tests through another provider -- tier C, which reads and writes Parquet on the host --
+     * overrides this.
+     */
+    protected void requireProvider() {
         if (!CudfLibraryProvider.isAvailable() || !Cudf.isColumnsAvailable() || !Cudf.isWriterAvailable() || !Cudf.isSortKeysAvailable()) {
-            throw new TornadoVMCUDANotSupported("the cuDF shim (libtornado-cudf.so) with readParquetColumns is not built on this host");
+            throw new TornadoVMCUDANotSupported("the cuDF shim (libtornado-cudf.so, or libtornado-hipdf.so for HIP) with readParquetColumns is not built on this host");
         }
         TornadoVMBackendType backendType = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
-        if (backendType != TornadoVMBackendType.CUDA) {
-            String message = "cuDF library tasks require the CUDA backend (default device is " + backendType + ")";
+        // the hipDF build of the shim serves HIP devices, the RAPIDS one CUDA devices
+        TornadoVMBackendType shimBackend = CudfLibraryProvider.isHipdf() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
+        if (backendType != shimBackend) {
+            String message = "cuDF library tasks require the " + shimBackend + " backend for this build of the shim (default device is " + backendType + ")";
             switch (backendType) {
                 case OPENCL, METAL -> assertNotBackend(backendType, message);
+                case HIP -> throw new TornadoVMHIPNotSupported(message);
                 default -> throw new TornadoVMCUDANotSupported(message);
             }
         }
+    }
+
+    /** Whether the provider reads STRING columns (the shim's export, or a subclass's provider). */
+    protected boolean stringColumnsAvailable() {
+        return Cudf.isStringColumnsAvailable();
+    }
+
+    /** Whether the provider writes Parquet. */
+    protected boolean writerAvailable() {
+        return Cudf.isWriterAvailable();
+    }
+
+    /** The mixed-types fixture, materialised once per run. */
+    protected static Path fixture() {
+        return fixture;
+    }
+
+    private static void loadFixture() throws IOException {
         if (fixture == null) {
             // cuDF reads a path, not a stream, so the resource is materialised once per run.
             Path file = Files.createTempFile("tornado-cudf-mixed-types", ".parquet");
@@ -416,6 +448,95 @@ public class TestCudfColumns extends TornadoTestBase {
     }
 
     /**
+     * INT8 and INT16 columns -- INT32 in the file, annotated INT(8) and INT(16), as a TINYINT or
+     * SMALLINT column is -- written from IntArrays and read back into the INT32 and the INT64 buffer,
+     * which widen them exactly, the extremes and negatives included.
+     */
+    @Test
+    public void testWriteAndReadNarrowIntegers() throws TornadoExecutionPlanException, IOException {
+        int n = 1000;
+        Path out = Files.createTempFile("tornado-cudf-narrow", ".parquet");
+        out.toFile().deleteOnExit();
+        IntArray in = new IntArray(2 * n);
+        for (int i = 0; i < n; i++) {
+            in.set(i, (byte) (i * 37 - 128));
+            in.set(n + i, (short) (i * 9973 - 32768));
+        }
+        in.set(0, Byte.MIN_VALUE);
+        in.set(1, Byte.MAX_VALUE);
+        in.set(n, Short.MIN_VALUE);
+        in.set(n + 1, Short.MAX_VALUE);
+        IntArray backInts = new IntArray(2 * n);
+        LongArray backLongs = new LongArray(2 * n);
+
+        TaskGraph graph = new TaskGraph("cudf") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, in) //
+                .libraryTask("write", Cudf::writeParquetColumns, new StringBuilder(out.toString()), "tiny\nsmall", new int[] { 1, 2 },
+                        new ParquetColumnType[] { ParquetColumnType.INT8, ParquetColumnType.INT16 }, new boolean[] { false, false }, new long[] { n }, new IntArray(1), n, in,
+                        new LongArray(1), new DoubleArray(1), new ByteArray(1), 2, 0) //
+                .libraryTask("asInts", Cudf::readParquetColumns, new StringBuilder(out.toString()), 0, 0, new int[] { 0, 1 },
+                        new CudfType[] { CudfType.INT32, CudfType.INT32 }, new long[] { n }, n, backInts, new LongArray(1), new DoubleArray(1), new ByteArray(1), false) //
+                .libraryTask("asLongs", Cudf::readParquetColumns, new StringBuilder(out.toString()), 0, 0, new int[] { 0, 1 },
+                        new CudfType[] { CudfType.INT64, CudfType.INT64 }, new long[] { n }, n, new IntArray(1), backLongs, new DoubleArray(1), new ByteArray(1), false) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, backInts, backLongs);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+        }
+        for (int i = 0; i < 2 * n; i++) {
+            assertEquals(in.get(i), backInts.get(i), "INT32 read of row " + i);
+            assertEquals(in.get(i), backLongs.get(i), "INT64 read of row " + i);
+        }
+    }
+
+    /**
+     * Two files of one table whose schemas differ (an INT(8) column in one, the same column as plain
+     * INT32 in the other), read in one call: libcudf refuses to read them together, so each is read
+     * alone and the column widened to INT32, the second file's values beyond a byte kept.
+     */
+    @Test
+    public void testReadParquetColumnsFilesOfDifferentSchemas() throws TornadoExecutionPlanException, IOException {
+        int n = 500;
+        Path narrow = Files.createTempFile("tornado-cudf-schema-a", ".parquet");
+        Path wide = Files.createTempFile("tornado-cudf-schema-b", ".parquet");
+        narrow.toFile().deleteOnExit();
+        wide.toFile().deleteOnExit();
+        IntArray small = new IntArray(n);
+        IntArray large = new IntArray(n);
+        LongArray ids = new LongArray(n);
+        LongArray laterIds = new LongArray(n);
+        for (int i = 0; i < n; i++) {
+            small.set(i, i % 100 - 50);
+            large.set(i, 1000 * i - 7);
+            ids.set(i, i);
+            laterIds.set(i, n + i);
+        }
+        IntArray back = new IntArray(2 * n);
+        LongArray backIds = new LongArray(2 * n);
+        StringBuilder both = new StringBuilder(narrow + "\n" + wide);
+
+        TaskGraph graph = new TaskGraph("cudf") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, small, large, ids, laterIds) //
+                .libraryTask("writeNarrow", Cudf::writeParquetColumns, new StringBuilder(narrow.toString()), "id\nflag", new int[] { 1, 2 },
+                        new ParquetColumnType[] { ParquetColumnType.INT64, ParquetColumnType.INT8 }, new boolean[] { false, false }, new long[] { n }, new IntArray(1), n,
+                        small, ids, new DoubleArray(1), new ByteArray(1), 2, 0) //
+                .libraryTask("writeWide", Cudf::writeParquetColumns, new StringBuilder(wide.toString()), "id\nflag", new int[] { 1, 2 },
+                        new ParquetColumnType[] { ParquetColumnType.INT64, ParquetColumnType.INT32 }, new boolean[] { false, false }, new long[] { n }, new IntArray(1), n,
+                        large, laterIds, new DoubleArray(1), new ByteArray(1), 2, 0) //
+                .libraryTask("read", Cudf::readParquetColumns, both, 0, 0, new int[] { 0, 1 }, new CudfType[] { CudfType.INT64, CudfType.INT32 },
+                        new long[] { 2L * n }, 2 * n, back, backIds, new DoubleArray(1), new ByteArray(1), false) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, back, backIds);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+        }
+        for (int i = 0; i < n; i++) {
+            assertEquals(small.get(i), back.get(i), "first file, row " + i);
+            assertEquals(large.get(i), back.get(n + i), "second file, row " + i);
+            assertEquals(i, backIds.get(i), "first file, id " + i);
+            assertEquals(n + i, backIds.get(n + i), "second file, id " + i);
+        }
+    }
+
+    /**
      * DECIMAL64 and FLOAT32 columns written from the device and read back: a required DECIMAL(7,2),
      * stored as INT32, a nullable DECIMAL(15,4), stored as INT64, and a FLOAT, with the decimal
      * extremes, negatives and nulls. The decimals come back unscaled and exact through both of cuDF's
@@ -578,7 +699,7 @@ public class TestCudfColumns extends TornadoTestBase {
      */
     @Test
     public void testReadParquetStringColumnsTwoFiles() throws TornadoExecutionPlanException, IOException {
-        assumeTrue(Cudf.isStringColumnsAvailable());
+        assumeTrue(stringColumnsAvailable());
         Path strings = Files.createTempFile("tornado-cudf-strings", ".parquet");
         strings.toFile().deleteOnExit();
         try (InputStream in = TestCudfColumns.class.getResourceAsStream("strings.parquet")) {
@@ -620,7 +741,7 @@ public class TestCudfColumns extends TornadoTestBase {
      */
     @Test
     public void testWriteParquetColumnsWithStringsGathered() throws TornadoExecutionPlanException, IOException {
-        assumeTrue(Cudf.isStringColumnsAvailable() && Cudf.isWriterAvailable());
+        assumeTrue(stringColumnsAvailable() && writerAvailable());
         Path strings = Files.createTempFile("tornado-cudf-strings", ".parquet");
         strings.toFile().deleteOnExit();
         try (InputStream in = TestCudfColumns.class.getResourceAsStream("strings.parquet")) {
@@ -690,7 +811,7 @@ public class TestCudfColumns extends TornadoTestBase {
     /** Group-by on two INT64 key columns: sums and counts per (a, b) pair match the host's. */
     @Test
     public void testGroupAggregateLongsTwoKeys() throws TornadoExecutionPlanException {
-        assumeTrue(Cudf.isStringColumnsAvailable());
+        assumeTrue(stringColumnsAvailable());
         Random random = new Random(9);
         int stride = 50_000;
         int n = 40_000;

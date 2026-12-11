@@ -63,6 +63,7 @@ public final class Intrinsics {
         // reduction, so every lane receives the sum.
         TABLE.put(new Key("tornado.simd.sum", Dialect.CUDA, ""), Spelling.withHelper("tc_warp_sum($0)", "tc_warp_sum"));
         cuda("tornado.simd.shuffle_down", "__shfl_down_sync(0xffffffffu, $0, $1)");
+        cuda("tornado.simd.shuffle", "__shfl_sync(0xffffffffu, $0, $1)");
         cuda("tornado.simd.broadcast_first", "__shfl_sync(0xffffffffu, $0, 0)");
         cuda("tornado.simd.any", "(__any_sync(0xffffffffu, $0) != 0)");
         cuda("tornado.simd.all", "(__all_sync(0xffffffffu, $0) != 0)");
@@ -89,6 +90,9 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.fragment", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_fragment($0)", "tc_mma_fragment"));
         TABLE.put(new Key("tornado.mma.load_a", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a((const int *) $0, $1, 2)", "tc_mma_load_a"));
         TABLE.put(new Key("tornado.mma.load_b", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b((const int *) $0, $1)", "tc_mma_load_b"));
+        // From registers: the fragment is the int4 / int2 mma.sync reads, built from its lanes.
+        TABLE.put(new Key("tornado.mma.fragment_a", Dialect.CUDA, ""), Spelling.of("make_int4($0, $1, $2, $3)"));
+        TABLE.put(new Key("tornado.mma.fragment_b", Dialect.CUDA, ""), Spelling.of("make_int2($0, $1)"));
         // With a byte offset: the tile base moves by that many bytes (a warp's sub-tile).
         TABLE.put(new Key("tornado.mma.load_a.global", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_global((const unsigned short *) ($0), $1, $2, $3)", "tc_mma_load_a_global"));
         TABLE.put(new Key("tornado.mma.load_b.global", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_global((const unsigned short *) ($0), $1, $2, $3)", "tc_mma_load_b_global"));
@@ -110,6 +114,28 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.mma.m16n8k32_s8", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k32_s8($0, $1, $2)", "tc_mma_m16n8k32_s8"));
         TABLE.put(new Key("tornado.mma.store_int", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_store_int($0, (int *) ($1), $2, $3, $4)", "tc_mma_store_int"));
         TABLE.put(new Key("tornado.mma.m16n8k16_bf16", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k16_bf16($0, $1, $2)", "tc_mma_m16n8k16_bf16"));
+        // TF32 m16n8k8: f32 tiles read as ldmatrix b16 pairs (A row-major, B n-major), each value rounded to TF32.
+        TABLE.put(new Key("tornado.mma.load_a_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_a_tf32"));
+        TABLE.put(new Key("tornado.mma.load_b_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_tf32((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_b_tf32"));
+        TABLE.put(new Key("tornado.mma.fragment_a_tf32", Dialect.CUDA, ""), Spelling.withHelper("make_int4(tc_tf32($0), tc_tf32($1), tc_tf32($2), tc_tf32($3))", "tc_tf32"));
+        TABLE.put(new Key("tornado.mma.fragment_b_tf32", Dialect.CUDA, ""), Spelling.withHelper("make_int2(tc_tf32($0), tc_tf32($1))", "tc_tf32"));
+        TABLE.put(new Key("tornado.mma.m16n8k8_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k8_tf32($0, $1, $2)", "tc_mma_m16n8k8_tf32"));
+        TABLE.put(new Key("tornado.mma.round_local_tf32", Dialect.CUDA, ""), Spelling.withHelper("tc_round_local_tf32((float *) $0 + $1)", "tc_round_local_tf32"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 0)", "tc_mma_load_a_tf32_raw"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.unrounded.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_raw((const int *) $0, $2, $1 * 4, 1)", "tc_mma_load_a_tf32_raw"));
+        TABLE.put(new Key("tornado.mma.fragment_b_tf32.unrounded", Dialect.CUDA, ""), Spelling.of("make_int2(__float_as_int($0), __float_as_int($1))"));
+        TABLE.put(new Key("tornado.mma.load_a.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_a_swz"));
+        TABLE.put(new Key("tornado.mma.load_a_tf32.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_a_tf32_swz((const int *) $0, $2, $1 * 4)", "tc_mma_load_a_tf32_swz"));
+        TABLE.put(new Key("tornado.mma.load_b.pair", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair((const int *) ((const char *) $0 + $2), $1)", "tc_mma_load_b_pair"));
+        TABLE.put(new Key("tornado.mma.load_b.pair.swizzled", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_load_b_pair_swz((const int *) $0, $2, $1 * 2)", "tc_mma_load_b_pair_swz"));
+        TABLE.put(new Key("tornado.mma.pair_low", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
+        TABLE.put(new Key("tornado.mma.pair_high", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
+        // The same split for TF32 B pairs, named apart so that HIP allows it without matrix cores, as the rest of TF32.
+        TABLE.put(new Key("tornado.mma.pair_low_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).x, ($0).y)"));
+        TABLE.put(new Key("tornado.mma.pair_high_tf32", Dialect.CUDA, ""), Spelling.of("make_int2(($0).z, ($0).w)"));
+        TABLE.put(new Key("tornado.local.load_float4", Dialect.CUDA, ""), Spelling.of("(*(const float4 *) ((const float *) ($0) + ($1)))"));
+        TABLE.put(new Key("tornado.local.load_float4", Dialect.OPENCL, ""), Spelling.of("(*(__local const float4 *) ((__local const float *) ($0) + ($1)))"));
+        TABLE.put(new Key("tornado.local.load_float4", Dialect.METAL, ""), Spelling.of("(*(threadgroup const float4 *) ((threadgroup const float *) ($0) + ($1)))"));
         TABLE.put(new Key("tornado.mma.m16n8k32_e4m3", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k32_e4m3($0, $1, $2)", "tc_mma_m16n8k32_e4m3"));
         TABLE.put(new Key("tornado.mma.m16n8k32_e5m2", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k32_e5m2($0, $1, $2)", "tc_mma_m16n8k32_e5m2"));
         TABLE.put(new Key("tornado.mma.m16n8k16", Dialect.CUDA, ""), Spelling.withHelper("tc_mma_m16n8k16($0, $1, $2)", "tc_mma_m16n8k16"));
@@ -134,6 +160,8 @@ public final class Intrinsics {
         // Synchronisation.
         cuda("tornado.barrier.local", "__syncthreads()");
         cuda("tornado.barrier.global", "__syncthreads()");
+        // A compiler scheduling fence only: nothing to emit where the device compiler has no such hint.
+        cuda("tornado.sched_barrier", "((void) 0)");
         // Math, f32 then f64. Java semantics where CUDA differs (min/max with NaN and signed zeros).
         unaryMath("math.sqrt", "sqrtf", "sqrt");
         unaryMath("math.rsqrt", "rsqrtf", "rsqrt");
@@ -174,6 +202,41 @@ public final class Intrinsics {
         cudaTyped("math.abs", "i64", "($0 < 0 ? (long long) (0ull - (unsigned long long) $0) : $0)");
         openCl();
         metal();
+        // The lane and group come from the thread's linear index in its work-group, which is how the hardware
+        // forms warps (x fastest), so a 2D or 3D work-group splits into the same groups as its warps.
+        var cudaLinear = "(threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z))";
+        var openclLinear = "(get_local_id(0) + get_local_size(0) * (get_local_id(1) + get_local_size(1) * get_local_id(2)))";
+        var metalLinear = "(_thread_position_in_threadgroup.x + _local_size.x * (_thread_position_in_threadgroup.y + _local_size.y * _thread_position_in_threadgroup.z))";
+        fragments(Dialect.CUDA, "(int) (" + cudaLinear + " & 31)", "(int) (" + cudaLinear + " >> 5)", "", "", "", "");
+        fragments(Dialect.OPENCL, "(int) (" + openclLinear + " & 31)", "(int) (" + openclLinear + " >> 5)", "__global ", "__local ", "__global ", "__local ");
+        fragments(Dialect.METAL, "(int) (" + metalLinear + " & 31u)", "(int) (" + metalLinear + " >> 5)", "device ", "threadgroup ", "device ", "threadgroup ");
+        hip();
+    }
+
+    /**
+     * HIP C++ spellings where they differ from CUDA's; {@link #lookup} falls back to the CUDA row for
+     * every other intrinsic. A KernelContext warp is 32 lanes, which on a 64-wide wavefront is one half
+     * of it: shuffles name a width of 32, and votes read the half of the wavefront's ballot that holds
+     * the lane, so the results are those of a 32-lane warp at either width.
+     */
+    private static void hip() {
+        TABLE.put(new Key("tornado.simd.sum", Dialect.HIP, ""), Spelling.withHelper("tc_warp_sum($0)", "tc_warp_sum"));
+        hipRow("tornado.simd.shuffle_down", "__shfl_down($0, $1, 32)");
+        hipRow("tornado.simd.shuffle", "__shfl($0, $1, 32)");
+        hipRow("tornado.simd.broadcast_first", "__shfl($0, 0, 32)");
+        hipRow("tornado.sched_barrier", "__builtin_amdgcn_sched_barrier(0)");
+        TABLE.put(new Key("tornado.simd.any", Dialect.HIP, ""), Spelling.withHelper("(tc_warp_bits(__ballot($0)) != 0u)", "tc_warp_bits"));
+        TABLE.put(new Key("tornado.simd.all", Dialect.HIP, ""), Spelling.withHelper("(tc_warp_bits(__ballot($0)) == tc_warp_bits(__ballot(1)))", "tc_warp_bits"));
+        TABLE.put(new Key("tornado.simd.ballot", Dialect.HIP, ""), Spelling.withHelper("(int) tc_warp_bits(__ballot($0))", "tc_warp_bits"));
+        TABLE.put(new Key("tornado.dp4a", Dialect.HIP, ""),
+                Spelling.withHelper("tc_dp4a(*((const int *) ((const char *) $0 + $1)), *((const int *) ((const char *) $2 + $3)), $4)", "tc_dp4a"));
+        TABLE.put(new Key("tornado.dp4a.packed", Dialect.HIP, ""), Spelling.withHelper("tc_dp4a($0, $1, $2)", "tc_dp4a"));
+        TABLE.put(new Key("math.min", Dialect.HIP, "i64"), Spelling.withHelper("tc_llmin($0, $1)", "tc_llmin"));
+        TABLE.put(new Key("math.max", Dialect.HIP, "i64"), Spelling.withHelper("tc_llmax($0, $1)", "tc_llmax"));
+    }
+
+    private static void hipRow(String name, String template) {
+        TABLE.put(new Key(name, Dialect.HIP, ""), Spelling.of(template));
     }
 
     /** OpenCL C 1.2 spellings (OpenCL C specification, built-in functions). */
@@ -210,6 +273,8 @@ public final class Intrinsics {
         openclTyped("tornado.atomic.max", "i32", "atomic_max($&0, $1)");
         opencl("tornado.barrier.local", "barrier(CLK_LOCAL_MEM_FENCE)");
         opencl("tornado.barrier.global", "barrier(CLK_GLOBAL_MEM_FENCE)");
+        // AMD's OpenCL compiler has the same scheduling fence as HIP; other OpenCL compilers get nothing.
+        TABLE.put(new Key("tornado.sched_barrier", Dialect.OPENCL, ""), Spelling.withHelper("tc_sched_barrier()", "tc_sched_barrier"));
         // Math: OpenCL C built-ins are overloaded for float and double.
         for (var fn : new String[] { "sqrt", "rsqrt", "exp", "log", "sin", "cos", "tan", "tanh", "floor", "ceil", "rint", "atan", "asin", "acos", "sinh", "cosh", "asinh", "acosh",
                 "atanh", "cbrt", "log10" }) {
@@ -240,6 +305,34 @@ public final class Intrinsics {
         // abs returns the unsigned type in OpenCL C; Java keeps MIN_VALUE, which the cast back restores.
         openclTyped("math.abs", "i32", "($0 < 0 ? (int) (0u - (uint) $0) : $0)");
         openclTyped("math.abs", "i64", "($0 < 0 ? (long) (0ul - (ulong) $0) : $0)");
+    }
+
+    /**
+     * The generic matrix-fragment spellings (helper {@code tc_fragment}): a fragment group of 32 lanes on every
+     * dialect, the lane and group from the thread's linear index in its work-group. HIP uses the CUDA rows.
+     */
+    private static void fragments(Dialect d, String lane, String group, String g, String l, String gw, String lw) {
+        var h = "tc_fragment";
+        java.util.function.BiConsumer<String, String> put = (name, template) -> TABLE.put(new Key(name, d, ""), Spelling.withHelper(template, h));
+        TABLE.put(new Key("tornado.fragment.group_size", d, ""), Spelling.of("32"));
+        TABLE.put(new Key("tornado.fragment.group_id", d, ""), Spelling.of(group));
+        TABLE.put(new Key("tornado.fragment.group_lane", d, ""), Spelling.of(lane));
+        TABLE.put(new Key("tornado.fragment.elements", d, ""), Spelling.of("8"));
+        put.accept("tornado.fragment.zero", "tc_frag_fill(0.0f)");
+        put.accept("tornado.fragment.fill", "tc_frag_fill($0)");
+        for (var space : new String[][] { { "", "g", g }, { ".local", "l", l } }) {
+            var src = "(" + space[2] + "const unsigned short *) ($0)";
+            put.accept("tornado.fragment.load_a" + space[0], "tc_frag_load_a_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+            put.accept("tornado.fragment.load_b_k" + space[0], "tc_frag_load_bk_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+            put.accept("tornado.fragment.load_b_n" + space[0], "tc_frag_load_bn_" + space[1] + "(" + lane + ", " + src + ", $1, $2, $3)");
+        }
+        put.accept("tornado.fragment.mma", "tc_frag_mma($0, $1, $2)");
+        put.accept("tornado.fragment.store", "tc_frag_store_g(" + lane + ", $0, (" + gw + "float *) ($1), $2, $3, $4)");
+        put.accept("tornado.fragment.store.local", "tc_frag_store_l(" + lane + ", $0, (" + lw + "float *) ($1), $2, $3, $4)");
+        put.accept("tornado.fragment.row_of", "tc_frag_row_of(" + lane + ", $0)");
+        put.accept("tornado.fragment.col_of", "tc_frag_col_of(" + lane + ", $0)");
+        put.accept("tornado.fragment.get", "($0).v[$1]");
+        put.accept("tornado.fragment.set", "tc_frag_set($0, $1, $2)");
     }
 
     /** Metal Shading Language spellings (MSL specification); thread positions are the kernel's system-value parameters. */
@@ -284,9 +377,11 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.simdgroup_matrix.store_local", Dialect.METAL, ""), Spelling.withHelper("tc_simdgroup_store($0, $1, $2, $3)", "tc_simdgroup_matrix"));
         metal("tornado.barrier.local", "threadgroup_barrier(mem_flags::mem_threadgroup)");
         metal("tornado.barrier.global", "threadgroup_barrier(mem_flags::mem_device)");
+        metal("tornado.sched_barrier", "((void) 0)");
         // SIMD-group (warp) functions.
         metal("tornado.simd.sum", "simd_sum($0)");
         metal("tornado.simd.shuffle_down", "simd_shuffle_down($0, (ushort) $1)");
+        metal("tornado.simd.shuffle", "simd_shuffle($0, (ushort) $1)");
         metal("tornado.simd.broadcast_first", "simd_broadcast_first($0)");
         metal("tornado.simd.any", "(int) simd_any($0 != 0)");
         metal("tornado.simd.all", "(int) simd_all($0 != 0)");
@@ -346,7 +441,11 @@ public final class Intrinsics {
 
     /** Every template of {@code dialect} (what {@link Naming} scans for the names it calls). */
     static List<String> templates(Dialect dialect) {
-        return TABLE.entrySet().stream().filter(e -> e.getKey().dialect() == dialect).map(e -> e.getValue().template()).toList();
+        var own = TABLE.entrySet().stream().filter(e -> e.getKey().dialect() == dialect).map(e -> e.getValue().template());
+        if (dialect == Dialect.HIP) {
+            return java.util.stream.Stream.concat(own, templates(Dialect.CUDA).stream()).toList();
+        }
+        return own.toList();
     }
 
     /** The spelling of {@code name} for {@code dialect}, preferring a row for {@code type}. */
@@ -355,7 +454,11 @@ public final class Intrinsics {
         if (typed != null) {
             return Optional.of(typed);
         }
-        return Optional.ofNullable(TABLE.get(new Key(name, dialect, "")));
+        var untyped = TABLE.get(new Key(name, dialect, ""));
+        if (untyped == null && dialect == Dialect.HIP) {
+            return lookup(name, Dialect.CUDA, type);
+        }
+        return Optional.ofNullable(untyped);
     }
 
     /**

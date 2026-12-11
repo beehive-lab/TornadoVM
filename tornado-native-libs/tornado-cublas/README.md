@@ -54,6 +54,7 @@ used as the second argument of `taskGraph.libraryTask(id, factory, args...)`.
 | `cublasSgemmStridedBatched` | `cublasSgemmStridedBatched` | `FloatArray` | C[i] = α·op(A[i])·op(B[i]) + β·C[i] for a whole batch in one call; operand i lives at `base + i*stride` in one flat array |
 | `cublasGemmExFP16` | `cublasGemmEx` | `HalfFloatArray` in/out | FP16 GEMM with FP32 Tensor Core accumulation |
 | `cublasGemmExFP16FP32` | `cublasGemmEx` | `HalfFloatArray` in, `FloatArray` out | FP16 inputs, FP32 output (standard inference config) |
+| `cublasGemmExFP16FP32At` | `cublasGemmEx` | `HalfFloatArray` in, `FloatArray` out | As `cublasGemmExFP16FP32`, writing `C` from element `offsetC` on: several GEMMs fill side-by-side column blocks of one output (`ldc` the full row width). `C` is always read-write; an `offsetC` that is a multiple of 64 elements keeps the block aligned |
 | `CuBlasLt.ltMatmulFP32` | `cublasLtMatmul` | `FloatArray` | FP32 matmul (heuristic algorithm, plan cached per shape) |
 | `CuBlasLt.ltMatmulFP16` | `cublasLtMatmul` | `HalfFloatArray` | FP16 matmul, FP32 Tensor Core accumulation |
 | `CuBlasLt.ltMatmulBiasFP16` | `cublasLtMatmul` + `BIAS` | `HalfFloatArray` | C = op(A)·op(B) + bias, fused |
@@ -259,6 +260,9 @@ tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasSgemmT
 
 # FP16 GemmEx (FP16 and FP32 outputs)
 tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasGemmExFP16 512
+
+# FP16 GemmEx into column blocks of a shared output
+tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasGemmExFP16FP32At
 
 # User-owned cuBLAS workspace
 tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasWorkspace 256

@@ -99,6 +99,8 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
 
     void consumeFromDevice(Object... objects);
 
+    void consumeFromDevice(TornadoTaskGraphInterface producer, Object... objects);
+
     void consumeFromUnifiedMemory(Object... objects);
 
     void dump();
@@ -117,6 +119,17 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
 
     TornadoTaskGraphInterface execute(ExecutorFrame executionPackage);
 
+    /**
+     * Runs the task-graph like {@link #execute(ExecutorFrame)}, but may return while the device is
+     * still running it; {@link #waitOn()} waits. An implementation that cannot defer the wait
+     * waits with {@link #waitOn()} before returning.
+     */
+    default TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executionPackage) {
+        TornadoTaskGraphInterface graph = execute(executionPackage);
+        graph.waitOn();
+        return graph;
+    }
+
     void addTask(TaskPackage taskPackage);
 
     void addPrebuiltTask(TaskPackage taskPackage);
@@ -130,6 +143,12 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
     boolean isFinished();
 
     Set<Object> getArgumentsLookup();
+
+    /**
+     * Whether a task of this graph takes a device view. {@link #getArgumentsLookup()} cannot say: it
+     * only holds objects declared for a transfer, and a view usually has none.
+     */
+    boolean hasDeviceViews();
 
     Collection<?> getOutputs();
 

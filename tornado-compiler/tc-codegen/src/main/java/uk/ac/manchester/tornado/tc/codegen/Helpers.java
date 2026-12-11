@@ -38,7 +38,44 @@ final class Helpers {
         return CUDA.keySet();
     }
 
+    /**
+     * Rounds a float to TF32 for the TF32 MMA operands: to nearest, ties away from zero, as
+     * {@code cvt.rna.tf32.f32}. A finite value gets half a TF32 unit in the last place added; mma.sync
+     * ignores the low 13 bits of a .tf32 register, so it multiplies the rounded value. Infinities and
+     * NaNs pass unchanged. The add is predicated in place (one FSETP and one IADD on sm_80, where
+     * cvt.rna.tf32 takes about four). tc_tf32_exact also clears the low bits, for values stored back to
+     * memory. Guarded: several helpers use them.
+     */
+    private static final String TF32_COMMON_CUDA = """
+                    #ifndef TC_TF32_COMMON
+                    #define TC_TF32_COMMON
+                    __device__ static inline int tc_tf32(float x) {
+                      unsigned u = __float_as_uint(x);
+                      asm("{ .reg .pred p; .reg .f32 ax; abs.f32 ax, %1; setp.lt.f32 p, ax, 0f7F800000; @p add.u32 %0, %0, 4096; }" : "+r"(u) : "f"(x));
+                      return (int) u;
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x) & 0xffffe000u);
+                    }
+                    #endif
+                    """;
+
+    /** {@link #TF32_COMMON_CUDA} in C: add half a TF32 unit in the last place to the magnitude, then truncate; NaN and infinity unchanged. */
+    private static final String TF32_COMMON_HIP = """
+                    #ifndef TC_TF32_COMMON
+                    #define TC_TF32_COMMON
+                    __device__ static inline int tc_tf32(float x) {
+                      unsigned u = __float_as_uint(x);
+                      return (u & 0x7f800000u) == 0x7f800000u ? (int) u : (int) ((u + 0x1000u) & 0xffffe000u);
+                    }
+                    __device__ static inline float tc_tf32_exact(float x) {
+                      return __uint_as_float((unsigned) tc_tf32(x));
+                    }
+                    #endif
+                    """;
+
     private static final Map<String, String> CUDA = Map.ofEntries(
+            Map.entry("tc_fragment", fragmentCuda()),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -279,6 +316,110 @@ final class Helpers {
                       return d;
                     }
                     """),
+            // TF32 m16n8k8. A (row-major) and B (n-major) f32 tiles are read with ldmatrix as pairs of b16:
+            // a 32-bit element is one b16 pair, so lane l gets row l/4, element l%4 of each 8 x 4 sub-matrix.
+            Map.entry("tc_tf32", TF32_COMMON_CUDA),
+            Map.entry("tc_mma_load_a_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline int4 tc_mma_load_a_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned row = ((group & 1u) << 3) + (lane & 7u);
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + row * (unsigned) (k * 4) + ((group >> 1) << 4));
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline int2 tc_mma_load_b_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + (lane & 7u) * (unsigned) (k * 4) + (((lane >> 3) & 1u) << 4));
+                      int2 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0,%1}, [%2];" : "=r"(b.x), "=r"(b.y) : "r"(address));
+                      return make_int2(tc_tf32(__int_as_float(b.x)), tc_tf32(__int_as_float(b.y)));
+                    }
+                    """),
+            // A from a tile whose 16-byte chunks sit at o ^ (((o >> 7) & 7) << 4), o counted from the tile start.
+            Map.entry("tc_mma_load_a_swz", """
+                    __device__ static inline int4 tc_mma_load_a_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_swz", TF32_COMMON_CUDA + """
+                    __device__ static inline int4 tc_mma_load_a_tf32_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return make_int4(tc_tf32(__int_as_float(a.x)), tc_tf32(__int_as_float(a.y)), tc_tf32(__int_as_float(a.z)), tc_tf32(__int_as_float(a.w)));
+                    }
+                    """),
+            // Two B fragments from a row-major k x n tile (rows of rowBytes, a power of two), 16-byte chunks XOR-permuted by
+            // the row: chunk c of row r sits at chunk c ^ (r & 7). Lanes 0-15 read rows 0-15 of the chunk at byteOffset,
+            // lanes 16-31 those of the next chunk. The row is a shift, not a division: rowBytes is a power of two.
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned shift = (unsigned) (__ffs(rowBytes) - 1);
+                      unsigned o = (unsigned) byteOffset + (lane & 15u) * (unsigned) rowBytes + ((lane >> 4) << 4);
+                      o ^= ((o >> shift) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
+                      return b;
+                    }
+                    """),
+            // Two B fragments: lanes 0-15 address the 16 rows of the first k x 8 sub-tile, lanes 16-31 those of the second.
+            Map.entry("tc_mma_load_b_pair", """
+                    __device__ static inline int4 tc_mma_load_b_pair(const int *tile, int second) {
+                      unsigned lane = threadIdx.x & 31u;
+                      unsigned o = ((lane & 15u) << 4) + ((lane & 16u) ? (unsigned) second : 0u);
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 b;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(b.x), "=r"(b.y), "=r"(b.z), "=r"(b.w) : "r"(address));
+                      return b;
+                    }
+                    """),
+            // Rounds four floats of a local array to TF32 in place (one 16-byte load and store).
+            Map.entry("tc_round_local_tf32", TF32_COMMON_CUDA + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      float4 v = *(float4 *) p;
+                      *(float4 *) p = make_float4(tc_tf32_exact(v.x), tc_tf32_exact(v.y), tc_tf32_exact(v.z), tc_tf32_exact(v.w));
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, group = lane >> 3;
+                      unsigned o = (unsigned) byteOffset + (((group & 1u) << 3) + (lane & 7u)) * (unsigned) rowBytes + ((group >> 1) << 4);
+                      if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                      unsigned address = (unsigned) __cvta_generic_to_shared((const char *) tile + o);
+                      int4 a;
+                      asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                   : "=r"(a.x), "=r"(a.y), "=r"(a.z), "=r"(a.w) : "r"(address));
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k8_tf32", """
+                    __device__ static inline float4 tc_mma_m16n8k8_tf32(int4 a, int2 b, float4 c) {
+                      float4 d;
+                      asm volatile("mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"
+                                   : "=f"(d.x), "=f"(d.y), "=f"(d.z), "=f"(d.w)
+                                   : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b.x), "r"(b.y), "f"(c.x), "f"(c.y), "f"(c.z), "f"(c.w));
+                      return d;
+                    }
+                    """),
             Map.entry("tc_mma_m16n8k16", """
                     __device__ static inline float4 tc_mma_m16n8k16(int4 a, int2 b, float4 c) {
                       float4 d;
@@ -358,10 +499,581 @@ final class Helpers {
                     """));
 
     /**
+     * What every HIP MMA helper builds on: the matrix-core family of the target (from the architecture
+     * macros hipRTC defines), the operand vector types, fetching a k-word of the A and B fragments from
+     * the lane that holds it, and moving a result into the PTX C/D layout. Guarded, so that a kernel with
+     * several MMA helpers defines it once.
+     */
+    private static final String MMA_COMMON = """
+                    #ifndef TC_MMA_COMMON
+                    #define TC_MMA_COMMON
+                    #if defined(__gfx908__) || defined(__gfx90a__) || defined(__gfx940__) || defined(__gfx941__) || defined(__gfx942__) || defined(__gfx950__)
+                    #define TC_MFMA 1
+                    #elif defined(__GFX11__)
+                    #define TC_WMMA11 1
+                    #elif defined(__gfx1200__) || defined(__gfx1201__)
+                    #define TC_WMMA12 1
+                    #elif defined(__gfx1250__)
+                    #define TC_WMMA1250 1
+                    #else
+                    #error "KernelContext MMA: no matrix-core lowering for this GPU architecture"
+                    #endif
+                    typedef _Float16 tc_h4_t __attribute__((ext_vector_type(4)));
+                    typedef _Float16 tc_h8_t __attribute__((ext_vector_type(8)));
+                    typedef _Float16 tc_h16_t __attribute__((ext_vector_type(16)));
+                    typedef short tc_s2_t __attribute__((ext_vector_type(2)));
+                    typedef short tc_s4_t __attribute__((ext_vector_type(4)));
+                    typedef short tc_s8_t __attribute__((ext_vector_type(8)));
+                    typedef short tc_s16_t __attribute__((ext_vector_type(16)));
+                    typedef float tc_f4_t __attribute__((ext_vector_type(4)));
+                    typedef float tc_f8_t __attribute__((ext_vector_type(8)));
+                    typedef int tc_i2_t __attribute__((ext_vector_type(2)));
+                    typedef int tc_i4_t __attribute__((ext_vector_type(4)));
+                    typedef int tc_i8_t __attribute__((ext_vector_type(8)));
+                    #if defined(TC_WMMA1250)
+                    typedef __bf16 tc_b16_t __attribute__((ext_vector_type(16)));
+                    #endif
+                    // A fragment lives in the registers of a 32-lane warp in the PTX m16n8 layouts: register i of lane
+                    // 4g + t holds k-word 4(i/2) + t of row g + 8(i%2) of A; register j holds k-word 4j + t of column g of
+                    // B. A k-word is 2 halves (k16 shapes) or 4 bytes (k32 shapes). These fetch k-word w = 4wq + wl of a
+                    // row of A or a column of B from the lane of the calling warp that holds it.
+                    __device__ static inline int tc_mma_lane(int l) {
+                      return (int) (__lane_id() & ~31u) + l;
+                    }
+                    __device__ static inline int tc_mma_a_word(int4 a, int r, int wq, int wl) {
+                      int src = tc_mma_lane(4 * (r & 7) + wl);
+                      int lo = __shfl(wq ? a.z : a.x, src), hi = __shfl(wq ? a.w : a.y, src);
+                      return r < 8 ? lo : hi;
+                    }
+                    __device__ static inline int tc_mma_a_word_any(int4 a, int r, int wq, int wl) {
+                      int src = tc_mma_lane(4 * (r & 7) + wl);
+                      int x = __shfl(a.x, src), y = __shfl(a.y, src), z = __shfl(a.z, src), w = __shfl(a.w, src);
+                      return wq ? (r < 8 ? z : w) : (r < 8 ? x : y);
+                    }
+                    __device__ static inline int tc_mma_b_word(int2 b, int n, int wq, int wl) {
+                      return __shfl(wq ? b.y : b.x, tc_mma_lane(4 * (n & 7) + wl));
+                    }
+                    __device__ static inline int tc_mma_b_word_any(int2 b, int n, int wq, int wl) {
+                      int src = tc_mma_lane(4 * (n & 7) + wl);
+                      int x = __shfl(b.x, src), y = __shfl(b.y, src);
+                      return wq ? y : x;
+                    }
+                    // Element e of the calling lane's C/D fragment is row g + 8(e/2), column 2t + e%2 of the 16 x 8 tile.
+                    __device__ static inline int tc_mma_row(int e) {
+                      return (int) ((__lane_id() & 31u) >> 2) + 8 * (e >> 1);
+                    }
+                    __device__ static inline int tc_mma_col(int e) {
+                      return 2 * (int) (__lane_id() & 3u) + (e & 1);
+                    }
+                    // Four FP8 values (one k-word) as halves, exactly (every E4M3 and E5M2 value is a half).
+                    __device__ static inline _Float16 tc_mma_e4m3(unsigned b) {
+                      unsigned x = (b >> 3) & 15u, m = b & 7u;
+                      float v = x == 0u ? (float) m * 0x1p-9f : (x == 15u && m == 7u) ? __int_as_float(0x7fc00000) : __uint_as_float(((x + 120u) << 23) | (m << 20));
+                      return (_Float16) ((b & 0x80u) ? -v : v);
+                    }
+                    __device__ static inline _Float16 tc_mma_e5m2(unsigned b) {
+                      return __builtin_bit_cast(_Float16, (unsigned short) (b << 8));
+                    }
+                    template <bool E4M3> __device__ static inline tc_h4_t tc_mma_fp8_word(int w) {
+                      unsigned u = (unsigned) w;
+                      tc_h4_t h;
+                      for (int e = 0; e < 4; e++) {
+                        unsigned b = (u >> (8 * e)) & 0xffu;
+                        h[e] = E4M3 ? tc_mma_e4m3(b) : tc_mma_e5m2(b);
+                      }
+                      return h;
+                    }
+                    #if defined(TC_MFMA)
+                    // Each 32-lane warp computes its 16 x 8 tile as eight 4 x 4 blocks of the 4x4 MFMA instructions, which
+                    // keep every block within four lanes: a warp's data never meets another warp's, so the wavefront's
+                    // other half may be idle. Lane 4(2bm + bn) + x supplies row 4bm + x of A and column 4bn + x of B for
+                    // block (bm, bn), and receives column 4bn + x of its result.
+                    __device__ static inline int tc_mfma_row() {
+                      int l = (int) (__lane_id() & 31u);
+                      return 4 * (l >> 3) + (l & 3);
+                    }
+                    __device__ static inline int tc_mfma_col() {
+                      int l = (int) (__lane_id() & 31u);
+                      return 4 * ((l >> 2) & 1) + (l & 3);
+                    }
+                    template <typename V, typename T> __device__ static inline T tc_mfma_out(V d, int e) {
+                      int row = tc_mma_row(e), col = tc_mma_col(e);
+                      int src = tc_mma_lane(4 * (2 * (row >> 2) + (col >> 2)) + (col & 3));
+                      T x = __shfl(d[0], src), y = __shfl(d[1], src), z = __shfl(d[2], src), w = __shfl(d[3], src);
+                      int i = row & 3;
+                      return i == 0 ? x : i == 1 ? y : i == 2 ? z : w;
+                    }
+                    #elif defined(TC_WMMA11)
+                    // One warp is the whole wavefront and computes a 16 x 16 tile with one WMMA instruction; B is the
+                    // warp's 16 x 8 tile padded with zero columns. Lane l supplies row l % 16 of A and column l % 16 of B
+                    // (every k), and receives column l % 16 of rows 2i + l / 16 of the result.
+                    template <typename V, typename T> __device__ static inline T tc_wmma_out(V d, int e) {
+                      int row = tc_mma_row(e), col = tc_mma_col(e), src = col + 16 * (row & 1), hi = 4 * (e >> 1);
+                      T x = __shfl(d[hi], src), y = __shfl(d[hi + 1], src), z = __shfl(d[hi + 2], src), w = __shfl(d[hi + 3], src);
+                      int i = (row >> 1) & 3;
+                      return i == 0 ? x : i == 1 ? y : i == 2 ? z : w;
+                    }
+                    #elif defined(TC_WMMA12) || defined(TC_WMMA1250)
+                    // As on RDNA3, but lane l supplies k = 8(l / 16) .. 8(l / 16) + 7 of row l % 16 of A and of column
+                    // l % 16 of B, and receives column l % 16 of rows 8(l / 16) + i of the result. gfx1250's longer
+                    // forms repeat that every 16 k: lane l holds k = 16j + 8(l / 16) .. 16j + 8(l / 16) + 7 for each j.
+                    template <typename V, typename T> __device__ static inline T tc_wmma_out(V d, int e) {
+                      int row = tc_mma_row(e), col = tc_mma_col(e), src = col + 16 * (row >> 3);
+                      T v[8];
+                      for (int i = 0; i < 8; i++) {
+                        v[i] = __shfl(d[i], src);
+                      }
+                      T r = v[0];
+                      for (int i = 1; i < 8; i++) {
+                        r = (row & 7) == i ? v[i] : r;
+                      }
+                      return r;
+                    }
+                    #endif
+                    #if defined(TC_WMMA1250)
+                    // The A and B operands of gfx1250's 16x16x64 8-bit forms for a k32 fragment pair (k 32-63 zero): lane
+                    // l holds k-words 2(l / 16), 2(l / 16) + 1, 4 + 2(l / 16) and 5 + 2(l / 16) of row l % 16 of A and of
+                    // column l % 16 of B, the columns past the warp's 8 being zero.
+                    __device__ static inline void tc_wmma1250_k32(int4 a, int2 b, tc_i8_t &av, tc_i8_t &bv) {
+                      int l = (int) __lane_id(), m = l & 15, half = l >> 4;
+                      av = {};
+                      bv = {};
+                      for (int kb = 0; kb < 2; kb++) {
+                        for (int h = 0; h < 2; h++) {
+                          av[2 * kb + h] = tc_mma_a_word(a, m, kb, 2 * half + h);
+                          int bword = tc_mma_b_word(b, m, kb, 2 * half + h);
+                          bv[2 * kb + h] = m < 8 ? bword : 0;
+                        }
+                      }
+                    }
+                    #endif
+                    // D = A x B + C for 16-bit inputs (m16n8k16): CVT names the half or bfloat16 vector types.
+                    template <bool BF16> __device__ static inline float4 tc_mma_k16(int4 a, int2 b, float4 c) {
+                    #if defined(TC_MFMA)
+                      int ra = tc_mfma_row(), cb = tc_mfma_col();
+                      tc_f4_t d = {0.0f, 0.0f, 0.0f, 0.0f};
+                    #if defined(__gfx908__)
+                      if (BF16) {
+                        for (int w = 0; w < 8; w++) {
+                          tc_s2_t av = __builtin_bit_cast(tc_s2_t, tc_mma_a_word(a, ra, w >> 2, w & 3));
+                          tc_s2_t bv = __builtin_bit_cast(tc_s2_t, tc_mma_b_word(b, cb, w >> 2, w & 3));
+                          d = __builtin_amdgcn_mfma_f32_4x4x2bf16(av, bv, d, 0, 0, 0);
+                        }
+                      } else
+                    #endif
+                      for (int s = 0; s < 4; s++) {
+                        tc_i2_t av = {tc_mma_a_word(a, ra, s >> 1, (2 * s) & 3), tc_mma_a_word(a, ra, s >> 1, (2 * s + 1) & 3)};
+                        tc_i2_t bv = {tc_mma_b_word(b, cb, s >> 1, (2 * s) & 3), tc_mma_b_word(b, cb, s >> 1, (2 * s + 1) & 3)};
+                    #if !defined(__gfx908__)
+                        if (BF16) {
+                          d = __builtin_amdgcn_mfma_f32_4x4x4bf16_1k(__builtin_bit_cast(tc_s4_t, av), __builtin_bit_cast(tc_s4_t, bv), d, 0, 0, 0);
+                        } else
+                    #endif
+                        {
+                          d = __builtin_amdgcn_mfma_f32_4x4x4f16(__builtin_bit_cast(tc_h4_t, av), __builtin_bit_cast(tc_h4_t, bv), d, 0, 0, 0);
+                        }
+                      }
+                      return make_float4(c.x + tc_mfma_out<tc_f4_t, float>(d, 0), c.y + tc_mfma_out<tc_f4_t, float>(d, 1), c.z + tc_mfma_out<tc_f4_t, float>(d, 2),
+                          c.w + tc_mfma_out<tc_f4_t, float>(d, 3));
+                    #elif defined(TC_WMMA11)
+                      int l = (int) __lane_id(), m = l & 15;
+                      tc_i8_t aw, bw;
+                      for (int w = 0; w < 8; w++) {
+                        aw[w] = tc_mma_a_word(a, m, w >> 2, w & 3);
+                        int bword = tc_mma_b_word(b, m, w >> 2, w & 3);
+                        bw[w] = m < 8 ? bword : 0;
+                      }
+                      tc_f8_t z = {};
+                      tc_f8_t d = BF16 ? __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32(__builtin_bit_cast(tc_s16_t, aw), __builtin_bit_cast(tc_s16_t, bw), z)
+                                       : __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(__builtin_bit_cast(tc_h16_t, aw), __builtin_bit_cast(tc_h16_t, bw), z);
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #elif defined(TC_WMMA12)
+                      int l = (int) __lane_id(), m = l & 15, wq = l >> 4;
+                      tc_i4_t aw, bw;
+                      for (int j = 0; j < 4; j++) {
+                        aw[j] = tc_mma_a_word_any(a, m, wq, j);
+                        int bword = tc_mma_b_word_any(b, m, wq, j);
+                        bw[j] = m < 8 ? bword : 0;
+                      }
+                      tc_f8_t z = {};
+                      tc_f8_t d = BF16 ? __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(__builtin_bit_cast(tc_s8_t, aw), __builtin_bit_cast(tc_s8_t, bw), z)
+                                       : __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(__builtin_bit_cast(tc_h8_t, aw), __builtin_bit_cast(tc_h8_t, bw), z);
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #elif defined(TC_WMMA1250)
+                      // 16x16x32 with k 16-31 zero: the first 8 values of each lane are the RDNA4 operand.
+                      int l = (int) __lane_id(), m = l & 15, wq = l >> 4;
+                      tc_i8_t aw = {}, bw = {};
+                      for (int j = 0; j < 4; j++) {
+                        aw[j] = tc_mma_a_word_any(a, m, wq, j);
+                        int bword = tc_mma_b_word_any(b, m, wq, j);
+                        bw[j] = m < 8 ? bword : 0;
+                      }
+                      tc_f8_t z = {};
+                      tc_f8_t d = BF16 ? __builtin_amdgcn_wmma_f32_16x16x32_bf16(false, __builtin_bit_cast(tc_b16_t, aw), false, __builtin_bit_cast(tc_b16_t, bw), (short) 0, z, false, false)
+                                       : __builtin_amdgcn_wmma_f32_16x16x32_f16(false, __builtin_bit_cast(tc_h16_t, aw), false, __builtin_bit_cast(tc_h16_t, bw), (short) 0, z, false, false);
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #endif
+                    }
+                    // D = A x B + C for FP8 inputs (m16n8k32), widened exactly to halves and multiplied as halves.
+                    template <bool E4M3> __device__ static inline float4 tc_mma_k32_fp8(int4 a, int2 b, float4 c) {
+                    #if defined(TC_MFMA)
+                      int ra = tc_mfma_row(), cb = tc_mfma_col();
+                      tc_f4_t d = {0.0f, 0.0f, 0.0f, 0.0f};
+                      for (int w = 0; w < 8; w++) {
+                        tc_h4_t av = tc_mma_fp8_word<E4M3>(tc_mma_a_word(a, ra, w >> 2, w & 3));
+                        tc_h4_t bv = tc_mma_fp8_word<E4M3>(tc_mma_b_word(b, cb, w >> 2, w & 3));
+                        d = __builtin_amdgcn_mfma_f32_4x4x4f16(av, bv, d, 0, 0, 0);
+                      }
+                      return make_float4(c.x + tc_mfma_out<tc_f4_t, float>(d, 0), c.y + tc_mfma_out<tc_f4_t, float>(d, 1), c.z + tc_mfma_out<tc_f4_t, float>(d, 2),
+                          c.w + tc_mfma_out<tc_f4_t, float>(d, 3));
+                    #elif defined(TC_WMMA11)
+                      int l = (int) __lane_id(), m = l & 15;
+                      tc_f8_t d = {};
+                      for (int kb = 0; kb < 2; kb++) {
+                        tc_h16_t av, bv;
+                        for (int j = 0; j < 4; j++) {
+                          tc_h4_t ah = tc_mma_fp8_word<E4M3>(tc_mma_a_word(a, m, kb, j));
+                          tc_h4_t bh = tc_mma_fp8_word<E4M3>(tc_mma_b_word(b, m, kb, j));
+                          for (int e = 0; e < 4; e++) {
+                            av[4 * j + e] = ah[e];
+                            bv[4 * j + e] = m < 8 ? bh[e] : (_Float16) 0.0f;
+                          }
+                        }
+                        d = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(av, bv, d);
+                      }
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #elif defined(TC_WMMA12)
+                      int l = (int) __lane_id(), m = l & 15, half = l >> 4;
+                      tc_f8_t d = {};
+                      for (int kb = 0; kb < 2; kb++) {
+                        tc_h8_t av, bv;
+                        for (int h = 0; h < 2; h++) {
+                          tc_h4_t ah = tc_mma_fp8_word<E4M3>(tc_mma_a_word(a, m, kb, 2 * half + h));
+                          tc_h4_t bh = tc_mma_fp8_word<E4M3>(tc_mma_b_word(b, m, kb, 2 * half + h));
+                          for (int e = 0; e < 4; e++) {
+                            av[4 * h + e] = ah[e];
+                            bv[4 * h + e] = m < 8 ? bh[e] : (_Float16) 0.0f;
+                          }
+                        }
+                        d = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(av, bv, d);
+                      }
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #elif defined(TC_WMMA1250)
+                      // gfx1250 multiplies E4M3 (fp8) and E5M2 (bf8) natively.
+                      tc_i8_t av, bv;
+                      tc_wmma1250_k32(a, b, av, bv);
+                      tc_f8_t z = {};
+                      tc_f8_t d = E4M3 ? __builtin_amdgcn_wmma_f32_16x16x64_fp8_fp8(av, bv, (short) 0, z, false, false)
+                                       : __builtin_amdgcn_wmma_f32_16x16x64_bf8_bf8(av, bv, (short) 0, z, false, false);
+                      return make_float4(c.x + tc_wmma_out<tc_f8_t, float>(d, 0), c.y + tc_wmma_out<tc_f8_t, float>(d, 1), c.z + tc_wmma_out<tc_f8_t, float>(d, 2),
+                          c.w + tc_wmma_out<tc_f8_t, float>(d, 3));
+                    #endif
+                    }
+                    #endif
+                    """;
+
+    /**
+     * HIP helpers where the CUDA one does not apply; every other helper is the CUDA one, since HIP C++
+     * accepts it unchanged. The warp operations name their width: a KernelContext warp is 32 lanes.
+     */
+    private static final Map<String, String> HIP = Map.ofEntries(
+            Map.entry("tc_fragment", fragmentHip()),
+            Map.entry("tc_warp_sum", """
+                    __device__ static inline float tc_warp_sum(float v) {
+                      for (int lane = 16; lane > 0; lane >>= 1) v += __shfl_xor(v, lane, 32);
+                      return v;
+                    }
+                    """),
+            // The 32 ballot bits of the lane's warp: the low half of a 64-wide wavefront's ballot for
+            // lanes 0-31, the high half for lanes 32-63 (all of it on a 32-wide wavefront).
+            Map.entry("tc_warp_bits", """
+                    __device__ static inline unsigned tc_warp_bits(unsigned long long ballot) {
+                      return (unsigned) (ballot >> (__lane_id() & 32u));
+                    }
+                    """),
+            // Signed int8 dot product of the four bytes of a and b, plus c (CUDA's __dp4a).
+            Map.entry("tc_dp4a", """
+                    __device__ static inline int tc_dp4a(int a, int b, int c) {
+                      return c + (int) (signed char) a * (int) (signed char) b + (int) (signed char) (a >> 8) * (int) (signed char) (b >> 8)
+                          + (int) (signed char) (a >> 16) * (int) (signed char) (b >> 16) + (int) (a >> 24) * (int) (b >> 24);
+                    }
+                    """),
+            // cp.async as a plain copy: the slot is written before the copying thread reaches its wait, so
+            // commit and wait have nothing to do (the barrier after the wait publishes it to the block).
+            Map.entry("tc_cp_async_4", """
+                    __device__ static inline void tc_cp_async_4(int *dst, const char *src) {
+                      *dst = *(const int *) src;
+                    }
+                    """),
+            Map.entry("tc_cp_async_16", """
+                    __device__ static inline void tc_cp_async_16(int *dst, const char *src) {
+                      *(int4 *) dst = *(const int4 *) src;
+                    }
+                    """),
+            Map.entry("tc_cp_async_commit", """
+                    __device__ static inline void tc_cp_async_commit() {
+                    }
+                    """),
+            Map.entry("tc_cp_async_wait", """
+                    __device__ static inline void tc_cp_async_wait(int n) {
+                    }
+                    """),
+            // Tensor-core MMA on AMD matrix cores. Fragments keep the PTX m16n8 layouts KernelContext documents
+            // (the loads read what ldmatrix and movmatrix would); mma moves them into the operand layouts of
+            // MFMA (CDNA, 4x4 blocks within each warp) or WMMA (RDNA3, RDNA4, gfx1250) and the result back.
+            Map.entry("tc_mma_load_a", """
+                    // A: a 16 x k row-major tile of elementBytes-wide elements, as ldmatrix .x4 reads it: register j holds
+                    // row 8(j%2) + g, bytes 16(j/2) + 4t of the tile.
+                    __device__ static inline int4 tc_mma_load_a(const int *tile, int k, int elementBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u, row = (unsigned) (k * elementBytes);
+                      const char *p = (const char *) tile + 4u * t;
+                      int4 a;
+                      a.x = *(const int *) (p + g * row);
+                      a.y = *(const int *) (p + (g + 8u) * row);
+                      a.z = *(const int *) (p + g * row + 16u);
+                      a.w = *(const int *) (p + (g + 8u) * row + 16u);
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_load_b", """
+                    // B: a k x 8 row-major tile of 16-bit pairs (rows of 16 bytes), as ldmatrix .x2 .trans reads it: register
+                    // j holds column g of rows 8j + 2t and 8j + 2t + 1.
+                    __device__ static inline int2 tc_mma_load_b(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const unsigned short *p = (const unsigned short *) tile + g;
+                      int2 b;
+                      b.x = (int) (p[16u * t] | ((unsigned) p[16u * t + 8u] << 16));
+                      b.y = (int) (p[16u * t + 64u] | ((unsigned) p[16u * t + 72u] << 16));
+                      return b;
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_swizzled", """
+                    // As tc_mma_load_b from a tile whose rows were stored with the stride-32 swizzle (row r of the second
+                    // 8-row half at bytes 128 + 16(r ^ 1)).
+                    __device__ static inline int2 tc_mma_load_b_swizzled(const void *tile, int k, int byteOffset) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const unsigned char *p = (const unsigned char *) tile + byteOffset + 2u * g;
+                      int2 b;
+                      b.x = (int) (*(const unsigned short *) (p + 32u * t) | ((unsigned) *(const unsigned short *) (p + 32u * t + 16u) << 16));
+                      b.y = (int) (*(const unsigned short *) (p + 128u + ((32u * t) ^ 16u)) | ((unsigned) *(const unsigned short *) (p + 128u + ((32u * t + 16u) ^ 16u)) << 16));
+                      return b;
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_global", """
+                    // B from global memory: register i holds column col + g of rows row + 8i + 2t and the next one.
+                    __device__ static inline int2 tc_mma_load_b_global(const unsigned short *b, int row, int col, int ld) {
+                      unsigned lane = threadIdx.x & 31u;
+                      long long l = ld;
+                      const unsigned short *p = b + (long long) (row + 2 * (int) (lane & 3u)) * l + col + (int) (lane >> 2);
+                      int2 r;
+                      r.x = (int) (p[0] | ((unsigned) p[l] << 16));
+                      r.y = (int) (p[8 * l] | ((unsigned) p[9 * l] << 16));
+                      return r;
+                    }
+                    """),
+            // TF32 m16n8k8 without matrix instructions: the loads read what ldmatrix would, and the product is
+            // FP32 arithmetic on the TF32-rounded operands, each lane fetching the A and B values it needs.
+            Map.entry("tc_tf32", TF32_COMMON_HIP),
+            Map.entry("tc_mma_load_a_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline int4 tc_mma_load_a_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const float *p = (const float *) tile + t;
+                      return make_int4(tc_tf32(p[g * k]), tc_tf32(p[(g + 8u) * k]), tc_tf32(p[g * k + 4u]), tc_tf32(p[(g + 8u) * k + 4u]));
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline int2 tc_mma_load_b_tf32(const int *tile, int k) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const float *p = (const float *) tile + g * k + t;
+                      return make_int2(tc_tf32(p[0]), tc_tf32(p[4]));
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_swz", """
+                    // As the CUDA helper, without ldmatrix: register j holds row 8(j%2) + g, bytes 16(j/2) + 4t, each chunk XOR-permuted.
+                    __device__ static inline int4 tc_mma_load_a_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int4 a;
+                      int *r = (int *) &a;
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        o ^= ((o >> 7) & 7u) << 4;
+                        r[j] = *(const int *) ((const char *) tile + o);
+                      }
+                      return a;
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_swz", TF32_COMMON_HIP + """
+                    __device__ static inline int4 tc_mma_load_a_tf32_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        o ^= ((o >> 7) & 7u) << 4;
+                        v[j] = tc_tf32(*(const float *) ((const char *) tile + o));
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_a_tf32_raw", """
+                    __device__ static inline int4 tc_mma_load_a_tf32_raw(const int *tile, int byteOffset, int rowBytes, int swizzled) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      int v[4];
+                      for (unsigned j = 0; j < 4u; j++) {
+                        unsigned o = (unsigned) byteOffset + (g + 8u * (j & 1u)) * (unsigned) rowBytes + 16u * (j >> 1) + 4u * t;
+                        if (swizzled) o ^= ((o >> 7) & 7u) << 4;
+                        v[j] = *(const int *) ((const char *) tile + o);
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_round_local_tf32", TF32_COMMON_HIP + """
+                    __device__ static inline void tc_round_local_tf32(float *p) {
+                      for (int lane4 = 0; lane4 < 4; lane4++) p[lane4] = tc_tf32_exact(p[lane4]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_pair_swz", """
+                    // As the CUDA helper, without ldmatrix: fragment frag (chunk frag), register j holds column g of rows 8j + 2t and
+                    // 8j + 2t + 1, each read at its row's XOR-permuted chunk.
+                    __device__ static inline int4 tc_mma_load_b_pair_swz(const int *tile, int byteOffset, int rowBytes) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u, shift = (unsigned) (__ffs(rowBytes) - 1);
+                      int v[4];
+                      for (unsigned frag = 0; frag < 2u; frag++) {
+                        for (unsigned j = 0; j < 2u; j++) {
+                          unsigned short half16[2];
+                          for (unsigned elem = 0; elem < 2u; elem++) {
+                            unsigned o = (unsigned) byteOffset + (8u * j + 2u * t + elem) * (unsigned) rowBytes + 16u * frag;
+                            o ^= ((o >> shift) & 7u) << 4;
+                            half16[elem] = *(const unsigned short *) ((const char *) tile + o + 2u * g);
+                          }
+                          v[2 * frag + j] = (int) (half16[0] | ((unsigned) half16[1] << 16));
+                        }
+                      }
+                      return make_int4(v[0], v[1], v[2], v[3]);
+                    }
+                    """),
+            Map.entry("tc_mma_load_b_pair", """
+                    // Two tc_mma_load_b reads: register j of a fragment holds column g of rows 8j + 2t and 8j + 2t + 1.
+                    __device__ static inline int4 tc_mma_load_b_pair(const int *tile, int second) {
+                      unsigned lane = threadIdx.x & 31u, g = lane >> 2, t = lane & 3u;
+                      const unsigned short *p = (const unsigned short *) tile + g;
+                      const unsigned short *q = (const unsigned short *) ((const char *) tile + second) + g;
+                      return make_int4((int) (p[16u * t] | ((unsigned) p[16u * t + 8u] << 16)), (int) (p[16u * t + 64u] | ((unsigned) p[16u * t + 72u] << 16)),
+                                       (int) (q[16u * t] | ((unsigned) q[16u * t + 8u] << 16)), (int) (q[16u * t + 64u] | ((unsigned) q[16u * t + 72u] << 16)));
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k8_tf32", """
+                    __device__ static inline float4 tc_mma_m16n8k8_tf32(int4 a, int2 b, float4 c) {
+                      int lane = (int) (threadIdx.x & 31u), g = lane >> 2, t = lane & 3;
+                      float4 d = c;
+                      for (int kk = 0; kk < 8; kk++) {
+                        int lo = kk < 4, q = kk & 3;
+                        float a0 = __int_as_float(__shfl(lo ? a.x : a.z, 4 * g + q, 32));
+                        float a1 = __int_as_float(__shfl(lo ? a.y : a.w, 4 * g + q, 32));
+                        float b0 = __int_as_float(__shfl(lo ? b.x : b.y, 8 * t + q, 32));
+                        float b1 = __int_as_float(__shfl(lo ? b.x : b.y, 8 * t + 4 + q, 32));
+                        d.x += a0 * b0;
+                        d.y += a0 * b1;
+                        d.z += a1 * b0;
+                        d.w += a1 * b1;
+                      }
+                      return d;
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k16", MMA_COMMON + """
+                    __device__ static inline float4 tc_mma_m16n8k16(int4 a, int2 b, float4 c) {
+                      return tc_mma_k16<false>(a, b, c);
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k16_bf16", MMA_COMMON + """
+                    __device__ static inline float4 tc_mma_m16n8k16_bf16(int4 a, int2 b, float4 c) {
+                      return tc_mma_k16<true>(a, b, c);
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k32_s8", MMA_COMMON + """
+                    __device__ static inline int4 tc_mma_m16n8k32_s8(int4 a, int2 b, int4 c) {
+                    #if defined(TC_MFMA)
+                      int ra = tc_mfma_row(), cb = tc_mfma_col();
+                      tc_i4_t d = {0, 0, 0, 0};
+                      for (int w = 0; w < 8; w++) {
+                        d = __builtin_amdgcn_mfma_i32_4x4x4i8(tc_mma_a_word(a, ra, w >> 2, w & 3), tc_mma_b_word(b, cb, w >> 2, w & 3), d, 0, 0, 0);
+                      }
+                      return make_int4(c.x + tc_mfma_out<tc_i4_t, int>(d, 0), c.y + tc_mfma_out<tc_i4_t, int>(d, 1), c.z + tc_mfma_out<tc_i4_t, int>(d, 2), c.w + tc_mfma_out<tc_i4_t, int>(d, 3));
+                    #elif defined(TC_WMMA11)
+                      int l = (int) __lane_id(), m = l & 15;
+                      tc_i8_t d = {};
+                      for (int kb = 0; kb < 2; kb++) {
+                        tc_i4_t av, bv;
+                        for (int j = 0; j < 4; j++) {
+                          av[j] = tc_mma_a_word(a, m, kb, j);
+                          int bword = tc_mma_b_word(b, m, kb, j);
+                          bv[j] = m < 8 ? bword : 0;
+                        }
+                        d = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, av, true, bv, d, false);
+                      }
+                      return make_int4(c.x + tc_wmma_out<tc_i8_t, int>(d, 0), c.y + tc_wmma_out<tc_i8_t, int>(d, 1), c.z + tc_wmma_out<tc_i8_t, int>(d, 2), c.w + tc_wmma_out<tc_i8_t, int>(d, 3));
+                    #elif defined(TC_WMMA12)
+                      int l = (int) __lane_id(), m = l & 15, half = l >> 4;
+                      tc_i8_t d = {};
+                      for (int kb = 0; kb < 2; kb++) {
+                        tc_i2_t av, bv;
+                        for (int h = 0; h < 2; h++) {
+                          av[h] = tc_mma_a_word(a, m, kb, 2 * half + h);
+                          int bword = tc_mma_b_word(b, m, kb, 2 * half + h);
+                          bv[h] = m < 8 ? bword : 0;
+                        }
+                        d = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, av, true, bv, d, false);
+                      }
+                      return make_int4(c.x + tc_wmma_out<tc_i8_t, int>(d, 0), c.y + tc_wmma_out<tc_i8_t, int>(d, 1), c.z + tc_wmma_out<tc_i8_t, int>(d, 2), c.w + tc_wmma_out<tc_i8_t, int>(d, 3));
+                    #elif defined(TC_WMMA1250)
+                      tc_i8_t av, bv;
+                      tc_wmma1250_k32(a, b, av, bv);
+                      tc_i8_t z = {};
+                      tc_i8_t d = __builtin_amdgcn_wmma_i32_16x16x64_iu8(true, av, true, bv, z, false, false);
+                      return make_int4(c.x + tc_wmma_out<tc_i8_t, int>(d, 0), c.y + tc_wmma_out<tc_i8_t, int>(d, 1), c.z + tc_wmma_out<tc_i8_t, int>(d, 2), c.w + tc_wmma_out<tc_i8_t, int>(d, 3));
+                    #endif
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k32_e4m3", MMA_COMMON + """
+                    __device__ static inline float4 tc_mma_m16n8k32_e4m3(int4 a, int2 b, float4 c) {
+                      return tc_mma_k32_fp8<true>(a, b, c);
+                    }
+                    """),
+            Map.entry("tc_mma_m16n8k32_e5m2", MMA_COMMON + """
+                    __device__ static inline float4 tc_mma_m16n8k32_e5m2(int4 a, int2 b, float4 c) {
+                      return tc_mma_k32_fp8<false>(a, b, c);
+                    }
+                    """),
+            Map.entry("tc_llmin", """
+                    __device__ static inline long long tc_llmin(long long a, long long b) {
+                      return a < b ? a : b;
+                    }
+                    """),
+            Map.entry("tc_llmax", """
+                    __device__ static inline long long tc_llmax(long long a, long long b) {
+                      return a > b ? a : b;
+                    }
+                    """));
+
+    /**
      * OpenCL C helpers, from the JLS like the CUDA ones. OpenCL 1.2 has no float atomics: they are a
      * compare-and-swap loop on the bits (global memory).
      */
     private static final Map<String, String> OPENCL = Map.ofEntries(
+            // KernelContext.schedulingBarrier(): AMD GPUs (__AMDGCN__) have a scheduling fence; elsewhere
+            // there is nothing to emit.
+            Map.entry("tc_sched_barrier", """
+                    static inline void tc_sched_barrier(void) {
+                    #if defined(__AMDGCN__)
+                      __builtin_amdgcn_sched_barrier(0);
+                    #endif
+                    }
+                    """),
+            Map.entry("tc_fragment", fragment("static inline", "as_float", "__global ", "__local ", "__global ", "__local ")),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -441,6 +1153,7 @@ final class Helpers {
      * compare-and-swap loop on the bits, as on OpenCL.
      */
     private static final Map<String, String> METAL = Map.ofEntries(
+            Map.entry("tc_fragment", fragment("static inline", "as_type<float>", "device ", "threadgroup ", "device ", "threadgroup ")),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
             Map.entry("java_idiv", """
@@ -589,12 +1302,320 @@ final class Helpers {
         return sb.toString();
     }
 
+    /**
+     * The generic matrix-fragment helpers (KernelContext fragment* methods), the same C for every dialect but for
+     * the function qualifier, the bit cast and the address spaces. A fragment group is 32 lanes; lane {@code l}
+     * owns accumulator column {@code l % 16}, rows {@code 8 (l / 16) .. + 7}, so it loads the 8 rows of A and the
+     * one column of B its elements need, and computes them alone: no lane exchanges data, so this runs on every
+     * device, with or without matrix units. FP16 is widened in software (exactly), so no half type is needed.
+     *
+     * @param fn       the function qualifier
+     * @param asFloat  the bit cast from unsigned int to float
+     * @param g        the address space of a device array, {@code l} of a local one ({@code gw}/{@code lw}: written)
+     */
+    private static String fragment(String fn, String asFloat, String g, String l, String gw, String lw) {
+        return GUARD_OPEN + fragmentPortable(fn, asFloat, g, l, gw, lw) + "#endif\n";
+    }
+
+    /** {@code -Dtornado.fragment.portable=true}: the portable fragment lowering even where a native one exists (for comparison). */
+    private static String forcePortable() {
+        return Boolean.getBoolean("tornado.fragment.portable") ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
+    }
+    private static final String GUARD_OPEN = "#ifndef TC_FRAGMENT\n#define TC_FRAGMENT 1\n";
+
+    /** The portable fragment helpers without the include guard (see {@link #fragment}). */
+    private static String fragmentPortable(String fn, String asFloat, String g, String l, String gw, String lw) {
+        var sb = new StringBuilder();
+        sb.append("""
+                typedef struct { float v[8]; } tc_frag_acc;
+                typedef struct { float v[128]; } tc_frag_a;
+                typedef struct { float v[16]; } tc_frag_b;
+                """);
+        sb.append(fn).append("""
+                 float tc_frag_h2f(unsigned int h) {
+                  unsigned int s = (h & 0x8000u) << 16, e = (h >> 10) & 0x1fu, m = h & 0x3ffu, bits;
+                  if (e == 0u) {
+                    if (m == 0u) {
+                      bits = s;
+                    } else {
+                      e = 113u;
+                      while ((m & 0x400u) == 0u) {
+                        m <<= 1;
+                        e--;
+                      }
+                      bits = s | (e << 23) | ((m & 0x3ffu) << 13);
+                    }
+                  } else if (e == 31u) {
+                    bits = s | 0x7f800000u | (m << 13);
+                  } else {
+                    bits = s | ((e + 112u) << 23) | (m << 13);
+                  }
+                  return ASFLOAT(bits);
+                }
+                """.replace("ASFLOAT", asFloat));
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                """);
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  for (int e = 0; e < 8; e++) {
+                    float s = c.v[e];
+                    for (int k = 0; k < 16; k++) {
+                      s += a.v[e * 16 + k] * b.v[k];
+                    }
+                    d.v[e] = s;
+                  }
+                  return d;
+                }
+                """);
+        sb.append(fn).append("""
+                 int tc_frag_row_of(int lane, int e) {
+                  return 8 * ((lane & 31) >> 4) + e;
+                }
+                """);
+        sb.append(fn).append("""
+                 int tc_frag_col_of(int lane, int e) {
+                  return lane & 15;
+                }
+                """);
+        sb.append(fn).append("""
+                 tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                """);
+        for (var space : new String[][] { { "g", g, gw }, { "l", l, lw } }) {
+            var sfx = space[0];
+            var in = space[1] + "const unsigned short *";
+            var out = space[2] + "float *";
+            sb.append(fn).append(" tc_frag_a tc_frag_load_a_" + sfx + "(int lane, " + in + "p, int row0, int k0, int ld) {\n" + """
+                      tc_frag_a f;
+                      int r = row0 + 8 * ((lane & 31) >> 4);
+                      for (int e = 0; e < 8; e++) {
+                        for (int k = 0; k < 16; k++) {
+                          f.v[e * 16 + k] = tc_frag_h2f(p[(r + e) * ld + k0 + k]);
+                        }
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" tc_frag_b tc_frag_load_bk_" + sfx + "(int lane, " + in + "p, int col0, int k0, int ld) {\n" + """
+                      tc_frag_b f;
+                      int c = col0 + (lane & 15);
+                      for (int k = 0; k < 16; k++) {
+                        f.v[k] = tc_frag_h2f(p[c * ld + k0 + k]);
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" tc_frag_b tc_frag_load_bn_" + sfx + "(int lane, " + in + "p, int k0, int col0, int ld) {\n" + """
+                      tc_frag_b f;
+                      int c = col0 + (lane & 15);
+                      for (int k = 0; k < 16; k++) {
+                        f.v[k] = tc_frag_h2f(p[(k0 + k) * ld + c]);
+                      }
+                      return f;
+                    }
+                    """);
+            sb.append(fn).append(" void tc_frag_store_" + sfx + "(int lane, tc_frag_acc c, " + out + "p, int row0, int col0, int ld) {\n" + """
+                      int r = row0 + 8 * ((lane & 31) >> 4), col = col0 + (lane & 15);
+                      for (int e = 0; e < 8; e++) {
+                        p[(r + e) * ld + col] = c.v[e];
+                      }
+                    }
+                    """);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * CUDA: on sm_80 and newer a multiply is two {@code mma.sync.m16n8k16} (the two 8-column halves of the tile),
+     * fragments in the PTX register layouts loaded straight from memory; older GPUs get the portable helpers.
+     * Lane {@code l} (g = l/4, t = l%4) holds accumulator elements 0-3 of the left half and 4-7 of the right:
+     * row {@code g + 8 ((e/2) % 2)}, column {@code 8 (e/4) + 2t + e%2}.
+     */
+    private static String fragmentCuda() {
+        return forcePortable() + GUARD_OPEN + "#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && !defined(TC_FRAGMENT_PORTABLE)\n" + """
+                typedef struct { unsigned int r[4]; } tc_frag_a;
+                typedef struct { unsigned int r[4]; } tc_frag_b;
+                typedef struct { float v[8]; } tc_frag_acc;
+                __device__ static inline unsigned int tc_frag_pack(unsigned short lo, unsigned short hi) {
+                  return (unsigned int) lo | ((unsigned int) hi << 16);
+                }
+                __device__ static inline tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                __device__ static inline tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  for (int h = 0; h < 2; h++) {
+                    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"
+                        : "=f"(d.v[4 * h]), "=f"(d.v[4 * h + 1]), "=f"(d.v[4 * h + 2]), "=f"(d.v[4 * h + 3])
+                        : "r"(a.r[0]), "r"(a.r[1]), "r"(a.r[2]), "r"(a.r[3]), "r"(b.r[2 * h]), "r"(b.r[2 * h + 1]),
+                          "f"(c.v[4 * h]), "f"(c.v[4 * h + 1]), "f"(c.v[4 * h + 2]), "f"(c.v[4 * h + 3]));
+                  }
+                  return d;
+                }
+                __device__ static inline int tc_frag_row_of(int lane, int e) {
+                  return ((lane & 31) >> 2) + 8 * ((e >> 1) & 1);
+                }
+                __device__ static inline int tc_frag_col_of(int lane, int e) {
+                  return 8 * (e >> 2) + 2 * (lane & 3) + (e & 1);
+                }
+                __device__ static inline tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                __device__ static inline tc_frag_a tc_frag_load_a_g(int lane, const unsigned short *p, int row0, int k0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  const unsigned short *r0 = p + (row0 + g) * ld + k0 + 2 * t, *r8 = p + (row0 + g + 8) * ld + k0 + 2 * t;
+                  tc_frag_a f;
+                  f.r[0] = tc_frag_pack(r0[0], r0[1]);
+                  f.r[1] = tc_frag_pack(r8[0], r8[1]);
+                  f.r[2] = tc_frag_pack(r0[8], r0[9]);
+                  f.r[3] = tc_frag_pack(r8[8], r8[9]);
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bk_g(int lane, const unsigned short *p, int col0, int k0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  tc_frag_b f;
+                  for (int h = 0; h < 2; h++) {
+                    const unsigned short *c = p + (col0 + 8 * h + g) * ld + k0 + 2 * t;
+                    f.r[2 * h] = tc_frag_pack(c[0], c[1]);
+                    f.r[2 * h + 1] = tc_frag_pack(c[8], c[9]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bn_g(int lane, const unsigned short *p, int k0, int col0, int ld) {
+                  int g = (lane & 31) >> 2, t = lane & 3;
+                  tc_frag_b f;
+                  for (int h = 0; h < 2; h++) {
+                    const unsigned short *c = p + (k0 + 2 * t) * ld + col0 + 8 * h + g;
+                    f.r[2 * h] = tc_frag_pack(c[0], c[ld]);
+                    f.r[2 * h + 1] = tc_frag_pack(c[8 * ld], c[9 * ld]);
+                  }
+                  return f;
+                }
+                __device__ static inline void tc_frag_store_g(int lane, tc_frag_acc c, float *p, int row0, int col0, int ld) {
+                  for (int e = 0; e < 8; e++) {
+                    p[(row0 + tc_frag_row_of(lane, e)) * ld + col0 + tc_frag_col_of(lane, e)] = c.v[e];
+                  }
+                }
+                #define tc_frag_load_a_l tc_frag_load_a_g
+                #define tc_frag_load_bk_l tc_frag_load_bk_g
+                #define tc_frag_load_bn_l tc_frag_load_bn_g
+                #define tc_frag_store_l tc_frag_store_g
+                #else
+                """ + fragmentPortable("__device__ static inline", "__uint_as_float", "", "", "", "") + "#endif\n#endif\n";
+    }
+
+    /**
+     * HIP: on RDNA4 (gfx1200/gfx1201) one {@code v_wmma_f32_16x16x16_f16} per multiply, lane {@code l} holding row
+     * {@code l%16} of A and column {@code l%16} of B for k {@code 8(l/16) .. +7}, and accumulator column {@code l%16},
+     * rows {@code 8(l/16) + e} (the portable layout); on RDNA3 (gfx11) the same instruction with all 16 k in every lane
+     * and accumulator rows {@code 2e + l/16}. Other AMD GPUs get the portable helpers (CDNA's MFMA comes later).
+     */
+    private static String fragmentHip() {
+        var common = """
+                typedef _Float16 tc_frag_h8_t __attribute__((ext_vector_type(8)));
+                typedef _Float16 tc_frag_h16_t __attribute__((ext_vector_type(16)));
+                typedef float tc_frag_f8_t __attribute__((ext_vector_type(8)));
+                typedef struct { tc_frag_f8_t v; } tc_frag_acc;
+                __device__ static inline _Float16 tc_frag_h(unsigned short bits) {
+                  return __builtin_bit_cast(_Float16, bits);
+                }
+                __device__ static inline tc_frag_acc tc_frag_fill(float x) {
+                  tc_frag_acc c;
+                  for (int e = 0; e < 8; e++) {
+                    c.v[e] = x;
+                  }
+                  return c;
+                }
+                __device__ static inline int tc_frag_col_of(int lane, int e) {
+                  return lane & 15;
+                }
+                __device__ static inline tc_frag_acc tc_frag_set(tc_frag_acc c, int e, float x) {
+                  c.v[e] = x;
+                  return c;
+                }
+                __device__ static inline void tc_frag_store_g(int lane, tc_frag_acc c, float *p, int row0, int col0, int ld) {
+                  for (int e = 0; e < 8; e++) {
+                    p[(row0 + tc_frag_row_of(lane, e)) * ld + col0 + (lane & 15)] = c.v[e];
+                  }
+                }
+                #define tc_frag_load_a_l tc_frag_load_a_g
+                #define tc_frag_load_bk_l tc_frag_load_bk_g
+                #define tc_frag_load_bn_l tc_frag_load_bn_g
+                #define tc_frag_store_l tc_frag_store_g
+                """;
+        // per family: the operand width (k per lane), the first k of a lane, the accumulator row, the instruction
+        java.util.function.Function<String[], String> family = f -> """
+                typedef struct { VEC v; } tc_frag_a;
+                typedef struct { VEC v; } tc_frag_b;
+                __device__ static inline int tc_frag_row_of(int lane, int e) {
+                  return ROW;
+                }
+                __device__ static inline tc_frag_a tc_frag_load_a_g(int lane, const unsigned short *p, int row0, int k0, int ld) {
+                  const unsigned short *r = p + (row0 + (lane & 15)) * ld + k0 + KFIRST;
+                  tc_frag_a f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(r[i]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bk_g(int lane, const unsigned short *p, int col0, int k0, int ld) {
+                  const unsigned short *c = p + (col0 + (lane & 15)) * ld + k0 + KFIRST;
+                  tc_frag_b f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(c[i]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_b tc_frag_load_bn_g(int lane, const unsigned short *p, int k0, int col0, int ld) {
+                  const unsigned short *c = p + (k0 + KFIRST) * ld + col0 + (lane & 15);
+                  tc_frag_b f;
+                  for (int i = 0; i < KN; i++) {
+                    f.v[i] = tc_frag_h(c[i * ld]);
+                  }
+                  return f;
+                }
+                __device__ static inline tc_frag_acc tc_frag_mma(tc_frag_a a, tc_frag_b b, tc_frag_acc c) {
+                  tc_frag_acc d;
+                  d.v = INSN(a.v, b.v, c.v);
+                  return d;
+                }
+                """.replace("VEC", f[0]).replace("ROW", f[1]).replace("KFIRST", f[2]).replace("KN", f[3]).replace("INSN", f[4]);
+        var gfx12 = family.apply(new String[] { "tc_frag_h8_t", "8 * ((lane & 31) >> 4) + e", "8 * ((lane & 31) >> 4)", "8", "__builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12" });
+        var gfx11 = family.apply(new String[] { "tc_frag_h16_t", "2 * e + ((lane & 31) >> 4)", "0", "16", "__builtin_amdgcn_wmma_f32_16x16x16_f16_w32" });
+        // the row helper comes first in each family, before the shared store that calls it
+        var forward = "__device__ static inline int tc_frag_row_of(int lane, int e);\n";
+        return forcePortable() + GUARD_OPEN
+                + "#if (defined(__gfx1200__) || defined(__gfx1201__)) && !defined(TC_FRAGMENT_PORTABLE)\n" + forward + common + gfx12
+                + "#elif defined(__GFX11__) && !defined(TC_FRAGMENT_PORTABLE)\n" + forward + common + gfx11
+                + "#else\n" + fragmentPortable("__device__ static inline", "__uint_as_float", "", "", "", "") + "#endif\n#endif\n";
+    }
+
     /** The source of every helper of {@code dialect} (what {@link Naming} scans for the names it calls). */
     static java.util.Collection<String> sources(Dialect dialect) {
         return switch (dialect) {
             case CUDA -> CUDA.values();
             case OPENCL -> OPENCL.values();
             case METAL -> METAL.values();
+            case HIP -> {
+                var all = new java.util.HashMap<>(CUDA);
+                all.putAll(HIP);
+                yield all.values();
+            }
         };
     }
 
@@ -603,6 +1624,7 @@ final class Helpers {
             case CUDA -> CUDA.get(helper);
             case OPENCL -> OPENCL.get(helper);
             case METAL -> METAL.get(helper);
+            case HIP -> HIP.getOrDefault(helper, CUDA.get(helper));
         };
         if (text == null) {
             throw new IllegalArgumentException("no " + dialect + " definition for helper " + helper);

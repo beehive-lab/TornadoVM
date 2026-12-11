@@ -23,6 +23,7 @@ package uk.ac.manchester.tornado.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -37,7 +38,9 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.enums.TornadoBackends;
 
 public class BackendsTest {
@@ -191,5 +194,61 @@ public class BackendsTest {
             }
         }
         assertEquals(1, factory.count(TornadoBackends.CUDA));
+    }
+
+    @Test
+    public void backendsOfEqualPriorityTakeTheSameIndicesWhateverTheDiscoveryOrder() {
+        // CUDA, HIP and Metal share the default priority: the order must not follow ServiceLoader
+        List<TornadoBackendProvider> discovered = List.of(new FakeProvider(TornadoBackends.HIP), new FakeProvider(TornadoBackends.CUDA), new FakeProvider(TornadoBackends.Metal),
+                new FakeProvider(TornadoBackends.OpenCL));
+        List<TornadoBackendProvider> reversed = new ArrayList<>(discovered);
+        java.util.Collections.reverse(reversed);
+        Backends one = new Backends(discovered, "", new Factory());
+        Backends other = new Backends(reversed, "", new Factory());
+        assertEquals(one.count(), other.count());
+        for (int i = 0; i < one.count(); i++) {
+            assertEquals(one.get(i).getName(), other.get(i).getName(), "backend " + i);
+        }
+    }
+
+    /** A backend whose vendor runtime or GPUs are missing stands in with no devices, created once. */
+    private static void assertUnavailable(RuntimeException bailout, Error linkage, String reason) {
+        AtomicInteger attempts = new AtomicInteger();
+        Factory working = new Factory();
+        List<TornadoBackendProvider> installed = List.of(new FakeProvider(TornadoBackends.HIP), new FakeProvider(TornadoBackends.OpenCL));
+        Backends backends = new Backends(installed, "", provider -> {
+            if (provider.getDevicePriority() == TornadoBackends.HIP) {
+                attempts.incrementAndGet();
+                if (bailout != null) {
+                    throw bailout;
+                }
+                throw linkage;
+            }
+            return working.apply(provider);
+        });
+        // OpenCL (priority 10) is backend 0, HIP backend 1
+        TornadoAcceleratorBackend hip = backends.get(1);
+        assertSame(hip, backends.get(1));
+        assertEquals(1, attempts.get(), "created once, not retried");
+        assertEquals(0, hip.getNumDevices());
+        assertTrue(hip.getAllDevices().isEmpty());
+        assertEquals(TornadoVMBackendType.HIP, hip.getBackendType());
+        assertTrue(hip.getName().contains(reason), hip.getName());
+        TornadoBackendNotFound notFound = assertThrows(TornadoBackendNotFound.class, () -> hip.getDevice(0));
+        assertTrue(notFound.getMessage().contains(reason), notFound.getMessage());
+        assertThrows(TornadoBackendNotFound.class, hip::getDefaultDevice);
+        assertEquals("OpenCL", backends.get(0).getName(), "the other backend is unaffected");
+    }
+
+    @Test
+    public void aBackendWithNoPlatformIsUnavailable() {
+        assertUnavailable(new TornadoBailoutRuntimeException("No HIPDriver platforms found"), null, "No HIPDriver platforms found");
+    }
+
+    @Test
+    public void aBackendWhoseRuntimeIsMissingIsUnavailable() {
+        assertUnavailable(null, new ExceptionInInitializerError(new IllegalStateException("libamdhip64.so not found")), "libamdhip64.so not found");
+        assertUnavailable(null, new UnsatisfiedLinkError("no amdhip64 in java.library.path"), "no amdhip64 in java.library.path");
+        assertUnavailable(null, new NoClassDefFoundError("Could not initialize class HIPDriver"), "Could not initialize class HIPDriver");
     }
 }

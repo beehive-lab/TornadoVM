@@ -102,12 +102,223 @@ public class TcCompilerTest {
         assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", cuda(75, 12060)));
         assertEquals(List.of("TC-E4017"), legality("tornado.async_copy.commit", cuda(75, 12060)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k16", cuda(80, 12060)));
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k8_tf32", cuda(75, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(80, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e5m2", cuda(86, 12060)));
         assertEquals(List.of("TC-E4018"), legality("tornado.mma.m16n8k32_e4m3", cuda(89, 12003)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k32_e4m3", cuda(89, 12004)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k32_e5m2", cuda(90, 0)));
         assertEquals(List.of(), legality("tornado.mma.m16n8k32_e4m3", TargetCaps.CUDA_SM89));
+    }
+
+    private static TargetCaps hip(String arch) {
+        return TargetCaps.hip(arch, true, true, 16, 1024, 64 * 1024, arch.startsWith("gfx9") ? 64 : 32);
+    }
+
+    /** HIP: MMA (FP8 included) on CDNA MFMA and on gfx11, gfx1200/gfx1201 and gfx1250 WMMA; TC-E4017 on any other GPU. */
+    @Test
+    public void legalityChecksHipMatrixCores() {
+        for (String arch : List.of("gfx908", "gfx90a", "gfx940", "gfx941", "gfx942", "gfx950")) {
+            assertEquals(TargetCaps.MatrixCores.MFMA, hip(arch).matrixCores(), arch);
+        }
+        for (String arch : List.of("gfx1100", "gfx1101", "gfx1102", "gfx1103", "gfx1150", "gfx1151")) {
+            assertEquals(TargetCaps.MatrixCores.WMMA_GFX11, hip(arch).matrixCores(), arch);
+        }
+        for (String arch : List.of("gfx1200", "gfx1201")) {
+            assertEquals(TargetCaps.MatrixCores.WMMA_GFX12, hip(arch).matrixCores(), arch);
+        }
+        assertEquals(TargetCaps.MatrixCores.WMMA_GFX1250, hip("gfx1250").matrixCores());
+        for (String arch : List.of("gfx908", "gfx942", "gfx950", "gfx1100", "gfx1151", "gfx1201", "gfx1250")) {
+            assertTrue(hip(arch).mma() && hip(arch).fp8Mma(), arch);
+            assertEquals(List.of(), legality("tornado.mma.m16n8k16", hip(arch)), arch);
+            assertEquals(List.of(), legality("tornado.mma.m16n8k32_e4m3", hip(arch)), arch);
+        }
+        for (String arch : List.of("gfx900", "gfx906", "gfx943", "gfx951", "gfx1030", "gfx1251", "gfx1210", "")) {
+            assertEquals(TargetCaps.MatrixCores.NONE, hip(arch).matrixCores(), arch);
+            assertFalse(hip(arch).mma() || hip(arch).fp8Mma(), arch);
+            assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip(arch)), arch);
+            assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k32_e5m2", hip(arch)), arch);
+        }
+        // copies staged for MMA run synchronously on any AMD GPU
+        assertEquals(List.of(), legality("tornado.async_copy.commit", hip("gfx906")));
+        // TF32 is FP32 arithmetic on HIP: no matrix cores needed
+        for (String tf32 : List.of("tornado.mma.m16n8k8_tf32", "tornado.mma.round_local_tf32", "tornado.mma.load_a_tf32.unrounded", "tornado.mma.fragment_b_tf32",
+                "tornado.mma.load_a_tf32.swizzled", "tornado.mma.pair_low_tf32", "tornado.mma.pair_high_tf32")) {
+            assertEquals(List.of(), legality(tf32, hip("gfx1030")), tf32);
+        }
+        // the accumulator fill and store a TF32 kernel shares with the other MMA kernels
+        for (String accumulator : List.of("tornado.mma.fragment", "tornado.mma.store")) {
+            assertEquals(List.of(), legality(accumulator, hip("gfx1030")), accumulator);
+        }
+        assertEquals(TargetCaps.MatrixCores.NONE, TargetCaps.CUDA_SM89.matrixCores());
+    }
+
+    /**
+     * A wait on local memory: threads 32-63 of the group spin until thread 0 sets a flag. {@code WAIT}
+     * is the waiting loop's body, {@code SET} the write.
+     */
+    private static final String LOCAL_WAIT = """
+            kernel @wait(%out: array<i32>) -> void {
+            ^entry:
+              %flag = alloca.shared i32[1] : ptr<shared>
+              %lid = tornado.thread_id.local<dim = 0>() : i32
+              %zero = const 0 : i32
+              %one = const 1 : i32
+              %notFirst = icmp.ne %lid, %zero : i1
+              cond_br %notFirst, ^init, ^clear
+            ^clear:
+              store %flag, %zero
+              br ^init
+            ^init:
+              tornado.barrier.local()
+              %c32 = const 32 : i32
+              %low = icmp.slt %lid, %c32 : i1
+              cond_br %low, ^writer, ^spin
+            ^spin:
+            WAIT
+            ^again:
+              br ^spin
+            ^writer:
+              cond_br %notFirst, ^done, ^set
+            ^set:
+            SET
+              br ^done
+            ^done:
+              %gid = tornado.thread_id.global<dim = 0>() : i32
+              array.store %out[%gid], %lid
+              ret
+            }
+            """;
+
+    private static final String CAS_WAIT = """
+              %seen = tornado.atomic.cas(%flag, %one, %one) : i32
+              %set = icmp.eq %seen, %one : i1
+              cond_br %set, ^done, ^again""";
+
+    private static List<String> waitLegality(String wait, String set, TargetCaps target) {
+        var f = IrParser.parseFunction(LOCAL_WAIT.replace("WAIT", wait).replace("SET", set));
+        return uk.ac.manchester.tornado.tc.tornado.Legality.run(f, target).stream().map(d -> d.code()).toList();
+    }
+
+    /** TC-E4019: on a 64-lane HIP wavefront, a loop that only waits for another thread to write local memory. */
+    @Test
+    public void legalityRefusesLocalWaitsOnWave64Hip() {
+        var exchange = "  %old = tornado.atomic.exchange(%flag, %one) : i32";
+        assertEquals(List.of("TC-E4019"), waitLegality(CAS_WAIT, exchange, hip("gfx950")));
+        assertEquals(List.of("TC-E4019"), waitLegality(CAS_WAIT, exchange, hip("gfx90a")));
+        // a plain load, and a plain store as the write
+        var load = """
+                  %seen = load %flag : i32
+                  %set = icmp.ne %seen, %zero : i1
+                  cond_br %set, ^done, ^again""";
+        assertEquals(List.of("TC-E4019"), waitLegality(load, "  store %flag, %one", hip("gfx942")));
+        // warps that are wavefronts of their own, or progress independently
+        assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, hip("gfx1100")));
+        assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, TargetCaps.CUDA_SM89));
+        assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, new TargetCaps(TargetCaps.Dialect.OPENCL, 0, true, true, 16, 1024, 64 * 1024, 64, false, 0)));
+        // not a wait: the loop synchronises, or updates the flag itself
+        var barrier = """
+                  tornado.barrier.local()
+                  %seen = load %flag : i32
+                  %set = icmp.ne %seen, %zero : i1
+                  cond_br %set, ^done, ^again""";
+        assertEquals(List.of(), waitLegality(barrier, exchange, hip("gfx950")));
+        var increment = """
+                  %seen = tornado.atomic.cas(%flag, %zero, %one) : i32
+                  %set = icmp.eq %seen, %zero : i1
+                  cond_br %set, ^done, ^again""";
+        assertEquals(List.of(), waitLegality(increment, exchange, hip("gfx950")));
+        // a wait on global memory: the writer may be another work-group
+        var global = """
+                  %g = array.load %out[%zero] : i32
+                  %set = icmp.ne %g, %zero : i1
+                  cond_br %set, ^done, ^again""";
+        assertEquals(List.of(), waitLegality(global, exchange, hip("gfx950")));
+        // a write the exits do not accept cannot end the wait; the remaining writer is thread 0
+        assertEquals(List.of("TC-E4019"), waitLegality(CAS_WAIT, exchange + "\n  store %flag, %zero", hip("gfx950")));
+        // KernelContext kernels: refused where a waiter certainly shares the only writer's wavefront
+        assertEquals(List.of("TC-E4019"), localWaitKernel("sameWavefront"));
+        assertEquals(List.of("TC-E4019"), localWaitKernel("sameSecondWavefront"));
+        assertEquals(List.of(), localWaitKernel("writtenBeforeBarrier"));
+        assertEquals(List.of(), localWaitKernel("ownWrite"));
+        assertEquals(List.of(), localWaitKernel("writtenBeforeWaiting"));
+        assertEquals(List.of(), localWaitKernel("otherWavefront"));
+        assertEquals(List.of(), localWaitKernel("writersInTwoWavefronts"));
+        assertEquals(List.of(), localWaitKernel("twoDimensional"));
+        // documented false positive: launched with rows of 56 threads, a writer in another row releases the
+        // waiters, but the check sees no work-group shape and refuses the kernel
+        assertEquals(List.of("TC-E4019"), localWaitKernel("rowsOfFiftySix"));
+    }
+
+    /**
+     * KernelContext.schedulingBarrier(): the HIP fence on HIP, the same fence behind __AMDGCN__ on OpenCL,
+     * nothing on CUDA and Metal. On HIP it survives optimisation once, between the next step's load and
+     * the current step's add.
+     */
+    @Test
+    public void schedulingBarrierIsEmittedPerDialect() {
+        var hipSource = schedulingKernel(hip("gfx1201"));
+        int fences = hipSource.split(java.util.regex.Pattern.quote("__builtin_amdgcn_sched_barrier(0)"), -1).length - 1;
+        assertEquals(1, fences, hipSource);
+        assertTrue(java.util.regex.Pattern.compile("= in_data\\[[^\\n]*\\n\\s*__builtin_amdgcn_sched_barrier\\(0\\);[^\\n]*\\n\\s*sum = sum \\+").matcher(hipSource).find(), hipSource);
+        var opencl = schedulingKernel(TargetCaps.OPENCL_GENERIC);
+        assertTrue(opencl.contains("#if defined(__AMDGCN__)") && opencl.contains("__builtin_amdgcn_sched_barrier(0);") && opencl.contains("tc_sched_barrier()"), opencl);
+        assertTrue(!schedulingKernel(TargetCaps.CUDA_SM89).contains("sched_barrier"));
+        assertTrue(!schedulingKernel(TargetCaps.METAL_APPLE).contains("sched_barrier"));
+    }
+
+    private static String schedulingKernel(TargetCaps target) {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.SchedulingKernels", "prefetchedSum", target, TcOptions.DEFAULTS, java.util.List.of());
+        assertTrue(c.succeeded(), c.diagnostics().toString());
+        return c.source();
+    }
+
+    private static List<String> localWaitKernel(String method) {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.LocalWaitKernels", method, hip("gfx950"), TcOptions.DEFAULTS, java.util.List.of());
+        return c.diagnostics().stream().map(d -> d.code()).toList();
+    }
+
+    /** A bounded search of local memory is not a wait: its exit also depends on the loop counter. */
+    @Test
+    public void legalityAcceptsLocalSearchOnWave64Hip() {
+        var f = IrParser.parseFunction("""
+                kernel @search(%out: array<i32>) -> void {
+                ^entry:
+                  %a = alloca.shared i32[64] : ptr<shared>
+                  %lid = tornado.thread_id.local<dim = 0>() : i32
+                  %wide = sext %lid : i64
+                  %four = const 4 : i64
+                  %offset = mul %wide, %four : i64
+                  %slot = ptr.offset %a, %offset : ptr<shared>
+                  store %slot, %lid
+                  tornado.barrier.local()
+                  %zero = const 0 : i32
+                  br ^head(%zero)
+                ^head(%i: i32):
+                  %n = const 64 : i32
+                  %end = icmp.sge %i, %n : i1
+                  cond_br %end, ^done, ^test
+                ^test:
+                  %wi = sext %i : i64
+                  %oi = mul %wi, %four : i64
+                  %p = ptr.offset %a, %oi : ptr<shared>
+                  %v = load %p : i32
+                  %key = const 40 : i32
+                  %found = icmp.eq %v, %key : i1
+                  cond_br %found, ^done, ^next
+                ^next:
+                  %one = const 1 : i32
+                  %j = add %i, %one : i32
+                  br ^head(%j)
+                ^done:
+                  %gid = tornado.thread_id.global<dim = 0>() : i32
+                  array.store %out[%gid], %i
+                  ret
+                }
+                """);
+        assertEquals(List.of(), uk.ac.manchester.tornado.tc.tornado.Legality.run(f, hip("gfx950")));
     }
 
     @Test
@@ -288,6 +499,21 @@ public class TcCompilerTest {
         }
     }
 
+    /** As {@link #review}, from a class loader, which also resolves enum constants such as {@code MMAShape}. */
+    private static TcCompiler.Compilation reviewLoaded(String kernel) {
+        return reviewLoaded(kernel, TargetCaps.CUDA_SM89);
+    }
+
+    private static TcCompiler.Compilation reviewLoaded(String kernel, TargetCaps target) {
+        try {
+            var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
+            var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader()));
+            return TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", kernel, target, TcOptions.DEFAULTS, java.util.List.of());
+        } catch (java.net.MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static TcCompiler.Compilation review(String kernel, java.util.List<uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact> facts) {
         var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource
                 .classpath("../tc-frontend/target/test-classes" + java.io.File.pathSeparator + "../../tornado-api/target/classes");
@@ -311,6 +537,54 @@ public class TcCompilerTest {
         assertEquals("TC-E1010", written.diagnostics().get(0).code(), written.diagnostics().toString());
     }
 
+    /** mmaTF32 computes only m16n8k8: another MMAShape is refused instead of being ignored. */
+    @Test
+    public void mmaTF32NeedsItsShape() {
+        var ok = reviewLoaded("tf32Shape");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_m16n8k8_tf32("), ok.source());
+        var wrong = reviewLoaded("tf32WrongShape");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1016", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /**
+     * Whole TF32 kernels (accumulator fill, fragments from registers or from local tiles, mmaTF32,
+     * mmaStore) compile for an AMD GPU without matrix cores; an FP16 MMA kernel is still refused there.
+     */
+    @Test
+    public void tf32KernelsCompileForHipWithoutMatrixCores() {
+        for (String kernel : List.of("tf32Shape", "tf32LocalTiles")) {
+            var c = reviewLoaded(kernel, hip("gfx1030"));
+            assertTrue(c.succeeded(), kernel + ": " + c.diagnostics());
+            assertTrue(c.source().contains("tc_mma_store("), c.source());
+        }
+        assertTrue(reviewLoaded("tf32LocalTiles").succeeded());
+        assertEquals(List.of("TC-E4017"), legality("tornado.mma.m16n8k16", hip("gfx1030")));
+    }
+
+    /** mmaLoadBPairSwizzled takes a constant tileN only when it is a power of two of at least 64. */
+    @Test
+    public void swizzledPairNeedsAPowerOfTwoRow() {
+        var ok = reviewLoaded("swizzledPairRow64");
+        assertTrue(ok.succeeded(), ok.diagnostics().toString());
+        assertTrue(ok.source().contains("tc_mma_load_b_pair_swz("), ok.source());
+        var wrong = reviewLoaded("swizzledPairRow96");
+        assertFalse(wrong.succeeded());
+        assertEquals("TC-E1017", wrong.diagnostics().get(0).code(), wrong.diagnostics().toString());
+    }
+
+    /** loadLocalFloat4 compiles on a local array and is refused, with a TornadoVM diagnostic, on a private one. */
+    @Test
+    public void loadLocalFloat4NeedsALocalArray() {
+        var local = review("localFloat4", java.util.List.of());
+        assertTrue(local.succeeded(), local.diagnostics().toString());
+        assertTrue(local.source().contains("(*(const float4 *)"), local.source());
+        var priv = review("privateFloat4", java.util.List.of());
+        assertFalse(priv.succeeded());
+        assertEquals("TC-E1015", priv.diagnostics().get(0).code(), priv.diagnostics().toString());
+    }
+
     /** Sibling @Parallel loops share dimension x (they ran once per thread of each other). */
     @Test
     public void siblingParallelLoopsShareADimension() {
@@ -330,7 +604,7 @@ public class TcCompilerTest {
         var sum = review("sum", facts);
         assertTrue(sum.succeeded(), sum.diagnostics().toString());
         var src = sum.source();
-        assertTrue(src.contains("__shared__ float reduce_scratch[1024];") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
+        assertTrue(src.contains("__shared__ float reduce_scratch[1024] __attribute__((aligned(16)));") && src.contains("__syncthreads();") && !src.contains("tc_reduce_"), src);
         var max = review("maxOf", facts);
         assertTrue(max.succeeded() && max.source().contains("java_fmaxf("), max.diagnostics().toString());
     }

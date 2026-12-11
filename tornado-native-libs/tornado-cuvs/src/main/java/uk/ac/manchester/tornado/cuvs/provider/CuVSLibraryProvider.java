@@ -21,18 +21,23 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.Map;
 
+import uk.ac.manchester.tornado.api.TornadoBackend;
+import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.cuvs.CuVS;
 import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.library.spi.GpuCodeObjects;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 
 /**
- * Library-task provider for NVIDIA cuVS.
+ * Library-task provider for NVIDIA cuVS, and on AMD GPUs for hipVS, its HIP port with the same C API.
  *
  * <p>One {@code cuvsResources_t} per execution plan, bound to the plan's CUDA stream with {@code cuvsStreamSet}, so
  * cuVS calls are ordered with the Java kernels and transfers of the same task graph. TornadoVM device buffers are
@@ -80,6 +85,13 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
     public static void allNeighborsOnHost(MemorySegment dataset, long rows, int dim, int k, int algo, int metric, MemorySegment neighbors, MemorySegment distances,
             CuVSAllNeighborsOptions options) {
         CuVSNativeLib.load();
+        // A host call has no task device: its resources go to the thread's current native device,
+        // which the library must have code for.
+        String architecture = hostCallArchitecture();
+        if (!runsOnArchitecture(architecture)) {
+            throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuVS allNeighborsOnHost: hipVS has no code for " + architecture + " (it has "
+                    + GpuCodeObjects.targets("cuvs", "libcuvs.so") + ")");
+        }
         CuVSNativeLib.allNeighborsOnHost(dataset, rows, dim, algo, metric, k, neighbors, distances, options);
     }
 
@@ -90,8 +102,44 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public boolean canHandle(TornadoXPUDevice device) {
-        // CUDA devices only: the Metal backend also implements TornadoNativeStreamSupport
-        return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
+        // CUDA devices, or HIP devices with hipVS: the Metal backend also implements TornadoNativeStreamSupport
+        TornadoVMBackendType backend = CuVSNativeLib.isHipvs() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
+        return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && runsOnArchitecture(stream.getNativeArchitecture());
+    }
+
+    /**
+     * Whether the loaded cuVS has code for this GPU architecture. hipVS is built for a fixed list of
+     * AMD GPUs (the CDNA ones); on others it loads but has nothing to run, so the device is left to
+     * another provider. Always true for NVIDIA cuVS and when the architecture is unknown.
+     */
+    public static boolean runsOnArchitecture(String architecture) {
+        return !CuVSNativeLib.isHipvs() || GpuCodeObjects.runsOn("cuvs", "libcuvs.so", architecture);
+    }
+
+    /**
+     * The architecture of the device a host call runs on: with hipVS, the thread's current HIP
+     * device, matched to TornadoVM's HIP device of the same ordinal (the HIP backend lists devices in
+     * HIP's order); the default device when the current one cannot be asked. Null when unknown.
+     */
+    private static String hostCallArchitecture() {
+        TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
+        int ordinal = CuVSNativeLib.isHipvs() ? CuVSNativeLib.currentHipDevice() : -1;
+        if (ordinal >= 0) {
+            for (int b = 0; b < runtime.getNumBackends(); b++) {
+                if (runtime.getBackendType(b) == TornadoVMBackendType.HIP) {
+                    TornadoBackend backend = runtime.getBackend(b);
+                    if (ordinal < backend.getNumDevices() && backend.getDevice(ordinal) instanceof TornadoNativeStreamSupport stream) {
+                        return stream.getNativeArchitecture();
+                    }
+                }
+            }
+        }
+        return runtime.getDefaultDevice() instanceof TornadoNativeStreamSupport stream ? stream.getNativeArchitecture() : null;
+    }
+
+    /** Whether the library is hipVS, whose tasks run on HIP devices rather than CUDA ones. */
+    public static boolean isHipvs() {
+        return CuVSNativeLib.isHipvs();
     }
 
     @Override

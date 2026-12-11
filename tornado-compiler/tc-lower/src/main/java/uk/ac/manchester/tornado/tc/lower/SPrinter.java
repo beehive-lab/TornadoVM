@@ -78,8 +78,8 @@ public final class SPrinter {
                 }
                 indent(depth).append("}\n");
             }
-            case S.Loop(var label, var b) -> {
-                indent(depth).append("loop ").append(label).append(" {\n");
+            case S.Loop(var label, var b, var unroll) -> {
+                indent(depth).append("loop ").append(label).append(unroll ? " [unroll]" : "").append(" {\n");
                 stmts(b, depth + 1);
                 indent(depth).append("}\n");
             }

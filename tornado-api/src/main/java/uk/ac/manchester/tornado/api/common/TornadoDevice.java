@@ -26,6 +26,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.memory.DeviceBufferState;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 
 public interface TornadoDevice {
 
@@ -43,11 +44,17 @@ public interface TornadoDevice {
     }
 
     /**
-     * Whether the storage of {@code object} is in unified memory that this device can consume in
-     * place, meeting every storage requirement of
+     * Whether {@code object} has host-backed storage that this device can consume in place,
+     * meeting every storage requirement of
      * {@link uk.ac.manchester.tornado.api.TaskGraph#consumeFromUnifiedMemory(Object...)}. The query
      * binds nothing. It does not check task accesses or the execution mode, and the answer changes
      * if the storage is closed.
+     *
+     * <p>Device views return false because they are excluded from the consumption API, even when
+     * their foreign buffers use shared Metal storage. This result does not establish whether a
+     * foreign buffer is physically shared or CPU-accessible. Use
+     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer(uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray, long, long)}
+     * for foreign device buffers.
      *
      * @param object
      *     the array to check
@@ -226,6 +233,17 @@ public interface TornadoDevice {
     void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics);
 
     TornadoVMBackendType getTornadoVMBackend();
+
+    /**
+     * How this device runs matrix fragments ({@code KernelContext.fragment*}): the fragment group size, the
+     * accumulator elements per lane and whether matrix units are used. Every device runs them; one without its
+     * own lowering uses {@link MatrixFragmentCaps#PORTABLE}.
+     *
+     * @return the device's matrix-fragment capabilities
+     */
+    default MatrixFragmentCaps getMatrixFragmentCaps() {
+        return MatrixFragmentCaps.PORTABLE;
+    }
 
     void mapDeviceRegion(long executionPlanId, Object destArray, Object srcArray, DeviceBufferState deviceStateSrc, DeviceBufferState deviceStateDest, long offset);
 }
