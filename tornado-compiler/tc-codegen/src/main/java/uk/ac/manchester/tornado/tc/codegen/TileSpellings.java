@@ -135,6 +135,33 @@ final class TileSpellings {
         return declaration.endsWith(name) ? declaration.substring(0, declaration.length() - name.length()) + "__restrict__ " + name : declaration;
     }
 
+    private static final String RANGE_LOOPS = System.getProperty("tornado.cuda.tile.rangeLoops", "auto");
+
+    /**
+     * Whether a counted tile loop is emitted as a {@code ct::irange} loop. {@code auto} (the default): when it
+     * multiplies 16-bit or narrower tiles. Measured on sm_89 (nvcc 13.3) with {@code __restrict__} arrays: an F16
+     * GEMM (64 x 64 x 16 tiles) runs 64 -> 29.9 us at 1024 and 4.13 -> 1.75 ms at 4096 as a range loop (Babylon
+     * HAT's spelling, and its speed), while an F32 GEMM runs 192 -> 238 us and 12.9 -> 14.4 ms, so it stays a
+     * while loop. {@code always} / {@code never} override.
+     */
+    static boolean rangeLoop(boolean narrowMultiply) {
+        return switch (RANGE_LOOPS) {
+            case "always" -> true;
+            case "never" -> false;
+            default -> narrowMultiply;
+        };
+    }
+
+    /** 16-bit or narrower floating-point elements. */
+    static boolean narrow(String dtype) {
+        return dtype.equals("F16") || dtype.equals("BF16") || dtype.startsWith("FP8");
+    }
+
+    /** A CUDA Tile range loop header: {@code for (auto it : ct::irange(lo, hi))}. */
+    static String rangeLoop(String iterator, String lo, String hi) {
+        return "for (auto " + iterator + " : ct::irange(" + lo + ", " + hi + "))";
+    }
+
     private static final Map<String, Integer> ELEMENT_BYTES = Map.of("F16", 2, "BF16", 2, "F32", 4, "F64", 8, "S8", 1, "S32", 4, "FP8_E4M3", 1, "FP8_E5M2", 1);
 
     /**
