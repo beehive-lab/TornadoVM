@@ -421,8 +421,13 @@ public final class CEmitter {
         } else if (f.kind() == Function.Kind.KERNEL) {
             header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
+            var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
             for (var p : k.params()) {
-                header.append(", ").append(dialect.kernelParameter(p.type(), declaration(p.type(), names.get(p)), names.get(p), index++));
+                var declaration = declaration(p.type(), names.get(p));
+                if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
+                    declaration = TileSpellings.restrict(declaration, names.get(p));
+                }
+                header.append(", ").append(dialect.kernelParameter(p.type(), declaration, names.get(p), index++));
             }
             header.append(dialect.trailingKernelParameters(index));
         } else {

@@ -132,6 +132,15 @@ public class TestTileGatherScatter extends TornadoTestBase {
         op.store(tc.permute(ip.load(bx, by), 1, 0), by, bx);
     }
 
+    /** out = a + b, tile by tile; called in place (out is a) by testInPlaceAliasedArguments. */
+    public static void addTiles(TileContext tc, FloatArray a, FloatArray b, FloatArray out, int n) {
+        PartitionView av = tc.partition(tc.view(a, n), T);
+        PartitionView bv = tc.partition(tc.view(b, n), T);
+        PartitionView ov = tc.partition(tc.view(out, n), T);
+        int i = tc.bidX();
+        ov.store(tc.add(av.load(i), bv.load(i)), i);
+    }
+
     // ------------------------------------------------------------------ tests
 
     private static FloatArray random(int n, long seed) {
@@ -253,6 +262,26 @@ public class TestTileGatherScatter extends TornadoTestBase {
             for (int j = 0; j < n; j++) {
                 assertEquals(in.get(i * n + j), out.get(j * m + i), 0.0f, "(" + i + ", " + j + ")");
             }
+        }
+    }
+
+    @Test
+    public void testInPlaceAliasedArguments() throws TornadoExecutionPlanException {
+        // The same array as an input and the output: the kernel must not declare them __restrict__
+        // (non-aliasing arrays are, for the tile compiler's pipelining).
+        int n = 4096;
+        FloatArray x = random(n, 9);
+        FloatArray y = random(n, 10);
+        float[] expected = new float[n];
+        for (int i = 0; i < n; i++) {
+            expected[i] = x.get(i) + y.get(i);
+        }
+        TaskGraph g = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .task("t", TestTileGatherScatter::addTiles, new TileContext(), x, y, x, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, x);
+        run(g, new WorkerGrid1D(n / T));
+        for (int i = 0; i < n; i++) {
+            assertEquals(expected[i], x.get(i), 0.0f, "index " + i);
         }
     }
 
