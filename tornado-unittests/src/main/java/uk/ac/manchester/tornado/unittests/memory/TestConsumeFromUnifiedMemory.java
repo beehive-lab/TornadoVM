@@ -26,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -163,6 +165,45 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
             }
             // Closing the plan must not free the caller's mapping.
             assertEquals(3.0f, weights.get(0), 0.0f);
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /**
+     * A file mapped read-only, such as model weights, wraps without TornadoVM writing its header, and a device that
+     * shares memory with the host reads it in place.
+     */
+    @Test
+    public void testReadOnlyMappingKeepsItsHeader() throws Exception {
+        long bytes = TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES;
+        Path file = Files.createTempFile("tornado-read-only", ".bin");
+        try {
+            ByteBuffer content = ByteBuffer.allocate((int) bytes).order(ByteOrder.nativeOrder());
+            content.putLong(0, -1L);
+            for (int i = 0; i < SIZE; i++) {
+                content.putFloat((int) TornadoNativeArray.ARRAY_HEADER + i * Float.BYTES, 2.0f);
+            }
+            Files.write(file, content.array());
+            FloatArray weights;
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+                weights = FloatArray.fromSegmentShallow(channel.map(FileChannel.MapMode.READ_ONLY, 0, bytes, Arena.ofAuto()));
+            }
+            assertEquals(SIZE, weights.getSize());
+            assertEquals(-1L, weights.getSegmentWithHeader().get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
+            assertEquals(2.0f, weights.get(SIZE - 1), 0.0f);
+            if (!getTornadoRuntime().getDefaultDevice().isUnifiedMemorySupported()) {
+                return;
+            }
+            FloatArray input = new FloatArray(SIZE);
+            FloatArray output = new FloatArray(SIZE);
+            input.init(3.0f);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("readOnly", weights, input, output).snapshot())) {
+                plan.execute();
+                assertEquals(6.0f, output.get(0), 0.0f);
+                assertEquals(6.0f, output.get(SIZE - 1), 0.0f);
+            }
+            assertEquals(-1L, weights.getSegmentWithHeader().get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
         } finally {
             Files.deleteIfExists(file);
         }

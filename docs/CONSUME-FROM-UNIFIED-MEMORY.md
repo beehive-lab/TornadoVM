@@ -64,6 +64,10 @@ Checked by `isOnUnifiedMemory` and when the plan compiles:
   or it starts on a page boundary and contains whole pages. Metal maps whole pages, and
   TornadoVM cannot prove the page-rounded extent of other allocations. The rounded extent
   must lie in one readable VM region and fit the device's maximum buffer length.
+- A file mapped read-only (`FileChannel.MapMode.READ_ONLY`) can be wrapped with
+  `fromSegmentShallow`. TornadoVM then leaves the array header unwritten: the host reads the
+  size from the array object, but a kernel calling `getSize()` on such an array reads whatever
+  the file holds in the header bytes.
 
 The automatic-arena check recognises the JDK's `jdk.internal.foreign.ImplicitSession`
 scope; unknown implementations are refused. Revalidate this when changing JDKs.

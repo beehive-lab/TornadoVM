@@ -92,7 +92,11 @@ public final class BFloat16Array extends TornadoNativeArray {
         // Set up the segment and initialize header
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
+        // A read-only segment (a file mapped read-only, read in place on unified memory) keeps its bytes:
+        // the host keeps the count in the field; only a kernel calling getSize() reads the header.
+        if (!existingSegment.isReadOnly()) {
+            this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
+        }
     }
 
     /**
