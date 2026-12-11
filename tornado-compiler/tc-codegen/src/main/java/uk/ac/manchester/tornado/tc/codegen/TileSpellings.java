@@ -124,6 +124,11 @@ final class TileSpellings {
         throw new CEmitter.EmitException("TC-E3401", "a tile fill value must be a compile-time constant");
     }
 
+    /** A CUDA Tile range loop header: {@code for (auto it : ct::irange(lo, hi))}, a loop the tile compiler pipelines. */
+    static String rangeLoop(String iterator, String lo, String hi) {
+        return "for (auto " + iterator + " : ct::irange(" + lo + ", " + hi + "))";
+    }
+
     private static final Map<String, Integer> ELEMENT_BYTES = Map.of("F16", 2, "BF16", 2, "F32", 4, "F64", 8, "S8", 1, "S32", 4, "FP8_E4M3", 1, "FP8_E5M2", 1);
 
     /**
