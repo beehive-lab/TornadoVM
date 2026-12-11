@@ -230,6 +230,28 @@ public final class CEmitter {
     private S.Stmt finalReturn;
     /** The device function's result pointer parameter. */
     private static final String OUT = "out";
+    /** Intrinsics that read a local array 16 bytes at a time: the array must be 16-byte aligned. */
+    private static final Set<String> WIDE_LOCAL_ACCESS = Set.of("tornado.local.load_float4");
+
+    /** The local allocations a 16-byte access reads (directly, or through pointer offsets). */
+    private static Set<Inst> wideLocalAccesses(Function f) {
+        Set<Inst> wide = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (var block : f.blocks()) {
+            for (var inst : block.insts()) {
+                if (inst.opcode() instanceof Opcode.Intrinsic(var name) && WIDE_LOCAL_ACCESS.contains(name) && inst.operandCount() > 0) {
+                    var base = inst.operand(0);
+                    while (base instanceof Inst offset && offset.opcode() instanceof Opcode.PointerOffset) {
+                        base = offset.operand(0);
+                    }
+                    if (base instanceof Inst alloca && alloca.opcode() instanceof Opcode.Alloca) {
+                        wide.add(alloca);
+                    }
+                }
+            }
+        }
+        return wide;
+    }
+
     /** The index of the loops that zero private arrays allocated inside the kernel's control flow. */
     private String zeroIndex;
     private int flagJumps;
@@ -437,6 +459,7 @@ public final class CEmitter {
             line(1, dynamicShared.declaration());
             line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
         }
+        var wideLocal = wideLocalAccesses(f);
         for (var alloca : k.allocas()) {
             var a = alloca.kind();
             if (dynamicShared != null && dynamicShared.offsets().containsKey(alloca)) {
@@ -448,7 +471,7 @@ public final class CEmitter {
             // its declaration too would only cost every thread the stores up front (FdLibm's 20-element
             // arrays for sin's rare huge arguments cost 3x the whole function that way).
             var init = a.space() == AddressSpace.PRIVATE && f.entry().insts().stream().anyMatch(i -> i == alloca.inst()) ? " = {}" : "";
-            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + dialect.arrayAlignment(a.space()) + init + ";");
+            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + dialect.arrayAlignment(a.space(), wideLocal.contains(alloca.inst())) + init + ";");
         }
         for (var block : f.blocks()) {
             for (var inst : block.insts()) {
