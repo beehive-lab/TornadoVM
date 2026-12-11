@@ -1331,6 +1331,14 @@ public class TornadoVMInterpreter {
     }
 
     /**
+     * Waits until the work this interpreter launched on its device has finished. Call it on the
+     * thread that ran {@link #execute()}.
+     */
+    public void waitForDevice() {
+        interpreterDevice.sync(planId());
+    }
+
+    /**
      * Allocates this interpreter's buffers and uploads the task-graph's inputs, without running
      * any task. The transfers are complete when this returns.
      */
