@@ -124,6 +124,41 @@ final class TileSpellings {
         throw new CEmitter.EmitException("TC-E3401", "a tile fill value must be a compile-time constant");
     }
 
+    private static boolean isConstant(Value v) {
+        return v instanceof Inst c && (c.opcode() instanceof Opcode.ConstFloat || c.opcode() instanceof Opcode.ConstInt);
+    }
+
+    /** The axis order of a permute: an "order" immediate, or its constant axis operands. */
+    private static String permutation(Inst inst, List<Value> values) {
+        var order = inst.immediates().string("order");
+        if (order.isPresent()) {
+            return order.get().replace(",", ", ");
+        }
+        return values.subList(1, values.size()).stream().map(v -> Long.toString(intConstant(v))).collect(Collectors.joining(", "));
+    }
+
+    /**
+     * A tile of element pointers for a gather or scatter: {@code base + offset + (rows * pitch + columns)}
+     * over the broadcast {@code shape}. The appended operands start at {@code tail}: the array, then for
+     * a strided view its element offset and row stride, for a plain rank-2 view its column extent.
+     */
+    private static String elementPointers(Inst inst, List<String> ops, String dtype, int rank, int tail, List<Integer> shape) {
+        boolean strided = inst.immediates().integer("strided").orElse(0L) == 1;
+        var base = "reinterpret_cast<" + cpp(dtype) + " *>(" + ops.get(tail) + ")";
+        if (strided) {
+            base = "(" + base + " + " + ops.get(tail + 1) + ")";
+        }
+        var full = shapeType(shape) + "{}";
+        String linear;
+        if (rank == 1) {
+            linear = "ct::broadcast(" + ops.get(1) + ", " + full + ")";
+        } else {
+            var pitch = strided ? ops.get(tail + 2) : ops.get(tail + 1);
+            linear = "(ct::broadcast(" + ops.get(1) + ", " + full + ") * (int) (" + pitch + ") + ct::broadcast(" + ops.get(2) + ", " + full + "))";
+        }
+        return base + " + " + linear;
+    }
+
     /** A {@code ct::full} fill value in the tile's element type (it is part of the source, so it must fold). */
     private static String literal(String dtype, double value) {
         return switch (dtype) {
@@ -183,7 +218,41 @@ final class TileSpellings {
                 return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), 1) + ")";
             }
             case "tile.full" -> {
-                return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), floatConstant(values.get(1))) + ")";
+                // A constant fill folds into a literal; a run-time value (a kernel argument, a block
+                // index) is converted to the element type, as ct::full takes any scalar.
+                if (isConstant(values.get(1))) {
+                    return "ct::full<" + tileType(type) + ">(" + literal(type.dtype(), floatConstant(values.get(1))) + ")";
+                }
+                if (fp8(type.dtype())) {
+                    return "ct::element_cast<" + cpp(type.dtype()) + ">(ct::full<" + tileType(new TileType("F32", type.shape(), false)) + ">((float) (" + ops.get(1) + ")))";
+                }
+                return "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(1) + "))";
+            }
+            case "tile.permute" -> {
+                return "ct::permute(" + ops.get(0) + ", ct::dimension_map<" + permutation(inst, values) + ">{})";
+            }
+            case "tile.gather", "tile.gather_masked" -> {
+                // gather(view, indices...[, mask, padding], array, offset|extent...): element pointers
+                // from the index tiles, then a pointer-tile load (masked lanes read the padding).
+                int rank = inst.immediates().requireInt("rank");
+                var pointers = elementPointers(inst, ops, type.dtype(), rank, rank + 1 + (name.endsWith("masked") ? 2 : 0), type.shape());
+                if (name.endsWith("masked")) {
+                    var padding = "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(rank + 2) + "))";
+                    return "ct::load_masked(" + pointers + ", " + ops.get(rank + 1) + ", " + padding + ")";
+                }
+                return "ct::load(" + pointers + ")";
+            }
+            case "tile.scatter", "tile.scatter_masked" -> {
+                // scatter(view, indices..., values[, mask], array, offset|extent...)
+                int rank = inst.immediates().requireInt("rank");
+                var valuesType = tile(values.get(1 + rank));
+                var viewType = tile(values.get(0));
+                var pointers = elementPointers(inst, ops, viewType.dtype(), rank, rank + 2 + (name.endsWith("masked") ? 1 : 0), valuesType.shape());
+                var stored = valuesType.dtype().equals(viewType.dtype()) ? ops.get(1 + rank) : "ct::element_cast<" + cpp(viewType.dtype()) + ">(" + ops.get(1 + rank) + ")";
+                if (name.endsWith("masked")) {
+                    return "ct::store_masked(" + pointers + ", " + stored + ", " + ops.get(rank + 2) + ")";
+                }
+                return "ct::store(" + pointers + ", " + stored + ")";
             }
             case "tile.iota" -> {
                 return "ct::iota<" + tileType(type) + ">()";
@@ -235,6 +304,19 @@ final class TileSpellings {
             }
             var expression = operand(d, ops.get(0)) + " " + required(OPERATORS, op, "operator") + " " + operand(d, ops.get(1));
             return op.startsWith("logical") ? expression : result(d, expression);
+        }
+        if (name.startsWith("tile.binary_scalar.")) {
+            // tile op scalar (reversed=1: scalar op tile); the scalar takes the tile's element type.
+            var op = name.substring("tile.binary_scalar.".length());
+            var d = tile(values.get(0)).dtype();
+            var scalar = "(" + (fp8(d) ? "float" : cpp(d)) + ") (" + ops.get(1) + ")";
+            boolean reversed = inst.immediates().integer("reversed").orElse(0L) == 1;
+            if (CALLS.containsKey(op)) {
+                var call = "ct::" + required(CALLS, op, "call") + "(" + (reversed ? scalar + ", " + operand(d, ops.get(0)) : operand(d, ops.get(0)) + ", " + scalar) + ")";
+                return result(d, call);
+            }
+            var operator = " " + required(OPERATORS, op, "operator") + " ";
+            return result(d, reversed ? scalar + operator + operand(d, ops.get(0)) : operand(d, ops.get(0)) + operator + scalar);
         }
         if (name.startsWith("tile.compare.")) {
             var d = tile(values.get(0)).dtype();

@@ -25,6 +25,7 @@ import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.Function;
+import uk.ac.manchester.tornado.tc.ir.Immediates;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Type;
@@ -114,6 +115,13 @@ public final class TileTyping {
                 if (inst.opcode() instanceof Opcode.Intrinsic(var name) && name.startsWith("tile.atomic.")) {
                     atomicOperands(inst, name);
                 }
+                if (inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tile.gather") || name.startsWith("tile.scatter"))) {
+                    try {
+                        elementOperands(inst, name);
+                    } catch (Failed f) {
+                        return;
+                    }
+                }
                 if (inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.equals("tile.load") || name.equals("tile.store")) && !fits(inst.operand(0))) {
                     // CUDA Tile does not bounds-check the unmasked forms: a partial tile at the edge
                     // of the tensor would read garbage or write past it. The masked forms zero-pad
@@ -171,6 +179,53 @@ public final class TileTyping {
             }
         } else {
             diagnostics.add(new Diagnostic("TC-E3403", name + " needs a partition of a plain view (view(...), not viewStrided)", "@" + function.name(), inst.loc()));
+        }
+    }
+
+    /** An index tile of a gather or scatter holds integer element indices. */
+    private void checkIndexTile(Inst inst, TileType index) {
+        if (!index.dtype().equals("S32") && !index.dtype().equals("S8")) {
+            throw fail(inst, "gather and scatter take S32 index tiles, got " + index.dtype() + " (cast the indices to DType.S32)");
+        }
+    }
+
+    /**
+     * A gather or scatter addresses single elements, so it needs the view's element pointer, not
+     * the view: its operands gain {@code (array, element offset, row pitch)}. A plain view has offset 0
+     * and, for rank 2, its column extent as pitch; a strided view brings its own offset and row stride.
+     * The scatter's index and value tiles are checked here (it produces no value to type).
+     */
+    private void elementOperands(Inst inst, String name) {
+        int rank = (int) inst.immediates().requireInt("rank");
+        if (!(inst.operand(0) instanceof Inst view && view.opcode() instanceof Opcode.Intrinsic(var viewName))) {
+            throw fail(inst, name.substring(5) + " needs a tensor view (TileContext.view or viewStrided)");
+        }
+        int first = view.immediates().has("elem") ? 1 : 2;
+        int viewRank = viewName.equals("tile.view_strided") ? 2 : view.operandCount() - first;
+        if (viewRank != rank) {
+            throw fail(inst, name.substring(5) + " with " + rank + " index tile(s) on a rank-" + viewRank + " view");
+        }
+        if (name.startsWith("tile.scatter")) {
+            var values = tile(inst.operand(1 + rank));
+            if (values.isEmpty()) {
+                throw fail(inst, "the values of this scatter are not a typed tile");
+            }
+            var shape = values.get().shape();
+            for (var v : inst.operands().subList(1, 1 + rank)) {
+                var index = tile(v).orElseThrow(() -> fail(inst, "a scatter index is not a typed tile"));
+                checkIndexTile(inst, index);
+                broadcast(inst, index.shape(), shape);
+            }
+        }
+        // Appended: plain view (array[, column extent]); strided view (array, offset, row stride).
+        boolean strided = viewName.equals("tile.view_strided");
+        inst.setImmediates(Immediates.of("rank", rank, "strided", strided ? 1 : 0));
+        inst.addOperand(view.operand(0));
+        if (strided) {
+            inst.addOperand(view.operand(first));
+            inst.addOperand(view.operand(first + 3));
+        } else if (rank == 2) {
+            inst.addOperand(view.operand(first + 1));
         }
     }
 
@@ -238,6 +293,53 @@ public final class TileTyping {
             }
             case "tile.broadcast", "tile.reshape" -> {
                 return tile(ops.get(0)).map(t -> new TileType(t.dtype(), shape(inst, ops.subList(1, ops.size())), false));
+            }
+            case "tile.permute" -> {
+                // permute(tile, axes...): the axis order is constant operands, or an "order" immediate
+                // ("1,0") when a model frontend built it.
+                var orderText = inst.immediates().string("order");
+                var order = new ArrayList<Integer>();
+                if (orderText.isPresent()) {
+                    for (var s : orderText.get().split(",")) {
+                        order.add(Integer.parseInt(s.trim()));
+                    }
+                } else {
+                    for (var v : ops.subList(1, ops.size())) {
+                        order.add((int) constant(inst, v, "axis"));
+                    }
+                }
+                return tile(ops.get(0)).map(t -> {
+                    int rank = t.shape().size();
+                    if (order.size() != rank || !new java.util.TreeSet<>(order).equals(new java.util.TreeSet<>(java.util.stream.IntStream.range(0, rank).boxed().toList()))) {
+                        throw fail(inst, "permute needs each of the tile's " + rank + " axes once, got " + order);
+                    }
+                    return new TileType(t.dtype(), order.stream().map(t.shape()::get).toList(), false);
+                });
+            }
+            case "tile.gather", "tile.gather_masked" -> {
+                // gather(view, index tiles...[, mask, padding]): the view's element type, the
+                // broadcast shape of the index tiles (and mask).
+                var view = tile(ops.get(0));
+                int rank = (int) inst.immediates().requireInt("rank");
+                var shaped = new ArrayList<Value>(ops.subList(1, 1 + rank));
+                if (name.equals("tile.gather_masked")) {
+                    shaped.add(ops.get(1 + rank));
+                }
+                if (view.isEmpty() || shaped.stream().anyMatch(v -> tile(v).isEmpty())) {
+                    return Optional.empty();
+                }
+                var shape = tile(shaped.get(0)).get().shape();
+                for (var v : shaped.subList(1, shaped.size())) {
+                    shape = broadcast(inst, shape, tile(v).get().shape());
+                }
+                for (var v : ops.subList(1, 1 + rank)) {
+                    checkIndexTile(inst, tile(v).get());
+                }
+                return Optional.of(new TileType(view.get().dtype(), shape, false));
+            }
+            case "tile.binary_scalar.add", "tile.binary_scalar.sub", "tile.binary_scalar.mul", "tile.binary_scalar.div", "tile.binary_scalar.maximum",
+                    "tile.binary_scalar.minimum" -> {
+                return tile(ops.get(0)).map(t -> new TileType(t.dtype(), t.shape(), false));
             }
             case "tile.extract" -> {
                 int rank = (int) inst.immediates().requireInt("rank");
