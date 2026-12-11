@@ -15,7 +15,7 @@ On NVIDIA hardware it goes further: beyond generating CUDA, TornadoVM now calls 
 [![Docs](https://img.shields.io/badge/docs-readthedocs-blue)](https://tornadovm.readthedocs.io/en/latest/)
 [![Slack](https://img.shields.io/badge/chat-Slack-4A154B?logo=slack)](https://join.slack.com/t/tornadovmcommunity/shared_invite/zt-3ai2wyqva-bKz~cQRFlaJ~ZnPrbkwIEw)
 
-**Latest release:** TornadoVM 8.2.0 (JDK 21 - JDK 27) — native **NVIDIA library integration** (cuBLAS / cuFFT / cuDNN) and Tensor Core intrinsics, plus a native **Apple Metal backend** for Apple Silicon. [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
+**Latest release:** TornadoVM 8.3.0 (JDK 21 - JDK 27) — native **NVIDIA library integration** (cuBLAS / cuFFT / cuDNN) and Tensor Core intrinsics, plus a native **Apple Metal backend** for Apple Silicon. [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
 
 
 ---
@@ -193,7 +193,7 @@ Commands, JDK requirements and measurements: [LEYDEN_GRAALVM_NATIVE_IMAGE.md](LE
 
 | Project | What it shows |
 |---|---|
-| 🦙 [**jitllm**](https://github.com/beehive-lab/jitllm) | LLM inference (Llama 3, Qwen 3, Mistral, Phi-3, Granite, DeepSeek distills) in pure Java — **117 tok/s on an RTX 5090**, official GPU engine for [LangChain4j](https://docs.langchain4j.dev/integrations/language-models/gpullama3-java) and [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/gpullama3-chat-model.html) |
+| 🦙 [**jitllm**](https://github.com/beehive-lab/jitllm) | LLM inference (Llama 3, Qwen 3, Mistral, Phi-3, Granite, DeepSeek distills) in pure Java — **117 tok/s on an RTX 5090**, official GPU engine for [LangChain4j](https://docs.langchain4j.dev/integrations/language-models/jitllm/) and [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/jitllm-chat-model.html) |
 | 🔆 [**TornadoVM-Ray-Tracer**](https://github.com/Vinhixus/TornadoVM-Ray-Tracer) | Real-time ray tracing in Java, interactive frame rates on consumer GPUs |
 | 📷 [**kfusion-tornadovm**](https://github.com/beehive-lab/kfusion-tornadovm) | KinectFusion 3D reconstruction — a full computer-vision pipeline on integrated and discrete GPUs |
 | 📷 Gaia Mission (ESA) | High-performance algorithms for space exploration at the European Space Agency use TornadoVM |
@@ -223,10 +223,10 @@ Pick a backend-specific build if you prefer a smaller install. Candidate version
 
 | Backend | SDKMAN! version | Targets |
 |---|---|---|
-| OpenCL *(default)* | `8.2.0-opencl` | NVIDIA / AMD / Intel GPUs, multi-core CPUs, FPGAs |
-| CUDA | `8.2.0-cuda` | **NVIDIA GPUs (CUDA) — codegen, Tensor Cores, cuBLAS/cuFFT/cuDNN/cuDF library tasks** |
-| Metal 🆕 | `8.2.0-metal` | Apple Silicon GPUs (M1–M4), natively via MSL |
-| HIP | `8.2.0-hip` | AMD GPUs on Linux x64 (ROCm 7) |
+| OpenCL *(default)* | `8.3.0-opencl` | NVIDIA / AMD / Intel GPUs, multi-core CPUs, FPGAs |
+| CUDA | `8.3.0-cuda` | **NVIDIA GPUs (CUDA) — codegen, Tensor Cores, cuBLAS/cuFFT/cuDNN/cuDF library tasks** |
+| Metal 🆕 | `8.3.0-metal` | Apple Silicon GPUs (M1–M4), natively via MSL |
+| HIP | `8.3.0-hip` | AMD GPUs on Linux x64 (ROCm 7) |
 
 Binaries are also on the [official website](https://www.tornadovm.org/downloads). For [Docker](https://github.com/beehive-lab/docker-tornado#docker-for-tornadovm) and [AWS (CPUs/GPUs)](https://tornadovm.readthedocs.io/en/latest/cloud.html) see the linked guides.
 
@@ -241,12 +241,12 @@ tornado --devices
 ```bash
 # Unix (Linux/macOS)
 java @$TORNADOVM_HOME/tornado-argfile \
-  -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-8.2.0.jar \
+  -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-8.3.0.jar \
   uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 
 # Windows 10+
 java @%TORNADOVM_HOME%\tornado-argfile ^
-  -cp %TORNADOVM_HOME%\share\java\tornado\tornado-examples-8.2.0.jar ^
+  -cp %TORNADOVM_HOME%\share\java\tornado\tornado-examples-8.3.0.jar ^
   uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 ```
 
@@ -263,18 +263,18 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-api</artifactId>
-    <version>8.2.0-jdk21</version>
+    <version>8.3.0-jdk21</version>
   </dependency>
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-runtime</artifactId>
-    <version>8.2.0-jdk21</version>
+    <version>8.3.0-jdk21</version>
   </dependency>
   <!-- One or more backends: tornado-drivers-opencl, tornado-drivers-metal, tornado-drivers-cuda, tornado-drivers-hip -->
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-drivers-opencl</artifactId>
-    <version>8.2.0-jdk21</version>
+    <version>8.3.0-jdk21</version>
   </dependency>
 </dependencies>
 ```
@@ -291,8 +291,8 @@ The same with [JBang](https://www.jbang.dev):
 
 ```java
 //JAVA 25
-//DEPS io.github.beehive-lab:tornado-runtime:8.2.0-jdk22plus
-//DEPS io.github.beehive-lab:tornado-drivers-opencl:8.2.0-jdk22plus
+//DEPS io.github.beehive-lab:tornado-runtime:8.3.0-jdk22plus
+//DEPS io.github.beehive-lab:tornado-drivers-opencl:8.3.0-jdk22plus
 //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
 ```
 

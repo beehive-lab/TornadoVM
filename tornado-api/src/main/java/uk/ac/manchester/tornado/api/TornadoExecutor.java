@@ -39,6 +39,7 @@ class TornadoExecutor {
 
     private final List<ImmutableTaskGraph> immutableTaskGraphList;
     private List<ImmutableTaskGraph> subgraphList;
+    private boolean cudaGraph;
 
     TornadoExecutor(ImmutableTaskGraph... immutableTaskGraphs) {
         immutableTaskGraphList = new ArrayList<>();
@@ -63,6 +64,7 @@ class TornadoExecutor {
     public void withCUDAGraph() {
         refuseDeviceViews("withCUDAGraph");
         immutableTaskGraphList.forEach(ImmutableTaskGraph::withCUDAGraph);
+        cudaGraph = true;
     }
 
     /**
@@ -98,6 +100,10 @@ class TornadoExecutor {
     }
 
     void execute(ExecutorFrame executionPackage) {
+        if (canWaitOnce(executionPackage)) {
+            executeWaitingOnce(executionPackage);
+            return;
+        }
         for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
             immutableTaskGraph.execute(executionPackage);
             // The next graph's consumeFromDevice without a producer name imports from the graph
@@ -108,6 +114,109 @@ class TornadoExecutor {
                 immutableTaskGraphList.forEach(other -> other.setLastExecutedTaskGraph(immutableTaskGraph));
             }
         }
+    }
+
+    /**
+     * Whether the plan can wait for the device once, after its last task-graph: several task-graphs
+     * replayed as CUDA graphs, all on the same CUDA device, with the profiler off. One device's
+     * stream then orders every graph after the previous one. Graphs on different devices need the
+     * host to wait between them, and the profiler's totals need each graph to have finished. A
+     * profiler enabled with {@code -Dtornado.profiler} rather than on the plan is checked by each
+     * task-graph, which then waits for the device ({@link TornadoTaskGraphInterface#executeDeferringWait}).
+     */
+    private boolean canWaitOnce(ExecutorFrame executionPackage) {
+        if (!cudaGraph || immutableTaskGraphList.size() < 2 || executionPackage.getProfilerMode() != null) {
+            return false;
+        }
+        TornadoDevice device = immutableTaskGraphList.get(0).getDevice();
+        if (device == null || device.getTornadoVMBackend() != TornadoVMBackendType.CUDA) {
+            return false;
+        }
+        for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+            if (!device.equals(immutableTaskGraph.getDevice())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Runs a plan of several task-graphs replayed as CUDA graphs on one CUDA device, waiting for the
+     * device once at the end instead of after every graph. The graphs share the device's stream for
+     * the plan, which orders them, so the host has no reason to wait between them: each wait left the
+     * device idle for a launch latency per graph (3 graphs per call for a batch-1 ResNet-50 in
+     * jitNN). A graph that copies to the host still waits for its copies when it is launched, and a
+     * graph that cannot leave the device running (see
+     * {@link TornadoTaskGraphInterface#executeDeferringWait}) waits for the device before the next
+     * graph is launched.
+     *
+     * <p>
+     * A device fault in one graph may surface while a later graph is launched or at the closing
+     * wait. The exception then carries, as a suppressed exception, the names of the graphs that were
+     * in flight, any of which may have caused it.
+     * </p>
+     */
+    private void executeWaitingOnce(ExecutorFrame executionPackage) {
+        List<TornadoTaskGraphInterface> launched = new ArrayList<>(immutableTaskGraphList.size());
+        ImmutableTaskGraph running = null;
+        try {
+            for (ImmutableTaskGraph immutableTaskGraph : immutableTaskGraphList) {
+                running = immutableTaskGraph;
+                launched.add(immutableTaskGraph.executeWithoutWaiting(executionPackage));
+                immutableTaskGraphList.forEach(other -> other.setLastExecutedTaskGraph(immutableTaskGraph));
+            }
+        } catch (RuntimeException failure) {
+            // Leave nothing running on the device behind the exception: the graphs launched before,
+            // and the one that threw, which may have launched its work before failing.
+            for (TornadoTaskGraphInterface graph : launched) {
+                try {
+                    graph.waitOn();
+                } catch (RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+            }
+            if (running != null) {
+                // a second wait on a graph already in `launched` returns at once
+                try {
+                    running.waitOn();
+                } catch (RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+            }
+            if (running != null && !launched.isEmpty()) {
+                failure.addSuppressed(graphsInFlight("launching task-graph " + running.getTaskGraph().getTaskGraphName(), launched.size()));
+            }
+            throw failure;
+        }
+        // the first wait drains the shared stream; the others return at once
+        try {
+            for (TornadoTaskGraphInterface graph : launched) {
+                graph.waitOn();
+            }
+        } catch (RuntimeException failure) {
+            failure.addSuppressed(graphsInFlight("waiting for the device at the end of execute()", launched.size()));
+            throw failure;
+        }
+    }
+
+    /**
+     * Names the first {@code count} task-graphs of the plan, launched without waiting, for an
+     * exception raised while {@code when}: a device fault in any of them can surface there, not only
+     * in the task-graph being launched or waited for.
+     */
+    private TornadoRuntimeException graphsInFlight(String when, int count) {
+        String names = immutableTaskGraphList.subList(0, count).stream() //
+                .map(graph -> graph.getTaskGraph().getTaskGraphName()) //
+                .collect(Collectors.joining(", "));
+        return new TornadoRuntimeException("Raised while " + when + ", with task-graphs launched without waiting for the device: " + names
+                + ". A device fault in any of them can surface here.");
+    }
+
+    /**
+     * Attaches an already validated grid scheduler to the selected graphs, without checking the task names again.
+     */
+    void attachGridScheduler(GridScheduler gridScheduler) {
+        immutableTaskGraphList.forEach(immutableTaskGraph -> immutableTaskGraph.withGridScheduler(gridScheduler));
     }
 
     boolean withGridScheduler(GridScheduler gridScheduler) {

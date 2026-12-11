@@ -172,6 +172,19 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
+    /** Alignment, in bytes, of every local (work-group shared) array. */
+    int LOCAL_ARRAY_ALIGNMENT = 16;
+
+    /**
+     * The attribute that follows the declarator of an array in {@code space}. Local arrays are aligned to
+     * {@link #LOCAL_ARRAY_ALIGNMENT} bytes: KernelContext's 16-byte local loads, 16-byte asynchronous
+     * copies and tensor-core fragment loads read whole 16-byte chunks, which the element type alone (4 bytes
+     * for float or int) does not guarantee when a kernel declares several local arrays.
+     */
+    default String arrayAlignment(AddressSpace space) {
+        return space == AddressSpace.SHARED ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    }
+
     /**
      * The pointee of a pointer to {@code element} (an already spelled type) in {@code space}, with any
      * address-space qualifier: {@code float} on CUDA; the core adds the {@code *}.
