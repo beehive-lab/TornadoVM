@@ -45,7 +45,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * Checks what a library provider receives on the Metal backend. Metal buffers use shared
  * (CPU + GPU) storage, so a provider can read and write TornadoVM's buffers directly through
  * {@link LibraryInvocation#getDevicePointer(int)}. The test provider below does exactly that,
- * between two JIT kernels, so a wrong address, a missing header offset or a lost ordering shows
+ * between two JIT kernels, so a wrong address, a wrong offset or a lost ordering shows
  * up as wrong results. It also checks the native buffer, offset and queue handles.
  *
  * <p>

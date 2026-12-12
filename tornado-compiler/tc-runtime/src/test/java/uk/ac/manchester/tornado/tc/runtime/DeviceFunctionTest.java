@@ -185,7 +185,7 @@ public class DeviceFunctionTest {
         var src = source("murmur3");
         assertTrue(src.startsWith("__device__ void UdfKernels_murmur3(int *out, cudf::string_view "), src);
         assertTrue(src.contains(".data();") && src.contains(".size_bytes();"), src);
-        assertFalse(src.contains("+ 16") || src.contains("16LL"), "a string row has no array header:\n" + src);
+        assertFalse(src.contains("+ 16") || src.contains("16LL"), "a string row is read from its data(), at no offset:\n" + src);
         var renamed = new String[1];
         cudfRename(src, "GENERIC_TRANSFORM_OP", renamed);
         assertEquals("UdfKernels_murmur3", renamed[0], src);

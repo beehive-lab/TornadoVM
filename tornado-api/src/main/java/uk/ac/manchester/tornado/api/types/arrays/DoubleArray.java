@@ -309,7 +309,7 @@ public final class DoubleArray extends TornadoNativeArray {
     /**
      * Creates a device-only view that can address up to {@code capacityElements} elements of
      * foreign device memory. Unlike {@code new DoubleArray(n)} this allocates nothing, on the host or
-     * on the device, and the view carries no array header, so element {@code i} is at
+     * on the device, and element {@code i} is at
      * {@code i * 8} bytes from the start of the binding. Bind a device buffer with
      * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer} before
      * executing a plan that uses it. Host accessors are not available on a view, and the buffer
@@ -368,29 +368,7 @@ public final class DoubleArray extends TornadoNativeArray {
     }
 
     /**
-     * Returns the underlying {@link MemorySegment} of the {@link DoubleArray} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link DoubleArray} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        checkNotDeviceView("getSegmentWithHeader()");
-        return segment.getSegment();
-    }
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link DoubleArray} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        // A device view has no header, so both byte counts are the same: the payload it spans.
-        return isDeviceView() ? getNumBytesOfSegment() : segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link DoubleArray} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link DoubleArray} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */

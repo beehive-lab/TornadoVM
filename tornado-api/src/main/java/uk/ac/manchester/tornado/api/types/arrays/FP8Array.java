@@ -24,8 +24,8 @@ import java.lang.foreign.MemorySegment;
 
 /**
  * Off-heap array of 8-bit floating-point (FP8) values - one byte per element - for low-precision
- * weight/activation storage on the GPU. Layout is identical to {@link Int8Array} (1 byte/element
- * plus the standard Tornado array header); the bytes are interpreted as FP8 through the
+ * weight/activation storage on the GPU. Layout is identical to {@link Int8Array} (1 byte/element);
+ * the bytes are interpreted as FP8 through the
  * {@link FP8} codecs, in either OCP format: <b>E4M3</b> (default) or <b>E5M2</b>.
  *
  * <p>The element decoders ({@link #getE4M3(int)} / {@link #getE5M2(int)}) are pure arithmetic
@@ -193,16 +193,6 @@ public final class FP8Array extends TornadoNativeArray {
     @Override
     public MemorySegment getSegment() {
         return segment.getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return segment.getSegment();
-    }
-
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
     }
 
     @Override

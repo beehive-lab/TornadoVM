@@ -1387,7 +1387,7 @@ final class Translator {
         return Optional.empty();
     }
 
-    /** Local (shared or private) arrays are pointers without a header: element i is at i * size. */
+    /** Local (shared or private) arrays are pointers: element i is at i * size. */
     private Value pointerLoad(Value pointer, Value index, Type element) {
         return builder.load(elementPointer(pointer, index, element), element);
     }

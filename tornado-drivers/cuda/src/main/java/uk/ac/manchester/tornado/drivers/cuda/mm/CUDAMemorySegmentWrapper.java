@@ -43,7 +43,6 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     private static final int INIT_VALUE = -1;
 
-
     private final CUDADeviceContext deviceContext;
     private final long batchSize;
     private long bufferId;
@@ -137,13 +136,13 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         read(executionPlanId, reference, 0, 0, null, false);
     }
 
-    private MemorySegment getSegmentWithHeader(final Object reference) {
+    private MemorySegment segmentOf(final Object reference) {
         return switch (reference) {
-            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegmentWithHeader();
-            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegmentWithHeader();
-            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegmentWithHeader();
-            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegmentWithHeader();
-            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegmentWithHeader();
+            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegment();
+            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegment();
+            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegment();
+            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegment();
+            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegment();
             default -> throw new TornadoMemoryException("Memory Segment not supported: " + reference.getClass());
         };
     }
@@ -151,7 +150,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int read(long executionPlanId, final Object reference, long hostOffset, long partialReadSize, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         final int returnEvent;
         final long deviceBuffer = liveBufferId();
         final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : liveBufferSize();
@@ -171,7 +170,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     public void write(long executionPlanId, Object reference) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         if (batchSize <= 0) {
             deviceContext.writeBuffer(executionPlanId, liveBufferId(), bufferOffset, liveBufferSize(), segment.address(), 0, null);
         } else {
@@ -182,7 +181,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         final int returnEvent;
         if (batchSize <= 0) {
@@ -197,7 +196,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     public List<Integer> enqueueWrite(long executionPlanId, Object reference, long batchSize, long hostOffset, int[] events, boolean useDeps) {
         List<Integer> returnEvents = new ArrayList<>();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         int internalEvent;
         // Read the address and size once, so that the values checked are the values transferred.
@@ -224,7 +223,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         // The payload starts at the base of the allocation, which the driver aligns for any access.
         bufferSize = batchSize <= 0 ? segment.byteSize() : batchSize;
@@ -326,7 +325,6 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     public int getSizeOfType() {
         return sizeOfType;
     }
-
 
     @Override
     public boolean supportsAsyncRead() {

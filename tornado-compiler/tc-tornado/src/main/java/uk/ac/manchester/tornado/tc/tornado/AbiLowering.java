@@ -446,7 +446,7 @@ public final class AbiLowering {
 
     /**
      * A vector argument ({@code Float4} …) arrives as a pointer to its lanes (the runtime copies the
-     * vector's storage array, without a header); the kernel works on the value loaded at entry.
+     * vector's storage array); the kernel works on the value loaded at entry.
      */
     private static void lowerVectorParam(Function function, uk.ac.manchester.tornado.tc.ir.BlockArg param, Type.VectorType vec) {
         // Once per user: an instruction using the parameter twice is listed twice.

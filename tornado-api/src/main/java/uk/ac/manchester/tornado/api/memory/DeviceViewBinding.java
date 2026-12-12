@@ -32,7 +32,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  * <p>
  * A view is created detached ({@link #isBound()} is false) and is bound to a device buffer before
  * a plan that uses it executes, typically once per batch. The buffer is <b>borrowed</b>: TornadoVM
- * never frees it, never writes a native-array header into it and never transfers it implicitly, so
+ * never frees it and never transfers it implicitly, so
  * the data a foreign library (cuDF/RMM or MLX, for instance) placed there is what the kernel reads.
  * Keeping it valid while a plan may run, and finishing any work that produces its contents before
  * that plan executes, are the caller's.
@@ -58,8 +58,9 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  * </p>
  *
  * <p>
- * A kernel cannot read a length out of a headerless allocation, so {@code getSize()} works inside
- * one only when {@link #isLengthVisibleToKernel()} is on. It is off by default.
+ * With {@link #isLengthVisibleToKernel()} on, a kernel that reads {@code getSize()} has the bound
+ * length compiled in as a constant; otherwise it receives the length as an argument at each launch,
+ * so the view can be rebound to another length without a new compilation. It is off by default.
  * </p>
  *
  * <p>
@@ -69,8 +70,8 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  *
  * <p>
  * Restrictions. A task graph with a view does not support memory chunking or CUDA-graph capture, which
- * are refused when they are asked for. A view cannot be a {@code @Reduce} parameter, whose compiled
- * form has a header. Where {@code tornado.experimental.reduce} rewrites a task graph's reductions,
+ * are refused when they are asked for. A view cannot be a {@code @Reduce} parameter: reduction
+ * rewriting replaces that array with one of its own. Where {@code tornado.experimental.reduce} rewrites a task graph's reductions,
  * which can run tasks on host threads and on other devices, a task graph with a view is refused. It
  * never falls back to sequential Java either, because a view has no host storage to run on.
  * </p>

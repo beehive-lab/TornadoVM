@@ -18,8 +18,6 @@
 package uk.ac.manchester.tornado.api.types.arrays;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
-import java.util.List;
 import java.util.Objects;
 
 import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
@@ -32,30 +30,13 @@ import static java.lang.String.format;
  *
  * <p>
  * The class provides methods for retrieving the number of elements stored in the native arrays, for obtaining the underlying memory segment, for clearing the data, for calculating the total number of
- * bytes occupied by the memory segment, and for getting the number of bytes, excluding the array header size.
- * </p>
- *
- * <p>
- * The constant {@link ARRAY_HEADER} represents the size of the header in bytes.
+ * bytes occupied by the memory segment. The segment holds the elements and nothing else: element 0 is at byte 0.
  * </p>
  */
 public abstract sealed class TornadoNativeArray //
         permits ByteArray, CharArray, DoubleArray, //
         FloatArray, HalfFloatArray, IntArray, //
         LongArray, ShortArray, Int8Array, FP8Array, BFloat16Array {
-
-    /**
-     * The size of the header in bytes. It sets the default value either to 16 or 24, depending on whether the uncompressed flags are passed by the user. It can also be configurable through the
-     * "tornado.panama.objectHeader" system property.
-     */
-    public static final long ARRAY_HEADER = Long.parseLong(System.getProperty("tornado.panama.objectHeader", getDefaultHeaderSize()));
-
-    private static String getDefaultHeaderSize() {
-        List<String> jvmArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-        boolean isUncompressed = jvmArgs.contains("-XX:-UseCompressedOops") || jvmArgs.contains("-XX:-UseCompressedClassPointers");
-
-        return isUncompressed ? "24" : "16";
-    }
 
     /**
      * Checks that {@code segment} can hold the elements of an array of {@code elementSize}-byte elements
@@ -137,28 +118,14 @@ public abstract sealed class TornadoNativeArray //
     public abstract long getSizeLong();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, without the Tornado Array header.
+     * Returns the underlying {@link MemorySegment} of the native array: its elements, element 0 at byte 0.
      *
      * @return The {@link MemorySegment} associated with the native array instance.
      */
     public abstract MemorySegment getSegment();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the native array instance.
-     */
-    public abstract MemorySegment getSegmentWithHeader();
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment} occupies, including the header bytes.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    public abstract long getNumBytesOfSegmentWithHeader();
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment}, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment}.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
@@ -192,7 +159,7 @@ public abstract sealed class TornadoNativeArray //
 
     /**
      * Whether this array is a device view: it has no host {@link MemorySegment}, its storage is a
-     * device allocation somebody else owns, and the device copy has no native-array header. The
+     * device allocation somebody else owns. The
      * default for every array built with a constructor or a {@code fromX} factory is {@code false},
      * and nothing about those arrays changes.
      */

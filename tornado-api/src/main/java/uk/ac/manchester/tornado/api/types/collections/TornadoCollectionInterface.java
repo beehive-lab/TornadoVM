@@ -33,9 +33,6 @@ VectorHalf, VectorHalf2, VectorHalf3, VectorHalf4, VectorHalf8, VectorHalf16 {
 
     long getNumBytes();
 
-    long getNumBytesWithHeader();
-
     MemorySegment getSegment();
 
-    MemorySegment getSegmentWithHeader();
 }

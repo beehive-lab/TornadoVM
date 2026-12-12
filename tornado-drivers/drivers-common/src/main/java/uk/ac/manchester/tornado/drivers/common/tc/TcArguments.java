@@ -56,7 +56,7 @@ final class TcArguments {
             boolean reduced = i < annotations.length && java.util.Arrays.stream(annotations[i]).anyMatch(Reduce.class::isInstance);
             if (reduced && argument instanceof TornadoNativeArray array) {
                 if (array.isDeviceView()) {
-                    // A reduction argument is compiled as headered, which would read past the start of foreign memory.
+                    // Reduction rewriting swaps in a TornadoVM array of partial results, which a view cannot be.
                     throw new TornadoRuntimeException("A device view cannot be the @Reduce parameter of " + method.getName() + ": reduction needs a TornadoVM array");
                 }
                 // The runtime has already swapped in the per-work-group partial-results array.
@@ -65,14 +65,14 @@ final class TcArguments {
                 // The same for a Java array (float[], int[], ...).
                 facts.add(new ValueSpecialisation.Fact.Reduce(java.lang.reflect.Array.getLength(argument)));
             } else if (argument instanceof TornadoNativeArray array && array.isDeviceView()) {
-                // A view of memory another library owns: no header, and its length is folded in only
+                // A view of memory another library owns: its length is folded in only
                 // when the view asked for it -- otherwise rebinding it to a new row count would key a
                 // fresh compilation for every batch.
                 var binding = array.deviceViewBinding();
                 facts.add(new ValueSpecialisation.Fact.DeviceView(binding.isLengthVisibleToKernel() ? binding.logicalLength() : -1));
             } else if (argument instanceof TornadoNativeArray array) {
-                // In a batch each device buffer holds one chunk of batchThreads elements (with its
-                // header): lengths and indices are per chunk.
+                // In a batch each device buffer holds one chunk of batchThreads elements: lengths and
+                // indices are per chunk.
                 facts.add(new ValueSpecialisation.Fact.Length(batchThreads > 0 ? batchThreads : array.getSizeLong()));
             } else if (batchThreads > 0 && argument != null && argument.getClass().isArray()) {
                 facts.add(new ValueSpecialisation.Fact.Length(batchThreads)); // a Java array chunk, as for native arrays

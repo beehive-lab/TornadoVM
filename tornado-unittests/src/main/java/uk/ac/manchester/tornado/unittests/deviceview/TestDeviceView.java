@@ -241,15 +241,13 @@ public class TestDeviceView extends TornadoTestBase {
         assertTrue(view.isDeviceView());
         assertEquals(1024, view.getSize());
         assertEquals(1024L * Float.BYTES, view.getNumBytesOfSegment());
-        assertEquals(view.getNumBytesOfSegment(), view.getNumBytesOfSegmentWithHeader());
         assertThrows(UnsupportedOperationException.class, view::getSegment);
-        assertThrows(UnsupportedOperationException.class, view::getSegmentWithHeader);
 
         // An ordinary array is untouched by any of this.
         FloatArray normal = new FloatArray(1024);
         assertTrue(!normal.isDeviceView());
         assertEquals(1024, normal.getSize());
-        assertEquals(1024L * Float.BYTES, normal.getNumBytesOfSegmentWithHeader());
+        assertEquals(1024L * Float.BYTES, normal.getNumBytesOfSegment());
         normal.set(7, 3.5f);
         assertEquals(3.5f, normal.get(7), 0.0f);
     }

@@ -35,7 +35,7 @@ import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
  * on the Java-level IR after inlining, before any lowering. The rules follow the TornadoVM contract:
  * only object parameters (arrays, objects, vectors) have an access; an access through a field or a
  * nested reference counts for the parameter it was reached from; a field write also reads the
- * object (its device copy is written back whole); reading an array's length reads its header;
+ * object (its device copy is written back whole); reading an array's length counts as a read;
  * atomics read and write; and a store that runs only
  * on some paths through the kernel also reads, because the elements it does not overwrite must keep
  * their values (the copy-in). Results are bit sets: {@link #READ} | {@link #WRITE}.
@@ -70,7 +70,8 @@ public final class AccessAnalysis {
             for (var inst : block.insts()) {
                 switch (inst.opcode()) {
                     case Opcode.ArrayLoad l when derived.contains(inst.operand(0)) -> bits |= READ;
-                    // The length is in the array's header: reading it reads the device copy.
+                    // Kept as a read, as when the length was stored with the elements: data movement
+                    // does not change with the layout.
                     case Opcode.ArrayLength l when derived.contains(inst.operand(0)) -> bits |= READ;
                     case Opcode.ArrayStore s when derived.contains(inst.operand(0)) -> {
                         bits |= WRITE;

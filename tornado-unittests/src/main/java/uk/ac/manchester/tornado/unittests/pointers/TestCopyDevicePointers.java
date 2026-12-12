@@ -225,8 +225,8 @@ public class TestCopyDevicePointers extends TornadoTestBase {
     }
 
     /**
-     * Maps a row of a DoubleArray. The array header is a fixed number of bytes, so it must not be
-     * scaled by the 8-byte element size: doing so skips the first elements of the row.
+     * Maps a row of a DoubleArray (8-byte elements): the row starts {@code offset * 8} bytes into the
+     * source, and nothing before it is copied.
      */
     @Test
     public void testCopyDevicePointersMatrixDouble() throws TornadoExecutionPlanException {
@@ -256,8 +256,7 @@ public class TestCopyDevicePointers extends TornadoTestBase {
     }
 
     /**
-     * Maps a row of a ByteArray (1-byte elements), whose header must be counted in bytes, not scaled by
-     * the element size.
+     * Maps a row of a ByteArray (1-byte elements).
      */
     @Test
     public void testCopyDevicePointersMatrixByte() throws TornadoExecutionPlanException {

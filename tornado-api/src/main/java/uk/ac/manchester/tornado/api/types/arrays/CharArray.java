@@ -312,27 +312,7 @@ public final class CharArray extends TornadoNativeArray {
     }
 
     /**
-     * Returns the underlying {@link MemorySegment} of the {@link CharArray} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link CharArray} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return segment.getSegment();
-    }
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link CharArray} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link CharArray} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link CharArray} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */

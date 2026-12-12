@@ -46,9 +46,9 @@ import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
  * </p>
  *
  * <p>
- * The kernel reaches element {@code i} at {@code toBuffer() + i * elementSize}: no native-array
- * header is written into or read from the foreign buffer, which is why the argument has to be
- * compiled headerless (see {@code ValueSpecialisation.Fact.DeviceView}).
+ * The kernel reaches element {@code i} at {@code toBuffer() + i * elementSize}, as for any array:
+ * nothing is written into the foreign buffer besides what the kernel stores (see
+ * {@code ValueSpecialisation.Fact.DeviceView} for its length).
  * </p>
  */
 public class CUDAExternalDeviceBuffer implements XPUBuffer {
@@ -84,7 +84,7 @@ public class CUDAExternalDeviceBuffer implements XPUBuffer {
         return 0;
     }
 
-    /** The data starts at the address itself: a borrowed buffer has no header to skip. */
+    /** The data starts at the address itself, as for any buffer. */
     @Override
     public long libraryAddress() {
         return toBuffer();

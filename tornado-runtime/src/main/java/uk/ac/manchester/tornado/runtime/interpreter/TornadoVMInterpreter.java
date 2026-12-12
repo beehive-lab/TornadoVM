@@ -1165,7 +1165,7 @@ public class TornadoVMInterpreter {
                 arguments.callArgs()[i] = constants.get(argIndex);
             } else {
                 arguments.callArgs()[i] = objects.get(argIndex);
-                // First data element past the array header, as the backend exposes it to native libraries
+                // The array's element 0, as the backend exposes it to native libraries
                 final XPUBuffer buffer = resolveObjectState(argIndex).getXPUBuffer();
                 arguments.devicePointers()[i] = buffer.libraryAddress();
                 arguments.nativeBuffers()[i] = buffer.toBuffer();

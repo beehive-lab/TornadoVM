@@ -157,7 +157,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                     for (int i = 0; i < SIZE; i++) {
                         assertEquals(3.0f * run, output.get(i), 0.0f);
                     }
-                    assertEquals(input.getNumBytesOfSegmentWithHeader() + output.getNumBytesOfSegmentWithHeader(), plan.getCurrentDeviceMemoryUsage());
+                    assertEquals(input.getNumBytesOfSegment() + output.getNumBytesOfSegment(), plan.getCurrentDeviceMemoryUsage());
                 }
                 assertRejected(() -> plan.transferToDevice(weights), "consumeFromUnifiedMemory");
             }
@@ -216,7 +216,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
             weights.init(4.0f);
             plan.execute();
             assertEquals(6.0f, output.get(0), 0.0f);
-            assertEquals(weights.getNumBytesOfSegmentWithHeader() + input.getNumBytesOfSegmentWithHeader() + output.getNumBytesOfSegmentWithHeader(), plan.getCurrentDeviceMemoryUsage());
+            assertEquals(weights.getNumBytesOfSegment() + input.getNumBytesOfSegment() + output.getNumBytesOfSegment(), plan.getCurrentDeviceMemoryUsage());
         }
     }
 

@@ -347,27 +347,7 @@ public final class BFloat16Array extends TornadoNativeArray {
     }
 
     /**
-     * Returns the underlying {@link MemorySegment} of the {@link BFloat16Array} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link BFloat16Array} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return segment.getSegment();
-    }
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link BFloat16Array} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link BFloat16Array} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link BFloat16Array} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */

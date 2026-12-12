@@ -1365,7 +1365,7 @@ public final class MetalObjects {
             throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the backing address or extent is invalid or would overflow page rounding");
         }
         if (address % Integer.BYTES != 0) {
-            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the array header must be aligned to at least four bytes");
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the array's storage must be aligned to at least four bytes");
         }
         if (!segment.isMapped() && (address % PAGE_SIZE != 0 || bytes % PAGE_SIZE != 0)) {
             throw new TornadoUnifiedMemoryNotSupported(

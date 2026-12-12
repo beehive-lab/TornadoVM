@@ -38,8 +38,8 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Copies the payload of one device buffer into another through host mappings, skipping the
-     * TornadoVM segment header.
+     * Copies elements of one device buffer, from element {@code offset} on, to the start of another,
+     * through host mappings.
      *
      * <p>
      * {@code offset} counts elements; the sizes are in bytes. The copy is clamped to what both
