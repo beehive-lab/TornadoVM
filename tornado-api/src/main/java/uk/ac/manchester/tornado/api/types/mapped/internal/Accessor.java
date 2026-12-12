@@ -15,19 +15,19 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.api.types.mapped;
+package uk.ac.manchester.tornado.api.types.mapped.internal;
 
-import uk.ac.manchester.tornado.api.ObjectAdapter;
+import java.lang.reflect.Method;
+
+import uk.ac.manchester.tornado.api.types.mapped.layout.MemberDescriptor;
 
 /**
- * Mapped buffers in tasks and transfers: the runtime sees the {@link uk.ac.manchester.tornado.api.types.arrays.ByteArray}
- * that holds each one, so residency, transfer modes and batching work as for any array. The compiler
- * finds the layout from the kernel parameter's interface type.
+ * An accessor method bound to its member.
+ *
+ * @param type
+ *     the member's Java type: a value type, or the struct interface of a view
+ * @param variable
+ *     for a variable-length array, its position among the buffer's variable-length arrays; -1 otherwise
  */
-public final class MappedAdapter implements ObjectAdapter {
-
-    @Override
-    public Object adapt(Object object) {
-        return object instanceof MappedBuffer buffer && Mapped.isBuffer(object) ? Mapped.byteArray(buffer) : null;
-    }
+public record Accessor(Method method, MemberDescriptor member, Class<?> type, int variable) {
 }

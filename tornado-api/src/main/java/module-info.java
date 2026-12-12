@@ -44,6 +44,7 @@ module tornado.api {
     opens uk.ac.manchester.tornado.api.types.collections;
     exports uk.ac.manchester.tornado.api.types.matrix;
     exports uk.ac.manchester.tornado.api.types.mapped;
+    exports uk.ac.manchester.tornado.api.types.mapped.layout;
     opens uk.ac.manchester.tornado.api.types.matrix;
     opens uk.ac.manchester.tornado.api.types.images;
     exports uk.ac.manchester.tornado.api.types.images;
@@ -61,5 +62,5 @@ module tornado.api {
     exports uk.ac.manchester.tornado.api.plan.types;
     opens uk.ac.manchester.tornado.api.plan.types;
 
-    provides uk.ac.manchester.tornado.api.ObjectAdapter with uk.ac.manchester.tornado.api.types.mapped.MappedAdapter;
+    provides uk.ac.manchester.tornado.api.ObjectAdapter with uk.ac.manchester.tornado.api.types.mapped.internal.MappedAdapter;
 }

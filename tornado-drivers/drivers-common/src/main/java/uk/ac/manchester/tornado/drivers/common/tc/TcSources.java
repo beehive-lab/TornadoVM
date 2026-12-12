@@ -17,21 +17,20 @@
  */
 package uk.ac.manchester.tornado.drivers.common.tc;
 
-import java.lang.invoke.MethodType;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Optional;
 
 import uk.ac.manchester.tornado.api.types.mapped.Mapped;
 import uk.ac.manchester.tornado.api.types.mapped.MappedBuffer;
-import uk.ac.manchester.tornado.api.types.mapped.MappedLayout;
+import uk.ac.manchester.tornado.api.types.mapped.layout.LayoutDescriptor;
+import uk.ac.manchester.tornado.api.types.mapped.layout.MemberDescriptor;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.frontend.MappedType;
+import uk.ac.manchester.tornado.tc.frontend.MappedTypes;
 
 /**
  * The class source TC compiles tasks from: the task's class loader, with the layouts of interface-mapped
- * types ({@link Mapped}) so that kernels can take {@link MappedBuffer}s.
+ * types ({@link Mapped#descriptor}) so that kernels can take {@link MappedBuffer}s. It only translates the
+ * layout contract into the frontend's terms; how accessors compile is decided in {@link MappedTypes}.
  */
 final class TcSources {
 
@@ -50,42 +49,20 @@ final class TcSources {
         } catch (ClassNotFoundException | LinkageError e) {
             return Optional.empty();
         }
-        return Mapped.layout(type).map(layout -> convert(type, layout));
+        return Mapped.descriptor(type).map(TcSources::convert);
     }
 
-    private static MappedType convert(Class<?> type, MappedLayout layout) {
-        var accessors = new HashMap<String, MappedType.Accessor>();
-        boolean root = type == layout.root();
-        for (var a : layout.accessors(type).values()) {
-            var m = a.method();
-            var key = m.getName() + MethodType.methodType(m.getReturnType(), m.getParameterTypes()).toMethodDescriptorString();
-            if (root && layout.isLengthField(a) && a.kind() == MappedLayout.Kind.SET) {
-                continue; // fixed by allocate(): a kernel calling it gets TC-E1019 (not an accessor)
-            }
-            if (root && a.kind() == MappedLayout.Kind.GET && layout.lengthFromSize() && layout.lengthFields().equals(List.of(m.getName()))) {
-                // The one length field of the one variable-length array, which ends the buffer: (allocation
-                // size - array offset) / bytes per unit, known wherever the allocation's size is.
-                long unit = layout.variableStride() * layout.variableUnit();
-                accessors.put(key, new MappedType.Accessor(MappedType.Kind.LENGTH, element(a.type()), layout.variableOffset(), unit));
-                continue;
-            }
-            accessors.put(key, accessor(a));
+    static MappedType convert(LayoutDescriptor layout) {
+        var members = layout.members().stream().map(TcSources::member).toList();
+        if (!layout.isBuffer()) {
+            return MappedTypes.struct(layout.internalName(), members);
         }
-        var variables = new ArrayList<MappedType.Variable>();
-        if (root) {
-            for (var v : layout.variables()) {
-                variables.add(new MappedType.Variable(v.offset(), v.elementBytes(), v.unit(), v.lengthFields().stream().map(TcSources::accessor).toList()));
-            }
-        }
-        return new MappedType(type.getName().replace('.', '/'), MappedBuffer.class.isAssignableFrom(type), accessors, variables);
+        var arrays = layout.variableArrays().stream().map(a -> new MappedTypes.Array(a.offset(), a.elementBytes(), a.unit(), a.lengthFields())).toList();
+        return MappedTypes.buffer(layout.internalName(), members, arrays, layout.tailBytes());
     }
 
-    private static MappedType.Accessor accessor(MappedLayout.Accessor a) {
-        return new MappedType.Accessor(MappedType.Kind.valueOf(a.kind().name()), element(a.type()), a.segment(), a.offset(), a.stride());
-    }
-
-    /** The field descriptor of a member type: {@code F}, {@code Luk/.../HalfFloat;}, {@code Lpkg/S;}. */
-    private static String element(Class<?> type) {
-        return type.isPrimitive() ? MethodType.methodType(type).toMethodDescriptorString().substring(2) : "L" + type.getName().replace('.', '/') + ";";
+    private static MappedTypes.Member member(MemberDescriptor m) {
+        return new MappedTypes.Member(m.name(), m.methodDescriptor(), MappedType.Kind.valueOf(m.access().name()), m.type().descriptor(), m.segment(), m.offset(), m.stride(),
+                m.role() == MemberDescriptor.Role.LENGTH);
     }
 }

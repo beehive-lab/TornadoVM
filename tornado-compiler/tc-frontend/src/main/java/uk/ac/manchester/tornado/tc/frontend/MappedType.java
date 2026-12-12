@@ -35,7 +35,7 @@ import java.util.Map;
  * @param variables
  *     a buffer's variable-length arrays, in memory order: the {@code j}-th ends segment {@code j}, and
  *     an accessor in segment {@code j + 1} is at an offset from where it ends (see tornado-api's
- *     {@code MappedLayout})
+ *     {@code LayoutDescriptor}). Build one with {@link MappedTypes}
  */
 public record MappedType(String internalName, boolean buffer, Map<String, Accessor> accessors, List<Variable> variables) {
 

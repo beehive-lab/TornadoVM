@@ -19,73 +19,44 @@ package uk.ac.manchester.tornado.api.types.mapped;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
+import uk.ac.manchester.tornado.api.types.mapped.internal.HostAccessors;
+import uk.ac.manchester.tornado.api.types.mapped.internal.SchemaRegistry;
+import uk.ac.manchester.tornado.api.types.mapped.internal.Storage;
+import uk.ac.manchester.tornado.api.types.mapped.layout.LayoutDescriptor;
 
-/** Host-side helpers for mapped types, and the registry of their layouts the compiler reads. */
+/** Static helpers for mapped buffers and the layouts of mapped interfaces. */
 public final class Mapped {
-
-    private static final ConcurrentHashMap<Class<?>, MappedLayout> LAYOUTS = new ConcurrentHashMap<>();
 
     private Mapped() {
     }
 
-    static void register(Schema<?> schema) {
-        var layout = schema.mappedLayout();
-        var previous = LAYOUTS.putIfAbsent(schema.type(), layout);
-        if (previous != null) {
-            throw new IllegalStateException(schema.type().getName() + " already has a schema: one per interface");
-        }
-        for (var type : layout.interfaces()) {
-            if (type != schema.type()) {
-                // A struct type shared by two buffers must be laid out the same in both.
-                var other = LAYOUTS.putIfAbsent(type, layout);
-                if (other != null && !other.accessors(type).values().stream().map(a -> a.offset() + "/" + a.stride()).toList()
-                        .equals(layout.accessors(type).values().stream().map(a -> a.offset() + "/" + a.stride()).toList())) {
-                    throw new IllegalStateException(type.getName() + " is laid out differently in " + other.root().getName() + " and " + schema.type().getName());
-                }
-            }
-        }
-    }
-
     /**
-     * The layout that gives {@code type}'s accessors: its schema for a buffer, the enclosing buffer's for a
+     * The layout giving {@code type}'s accessors: its schema's for a buffer, the enclosing buffer's for a
      * struct. Initialises {@code type}, so a schema held in a constant of the interface is registered.
      */
-    public static Optional<MappedLayout> layout(Class<?> type) {
-        if (!MappedBuffer.class.isAssignableFrom(type) && !MappedStruct.class.isAssignableFrom(type)) {
-            return Optional.empty();
-        }
-        var layout = LAYOUTS.get(type);
-        if (layout == null) {
-            try {
-                Class.forName(type.getName(), true, type.getClassLoader());
-            } catch (ClassNotFoundException e) {
-                return Optional.empty();
-            }
-            layout = LAYOUTS.get(type);
-        }
-        return Optional.ofNullable(layout);
+    public static Optional<LayoutDescriptor> descriptor(Class<?> type) {
+        return SchemaRegistry.global().lookup(type).map(layout -> layout.descriptor(type));
     }
 
     /** The TornadoVM array holding {@code buffer}: what tasks and transfers see. */
     public static ByteArray byteArray(MappedBuffer buffer) {
-        var h = MappedObjects.handler(buffer);
-        if (h == null) {
-            throw new IllegalArgumentException(buffer.getClass().getName() + " was not made by a Schema");
-        }
-        return h.array();
+        return storage(buffer).byteArray()
+                .orElseThrow(() -> new IllegalArgumentException(buffer.getClass().getName() + " is in plain FFM memory, which tasks do not take: allocate it with Schema.allocate(long...)"));
     }
 
-    /** The memory of {@code buffer}: its layout, without TornadoVM's array header. */
+    /** The memory of {@code buffer}: its layout, from its first member. */
     public static MemorySegment segment(MappedBuffer buffer) {
-        return byteArray(buffer).getSegment();
+        return storage(buffer).data();
     }
 
     /** Whether {@code object} is a buffer made by a {@link Schema} (and not a struct view). */
     public static boolean isBuffer(Object object) {
-        var h = MappedObjects.handler(object);
-        return h != null && object instanceof MappedBuffer && h.base() == 0;
+        return HostAccessors.get().isBuffer(object);
+    }
+
+    private static Storage storage(MappedBuffer buffer) {
+        return HostAccessors.get().storage(buffer).orElseThrow(() -> new IllegalArgumentException(buffer.getClass().getName() + " was not made by a Schema"));
     }
 }
