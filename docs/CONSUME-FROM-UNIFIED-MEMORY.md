@@ -70,7 +70,7 @@ scope; unknown implementations are refused. Revalidate this when changing JDKs.
 
 ## Lifetime and access
 
-The storage, including the array header, must stay unchanged from the first execution until
+The storage must stay unchanged from the first execution until
 every consuming plan is closed. CPU reads are allowed; the caller must prevent writes through
 other aliases. Plan closure waits for device work and releases the device binding, never the
 caller's storage. Each consuming graph creates its own binding.

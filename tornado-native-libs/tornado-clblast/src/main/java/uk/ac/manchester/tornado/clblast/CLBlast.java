@@ -30,7 +30,7 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
  * {@link uk.ac.manchester.tornado.clblast.enums.CLBlastLayout} and
  * {@link uk.ac.manchester.tornado.clblast.enums.CLBlastTranspose}.
  * Leading dimensions and vector increments are measured in elements; increments
- * must be positive. Native array headers are skipped automatically.
+ * must be positive. Each array is passed as its buffer and the offset of its element 0.
  *
  * <p>Pass the returned descriptor to {@code TaskGraph.libraryTask}, or use a
  * method reference such as {@code CLBlast::sgemm}. The native CLBlast shared
