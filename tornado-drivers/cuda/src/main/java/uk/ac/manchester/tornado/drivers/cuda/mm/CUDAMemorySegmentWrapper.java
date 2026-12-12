@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.types.collections.TornadoCollectionInterface
 import uk.ac.manchester.tornado.api.types.images.TornadoImagesInterface;
 import uk.ac.manchester.tornado.api.types.matrix.TornadoMatrixInterface;
 import uk.ac.manchester.tornado.api.types.volumes.TornadoVolumesInterface;
+import uk.ac.manchester.tornado.drivers.common.mm.HostArrayTransfers;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
@@ -175,9 +176,10 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         read(executionPlanId, reference, 0, 0, null, false);
     }
 
-    private MemorySegment getSegmentWithHeader(final Object reference) {
+    /** The host segment transfers of {@code reference} start from; see {@link HostArrayTransfers#hostSegment}. */
+    private MemorySegment getHostSegment(final Object reference) {
         return switch (reference) {
-            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegmentWithHeader();
+            case TornadoNativeArray tornadoNativeArray -> HostArrayTransfers.hostSegment(tornadoNativeArray);
             case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegmentWithHeader();
             case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegmentWithHeader();
             case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegmentWithHeader();
@@ -189,22 +191,23 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int read(long executionPlanId, final Object reference, long hostOffset, long partialReadSize, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = getHostSegment(reference);
         final int returnEvent;
         final long deviceBuffer = liveBufferId();
         final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : liveBufferSize();
         if (partialReadSize != 0) {
             // Partial Copy Out due to an under demand copy by the user
             // in this case the host offset is equal to the device offset
-            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, hostOffset, partialReadSize, segment.address(), hostOffset, (useDeps) ? events : null);
+            returnEvent = HostArrayTransfers.read(reference, segment, hostOffset, partialReadSize, hostOffset,
+                    (d, n, address, h) -> deviceContext.readBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null));
         } else if (batchSize <= 0) {
             // Partial Copy Out due to batch processing
-            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
+            returnEvent = HostArrayTransfers.read(reference, segment, bufferOffset, numBytes, hostOffset,
+                    (d, n, address, h) -> deviceContext.readBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null));
         } else {
             // Full copy out (default)
-            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(), hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps)
-                    ? events
-                    : null);
+            returnEvent = HostArrayTransfers.read(reference, segment, TornadoNativeArray.ARRAY_HEADER, numBytes, hostOffset + TornadoNativeArray.ARRAY_HEADER,
+                    (d, n, address, h) -> deviceContext.readBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null));
         }
 
         return useDeps ? returnEvent : -1;
@@ -214,9 +217,14 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     public void write(long executionPlanId, Object reference) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = getHostSegment(reference);
         if (batchSize <= 0) {
-            deviceContext.writeBuffer(executionPlanId, liveBufferId(), bufferOffset, liveBufferSize(), segment.address(), 0, null);
+            // Read the address once: a wrap()-ed array is written in two copies, which must reach the same buffer.
+            final long deviceBuffer = liveBufferId();
+            HostArrayTransfers.write(reference, segment, bufferOffset, liveBufferSize(), 0, (d, n, address, h) -> {
+                deviceContext.writeBuffer(executionPlanId, deviceBuffer, d, n, address, h, null);
+                return -1;
+            });
         } else {
             throw new TornadoUnsupportedError("[UNSUPPORTED] batch processing for writeBuffer operation");
         }
@@ -225,11 +233,13 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = getHostSegment(reference);
 
         final int returnEvent;
         if (batchSize <= 0) {
-            returnEvent = deviceContext.enqueueReadBuffer(executionPlanId, liveBufferId(), bufferOffset, liveBufferSize(), segment.address(), hostOffset, (useDeps) ? events : null);
+            final long deviceBuffer = liveBufferId();
+            returnEvent = HostArrayTransfers.read(reference, segment, bufferOffset, liveBufferSize(), hostOffset,
+                    (d, n, address, h) -> deviceContext.enqueueReadBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null));
         } else {
             throw new TornadoUnsupportedError("[UNSUPPORTED] batch processing for enqueueReadBuffer operation");
         }
@@ -240,43 +250,43 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     public List<Integer> enqueueWrite(long executionPlanId, Object reference, long batchSize, long hostOffset, int[] events, boolean useDeps) {
         List<Integer> returnEvents = new ArrayList<>();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = getHostSegment(reference);
 
-        int internalEvent;
         // Read the address and size once, so that the values checked are the values transferred.
         final long deviceBuffer = liveBufferId();
         if (batchSize <= 0) {
             final long numBytes = liveBufferSize();
             if (useStagedTransfer()) {
                 // Large one-shot upload (e.g. FIRST_EXECUTION weights) through the pinned staging ring.
-                internalEvent = deviceContext.enqueueStagedWriteBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
+                returnEvents.addAll(HostArrayTransfers.write(reference, segment, bufferOffset, numBytes, hostOffset,
+                        (d, n, address, h) -> deviceContext.enqueueStagedWriteBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null)));
             } else {
-                internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
+                returnEvents.addAll(HostArrayTransfers.write(reference, segment, bufferOffset, numBytes, hostOffset,
+                        (d, n, address, h) -> deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null)));
             }
         } else {
             // Honour the sub-region size like read() does: a reused (locked) buffer can be larger than
             // the current chunk (e.g. a full-chunk buffer serving the smaller remainder chunk), and
             // copying its full bufferSize would overrun the host segment.
             final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : liveBufferSize();
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, 0, TornadoNativeArray.ARRAY_HEADER, segment.address(), 0, (useDeps) ? events : null);
-            returnEvents.add(internalEvent);
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, bufferOffset + TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(),
-                    hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps) ? events : null);
+            returnEvents.addAll(HostArrayTransfers.write(reference, segment, 0, TornadoNativeArray.ARRAY_HEADER, 0,
+                        (d, n, address, h) -> deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null)));
+            returnEvents.addAll(HostArrayTransfers.write(reference, segment, bufferOffset + TornadoNativeArray.ARRAY_HEADER, numBytes, hostOffset + TornadoNativeArray.ARRAY_HEADER,
+                        (d, n, address, h) -> deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, d, n, address, h, (useDeps) ? events : null)));
         }
-        returnEvents.add(internalEvent);
         return returnEvents;
     }
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = getHostSegment(reference);
 
         if (batchSize <= 0) {
             // HEADER_PAD extra bytes are requested and skipped over, so that the data the kernel reaches at
             // base + ARRAY_HEADER starts on a PAYLOAD_ALIGNMENT boundary. Every transfer below is expressed relative
             // to toBuffer(), so shifting the base shifts the header and the payload together.
-            bufferSize = segment.byteSize();
+            bufferSize = HostArrayTransfers.imageSize(reference, segment);
             bufferIdBase = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize + HEADER_PAD, access);
             bufferId = bufferIdBase + HEADER_PAD;
         } else {
@@ -308,7 +318,8 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             if (TornadoOptions.FULL_DEBUG) {
                 new TornadoLogger().info("skipping host pinning (staged transfers): %s", toString());
             }
-        } else if (segment != null && pin) {
+        } else if (segment != null && pin && !HostArrayTransfers.isHeaderless(reference)) {
+            // A wrap()-ed array's memory is the caller's: its arena can be closed while the pin is held, so it stays pageable.
             if (deviceContext.getPlatformContext().getPinnedMemoryRegistry().pin(reference, segment, segment.byteSize())) {
                 pinnedHostPointer = segment.address();
             }

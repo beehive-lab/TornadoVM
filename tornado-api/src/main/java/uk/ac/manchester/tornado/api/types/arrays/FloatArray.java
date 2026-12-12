@@ -94,6 +94,46 @@ public final class FloatArray extends TornadoNativeArray {
     }
 
     /**
+     * Wraps headerless host data. See {@link #wrap(MemorySegment)}.
+     */
+    private FloatArray(MemorySegment data, long numberOfElements) {
+        this.numberOfElements = numberOfElements;
+        this.arrayHeaderSize = 0;
+        this.baseIndex = 0;
+        this.segmentByteSize = data.byteSize() + TornadoNativeArray.ARRAY_HEADER;
+        this.segment = new TornadoMemorySegment(data);
+        markAsHostHeaderless(numberOfElements);
+    }
+
+    /**
+     * Wraps native host memory that holds only float elements, with no TornadoVM array header in front
+     * of them, without copying it. Element {@code i} is at byte {@code i * FLOAT_BYTES} of {@code data}, and
+     * reads and writes on the array go straight to that memory.
+     *
+     * <p>
+     * The device copy still starts with a header, so kernels use the array like any other,
+     * {@code getSize()} included. The array keeps that header itself and the runtime writes it next to
+     * the data on every transfer to the device. {@link #getSegmentWithHeader()} is not available, since
+     * the host memory has no header.
+     * </p>
+     *
+     * <p>
+     * The memory stays the caller's: TornadoVM writes into it only when copying results back from the
+     * device and never frees it, so keep its arena open while the array is in use. A read-only segment,
+     * such as a read-only file mapping, can be used as kernel input but cannot be copied back into.
+     * </p>
+     *
+     * @param data
+     *         native memory whose size is a multiple of the element size and whose address is aligned to it.
+     * @return A {@link FloatArray} backed by {@code data}.
+     * @throws IllegalArgumentException
+     *         if {@code data} is not native memory, or its size or address does not fit the element size.
+     */
+    public static FloatArray wrap(MemorySegment data) {
+        return new FloatArray(data, checkWrappable(data, FLOAT_BYTES));
+    }
+
+    /**
      * Constructs a new {@link FloatArray} instance by concatenating the contents of the given array of {@link FloatArray} instances.
      *
      * @param arrays
@@ -409,7 +449,7 @@ public final class FloatArray extends TornadoNativeArray {
     @Override
     public MemorySegment getSegment() {
         checkNotDeviceView("getSegment()");
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
+        return isHostHeaderless() ? segment.getSegment() : segment.getSegment().asSlice(arrayHeaderSize);
     }
 
     /**
@@ -419,6 +459,7 @@ public final class FloatArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegmentWithHeader() {
+        checkHasHostHeader("getSegmentWithHeader()");
         checkNotDeviceView("getSegmentWithHeader()");
         return segment.getSegment();
     }
@@ -467,7 +508,7 @@ public final class FloatArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * FLOAT_BYTES;
+        long sliceOffsetInBytes = arrayHeaderSize + (long) offset * FLOAT_BYTES;
         long sliceByteLength = (long) length * FLOAT_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         FloatArray slice = fromSegment(sliceSegment);
