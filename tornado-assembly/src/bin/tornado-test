@@ -140,6 +140,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrays"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayInit"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLengths"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLayout"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestNativeArrayVectorLoads"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestLongIndexArrays"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestByteArrayWordAccess"),
