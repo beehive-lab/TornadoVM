@@ -33,6 +33,7 @@ import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
@@ -253,6 +254,47 @@ public class TestFields extends TornadoTestBase {
         }
         assertEquals(-1, a.someOtherField, 0.01f);
         assertEquals(-1, a.b.someField, 0.01f);
+    }
+
+    /**
+     * Three array fields whose device copies are not all multiples of 8 bytes long: whatever order they are
+     * laid out in, one of them follows a copy of odd size, and the scaled reference to it must still land on it.
+     */
+    @Test
+    public void testArrayFieldsOfUnalignedSize() throws TornadoExecutionPlanException {
+        final int N = 1024;
+        Unaligned unaligned = new Unaligned(N);
+
+        TaskGraph taskGraph = new TaskGraph("s0");
+        taskGraph.task("t0", unaligned::compute);
+
+        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
+            TornadoExecutionResult executionResult = executionPlan.execute();
+            executionResult.transferToHost(unaligned.output);
+        }
+
+        for (int i = 0; i < N; i++) {
+            assertEquals(unaligned.first.get(i % 3) + unaligned.second.get(i % 5), unaligned.output.get(i));
+        }
+    }
+
+    private static class Unaligned {
+        final ByteArray first;
+        final ByteArray second;
+        final IntArray output;
+
+        Unaligned(int elements) {
+            first = ByteArray.fromElements((byte) 1, (byte) 2, (byte) 3);
+            second = ByteArray.fromElements((byte) 10, (byte) 20, (byte) 30, (byte) 40, (byte) 50);
+            output = new IntArray(elements);
+        }
+
+        public void compute() {
+            for (@Parallel int i = 0; i < output.getSize(); i++) {
+                output.set(i, first.get(i % 3) + second.get(i % 5));
+            }
+        }
     }
 
     private static class Foo {

@@ -97,6 +97,14 @@ public final class FieldLayout {
         end = position;
     }
 
+    /**
+     * Rounds a byte count up to a multiple of {@value #REFERENCE_SCALE}: a field's copy must start at such an
+     * offset from the object's copy, or the scaled reference to it cannot reach it.
+     */
+    public static long alignToReference(long bytes) {
+        return (bytes + REFERENCE_SCALE - 1) & -REFERENCE_SCALE;
+    }
+
     public static FieldLayout of(Class<?> type) {
         return LAYOUTS.get(type);
     }

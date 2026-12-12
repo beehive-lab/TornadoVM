@@ -321,6 +321,8 @@ public class OCLFieldBuffer implements XPUBuffer {
                 continue;
             }
 
+            // Each field's copy starts at a multiple of the reference scale from this object's copy.
+            bufferWrapper.bufferOffset = bufferOffset + FieldLayout.alignToReference(bufferWrapper.bufferOffset - bufferOffset);
             fieldBuffer.setBuffer(bufferWrapper);
         }
     }
@@ -441,7 +443,7 @@ public class OCLFieldBuffer implements XPUBuffer {
         long size = getObjectSize();
         for (FieldBuffer wrappedField : wrappedFields) {
             if (wrappedField != null) {
-                size += wrappedField.size();
+                size += FieldLayout.alignToReference(wrappedField.size());
             }
         }
         return size;
