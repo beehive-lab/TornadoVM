@@ -58,7 +58,8 @@ public class NativeCommandQueue {
             if (source == 0 || destination == 0) {
                 return destDevicePtr;
             }
-            long headerBytes = headerSize * sizeDataType;
+            // The header is counted in ints whatever the element type (see the CUDA driver).
+            long headerBytes = headerSize * Integer.BYTES;
             long sourceOffset = offset * sizeDataType + headerBytes;
             long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
             if (payloadBytes > 0) {
