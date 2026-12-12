@@ -111,50 +111,33 @@ public final class Frontend {
             return false;
         }
 
+        /**
+         * The interface-mapped type {@code internalName} ({@code MappedBuffer} or {@code MappedStruct} of
+         * tornado-api), if it is one: a source backed by the host's classes asks the type's schema.
+         */
+        default Optional<MappedType> mappedType(String internalName) {
+            return Optional.empty();
+        }
+
         /** This source, with {@link #javaMath} on; everything else is forwarded. */
         static BytecodeSource withJavaMath(BytecodeSource source) {
             if (source.javaMath()) {
                 return source;
             }
-            return new BytecodeSource() {
-                @Override
-                public Optional<byte[]> classBytes(String internalName) {
-                    return source.classBytes(internalName);
-                }
-
-                @Override
-                public Optional<ClassFile> classFile(String internalName) {
-                    return source.classFile(internalName);
-                }
-
-                @Override
-                public Optional<MethodRef> deviceKernel(String ownerInternalName, String field) {
-                    return source.deviceKernel(ownerInternalName, field);
-                }
-
-                @Override
-                public Optional<ClassLoader> loader() {
-                    return source.loader();
-                }
-
-                @Override
-                public Optional<EnumInfo> enumInfo(String internalName) {
-                    return source.enumInfo(internalName);
-                }
-
-                @Override
-                public Optional<Number> staticFinal(String ownerInternalName, String field) {
-                    return source.staticFinal(ownerInternalName, field);
-                }
-
-                @Override
-                public Optional<ConstantTables.Table> staticFinalArray(String ownerInternalName, String field) {
-                    return source.staticFinalArray(ownerInternalName, field);
-                }
-
+            return new Forwarding(source) {
                 @Override
                 public boolean javaMath() {
                     return true;
+                }
+            };
+        }
+
+        /** This source, with mapped types from {@code types}; everything else is forwarded. */
+        static BytecodeSource withMappedTypes(BytecodeSource source, java.util.function.Function<String, Optional<MappedType>> types) {
+            return new Forwarding(source) {
+                @Override
+                public Optional<MappedType> mappedType(String internalName) {
+                    return types.apply(internalName);
                 }
             };
         }
@@ -559,6 +542,60 @@ public final class Frontend {
     /** The modes of the translation running on this thread ({@link DeviceFunctionModes#NONE} for a kernel). */
     static DeviceFunctionModes deviceFunctionModes() {
         return MODES.get();
+    }
+
+    /** A {@link BytecodeSource} that forwards everything to another; wrappers override what they change. */
+    private static class Forwarding implements BytecodeSource {
+        private final BytecodeSource source;
+
+        Forwarding(BytecodeSource source) {
+            this.source = source;
+        }
+
+        @Override
+        public Optional<byte[]> classBytes(String internalName) {
+            return source.classBytes(internalName);
+        }
+
+        @Override
+        public Optional<ClassFile> classFile(String internalName) {
+            return source.classFile(internalName);
+        }
+
+        @Override
+        public Optional<MethodRef> deviceKernel(String ownerInternalName, String field) {
+            return source.deviceKernel(ownerInternalName, field);
+        }
+
+        @Override
+        public Optional<ClassLoader> loader() {
+            return source.loader();
+        }
+
+        @Override
+        public Optional<EnumInfo> enumInfo(String internalName) {
+            return source.enumInfo(internalName);
+        }
+
+        @Override
+        public Optional<Number> staticFinal(String ownerInternalName, String field) {
+            return source.staticFinal(ownerInternalName, field);
+        }
+
+        @Override
+        public Optional<ConstantTables.Table> staticFinalArray(String ownerInternalName, String field) {
+            return source.staticFinalArray(ownerInternalName, field);
+        }
+
+        @Override
+        public boolean javaMath() {
+            return source.javaMath();
+        }
+
+        @Override
+        public Optional<MappedType> mappedType(String internalName) {
+            return source.mappedType(internalName);
+        }
     }
 
     /** A kernel and every static method it calls, transitively: the kernel is the first function. */

@@ -26,6 +26,17 @@
             <email>info@tornadovm.org</email>
         </developer>
     </developers>
+    <properties>
+        <!-- The pure-JVM unit tests (mapped types) run in every build: they need no device. -->
+        <skipTests>false</skipTests>
+    </properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
     <scm>
         <connection>scm:git:https://github.com/beehive-lab/tornadovm.git</connection>
         <developerConnection>scm:git:https://github.com/beehive-lab/tornadovm.git</developerConnection>

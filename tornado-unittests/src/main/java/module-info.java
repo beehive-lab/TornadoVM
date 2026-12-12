@@ -65,8 +65,11 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.vectortypes;
     exports uk.ac.manchester.tornado.unittests.virtualization;
     exports uk.ac.manchester.tornado.unittests.memory.leak;
+    exports uk.ac.manchester.tornado.unittests.mapped;
 
     provides uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider with //
             uk.ac.manchester.tornado.unittests.tasks.TestLibraryNativeBuffers.NativeBufferTestProvider, //
             uk.ac.manchester.tornado.unittests.deviceview.TestDeviceView.HostCopyProvider;
+    provides uk.ac.manchester.tornado.api.ObjectAdapter with //
+            uk.ac.manchester.tornado.unittests.api.TestObjectAdapters.HolderAdapter;
 }

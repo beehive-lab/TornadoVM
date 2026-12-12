@@ -525,7 +525,7 @@ public final class TcHook {
             List<ValueSpecialisation.Fact> facts) {
         TcCompiler.Compilation c;
         try {
-            c = TcCompiler.compileJava(Frontend.BytecodeSource.classLoader(loader), owner.getName(), methodName, descriptor, target, options, facts);
+            c = TcCompiler.compileJava(TcSources.of(loader), owner.getName(), methodName, descriptor, target, options, facts);
         } catch (RuntimeException | StackOverflowError e) {
             // An internal TC failure becomes a diagnostic, reported like any other.
             if (VERBOSE) {

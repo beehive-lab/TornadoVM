@@ -1,0 +1,63 @@
+# HAT BoundSchema layouts: openjdk/babylon code-reflection 1792c001f45 (2026-12-04), hat/build jars,
+# printed by HatGolden.java (path @offset size | x count stride). Regenerate when Babylon changes its schemas.
+### F32Array [10] size=44
+.length @0 4
+.array @4 x10 stride 4
+### F32ArrayPadded [10] size=56
+.length @0 4
+.array @16 x10 stride 4
+### S32Array2D [7, 5] size=148
+.width @0 4
+.height @4 4
+.array @8 x35 stride 4
+### S32RGBAImage [7, 5] size=148
+.width @0 4
+.height @4 4
+.data @8 x35 stride 4
+### CellGrid [7, 5] size=78
+.width @0 4
+.height @4 4
+.cell @8 x70 stride 1
+### ComplexArray [9] size=76
+.length @0 4
+.complex @4 x9 stride 8
+.complex[].real @4 4
+.complex[].imag @8 4
+### ResultTable [6] size=104
+.atomicResultTableCount @0 4
+.length @4 4
+.result @8 x6 stride 16
+.result[].x @8 4
+.result[].y @12 4
+.result[].width @16 4
+.result[].height @20 4
+### Cascade [3, 2, 4] size=220
+.width @0 4
+.height @4 4
+.featureCount @8 4
+.feature @12 x3 stride 48
+.feature[].id @12 4
+.feature[].threshold @16 4
+.feature[].left.hasValue @20 1
+.feature[].left.anon.featureId @24 4
+.feature[].left.anon.value @24 4
+.feature[].right.hasValue @28 1
+.feature[].right.anon.featureId @32 4
+.feature[].right.anon.value @32 4
+.feature[].rect @36 x3 stride 8
+.feature[].rect[].x @36 1
+.feature[].rect[].y @37 1
+.feature[].rect[].width @38 1
+.feature[].rect[].height @39 1
+.feature[].rect[].weight @40 4
+.stageCount @156 4
+.stage @160 x2 stride 12
+.stage[].id @160 4
+.stage[].threshold @164 4
+.stage[].firstTreeId @168 2
+.stage[].treeCount @170 2
+.treeCount @184 4
+.tree @188 x4 stride 8
+.tree[].id @188 4
+.tree[].firstFeatureId @192 2
+.tree[].featureCount @194 2

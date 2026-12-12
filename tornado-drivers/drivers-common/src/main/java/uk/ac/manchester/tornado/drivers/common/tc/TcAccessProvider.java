@@ -25,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.runtime.common.KernelAccess;
-import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 import uk.ac.manchester.tornado.tc.tornado.AccessAnalysis;
 
@@ -55,7 +54,7 @@ public final class TcAccessProvider implements KernelAccess.Provider {
         var loader = owner.getClassLoader() != null ? owner.getClassLoader() : ClassLoader.getSystemClassLoader();
         var descriptor = MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
         try {
-            return TcCompiler.writesLoopIndex(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor);
+            return TcCompiler.writesLoopIndex(TcSources.of(loader), owner.getName(), method.getName(), descriptor);
         } catch (RuntimeException | StackOverflowError e) {
             return Optional.empty();
         }
@@ -67,7 +66,7 @@ public final class TcAccessProvider implements KernelAccess.Provider {
         var loader = owner.getClassLoader() != null ? owner.getClassLoader() : ClassLoader.getSystemClassLoader();
         var descriptor = MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
         try {
-            return TcCompiler.reductions(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor, reduceIndices)
+            return TcCompiler.reductions(TcSources.of(loader), owner.getName(), method.getName(), descriptor, reduceIndices)
                     .map(i -> new KernelAccess.Reductions(i.operations(), i.boundParameter(), i.boundConstant(), i.start()));
         } catch (RuntimeException | StackOverflowError e) {
             return Optional.empty();
@@ -79,7 +78,7 @@ public final class TcAccessProvider implements KernelAccess.Provider {
         var loader = owner.getClassLoader() != null ? owner.getClassLoader() : ClassLoader.getSystemClassLoader();
         var descriptor = MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
         try {
-            return TcCompiler.access(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor).map(bits -> {
+            return TcCompiler.access(TcSources.of(loader), owner.getName(), method.getName(), descriptor).map(bits -> {
                 var access = new Access[bits.length];
                 for (int i = 0; i < bits.length; i++) {
                     access[i] = switch (bits[i]) {
