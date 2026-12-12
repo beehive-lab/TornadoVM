@@ -39,8 +39,9 @@ import uk.ac.manchester.tornado.api.types.mapped.Schema;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * Interface-mapped data types ({@link MappedBuffer}): layouts, host accessors, and kernels
- * that read and write them through accessors.
+ * Kernels over interface-mapped data types ({@link MappedBuffer}), on a device, checked against the same
+ * method run on the JVM. Layouts and host accessors need no device: they are tested in tornado-api
+ * ({@code mvn -pl tornado-api test}).
  *
  * <p>
  * How to run:
@@ -126,59 +127,6 @@ public class TestMappedTypes extends TornadoTestBase {
 
         Schema<Record> SCHEMA = Schema.of(Record.class, r -> r.field("flag").pad(1).field("id").field("count").field("total") //
                 .field("origin", p -> p.fields("x", "y")).array("weights", 8));
-    }
-
-    public interface Misaligned extends MappedBuffer {
-        byte a();
-
-        int b();
-    }
-
-    // ------------------------------------------------------------------ layouts and host accessors
-
-    @Test
-    public void testLayoutOffsets() {
-        var layout = Record.SCHEMA.layout();
-        assertEquals(0, layout.byteOffset(MemoryLayout.PathElement.groupElement("flag")));
-        assertEquals(2, layout.byteOffset(MemoryLayout.PathElement.groupElement("id")));
-        assertEquals(4, layout.byteOffset(MemoryLayout.PathElement.groupElement("count")));
-        assertEquals(8, layout.byteOffset(MemoryLayout.PathElement.groupElement("total")));
-        assertEquals(20, layout.byteOffset(MemoryLayout.PathElement.groupElement("origin"), MemoryLayout.PathElement.groupElement("y")));
-        assertEquals(24, layout.byteOffset(MemoryLayout.PathElement.groupElement("weights")));
-        assertEquals(56, layout.byteSize());
-        var universe = Universe.SCHEMA.layout(10);
-        assertEquals(4, universe.byteOffset(MemoryLayout.PathElement.groupElement("body")));
-        assertEquals(4 + 10 * 28, universe.byteSize());
-    }
-
-    @Test
-    public void testMisalignedMemberNamesThePad() {
-        var e = assertThrows(IllegalArgumentException.class, () -> Schema.of(Misaligned.class, s -> s.fields("a", "b")));
-        assertTrue(e.getMessage().contains("pad(3)"), e.getMessage());
-    }
-
-    @Test
-    public void testHostAccessorsReadTheLayout() {
-        Record r = Record.SCHEMA.allocate();
-        r.flag((byte) -3);
-        r.id((short) 1234);
-        r.count(77);
-        r.total(2.5);
-        r.origin().y(9.5f);
-        r.weights(7, 1.25f);
-        var data = Mapped.segment(r);
-        assertEquals(-3, data.get(ValueLayout.JAVA_BYTE, 0));
-        assertEquals(1234, data.get(ValueLayout.JAVA_SHORT_UNALIGNED, 2));
-        assertEquals(77, data.get(ValueLayout.JAVA_INT_UNALIGNED, 4));
-        assertEquals(2.5, data.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 8));
-        assertEquals(9.5f, data.get(ValueLayout.JAVA_FLOAT_UNALIGNED, 20));
-        assertEquals(1.25f, data.get(ValueLayout.JAVA_FLOAT_UNALIGNED, 24 + 7 * 4));
-        assertThrows(IndexOutOfBoundsException.class, () -> r.weights(8));
-        Universe u = Universe.SCHEMA.allocate(5);
-        assertEquals(5, u.length());
-        u.body(4).vz(3f);
-        assertEquals(3f, Mapped.segment(u).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 4 + 4 * 28 + 24));
-        assertThrows(IndexOutOfBoundsException.class, () -> u.body(5));
     }
 
     // ------------------------------------------------------------------ kernels
