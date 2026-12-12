@@ -20,7 +20,7 @@ package uk.ac.manchester.tornado.examples.mapped;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemoryLayout.PathElement;
 import java.lang.foreign.MemorySegment;
-import java.lang.invoke.VarHandle;
+import java.lang.foreign.ValueLayout;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
@@ -35,8 +35,8 @@ import uk.ac.manchester.tornado.api.types.mapped.MappedStruct;
 import uk.ac.manchester.tornado.api.types.mapped.Schema;
 
 /**
- * A mapped type's layout is plain FFM. Code that knows nothing about TornadoVM (here, a loop over
- * {@code VarHandle}s, as a native library binding would write) fills memory from an {@link Arena} using the
+ * A mapped type's layout is plain FFM. Code that knows nothing about TornadoVM (here, a loop that takes
+ * offsets from the schema's {@code GroupLayout}, as a native library binding would) fills memory from an {@link Arena} using the
  * schema's {@code GroupLayout}; the same bytes, copied into a TornadoVM buffer, are what the kernel reads
  * through accessors.
  *
@@ -86,15 +86,16 @@ public class FfmInterop {
         System.out.println("FFM layout: " + Samples.SCHEMA.layout(2));
 
         try (var arena = Arena.ofConfined()) {
-            // 1. Plain FFM, through the schema's GroupLayout.
+            // 1. Plain FFM, through the schema's GroupLayout: offsets from its paths, values with ValueLayouts.
             MemorySegment memory = arena.allocate(layout);
-            VarHandle length = layout.varHandle(PathElement.groupElement("length"));
-            VarHandle timestamp = layout.varHandle(PathElement.groupElement("sample"), PathElement.sequenceElement(), PathElement.groupElement("timestamp"));
-            VarHandle value = layout.varHandle(PathElement.groupElement("sample"), PathElement.sequenceElement(), PathElement.groupElement("value"));
-            length.set(memory, 0L, n);
+            long sample0 = layout.byteOffset(PathElement.groupElement("sample"), PathElement.sequenceElement(0));
+            long stride = layout.select(PathElement.groupElement("sample"), PathElement.sequenceElement()).byteSize();
+            long timestamp = layout.select(PathElement.groupElement("sample"), PathElement.sequenceElement()).byteOffset(PathElement.groupElement("timestamp"));
+            long value = layout.select(PathElement.groupElement("sample"), PathElement.sequenceElement()).byteOffset(PathElement.groupElement("value"));
+            memory.set(ValueLayout.JAVA_INT, layout.byteOffset(PathElement.groupElement("length")), n);
             for (long i = 0; i < n; i++) {
-                timestamp.set(memory, 0L, i, 1_000L * i);
-                value.set(memory, 0L, i, (float) Math.sin(i * 1e-3));
+                memory.set(ValueLayout.JAVA_LONG, sample0 + i * stride + timestamp, 1_000L * i);
+                memory.set(ValueLayout.JAVA_FLOAT, sample0 + i * stride + value, (float) Math.sin(i * 1e-3));
             }
 
             // 2. The same bytes, read through the accessors on the host...

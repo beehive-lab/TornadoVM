@@ -69,13 +69,14 @@ class FfmInteropTest {
 
     @Test
     void wrappingMemoryWrittenThroughTheGroupLayout() {
+        // Offsets from the GroupLayout, written with plain ValueLayouts: the same on JDK 21 (FFM preview) and 22+.
         var layout = HatSchemas.F32Array.schema.layout(4);
-        var length = layout.varHandle(MemoryLayout.PathElement.groupElement("length"));
-        var element = layout.varHandle(MemoryLayout.PathElement.groupElement("array"), MemoryLayout.PathElement.sequenceElement());
+        long length = layout.byteOffset(MemoryLayout.PathElement.groupElement("length"));
+        long element3 = layout.byteOffset(MemoryLayout.PathElement.groupElement("array"), MemoryLayout.PathElement.sequenceElement(3));
         try (var arena = Arena.ofConfined()) {
             var segment = arena.allocate(layout);
-            length.set(segment, 0L, 4);
-            element.set(segment, 0L, 3L, 2.5f);
+            segment.set(ValueLayout.JAVA_INT, length, 4);
+            segment.set(ValueLayout.JAVA_FLOAT, element3, 2.5f);
             var a = HatSchemas.F32Array.schema.wrap(segment);
             assertEquals(4, a.length());
             assertEquals(2.5f, a.array(3));
