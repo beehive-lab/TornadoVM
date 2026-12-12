@@ -17,9 +17,12 @@
  */
 package uk.ac.manchester.tornado.api.types.arrays;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.lang.management.ManagementFactory;
 import java.util.List;
+import java.util.Objects;
 
 import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
 import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
@@ -129,7 +132,9 @@ public abstract sealed class TornadoNativeArray //
     public abstract MemorySegment getSegmentWithHeader();
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment} occupies, including the header bytes.
+     * Returns the total number of bytes that the {@link MemorySegment} occupies, including the header bytes. For an array
+     * created by a {@code wrap} factory, whose host memory has no header, it is the size of its device copy: the header
+     * bytes plus the data.
      *
      * @return The total number of bytes of the {@link MemorySegment}.
      */
@@ -150,6 +155,75 @@ public abstract sealed class TornadoNativeArray //
     }
 
     public abstract int getElementSize();
+
+    /**
+     * The header the device copy of this array starts with, when the host data has none because the
+     * array was created by a {@code wrap} factory; {@code null} for every other array. Set once, by the
+     * factory.
+     */
+    private MemorySegment hostHeader;
+
+    /**
+     * Marks this instance as wrapping host data that has no header, and builds the header its device
+     * copy will start with: the element count in the first 64-bit word, the rest zero, as in the header
+     * of an allocated array. Called by the {@code wrap} factories only.
+     */
+    protected final void markAsHostHeaderless(long numElements) {
+        if (this.hostHeader != null) {
+            throw new IllegalStateException("This array already wraps headerless host data");
+        }
+        MemorySegment header = Arena.ofAuto().allocate(ARRAY_HEADER, Long.BYTES);
+        header.set(ValueLayout.JAVA_LONG, 0, numElements);
+        this.hostHeader = header;
+    }
+
+    /**
+     * Whether this array wraps host memory that has no TornadoVM array header, as made by a
+     * {@code wrap} factory. Its device copy still has a header; the runtime writes it from
+     * {@link #getHostHeader()} next to the data. For every other array this is {@code false}.
+     */
+    public final boolean isHostHeaderless() {
+        return hostHeader != null;
+    }
+
+    /**
+     * The {@link #ARRAY_HEADER} bytes the device copy of a {@code wrap}-ed array starts with.
+     *
+     * @throws IllegalStateException
+     *         if this array was not created by a {@code wrap} factory.
+     */
+    public final MemorySegment getHostHeader() {
+        if (hostHeader == null) {
+            throw new IllegalStateException("This array keeps its header in front of its data: use getSegmentWithHeader()");
+        }
+        // Read-only: the length in it is what kernels bound their accesses by.
+        return hostHeader.asReadOnly();
+    }
+
+    /** Fails when an operation that needs the header in front of the host data is attempted on a {@code wrap}-ed array. */
+    protected final void checkHasHostHeader(String operation) {
+        if (hostHeader != null) {
+            throw new UnsupportedOperationException(operation + " is not available on an array created by wrap(): its host memory has no header. "
+                    + "Use getSegment() for the data and getHostHeader() for the header of the device copy.");
+        }
+    }
+
+    /**
+     * Checks that a segment can be wrapped as an array of {@code elementBytes}-byte elements: native
+     * memory, a whole number of elements, and aligned to the element size.
+     *
+     * @return The number of elements.
+     */
+    static long checkWrappable(MemorySegment data, int elementBytes) {
+        Objects.requireNonNull(data, "data");
+        if (!data.isNative()) {
+            throw new IllegalArgumentException("Only native memory can be wrapped: transfers copy to and from its address. Use fromSegment() to copy heap memory instead.");
+        }
+        if (data.address() % elementBytes != 0) {
+            throw new IllegalArgumentException(format("The address of the data (0x%x) is not aligned to the element size (%d)", data.address(), elementBytes));
+        }
+        return toNumElements(data.byteSize(), elementBytes);
+    }
 
     /**
      * The device-only state of this array when it was created by a {@code deviceView} factory, and

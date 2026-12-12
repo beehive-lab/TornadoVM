@@ -1412,6 +1412,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                     throw new TornadoRuntimeException("consumeFromUnifiedMemory requires one device per task graph");
                 }
             }
+            if (state.getObject() instanceof TornadoNativeArray array && array.isHostHeaderless()) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support arrays created by wrap(): their host memory has no header for the device to read");
+            }
             meta().getXPUDevice().checkOnUnifiedMemory(state.getObject());
             MemorySegment segment = ((TornadoNativeArray) state.getObject()).getSegmentWithHeader();
             if (planTaskGraphs == null) {
@@ -1431,7 +1434,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                     // A device view has no host segment to compare. This proves nothing about the
                     // buffer bound to it, whose overlap with an import is the caller's to rule out.
                     case TornadoNativeArray array when array.isDeviceView() -> null;
-                    case TornadoNativeArray array -> array.getSegmentWithHeader();
+                    case TornadoNativeArray array -> array.isHostHeaderless() ? array.getSegment() : array.getSegmentWithHeader();
                     case TornadoCollectionInterface<?> collection -> collection.getSegmentWithHeader();
                     case TornadoImagesInterface<?> image -> image.getSegmentWithHeader();
                     case TornadoMatrixInterface<?> matrix -> matrix.getSegmentWithHeader();

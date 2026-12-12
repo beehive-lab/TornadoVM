@@ -155,6 +155,9 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         if (array.isDeviceView()) {
             throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: a device view has no host storage to consume; bind its device buffer instead");
         }
+        if (array.isHostHeaderless()) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: an array created by wrap() has no header in host memory for the device to read");
+        }
         MemorySegment segment = array.getSegmentWithHeader();
         if (!segment.isNative()) {
             throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the backing storage must be native memory");
