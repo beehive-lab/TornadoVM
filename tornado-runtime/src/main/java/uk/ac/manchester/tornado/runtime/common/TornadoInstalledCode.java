@@ -41,6 +41,23 @@ public interface TornadoInstalledCode {
         return java.util.List.of();
     }
 
+    /**
+     * Positions (Java parameter order) of the array arguments whose element counts this code takes as
+     * hidden {@code long} arguments after its own arguments, in that order: the lengths the compiler
+     * could not fold to constants. Empty for code that takes none, which includes every prebuilt kernel.
+     * The runtime computes each value with {@link KernelArrayLength#of}.
+     */
+    default int[] getLengthArguments() {
+        return new int[0];
+    }
+
+    /** Sets {@link #getLengthArguments()}; done once, by the compiler that produced this code. */
+    default void setLengthArguments(int[] positions) {
+        if (positions.length != 0) {
+            throw new UnsupportedOperationException(getClass().getSimpleName() + " cannot pass hidden length arguments");
+        }
+    }
+
     /** The largest work-group this code can launch with on its device, or {@code Integer.MAX_VALUE} when the backend does not say. */
     default int maxThreadsPerBlock() {
         return Integer.MAX_VALUE;

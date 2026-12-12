@@ -276,6 +276,24 @@ public final class ValueSpecialisation {
         return headerless;
     }
 
+    /**
+     * The array lengths the facts give, by parameter position: what {@link AbiLowering} uses for a
+     * length that specialisation could not fold (an {@code int} length beyond {@link Integer#MAX_VALUE},
+     * or an array merged with others of different lengths).
+     */
+    public static java.util.Map<Integer, Long> knownLengths(List<Fact> facts) {
+        var known = new java.util.HashMap<Integer, Long>();
+        for (int i = 0; i < facts.size(); i++) {
+            switch (facts.get(i)) {
+                case Fact.Length(var elements) -> known.put(i, elements);
+                case Fact.DeviceView(var elements) when elements >= 0 -> known.put(i, elements);
+                default -> {
+                }
+            }
+        }
+        return known;
+    }
+
     /** All facts unknown: no specialisation. */
     public static List<Fact> none() {
         return List.of();

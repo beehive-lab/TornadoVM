@@ -88,9 +88,17 @@ public final class TcCompiler {
      * The result of compiling one function. {@code readsLengths} is false when the function (its
      * callees inlined) reads no array length, so its code does not depend on the lengths of its
      * array arguments; true when it does or when that was not checked (no argument facts).
+     * {@code lengthArguments} are the positions (Java parameter order) of the array arguments whose
+     * lengths the kernel takes as hidden {@code long} arguments after its own, in that order (see
+     * {@link AbiLowering}); empty when every length folded.
      */
     public record Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
-            List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features, boolean readsLengths) {
+            List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features, boolean readsLengths, List<Integer> lengthArguments) {
+
+        public Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
+                List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features, boolean readsLengths) {
+            this(function, target, succeeded, source, entryName, stages, diagnostics, nanos, domain, atomics, features, readsLengths, List.of());
+        }
 
         public Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
                 List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features) {
@@ -120,6 +128,10 @@ public final class TcCompiler {
     private List<ValueSpecialisation.Fact> facts = List.of();
     /** Whether the function reads an array length, found when it is specialised (see {@link Compilation#readsLengths}). */
     private boolean readsLengths = true;
+    /** Positions of the array parameters given hidden length parameters by ABI lowering (see {@link Compilation#lengthArguments}). */
+    private List<Integer> lengthArguments = List.of();
+    /** Whether this function is a kernel launched from the device, which takes every array length as a hidden parameter. */
+    private boolean deviceLaunched;
     /** The kernel's module with its callees, from Java; null when compiling one function of IR text. */
     private IrModule module;
     private final List<Stage> stages = new ArrayList<>();
@@ -304,7 +316,8 @@ public final class TcCompiler {
         }
         var p = parent.compilation();
         var source1 = CEmitter.link(parent.emitted(), children, target);
-        return new Compilation(p.function(), p.target(), true, source1, p.entryName(), p.stages(), p.diagnostics(), p.nanos() + nanos, p.domain(), p.atomics(), p.features(), p.readsLengths());
+        return new Compilation(p.function(), p.target(), true, source1, p.entryName(), p.stages(), p.diagnostics(), p.nanos() + nanos, p.domain(), p.atomics(), p.features(), p.readsLengths(),
+                p.lengthArguments());
     }
 
     /** The kernels {@code function} launches from the device. */
@@ -362,6 +375,7 @@ public final class TcCompiler {
         }
         var compiler = new TcCompiler(kernel.get(), target, options);
         compiler.deviceFunctionDescriptor = deviceDescriptor;
+        compiler.deviceLaunched = rename != null;
         compiler.facts = deviceDescriptor == null ? List.copyOf(facts) : deviceFacts;
         compiler.module = translated.module().get();
         compiler.stages.add(bytecode);
@@ -369,7 +383,8 @@ public final class TcCompiler {
         var stages = new ArrayList<>(c.stages());
         var size = stages.size() > 1 ? stages.get(1).size() : 0;
         stages.add(1, new Stage("frontend", Kind.NONE, "", frontendNanos, size));
-        return new Compiled(new Compilation(c.function(), c.target(), c.succeeded(), c.source(), c.entryName(), List.copyOf(stages), c.diagnostics(), c.nanos() + frontendNanos, c.domain(), c.atomics(), c.features(), c.readsLengths()),
+        return new Compiled(new Compilation(c.function(), c.target(), c.succeeded(), c.source(), c.entryName(), List.copyOf(stages), c.diagnostics(), c.nanos() + frontendNanos, c.domain(), c.atomics(), c.features(), c.readsLengths(),
+                c.lengthArguments()),
                 c.succeeded() ? compiler.function : null, c.succeeded() ? compiler.emitted : null);
     }
 
@@ -525,7 +540,7 @@ public final class TcCompiler {
             new Step("optimize", c -> true, TcCompiler::optimize, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
-            new Step("abi", c -> true, c -> AbiLowering.run(c.function, c.target, c.layouts(), ValueSpecialisation.headerlessParameters(c.facts)), Verifier.Stage.POST_ABI),
+            new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
             new Step("optimize.post-abi", c -> true, c -> {
                 PassManager.standard(Verifier.Stage.POST_ABI).verifyEach(c.options.verifyEach())
                         .observe((run, fn) -> TcTrace.current().ir("optimize.post-abi", run.pass(), run.changed(), run.nanos(), fn)).run(c.function);
@@ -568,6 +583,13 @@ public final class TcCompiler {
         }
         new DeadCodeElimination().run(function);
         return List.of();
+    }
+
+    private List<Diagnostic> abi() {
+        var mode = options.deviceFunction() ? AbiLowering.Mode.DEVICE_FUNCTION : deviceLaunched ? AbiLowering.Mode.DEVICE_LAUNCHED : AbiLowering.Mode.KERNEL;
+        var result = AbiLowering.lower(function, target, layouts(), ValueSpecialisation.headerlessParameters(facts), ValueSpecialisation.knownLengths(facts), mode);
+        lengthArguments = result.lengthArguments();
+        return result.diagnostics();
     }
 
     private List<Diagnostic> tiles() {
@@ -686,7 +708,7 @@ public final class TcCompiler {
             event.commit();
         }
         return new Compilation(function.name(), target, ok, source, entry, List.copyOf(stages), diagnostics, nanos, ParallelLoopLowering.domain(function), AtomicSlots.info(function),
-                ok ? KernelFeatures.of(function) : KernelFeatures.NONE, readsLengths);
+                ok ? KernelFeatures.of(function) : KernelFeatures.NONE, readsLengths, ok ? lengthArguments : List.of());
     }
 
     private void check(String name, Verifier.Stage stage) {

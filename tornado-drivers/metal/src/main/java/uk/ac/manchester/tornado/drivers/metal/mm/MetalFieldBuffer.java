@@ -219,6 +219,10 @@ public class MetalFieldBuffer implements XPUBuffer {
             // A compressed reference: the field's copy relative to this object's, scaled (see FieldLayout).
             long relativeOffset = wrappedFields[index].getBufferOffset() - this.bufferOffset;
             buffer.putInt((int) (relativeOffset / FieldLayout.REFERENCE_SCALE));
+            if (FieldLayout.isArray(fieldType)) {
+                // A kernel reads the length of an array it reaches through a field from the field's slot (see FieldLayout).
+                buffer.putLong(buffer.position() - FieldLayout.REFERENCE_BYTES + FieldLayout.ARRAY_LENGTH_OFFSET, FieldLayout.arrayLength(FieldLayout.get(field, obj)));
+            }
         } else {
             unimplemented("field type %s", fieldType.getName());
         }

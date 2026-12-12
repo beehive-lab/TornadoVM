@@ -24,7 +24,9 @@ import java.util.Map;
  * object field by field to the byte offsets the JVM uses for it; a reference field holds the offset of
  * the referenced object's device copy relative to the referencing object, divided by 8 (compressed
  * references). Primitive fields are read in place; a reference field {@code r} of object {@code o} is
- * {@code o + 8 * (u32 at o + offset(r))}.
+ * {@code o + 8 * (u32 at o + offset(r))}. A field holding an array (a Java array or a TornadoVM native
+ * array) also carries the array's element count, as an {@code i64} {@link #ARRAY_LENGTH_OFFSET} bytes
+ * after the reference: the array's own device buffer holds the elements only.
  *
  * @param className the simple class name, as in {@code obj<Name>}
  * @param offsets byte offset of each field, by name (superclass fields included)
@@ -34,4 +36,7 @@ public record ObjectLayout(String className, Map<String, Integer> offsets, Map<S
 
     /** Bytes a compressed reference is scaled by. */
     public static final int REFERENCE_SCALE = 8;
+
+    /** Bytes from an array field's reference to the array's {@code i64} element count. */
+    public static final int ARRAY_LENGTH_OFFSET = 8;
 }

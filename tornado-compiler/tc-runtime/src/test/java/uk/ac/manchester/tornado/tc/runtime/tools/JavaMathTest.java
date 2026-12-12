@@ -150,7 +150,9 @@ public class JavaMathTest {
             "int main(int argc, char **argv) {", //
             "  size_t n = strtoull(argv[1], 0, 10), w = strtoull(argv[2], 0, 10);", //
             "  auto x = up(rd(argv[3], n)); auto y = up(rd(argv[4], n)); auto o = up(std::vector<double>(n * w, 0.0));", //
-            "  JavaMath_all<<<(unsigned) ((n + 255) / 256), 256>>>(0, 0, 0, 0, x, y, o);", //
+            // Compiled without argument facts, the kernel takes x's length (its loop bound) as a hidden
+            // long argument after its own.
+            "  JavaMath_all<<<(unsigned) ((n + 255) / 256), 256>>>(0, 0, 0, 0, x, y, o, (long long) n);", //
             // The launch's own error, before the sync: a kernel the driver rejects (built for another
             // architecture, or PTX the driver is too old to compile) leaves cudaDeviceSynchronize and the
             // copy below both returning cudaSuccess, and the output buffer holding the zeros it was filled

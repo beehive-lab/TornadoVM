@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 /**
  * The layout of an object's copy in device memory. TornadoVM owns it: it does not follow the JVM's
@@ -42,9 +43,13 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  * <ul>
  * <li>A {@value #HEADER_BYTES}-byte header; the runtime zeroes the 8 bytes at {@value #HUB_OFFSET}.</li>
  * <li>Then the superclass's fields, then the class's own: each class's fields in decreasing size,
- * then by name, each aligned to its size.</li>
+ * then by name, each aligned to its size (at most 8).</li>
  * <li>A reference takes {@value #REFERENCE_BYTES} bytes: the offset of the referenced object's copy
  * from this object's copy, divided by {@value #REFERENCE_SCALE}.</li>
+ * <li>A reference to an array (a Java array or a TornadoVM native array) takes {@value #ARRAY_FIELD_BYTES}
+ * bytes, 8-aligned: the reference, then the array's element count as a {@code long}
+ * {@value #ARRAY_LENGTH_OFFSET} bytes in. This is where a kernel finds the length of an array it reads
+ * from a field.</li>
  * <li>The object's size is the end of its last field, rounded up to 8 bytes.</li>
  * </ul>
  *
@@ -56,6 +61,8 @@ public final class FieldLayout {
     public static final int HUB_OFFSET = 8;
     public static final int REFERENCE_BYTES = 4;
     public static final int REFERENCE_SCALE = 8;
+    public static final int ARRAY_FIELD_BYTES = 16;
+    public static final int ARRAY_LENGTH_OFFSET = 8;
 
     private static final ClassValue<FieldLayout> LAYOUTS = new ClassValue<>() {
         @Override
@@ -87,7 +94,8 @@ public final class FieldLayout {
                 .toList();
         for (Field field : declared) {
             int size = sizeOf(field);
-            position = (position + size - 1) / size * size;
+            int alignment = Math.min(size, Long.BYTES);
+            position = (position + alignment - 1) / alignment * alignment;
             offsets.put(field, position);
             position += size;
         }
@@ -130,7 +138,20 @@ public final class FieldLayout {
     /** Bytes {@code field} takes in a device copy. */
     public static int sizeOf(Field field) {
         Class<?> type = field.getType();
-        return type.isPrimitive() ? JavaKind.fromJavaClass(type).getByteCount() : REFERENCE_BYTES;
+        if (type.isPrimitive()) {
+            return JavaKind.fromJavaClass(type).getByteCount();
+        }
+        return isArray(type) ? ARRAY_FIELD_BYTES : REFERENCE_BYTES;
+    }
+
+    /** Whether a field of this type holds an array, and so carries the array's length in its slot. */
+    public static boolean isArray(Class<?> type) {
+        return type.isArray() || TornadoNativeArray.class.isAssignableFrom(type);
+    }
+
+    /** The element count of an array held in a field: a Java array or a TornadoVM native array. */
+    public static long arrayLength(Object array) {
+        return array instanceof TornadoNativeArray nativeArray ? nativeArray.getSizeLong() : java.lang.reflect.Array.getLength(array);
     }
 
     /** Reads {@code field} of {@code object}. */

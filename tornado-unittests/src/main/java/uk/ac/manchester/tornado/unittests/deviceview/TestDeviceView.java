@@ -106,6 +106,11 @@ public class TestDeviceView extends TornadoTestBase {
         }
     }
 
+    /** Reports the length of a view, which the kernel is not given as a parameter. */
+    public static void lengthOfView(FloatArray view, IntArray out) {
+        out.set(0, view.getSize());
+    }
+
     /** A data-dependent loop per row, over headerless views. */
     public static void loopOverViews(FloatArray in, FloatArray out, int numRows, int iterations) {
         for (@Parallel int i = 0; i < numRows; i++) {
@@ -359,6 +364,34 @@ public class TestDeviceView extends TornadoTestBase {
         } finally {
             memory.free(inPointer);
             memory.free(outPointer);
+        }
+    }
+
+    /**
+     * {@code getSize()} on a view inside a kernel is the logical length of the current binding, also
+     * after the view is bound again to fewer elements on the same plan.
+     */
+    @Test
+    public void testViewLengthInKernel() {
+        long pointer = memory.allocate(64L * Float.BYTES);
+        try {
+            FloatArray view = FloatArray.deviceView(64);
+            IntArray out = new IntArray(1);
+            TaskGraph graph = new TaskGraph("viewLength") //
+                    .task("length", TestDeviceView::lengthOfView, view, out) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+            TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot());
+
+            plan.bindDeviceBuffer(view, pointer, 64L * Float.BYTES, 10, -1, false);
+            plan.execute();
+            assertEquals(10, out.get(0));
+
+            plan.unbindDeviceBuffer(view);
+            plan.bindDeviceBuffer(view, pointer, 64L * Float.BYTES, 20, -1, false);
+            plan.execute();
+            assertEquals(20, out.get(0));
+        } finally {
+            memory.free(pointer);
         }
     }
 
