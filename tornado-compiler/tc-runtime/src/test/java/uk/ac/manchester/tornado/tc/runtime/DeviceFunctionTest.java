@@ -328,7 +328,7 @@ public class DeviceFunctionTest {
         /** TC generates for the compute capability nvcc builds for, so the two cannot disagree about the target. */
         TargetCaps target() {
             var b = TargetCaps.CUDA_SM89;
-            return new TargetCaps(b.dialect(), arch.cc(), b.fp64(), b.fp16(), b.arrayHeaderBytes(), b.maxWorkGroupSize(), b.localMemoryBytes(), b.warpSize(), b.deviceLaunch(), b.nvrtcVersion(),
+            return new TargetCaps(b.dialect(), arch.cc(), b.fp64(), b.fp16(), b.maxWorkGroupSize(), b.localMemoryBytes(), b.warpSize(), b.deviceLaunch(), b.nvrtcVersion(),
                     b.arch());
         }
     }

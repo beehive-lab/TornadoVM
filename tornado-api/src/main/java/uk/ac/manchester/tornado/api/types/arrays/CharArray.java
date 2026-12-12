@@ -25,7 +25,6 @@ import java.nio.CharBuffer;
 import java.util.Arrays;
 
 import static java.lang.foreign.ValueLayout.JAVA_CHAR;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /**
  * This class represents an array of characters stored in native memory. The char data is stored in a {@link MemorySegment}, which represents a contiguous region of off-heap memory. The class also
@@ -36,9 +35,6 @@ public final class CharArray extends TornadoNativeArray {
     private static final int CHAR_BYTES = 2;
     private TornadoMemorySegment segment;
     private long numberOfElements;
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -61,30 +57,23 @@ public final class CharArray extends TornadoNativeArray {
      */
     public CharArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        baseIndex = arrayHeaderSize / CHAR_BYTES;
-        segmentByteSize = (long) numberOfElements * CHAR_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * CHAR_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link CharArray} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap char *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private CharArray(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / CHAR_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, CHAR_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -144,19 +133,25 @@ public final class CharArray extends TornadoNativeArray {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, CHAR_BYTES);
         CharArray charArray = new CharArray(numElements);
-        MemorySegment.copy(segment, 0, charArray.segment.getSegment(), (long) charArray.baseIndex * CHAR_BYTES, byteSize);
+        MemorySegment.copy(segment, 0, charArray.segment.getSegment(), 0, byteSize);
         return charArray;
     }
 
     /**
-     * Creates a new instance of the {@link CharArray} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps an existing {@link MemorySegment} without copying it: element 0 of the array is byte 0 of the
+     * segment, its length is the segment's size in elements, and nothing is written to the segment. The array
+     * and the segment share their storage, and the segment must stay alive while the array is in use.
      *
      * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap char *header* and *data*.
-     * @return A new {@link CharArray} instance that wraps the given segment.
+     *         native memory whose size is a whole number of elements and whose address is aligned to the
+     *         element size; it may be empty
+     * @return A new {@link CharArray} backed by {@code segment}.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements long
      */
-    public static CharArray fromSegmentShallow(MemorySegment segment) {
-        return new CharArray(segment);
+    public static CharArray wrap(MemorySegment segment) {
+        return new CharArray(checkWrappable(segment, CHAR_BYTES));
     }
 
     /**
@@ -239,7 +234,7 @@ public final class CharArray extends TornadoNativeArray {
      *         The char value to store at the specified index.
      */
     public void set(int index, char value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -251,7 +246,7 @@ public final class CharArray extends TornadoNativeArray {
      *         The char value to store at the specified index.
      */
     public void set(long index, char value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -262,7 +257,7 @@ public final class CharArray extends TornadoNativeArray {
      * @return
      */
     public char get(int index) {
-        return segment.getCharAtIndex(index, baseIndex);
+        return segment.getCharAtIndex(index);
     }
 
     /**
@@ -273,7 +268,7 @@ public final class CharArray extends TornadoNativeArray {
      * @return
      */
     public char get(long index) {
-        return segment.getCharAtIndex(index, baseIndex);
+        return segment.getCharAtIndex(index);
     }
 
     /**
@@ -284,10 +279,10 @@ public final class CharArray extends TornadoNativeArray {
      */
     public void init(char value) {
         if (value == '\u0000') {
-            segment.fill(baseIndex, numberOfElements, CHAR_BYTES, (byte) 0);
+            segment.fill(numberOfElements, CHAR_BYTES, (byte) 0);
         } else if (numberOfElements > 0) {
-            segment.setAtIndex(0L, value, baseIndex);
-            segment.replicateFirstElement(baseIndex, numberOfElements, CHAR_BYTES);
+            segment.setAtIndex(0L, value);
+            segment.replicateFirstElement(numberOfElements, CHAR_BYTES);
         }
     }
 
@@ -313,7 +308,7 @@ public final class CharArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
+        return segment.getSegment();
     }
 
     /**
@@ -343,7 +338,7 @@ public final class CharArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 
     /**
@@ -369,7 +364,7 @@ public final class CharArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * CHAR_BYTES;
+        long sliceOffsetInBytes = (long) offset * CHAR_BYTES;
         long sliceByteLength = (long) length * CHAR_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         CharArray slice = fromSegment(sliceSegment);

@@ -94,8 +94,7 @@ public class MetalVectorWrapper implements XPUBuffer {
         this.bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
 
         if (TornadoOptions.FULL_DEBUG) {
-            new TornadoLogger().info("allocated: array kind=%s, size=%s, length offset=%d, header size=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset,
-                    TornadoOptions.PANAMA_OBJECT_HEADER_SIZE);
+            new TornadoLogger().info("allocated: array kind=%s, size=%s, offset=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset);
         }
     }
 
@@ -111,8 +110,7 @@ public class MetalVectorWrapper implements XPUBuffer {
         bufferSize = INIT_VALUE;
 
         if (TornadoOptions.FULL_DEBUG) {
-            new TornadoLogger().info("deallocated: array kind=%s, size=%s, length offset=%d, header size=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset,
-                    TornadoOptions.PANAMA_OBJECT_HEADER_SIZE);
+            new TornadoLogger().info("deallocated: array kind=%s, size=%s, offset=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset);
         }
     }
 

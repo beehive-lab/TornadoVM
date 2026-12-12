@@ -22,8 +22,6 @@ import uk.ac.manchester.tornado.api.types.FP8;
 
 import java.lang.foreign.MemorySegment;
 
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-
 /**
  * Off-heap array of 8-bit floating-point (FP8) values - one byte per element - for low-precision
  * weight/activation storage on the GPU. Layout is identical to {@link Int8Array} (1 byte/element
@@ -42,8 +40,6 @@ public final class FP8Array extends TornadoNativeArray {
     private static final int FP8_BYTES = 1;
 
     private final long numberOfElements;
-    private final int arrayHeaderSize;
-    private final int baseIndex;
     private final long segmentByteSize;
     private final TornadoMemorySegment segment;
 
@@ -64,25 +60,32 @@ public final class FP8Array extends TornadoNativeArray {
      */
     public FP8Array(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / FP8_BYTES;
-        this.segmentByteSize = (long) numberOfElements * FP8_BYTES + arrayHeaderSize;
-        this.segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        this.segmentByteSize = (long) numberOfElements * FP8_BYTES;
+        this.segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     private FP8Array(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / FP8_BYTES;
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, FP8_BYTES);
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
-    /** Wraps an existing header+data segment without copying. */
-    public static FP8Array fromSegmentShallow(MemorySegment segment) {
-        return new FP8Array(segment);
+    /**
+     * Wraps an existing {@link MemorySegment} without copying it: element 0 of the array is byte 0 of the
+     * segment, its length is the segment's size in elements, and nothing is written to the segment. The array
+     * and the segment share their storage, and the segment must stay alive while the array is in use.
+     *
+     * @param segment
+     *         native memory whose size is a whole number of elements and whose address is aligned to the
+     *         element size; it may be empty
+     * @return A new {@link FP8Array} backed by {@code segment}.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements long
+     */
+    public static FP8Array wrap(MemorySegment segment) {
+        return new FP8Array(checkWrappable(segment, FP8_BYTES));
     }
 
     /** Builds an E4M3 array from float values (host-side encode). */
@@ -106,61 +109,61 @@ public final class FP8Array extends TornadoNativeArray {
     // - Raw byte access -
 
     public void set(int index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     public void set(long index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     public byte get(int index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     public byte get(long index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     // - FP8 float access -
 
     /** Decode element {@code index} as E4M3 -> float. Kernel-safe. */
     public float getE4M3(int index) {
-        return FP8.e4m3ToFloat(segment.getByteAtIndex(index, baseIndex));
+        return FP8.e4m3ToFloat(segment.getByteAtIndex(index));
     }
 
     /** Decode element {@code index} as E4M3 -> float. Kernel-safe. */
     public float getE4M3(long index) {
-        return FP8.e4m3ToFloat(segment.getByteAtIndex(index, baseIndex));
+        return FP8.e4m3ToFloat(segment.getByteAtIndex(index));
     }
 
     /** Encode {@code value} to E4M3 and store at {@code index} (round-to-nearest-even, saturating). */
     public void setE4M3(int index, float value) {
-        segment.setAtIndex(index, FP8.e4m3FromFloat(value), baseIndex);
+        segment.setAtIndex(index, FP8.e4m3FromFloat(value));
     }
 
     /** Encode {@code value} to E4M3 and store at {@code index} (round-to-nearest-even, saturating). */
     public void setE4M3(long index, float value) {
-        segment.setAtIndex(index, FP8.e4m3FromFloat(value), baseIndex);
+        segment.setAtIndex(index, FP8.e4m3FromFloat(value));
     }
 
     /** Decode element {@code index} as E5M2 -> float. Kernel-safe. */
     public float getE5M2(int index) {
-        return FP8.e5m2ToFloat(segment.getByteAtIndex(index, baseIndex));
+        return FP8.e5m2ToFloat(segment.getByteAtIndex(index));
     }
 
     /** Decode element {@code index} as E5M2 -> float. Kernel-safe. */
     public float getE5M2(long index) {
-        return FP8.e5m2ToFloat(segment.getByteAtIndex(index, baseIndex));
+        return FP8.e5m2ToFloat(segment.getByteAtIndex(index));
     }
 
     /** Encode {@code value} to E5M2 and store at {@code index} (round-to-nearest-even). */
     public void setE5M2(int index, float value) {
-        segment.setAtIndex(index, FP8.e5m2FromFloat(value), baseIndex);
+        segment.setAtIndex(index, FP8.e5m2FromFloat(value));
     }
 
     /** Encode {@code value} to E5M2 and store at {@code index} (round-to-nearest-even). */
     public void setE5M2(long index, float value) {
-        segment.setAtIndex(index, FP8.e5m2FromFloat(value), baseIndex);
+        segment.setAtIndex(index, FP8.e5m2FromFloat(value));
     }
 
     // - TornadoNativeArray contract -
@@ -168,7 +171,7 @@ public final class FP8Array extends TornadoNativeArray {
     @Override
     public void clear() {
         for (long i = 0; i < numberOfElements; i++) {
-            segment.setAtIndex(i, (byte) 0, baseIndex);
+            segment.setAtIndex(i, (byte) 0);
         }
     }
 
@@ -189,7 +192,7 @@ public final class FP8Array extends TornadoNativeArray {
 
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
+        return segment.getSegment();
     }
 
     @Override
@@ -204,6 +207,6 @@ public final class FP8Array extends TornadoNativeArray {
 
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 }

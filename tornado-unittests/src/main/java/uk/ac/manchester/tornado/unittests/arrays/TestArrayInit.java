@@ -35,7 +35,6 @@ import uk.ac.manchester.tornado.api.types.arrays.Int8Array;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -212,12 +211,12 @@ public class TestArrayInit extends TornadoTestBase {
             for (short bits : bitPatterns) {
                 BFloat16Array expected = new BFloat16Array(size);
                 BFloat16Array actual = new BFloat16Array(size);
-                MemorySegment expectedSegment = expected.getSegmentWithHeader();
+                MemorySegment expectedSegment = expected.getSegment();
                 for (int i = 0; i < size; i++) {
-                    expectedSegment.set(ValueLayout.JAVA_SHORT, TornadoNativeArray.ARRAY_HEADER + 2L * i, bits);
+                    expectedSegment.set(ValueLayout.JAVA_SHORT, 2L * i, bits);
                 }
                 actual.init(bits);
-                assertSameBytes("BFloat16Array(" + size + ").init(bits 0x" + Integer.toHexString(bits & 0xffff) + ")", expectedSegment, actual.getSegmentWithHeader());
+                assertSameBytes("BFloat16Array(" + size + ").init(bits 0x" + Integer.toHexString(bits & 0xffff) + ")", expectedSegment, actual.getSegment());
             }
         }
     }

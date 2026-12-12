@@ -289,7 +289,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     @Override
     public TargetCaps tcTarget() {
         var d = getDeviceContext().getDevice();
-        return new TargetCaps(TargetCaps.Dialect.METAL, 0, d.isDeviceDoubleFPSupported(), true, (int) TornadoNativeArray.ARRAY_HEADER, d.getMaxThreadsPerBlock(),
+        return new TargetCaps(TargetCaps.Dialect.METAL, 0, d.isDeviceDoubleFPSupported(), true, d.getMaxThreadsPerBlock(),
                 (int) d.getDeviceLocalMemorySize(), 32, false, 0);
     }
 

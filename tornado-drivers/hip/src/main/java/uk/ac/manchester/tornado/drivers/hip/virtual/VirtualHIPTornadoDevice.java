@@ -48,7 +48,6 @@ import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -171,7 +170,7 @@ public class VirtualHIPTornadoDevice implements TornadoXPUDevice {
     private TornadoInstalledCode compileTask(SchedulableTask task) {
         // A virtual device has nothing to install on: print the kernel when asked.
         final CompilableTask executable = (CompilableTask) task;
-        return TcKernels.compile(executable, TargetCaps.HIP_GFX942.withArrayHeaderBytes((int) TornadoNativeArray.ARRAY_HEADER), getDeviceContext(), (entry, source) -> {
+        return TcKernels.compile(executable, TargetCaps.HIP_GFX942, getDeviceContext(), (entry, source) -> {
             if (executable.meta().isPrintKernelEnabled()) {
                 RuntimeUtilities.dumpKernel(source);
             }

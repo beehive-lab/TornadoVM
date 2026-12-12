@@ -1296,21 +1296,23 @@ public final class MetalObjects {
         return source;
     }
 
-    /** GPU-to-GPU blit of a sub-range from {@code source} into {@code destination}. */
-    public static long mapOnDeviceMemoryNDRegion(long queue, long destination, long source, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
+    /**
+     * GPU-to-GPU blit of the elements of {@code source} from element {@code offset} on into {@code destination},
+     * clamped to what both buffers hold.
+     */
+    public static long mapOnDeviceMemoryNDRegion(long queue, long destination, long source, long offset, int sizeDataType, long sizeSource, long sizeDest) {
         if (queue == 0 || source == 0 || destination == 0) {
             return destination;
         }
-        long headerBytes = headerSize * 4;
-        long sourceOffset = headerBytes + offset * sizeDataType;
-        long copySize = sizeDest > headerBytes ? sizeDest - headerBytes : 0;
-        if (copySize == 0) {
+        long sourceOffset = offset * sizeDataType;
+        long copySize = Math.min(sizeDest, sizeSource - sourceOffset);
+        if (copySize <= 0) {
             return destination;
         }
         try (ObjCRuntime.AutoreleasePool pool = new ObjCRuntime.AutoreleasePool()) {
             long commandBuffer = MetalAPI.commandBuffer(queue);
             long blit = MetalAPI.blitCommandEncoder(commandBuffer);
-            MetalAPI.blitCopy(blit, source, bufferOffset(source) + sourceOffset, destination, bufferOffset(destination) + headerBytes, copySize);
+            MetalAPI.blitCopy(blit, source, bufferOffset(source) + sourceOffset, destination, bufferOffset(destination), copySize);
             MetalAPI.endEncoding(blit);
             commitAndWait(queue, commandBuffer);
         }

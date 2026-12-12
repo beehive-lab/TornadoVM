@@ -32,11 +32,9 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.common.CommandQueue;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
@@ -1318,9 +1316,8 @@ public class HIPCommandQueue extends CommandQueue {
         if (offset == 0) {
             ptr = NativeCommandQueue.mapOnDeviceMemoryRegion(destDevicePtr, srcDevicePtr);
         } else {
-            // FIXME: PoC to check custom ranges from the source array
-            final long headerSize = TornadoNativeArray.ARRAY_HEADER / JavaKind.Int.getByteCount(); // Header always contains integer values
-            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, headerSize, sizeSource, sizeDest);
+            // A copy of the source elements from element offset on, into the destination's own buffer.
+            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, sizeSource, sizeDest);
         }
         return ptr;
     }

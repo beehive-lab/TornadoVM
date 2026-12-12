@@ -32,7 +32,7 @@ kernel void add(
   for(;i_5 < 8;)
   {
     // BLOCK 2
-    i_6  =  i_5 + 4;
+    i_6  =  i_5;
     i_7  =  i_6 << 2;
     ul_8  =  ul_0 + i_7;
     i_9  =  *((device int *) ul_8);

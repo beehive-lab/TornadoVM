@@ -30,7 +30,6 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /**
  * This class represents an array of bytes stored in native memory. The byte data is stored in a {@link MemorySegment}, which represents a contiguous region of off-heap memory. The class also
@@ -41,9 +40,6 @@ public final class ByteArray extends TornadoNativeArray {
     private static final int BYTE_BYTES = 1;
     private TornadoMemorySegment segment;
     private long numberOfElements;
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -66,30 +62,23 @@ public final class ByteArray extends TornadoNativeArray {
      */
     public ByteArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        baseIndex = arrayHeaderSize / BYTE_BYTES;
-        segmentByteSize = (long) numberOfElements * BYTE_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * BYTE_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link ByteArray} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap byte *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private ByteArray(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / BYTE_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, BYTE_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -149,19 +138,25 @@ public final class ByteArray extends TornadoNativeArray {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, BYTE_BYTES);
         ByteArray byteArray = new ByteArray(numElements);
-        MemorySegment.copy(segment, 0, byteArray.segment.getSegment(), (long) byteArray.baseIndex * BYTE_BYTES, byteSize);
+        MemorySegment.copy(segment, 0, byteArray.segment.getSegment(), 0, byteSize);
         return byteArray;
     }
 
     /**
-     * Creates a new instance of the {@link ByteArray} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps an existing {@link MemorySegment} without copying it: element 0 of the array is byte 0 of the
+     * segment, its length is the segment's size in elements, and nothing is written to the segment. The array
+     * and the segment share their storage, and the segment must stay alive while the array is in use.
      *
      * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap byte *header* and *data*.
-     * @return A new {@link ByteArray} instance that wraps the given segment.
+     *         native memory whose size is a whole number of elements and whose address is aligned to the
+     *         element size; it may be empty
+     * @return A new {@link ByteArray} backed by {@code segment}.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements long
      */
-    public static ByteArray fromSegmentShallow(MemorySegment segment) {
-        return new ByteArray(segment);
+    public static ByteArray wrap(MemorySegment segment) {
+        return new ByteArray(checkWrappable(segment, BYTE_BYTES));
     }
 
     /**
@@ -231,7 +226,7 @@ public final class ByteArray extends TornadoNativeArray {
      *         The byte value to store at the specified index.
      */
     public void set(int index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -243,7 +238,7 @@ public final class ByteArray extends TornadoNativeArray {
      *         The byte value to store at the specified index.
      */
     public void set(long index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -264,9 +259,8 @@ public final class ByteArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Half-float must be aligned to 2-byte boundary");
         }
         // Convert byte index to short index for the segment
-        // arrayHeaderSize (8 bytes) + byteIndex, then divide by 2 for short indexing
-        int shortIndex = (arrayHeaderSize + byteIndex) / 2;
-        segment.setAtIndex(shortIndex, value.getHalfFloatValue(), 0);
+        int shortIndex = byteIndex / 2;
+        segment.setAtIndex(shortIndex, value.getHalfFloatValue());
     }
 
     /**
@@ -276,8 +270,8 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % 2 != 0) {
             throw new IllegalArgumentException("Half-float must be aligned to 2-byte boundary");
         }
-        long shortIndex = (arrayHeaderSize + byteIndex) / 2;
-        segment.setAtIndex(shortIndex, value.getHalfFloatValue(), 0);
+        long shortIndex = byteIndex / 2;
+        segment.setAtIndex(shortIndex, value.getHalfFloatValue());
     }
 
     /**
@@ -288,7 +282,7 @@ public final class ByteArray extends TornadoNativeArray {
      * @return en element byte of the off-heap array
      */
     public byte get(int index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     /**
@@ -299,7 +293,7 @@ public final class ByteArray extends TornadoNativeArray {
      * @return en element byte of the off-heap array
      */
     public byte get(long index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     /**
@@ -319,9 +313,8 @@ public final class ByteArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Half-float must be aligned to 2-byte boundary");
         }
         // Convert byte index to short index for the segment
-        // arrayHeaderSize (8 bytes) + byteIndex, then divide by 2 for short indexing
-        int shortIndex = (arrayHeaderSize + byteIndex) / 2;
-        short halfFloatValue = segment.getShortAtIndex(shortIndex, 0); //Todo: might have issues
+        int shortIndex = byteIndex / 2;
+        short halfFloatValue = segment.getShortAtIndex(shortIndex); //Todo: might have issues
         return new HalfFloat(halfFloatValue);
     }
 
@@ -333,9 +326,8 @@ public final class ByteArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Half-float must be aligned to 2-byte boundary");
         }
         // Convert byte index to short index for the segment
-        // arrayHeaderSize (8 bytes) + byteIndex, then divide by 2 for short indexing
-        long shortIndex = (arrayHeaderSize + byteIndex) / 2;
-        short halfFloatValue = segment.getShortAtIndex(shortIndex, 0); //Todo: might have issues
+        long shortIndex = byteIndex / 2;
+        short halfFloatValue = segment.getShortAtIndex(shortIndex); //Todo: might have issues
         return new HalfFloat(halfFloatValue);
     }
 
@@ -353,7 +345,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Integer.BYTES != 0) {
             throw new IllegalArgumentException("Int must be aligned to a 4-byte boundary");
         }
-        return segment.getSegment().get(ValueLayout.JAVA_INT_UNALIGNED, arrayHeaderSize + (long) byteIndex);
+        return segment.getSegment().get(ValueLayout.JAVA_INT_UNALIGNED, (long) byteIndex);
     }
 
     /**
@@ -370,7 +362,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Integer.BYTES != 0) {
             throw new IllegalArgumentException("Int must be aligned to a 4-byte boundary");
         }
-        segment.getSegment().set(ValueLayout.JAVA_INT_UNALIGNED, arrayHeaderSize + (long) byteIndex, value);
+        segment.getSegment().set(ValueLayout.JAVA_INT_UNALIGNED, (long) byteIndex, value);
     }
 
     /**
@@ -387,7 +379,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Long.BYTES != 0) {
             throw new IllegalArgumentException("Long must be aligned to an 8-byte boundary");
         }
-        return segment.getSegment().get(ValueLayout.JAVA_LONG_UNALIGNED, arrayHeaderSize + (long) byteIndex);
+        return segment.getSegment().get(ValueLayout.JAVA_LONG_UNALIGNED, (long) byteIndex);
     }
 
     /**
@@ -404,7 +396,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Long.BYTES != 0) {
             throw new IllegalArgumentException("Long must be aligned to an 8-byte boundary");
         }
-        segment.getSegment().set(ValueLayout.JAVA_LONG_UNALIGNED, arrayHeaderSize + (long) byteIndex, value);
+        segment.getSegment().set(ValueLayout.JAVA_LONG_UNALIGNED, (long) byteIndex, value);
     }
 
     /**
@@ -414,7 +406,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Integer.BYTES != 0) {
             throw new IllegalArgumentException("Int must be aligned to a 4-byte boundary");
         }
-        return segment.getSegment().get(ValueLayout.JAVA_INT_UNALIGNED, arrayHeaderSize + byteIndex);
+        return segment.getSegment().get(ValueLayout.JAVA_INT_UNALIGNED, byteIndex);
     }
 
     /**
@@ -424,7 +416,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Integer.BYTES != 0) {
             throw new IllegalArgumentException("Int must be aligned to a 4-byte boundary");
         }
-        segment.getSegment().set(ValueLayout.JAVA_INT_UNALIGNED, arrayHeaderSize + byteIndex, value);
+        segment.getSegment().set(ValueLayout.JAVA_INT_UNALIGNED, byteIndex, value);
     }
 
     /**
@@ -434,7 +426,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Long.BYTES != 0) {
             throw new IllegalArgumentException("Long must be aligned to an 8-byte boundary");
         }
-        return segment.getSegment().get(ValueLayout.JAVA_LONG_UNALIGNED, arrayHeaderSize + byteIndex);
+        return segment.getSegment().get(ValueLayout.JAVA_LONG_UNALIGNED, byteIndex);
     }
 
     /**
@@ -444,7 +436,7 @@ public final class ByteArray extends TornadoNativeArray {
         if (byteIndex % Long.BYTES != 0) {
             throw new IllegalArgumentException("Long must be aligned to an 8-byte boundary");
         }
-        segment.getSegment().set(ValueLayout.JAVA_LONG_UNALIGNED, arrayHeaderSize + byteIndex, value);
+        segment.getSegment().set(ValueLayout.JAVA_LONG_UNALIGNED, byteIndex, value);
     }
 
     /**
@@ -467,7 +459,7 @@ public final class ByteArray extends TornadoNativeArray {
      *         The byte value to initialize the {@link ByteArray} instance with.
      */
     public void init(byte value) {
-        segment.fill(baseIndex, numberOfElements, BYTE_BYTES, value);
+        segment.fill(numberOfElements, BYTE_BYTES, value);
     }
 
     /**
@@ -481,8 +473,6 @@ public final class ByteArray extends TornadoNativeArray {
      */
     private ByteArray(DeviceViewBinding binding) {
         this.numberOfElements = binding.capacityElements();
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / BYTE_BYTES;
         this.segmentByteSize = 0;
         this.segment = null;
         markAsDeviceView(binding);
@@ -546,7 +536,7 @@ public final class ByteArray extends TornadoNativeArray {
     @Override
     public MemorySegment getSegment() {
         checkNotDeviceView("getSegment()");
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
+        return segment.getSegment();
     }
 
     /**
@@ -578,7 +568,7 @@ public final class ByteArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegment() {
-        return isDeviceView() ? getSizeLong() * BYTE_BYTES : segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return isDeviceView() ? getSizeLong() * BYTE_BYTES : segmentByteSize;
     }
 
     /**
@@ -604,7 +594,7 @@ public final class ByteArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * BYTE_BYTES;
+        long sliceOffsetInBytes = (long) offset * BYTE_BYTES;
         long sliceByteLength = (long) length * BYTE_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         ByteArray slice = fromSegment(sliceSegment);

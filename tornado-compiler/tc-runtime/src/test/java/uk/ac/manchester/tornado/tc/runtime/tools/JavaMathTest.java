@@ -138,13 +138,11 @@ public class JavaMathTest {
     private static final String HARNESS = String.join("\n", //
             "#include <cstdio>", //
             "#include <cstdlib>", //
-            "#include <cstring>", //
             "#include <vector>", //
             "#include <cuda_runtime.h>", //
             "static unsigned char *up(const std::vector<double> &v) {", //
-            "  size_t bytes = 16 + v.size() * 8; std::vector<unsigned char> h(bytes, 0); long long n = (long long) v.size();", //
-            "  memcpy(h.data(), &n, 8); memcpy(h.data() + 16, v.data(), v.size() * 8);", //
-            "  unsigned char *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, h.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
+            "  size_t bytes = v.size() * 8;", //
+            "  unsigned char *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, v.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
             "static std::vector<double> rd(const char *p, size_t n) {", //
             "  std::vector<double> v(n); FILE *f = fopen(p, \"rb\"); if (!f || fread(v.data(), 8, n, f) != n) exit(3); fclose(f); return v; }", //
             "int main(int argc, char **argv) {", //
@@ -159,7 +157,7 @@ public class JavaMathTest {
             // with -- which would be compared against StrictMath as though the kernel had run.
             "  if (cudaGetLastError() != cudaSuccess) exit(4);", //
             "  if (cudaDeviceSynchronize() != cudaSuccess) exit(4);", //
-            "  std::vector<double> r(n * w); cudaMemcpy(r.data(), o + 16, n * w * 8, cudaMemcpyDeviceToHost);", //
+            "  std::vector<double> r(n * w); cudaMemcpy(r.data(), o, n * w * 8, cudaMemcpyDeviceToHost);", //
             "  FILE *f = fopen(argv[5], \"wb\"); fwrite(r.data(), 8, n * w, f); fclose(f); return 0; }", "");
 
     private static final double[] SPECIAL = { 0.0, -0.0, Double.MIN_VALUE, -Double.MIN_VALUE, 0x0.fffffffffffffp-1022, Double.MIN_NORMAL, -Double.MIN_NORMAL, Double.MAX_VALUE,

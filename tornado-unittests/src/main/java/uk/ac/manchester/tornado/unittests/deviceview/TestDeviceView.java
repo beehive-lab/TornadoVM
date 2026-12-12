@@ -69,8 +69,7 @@ import uk.ac.manchester.tornado.unittests.tools.Exceptions.UnsupportedConfigurat
  * The foreign memory here is allocated with the backend's own API and owned by the test. On CUDA it
  * is allocated in the device's primary context (see {@link CudaMemory}), which is the situation the
  * Spark/RAPIDS adapter is in: cuDF allocates through RMM on the primary context and hands TornadoVM
- * an address it must read in place, with no native-array header in front of it and no copy either
- * way. On HIP it is allocated through the HIP runtime in the same primary context (see
+ * an address it must read in place, with no copy either way. On HIP it is allocated through the HIP runtime in the same primary context (see
  * {@link HipMemory}). On Metal it is an {@code MTLBuffer} of the same device (see {@link MetalMemory}).
  * </p>
  *
@@ -88,10 +87,9 @@ public class TestDeviceView extends TornadoTestBase {
     private ForeignDeviceMemory memory;
 
     /**
-     * One kernel over three arrays of two different layouts: {@code weights} is an ordinary
-     * TornadoVM array (header, copied in), while {@code in} and {@code out} are headerless views of
-     * foreign memory. The row count is an explicit parameter, so the kernel never needs a length it
-     * could only have read from a header that is not there.
+     * One kernel over three arrays of two kinds: {@code weights} is an ordinary TornadoVM array
+     * (copied in), while {@code in} and {@code out} are views of foreign memory. The row count is an
+     * explicit parameter.
      */
     public static void scaleMixed(FloatArray weights, FloatArray in, FloatArray out, int numRows) {
         for (@Parallel int i = 0; i < numRows; i++) {
@@ -99,7 +97,7 @@ public class TestDeviceView extends TornadoTestBase {
         }
     }
 
-    /** Two headerless views only, to show a kernel needs no headered argument at all. */
+    /** Two views only, to show a kernel needs no host-allocated argument at all. */
     public static void addViews(FloatArray a, FloatArray b, FloatArray out, int numRows) {
         for (@Parallel int i = 0; i < numRows; i++) {
             out.set(i, a.get(i) + b.get(i));
@@ -111,7 +109,7 @@ public class TestDeviceView extends TornadoTestBase {
         out.set(0, view.getSize());
     }
 
-    /** A data-dependent loop per row, over headerless views. */
+    /** A data-dependent loop per row, over views. */
     public static void loopOverViews(FloatArray in, FloatArray out, int numRows, int iterations) {
         for (@Parallel int i = 0; i < numRows; i++) {
             float value = in.get(i);
@@ -243,7 +241,6 @@ public class TestDeviceView extends TornadoTestBase {
         assertTrue(view.isDeviceView());
         assertEquals(1024, view.getSize());
         assertEquals(1024L * Float.BYTES, view.getNumBytesOfSegment());
-        // No header on the device, so both byte counts agree.
         assertEquals(view.getNumBytesOfSegment(), view.getNumBytesOfSegmentWithHeader());
         assertThrows(UnsupportedOperationException.class, view::getSegment);
         assertThrows(UnsupportedOperationException.class, view::getSegmentWithHeader);
@@ -252,7 +249,7 @@ public class TestDeviceView extends TornadoTestBase {
         FloatArray normal = new FloatArray(1024);
         assertTrue(!normal.isDeviceView());
         assertEquals(1024, normal.getSize());
-        assertEquals(1024L * Float.BYTES + 16, normal.getNumBytesOfSegmentWithHeader());
+        assertEquals(1024L * Float.BYTES, normal.getNumBytesOfSegmentWithHeader());
         normal.set(7, 3.5f);
         assertEquals(3.5f, normal.get(7), 0.0f);
     }
@@ -318,11 +315,11 @@ public class TestDeviceView extends TornadoTestBase {
     }
 
     /**
-     * The headline case: one kernel taking a headered array and two headerless views, reading and
+     * The headline case: one kernel taking a host-allocated array and two views, reading and
      * writing the foreign buffers in place.
      */
     @Test
-    public void testMixedHeaderedAndHeaderlessArguments() {
+    public void testHostArrayAndViewsInOneKernel() {
         final int rows = 4096;
         float[] inputValues = new float[rows];
         for (int i = 0; i < rows; i++) {
@@ -358,7 +355,7 @@ public class TestDeviceView extends TornadoTestBase {
             }
             assertArrayEquals(expected, actual, DELTA);
 
-            // The foreign input is untouched: no header was written over its first elements.
+            // The foreign input is untouched: nothing was written over its first elements.
             float[] inputAfter = memory.copyFloatsToHost(inPointer, rows);
             assertArrayEquals(inputValues, inputAfter, 0.0f);
         } finally {
@@ -398,7 +395,7 @@ public class TestDeviceView extends TornadoTestBase {
     /**
      * One allocation, three views at different offsets, in one kernel: the offset belongs to the
      * argument, not to the handle. The elements around them show that nothing was written outside the
-     * views, a header least of all.
+     * views.
      */
     @Test
     public void testViewsOfOneBufferAtDifferentOffsets() {
@@ -649,30 +646,30 @@ public class TestDeviceView extends TornadoTestBase {
         assertFails(IllegalStateException.class, plan::execute, "no device buffer bound");
     }
 
-    /** Headered and headerless compilations of the same method do not share a cached kernel. */
+    /** The same method runs over host-allocated arrays and over views, which have the same device layout. */
     @Test
-    public void testHeaderedAndHeaderlessDoNotShareAKernel() {
+    public void testHostArraysAndViewsRunTheSameMethod() {
         final int rows = 256;
         float[] values = new float[rows];
         for (int i = 0; i < rows; i++) {
             values[i] = i;
         }
 
-        // All-headered run.
+        // Host-allocated arrays.
         FloatArray a = FloatArray.fromArray(values);
         FloatArray b = FloatArray.fromArray(values);
-        FloatArray headeredOut = new FloatArray(rows);
-        TaskGraph headeredGraph = new TaskGraph("headered") //
+        FloatArray hostOut = new FloatArray(rows);
+        TaskGraph hostGraph = new TaskGraph("host") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
-                .task("add", TestDeviceView::addViews, a, b, headeredOut, rows) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, headeredOut);
-        new TornadoExecutionPlan(headeredGraph.snapshot()).execute();
+                .task("add", TestDeviceView::addViews, a, b, hostOut, rows) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, hostOut);
+        new TornadoExecutionPlan(hostGraph.snapshot()).execute();
         for (int i = 0; i < rows; i++) {
-            assertEquals(values[i] * 2, headeredOut.get(i), DELTA);
+            assertEquals(values[i] * 2, hostOut.get(i), DELTA);
         }
 
-        // The same method, now with headerless views. If the headered kernel were reused, the reads
-        // would be 16 bytes off and the first four results would be wrong.
+        // The same method, now with views. A kernel that addressed the two differently would read
+        // past the first elements of one of them.
         long leftPointer = memory.allocate((long) rows * Float.BYTES);
         long rightPointer = memory.allocate((long) rows * Float.BYTES);
         long outPointer = memory.allocate((long) rows * Float.BYTES);
@@ -682,7 +679,7 @@ public class TestDeviceView extends TornadoTestBase {
             FloatArray viewA = FloatArray.deviceView(rows);
             FloatArray viewB = FloatArray.deviceView(rows);
             FloatArray viewOut = FloatArray.deviceView(rows);
-            TaskGraph viewGraph = new TaskGraph("headerless").task("add", TestDeviceView::addViews, viewA, viewB, viewOut, rows);
+            TaskGraph viewGraph = new TaskGraph("views").task("add", TestDeviceView::addViews, viewA, viewB, viewOut, rows);
             TornadoExecutionPlan plan = new TornadoExecutionPlan(viewGraph.snapshot());
             plan.bindDeviceBuffer(viewA, leftPointer, (long) rows * Float.BYTES, rows, -1, true);
             plan.bindDeviceBuffer(viewB, rightPointer, (long) rows * Float.BYTES, rows, -1, true);
@@ -715,16 +712,13 @@ public class TestDeviceView extends TornadoTestBase {
      * An unused context argument must not move the arrays behind it.
      *
      * <p>
-     * The facts that say which arguments are headerless are positions in the parameter list as the
-     * compiler receives it, and ABI lowering removes the unused context from that same list while it
-     * is reading those positions. The first headerless array then answered to the position of the
-     * one before it and was read a header's width -- sixteen bytes, four floats -- into the buffer.
-     * The input here is eight floats and only the first four are bound, so a shifted read lands on
-     * [50,60,70,80] while staying inside a real allocation.
+     * The facts about the arguments (their lengths among them) are positions in the parameter list as
+     * the compiler receives it, and ABI lowering removes the unused context from that same list while it
+     * is reading those positions. An array must not answer to the position of the one before it.
      * </p>
      */
     @Test
-    public void testUnusedKernelContextDoesNotShiftHeaderlessArguments() {
+    public void testUnusedKernelContextDoesNotShiftArguments() {
         float[] values = { 10, 20, 30, 40, 50, 60, 70, 80 };
         long inPointer = memory.allocate((long) values.length * Float.BYTES);
         long outPointer = memory.allocate(4L * Float.BYTES);
@@ -743,7 +737,7 @@ public class TestDeviceView extends TornadoTestBase {
             memory.synchronize();
 
             assertArrayEquals(new float[] { 10, 20, 30, 40 }, memory.copyFloatsToHost(outPointer, 4), 0.0f,
-                    "the unused context argument shifted which array was treated as headerless");
+                    "the unused context argument shifted the arguments behind it");
         } finally {
             memory.free(inPointer);
             memory.free(outPointer);
@@ -1157,7 +1151,7 @@ public class TestDeviceView extends TornadoTestBase {
         }
         final int rows = 16;
         final long bytes = (long) rows * Float.BYTES;
-        FloatArray weights = FloatArray.fromSegmentShallow(Arena.ofAuto().allocate(65536, 65536));
+        FloatArray weights = FloatArray.wrap(Arena.ofAuto().allocate(65536, 65536));
         FloatArray hostIn = new FloatArray(rows);
         FloatArray hostOut = new FloatArray(rows);
         for (int i = 0; i < rows; i++) {
@@ -1196,7 +1190,7 @@ public class TestDeviceView extends TornadoTestBase {
         }
     }
 
-    /** A reduction result is compiled with a header, which a view does not have. */
+    /** Reduction rewriting is not supported in a task graph with views, so the reduction is refused. */
     @Test
     public void testAReductionIntoAViewIsRefused() {
         long pointer = memory.allocate(8L * Float.BYTES);
@@ -1226,7 +1220,7 @@ public class TestDeviceView extends TornadoTestBase {
         if (!device.isUnifiedMemorySupported()) {
             throw new UnsupportedConfigurationException("The device does not share memory with the host");
         }
-        FloatArray weights = FloatArray.fromSegmentShallow(Arena.ofAuto().allocate(65536, 65536));
+        FloatArray weights = FloatArray.wrap(Arena.ofAuto().allocate(65536, 65536));
         assertTrue(device.isOnUnifiedMemory(weights));
         final int rows = weights.getSize();
         final long bytes = (long) rows * Float.BYTES;

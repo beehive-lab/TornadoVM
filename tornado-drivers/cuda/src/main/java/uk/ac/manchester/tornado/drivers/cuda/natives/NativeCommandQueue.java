@@ -34,23 +34,21 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Device-to-device copy of the payload, skipping the TornadoVM segment header. Returns the
-     * destination pointer on success, or the failing {@code CUresult}.
+     * Device-to-device copy of the source elements from element {@code offset} on into the destination,
+     * clamped to what both buffers hold. Returns the destination pointer on success, or the failing
+     * {@code CUresult}.
      */
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
-        CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
-        // The header is counted in ints whatever the element type: scaling it by the element size skips
-        // the first elements of an 8-byte array, and overwrites part of the header of a 1- or 2-byte one.
-        long headerBytes = headerSize * Integer.BYTES;
-        long sourceOffset = offset * sizeDataType + headerBytes;
-        long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
-        if (payloadBytes <= 0) {
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
+        long sourceOffset = offset * sizeDataType;
+        long bytes = Math.min(sizeDest, sizeSource - sourceOffset);
+        if (bytes <= 0) {
             return destDevicePtr;
         }
+        CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
         if (queue != null) {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
         }
-        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr + headerBytes, srcDevicePtr + sourceOffset, payloadBytes);
+        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr, srcDevicePtr + sourceOffset, bytes);
         if (result != CUDADriverAPI.CUDA_SUCCESS) {
             return result;
         }

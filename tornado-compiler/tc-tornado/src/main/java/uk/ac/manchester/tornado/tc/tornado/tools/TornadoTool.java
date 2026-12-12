@@ -32,7 +32,7 @@ import uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering;
 
 /**
  * The {@code tc-tornado} tool: runs TornadoVM lowerings on TC-SSA and prints the result, verified at
- * the post-ABI stage. {@code tc-tornado [--parallel] [--abi] [--header=16|24] <file | ->}.
+ * the post-ABI stage. {@code tc-tornado [--parallel] [--abi] <file | ->}.
  */
 public final class TornadoTool {
 
@@ -52,7 +52,6 @@ public final class TornadoTool {
     }
 
     public static Result run(List<String> args, String stdin) {
-        var target = TargetCaps.CUDA_SM89;
         boolean abi = false;
         boolean parallel = false;
         String file = null;
@@ -61,8 +60,6 @@ public final class TornadoTool {
                 abi = true;
             } else if (arg.equals("--parallel")) {
                 parallel = true;
-            } else if (arg.startsWith("--header=")) {
-                target = target.withArrayHeaderBytes(Integer.parseInt(arg.substring("--header=".length())));
             } else if (arg.startsWith("-") && !arg.equals("-")) {
                 return new Result(2, "", "tc-tornado: unknown option " + arg + "\n");
             } else {
@@ -87,7 +84,7 @@ public final class TornadoTool {
             }
             if (abi) {
                 for (var function : module.functions()) {
-                    AbiLowering.run(function, target).forEach(d -> err.append(d.render()).append('\n'));
+                    AbiLowering.run(function, TargetCaps.CUDA_SM89).forEach(d -> err.append(d.render()).append('\n'));
                 }
                 if (!err.isEmpty()) {
                     return new Result(1, "", err.toString());

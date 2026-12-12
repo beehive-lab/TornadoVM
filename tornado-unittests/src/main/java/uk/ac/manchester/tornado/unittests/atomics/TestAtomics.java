@@ -50,7 +50,6 @@ import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoNotSupported;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
@@ -64,7 +63,6 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * </p>
  */
 public class TestAtomics extends TornadoTestBase {
-
 
     /**
      * Approach using an API for Atomics. This provides atomics using the Java semantics (block a single elements). Note that, in OpenCL, this single elements has to be present in the device's global
@@ -251,7 +249,6 @@ public class TestAtomics extends TornadoTestBase {
         }
     }
 
-
     @Test
     public void testAtomic04() throws TornadoExecutionPlanException {
 
@@ -334,10 +331,7 @@ public class TestAtomics extends TornadoTestBase {
         TornadoDevice defaultDevice = TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getDevice(deviceNumber);
         String tornadoSDK = System.getenv("TORNADOVM_HOME");
 
-        boolean coops = TornadoNativeArray.ARRAY_HEADER == 16;
-        String basePath = tornadoSDK + "/examples/generated/";
-        String fileStem = coops ? "atomics" : "atomics_uncompressed";
-        String kernelPath = basePath + fileStem + ".cl";
+        String kernelPath = tornadoSDK + "/examples/generated/atomics.cl";
 
         AccessorParameters accessorParameters = new AccessorParameters(2);
         accessorParameters.set(0, a, Access.WRITE_ONLY);

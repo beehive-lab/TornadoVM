@@ -173,7 +173,7 @@ public final class TcCompiler {
      * Compiles a static method with primitive parameters and a primitive result as a CUDA device
      * function in the shape {@code cudf::transform} calls, {@code __device__ void f(R *out, A0 in0, ...)}
      * (see {@link TcOptions#withDeviceFunction}): source a library compiles into its own kernel, with
-     * no array headers, no launch parameters and nothing before the function but includes.
+     * no launch parameters and nothing before the function but includes.
      * {@code descriptor} is the JVM method descriptor, {@code null} for the first method of that name.
      * It is strict floating point unless {@code options} is already a device-function compilation with
      * fused multiply-adds turned back on ({@link TcOptions#withDeviceFunction}).
@@ -391,9 +391,9 @@ public final class TcCompiler {
     /**
      * The facts of a device function: each {@code byte[]} parameter is one row of a strings column,
      * which the library passes as a {@code cudf::string_view}. Its bytes are addressed from
-     * {@code data()} itself, with no array header, so it is a headerless view; its length is
-     * {@code size_bytes()}, which {@link DeviceFunctionCheck} substitutes for {@code .length} before
-     * ABI lowering would refuse a headerless length.
+     * {@code data()} itself, like a device view; its length is {@code size_bytes()}, which
+     * {@link DeviceFunctionCheck} substitutes for {@code .length} before ABI lowering, which cannot
+     * add a length parameter to a device function's fixed signature.
      */
     private static List<ValueSpecialisation.Fact> stringRowFacts(String descriptor) {
         var facts = new ArrayList<ValueSpecialisation.Fact>();
@@ -587,7 +587,7 @@ public final class TcCompiler {
 
     private List<Diagnostic> abi() {
         var mode = options.deviceFunction() ? AbiLowering.Mode.DEVICE_FUNCTION : deviceLaunched ? AbiLowering.Mode.DEVICE_LAUNCHED : AbiLowering.Mode.KERNEL;
-        var result = AbiLowering.lower(function, target, layouts(), ValueSpecialisation.headerlessParameters(facts), ValueSpecialisation.knownLengths(facts), mode);
+        var result = AbiLowering.lower(function, target, layouts(), ValueSpecialisation.knownLengths(facts), mode);
         lengthArguments = result.lengthArguments();
         return result.diagnostics();
     }

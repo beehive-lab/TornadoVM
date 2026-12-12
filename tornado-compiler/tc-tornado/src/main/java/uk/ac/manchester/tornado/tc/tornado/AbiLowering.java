@@ -37,13 +37,13 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 
 /**
  * TornadoVM kernel ABI lowering: Java-level arrays become byte pointers
- * into global memory, following the native-array layout that TornadoVM's runtime uses: a header of
- * {@link TargetCaps#arrayHeaderBytes()} bytes whose first 64-bit word is the element count, followed
- * by the elements.
+ * into global memory, following the native-array layout that TornadoVM's runtime uses: the elements
+ * only, element 0 at the pointer itself. The same holds for an array allocated by TornadoVM, a
+ * {@code deviceView} of memory a foreign library owns and a Java array.
  *
  * <ul>
  * <li>{@code array<T>} parameters become {@code ptr<global>} (the value is retyped in place).</li>
- * <li>{@code array.load %a[%i]} becomes {@code load(ptr.offset(ptr.offset(%a, header), sext(%i) * sizeof(T)))}.</li>
+ * <li>{@code array.load %a[%i]} becomes {@code load(ptr.offset(%a, sext(%i) * sizeof(T)))}.</li>
  * <li>{@code array.store} likewise becomes a {@code store}.</li>
  * <li>{@code array.length %a} becomes the array's element count: a constant when the runtime said
  * what it is ({@link ValueSpecialisation} folds most of these first), otherwise a hidden {@code i64}
@@ -60,16 +60,8 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * object's device copy ({@link ObjectLayout#ARRAY_LENGTH_OFFSET}). A kernel launched from the device
  * takes a hidden length for every array parameter, and the launching kernel passes them.</p>
  *
- * <p>A parameter may instead be <b>headerless</b>: a {@code deviceView} bound to memory a foreign
- * library owns, laid out as that library laid it out, with no header in front of the elements.
- * Element {@code i} of such a parameter is at {@code base + i * sizeof(T)}, and {@code array.length}
- * on it cannot be lowered at all -- there is no header to read it from -- so it must have been
- * folded to a constant by {@link ValueSpecialisation} first. The two kinds are per argument: one
- * kernel can take a headered input, a headerless input and a headerless output at once.</p>
- *
  * <p>Error codes: {@code TC-E3101} construct not yet supported by ABI lowering;
- * {@code TC-E3104} {@code getSize()} in a device function on an array whose length it is not given;
- * {@code TC-E3105} a value that is headered on one path and headerless on another.</p>
+ * {@code TC-E3104} {@code getSize()} in a device function on an array whose length it is not given.</p>
  */
 public final class AbiLowering {
 
@@ -112,11 +104,6 @@ public final class AbiLowering {
     /** Element type of each array parameter, recorded before parameters become pointers. */
     private final java.util.Map<Value, Type> elements = new java.util.IdentityHashMap<>();
 
-    /** Indices (Java parameter order) of the array parameters that carry no header. */
-    private final java.util.Set<Integer> headerlessParams;
-
-    /** Array values -- parameters and the block arguments they flow into -- that carry no header. */
-    private final java.util.Set<Value> headerless = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     /** Layouts of the object arguments' device copies, by simple class name. */
     private final java.util.Map<String, ObjectLayout> layouts;
@@ -124,10 +111,9 @@ public final class AbiLowering {
     private final java.util.Map<Value, String> classes = new java.util.IdentityHashMap<>();
     private final java.util.Map<FieldKey, Value> references = new java.util.HashMap<>();
 
-    private AbiLowering(TargetCaps target, java.util.Map<String, ObjectLayout> layouts, java.util.Set<Integer> headerlessParams, java.util.Map<Integer, Long> knownLengths, Mode mode) {
+    private AbiLowering(TargetCaps target, java.util.Map<String, ObjectLayout> layouts, java.util.Map<Integer, Long> knownLengths, Mode mode) {
         this.target = target;
         this.layouts = layouts;
-        this.headerlessParams = headerlessParams;
         this.knownLengths = knownLengths;
         this.mode = mode;
     }
@@ -139,26 +125,17 @@ public final class AbiLowering {
 
     /** As {@link #run(Function, TargetCaps)}, with the layouts of object arguments ({@link ObjectLayout}). */
     public static List<Diagnostic> run(Function function, TargetCaps target, List<ObjectLayout> layouts) {
-        return run(function, target, layouts, java.util.Set.of());
+        return lower(function, target, layouts, java.util.Map.of(), Mode.KERNEL).diagnostics();
     }
 
     /**
-     * As {@link #run(Function, TargetCaps, List)}, with the parameter positions (Java order) that are
-     * headerless device views and so are addressed from the parameter itself rather than past a header.
+     * As {@link #run(Function, TargetCaps, List)}, with the lengths the runtime gave by parameter
+     * position ({@code knownLengths}) and what kind of function this is.
      */
-    public static List<Diagnostic> run(Function function, TargetCaps target, List<ObjectLayout> layouts, java.util.Set<Integer> headerlessParams) {
-        return lower(function, target, layouts, headerlessParams, java.util.Map.of(), Mode.KERNEL).diagnostics();
-    }
-
-    /**
-     * As {@link #run(Function, TargetCaps, List, java.util.Set)}, with the lengths the runtime gave by
-     * parameter position ({@code knownLengths}) and what kind of function this is.
-     */
-    public static Result lower(Function function, TargetCaps target, List<ObjectLayout> layouts, java.util.Set<Integer> headerlessParams, java.util.Map<Integer, Long> knownLengths,
-            Mode mode) {
+    public static Result lower(Function function, TargetCaps target, List<ObjectLayout> layouts, java.util.Map<Integer, Long> knownLengths, Mode mode) {
         var byName = new java.util.HashMap<String, ObjectLayout>();
         layouts.forEach(l -> byName.putIfAbsent(l.className(), l));
-        var lowering = new AbiLowering(target, byName, headerlessParams, knownLengths, mode);
+        var lowering = new AbiLowering(target, byName, knownLengths, mode);
         lowering.lower(function);
         return new Result(List.copyOf(lowering.diagnostics), List.copyOf(lowering.lengthArguments));
     }
@@ -167,12 +144,12 @@ public final class AbiLowering {
         this.function = function;
         var printer = new IrPrinter(false);
         printer.printFunction(function);
-        // The positions the headerless facts refer to are positions in the function's parameter list
-        // as it arrives. This loop also removes parameters from that same list, so asking the live
-        // list where a parameter is gives a different answer once anything before it has gone: an
-        // unused KernelContext ahead of the arrays shifts every later array down one, and the first
-        // headerless input is then taken for a conventional one and read a header's width into the
-        // buffer. Fix the positions first, from a snapshot, and the removals cannot move them.
+        // The positions the length facts refer to are positions in the function's parameter list as it
+        // arrives. This loop also removes parameters from that same list, so asking the live list where
+        // a parameter is gives a different answer once anything before it has gone: an unused
+        // KernelContext ahead of the arrays shifts every later array down one, and its length would be
+        // taken for the next array's. Fix the positions first, from a snapshot, and the removals cannot
+        // move them.
         var original = List.copyOf(function.params());
         for (int position = 0; position < original.size(); position++) {
             var param = original.get(position);
@@ -180,9 +157,6 @@ public final class AbiLowering {
                 case ArrayType(var element) -> {
                     elements.put(param, element);
                     positions.put(param, position);
-                    if (headerlessParams.contains(position)) {
-                        headerless.add(param);
-                    }
                     param.setType(new Type.PointerType(AddressSpace.GLOBAL));
                 }
                 // The ABI drops KernelContext: its uses were replaced by intrinsics in the frontend.
@@ -211,7 +185,6 @@ public final class AbiLowering {
                 }
             }
         }
-        propagateHeaderless(function, printer);
         addHiddenLengthParameters(function, original);
         // Dominator order: a reference is lowered (and its class known) before the fields read through it.
         for (var block : new uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree(function).reversePostorder()) {
@@ -224,24 +197,9 @@ public final class AbiLowering {
                     }
                     case Opcode.FieldLoad(var field) when classes.containsKey(inst.operand(0)) -> lowerField(inst, field, printer);
                     case Opcode.Intrinsic(var name) when name.startsWith("tornado.atomic.") && elements.containsKey(inst.operand(0)) -> lowerAtomic(inst);
-                    // A device launch passes arrays as they are (header included): the child has the same ABI.
+                    // A device launch passes arrays as they are: the child has the same ABI.
                     // Their lengths are added below, once every field is lowered.
                     case Opcode.Intrinsic(var name) when name.equals("tornado.device_launch") -> {
-                    }
-                    // Other intrinsics taking a whole array (mmaStore) get its data pointer.
-                    case Opcode.Intrinsic _i when inst.operands().stream().anyMatch(elements::containsKey) -> {
-                        var b = IrBuilder.insertingBefore(inst);
-                        for (int k = 0; k < inst.operandCount(); k++) {
-                            if (elements.containsKey(inst.operand(k))) {
-                                var array = inst.operand(k);
-                                long header = headerBytesOf(array);
-                                if (header != 0) {
-                                    var data = b.pointerOffset(array, b.constInt(Type.I64, header));
-                                    data.setDerivedName(array.name().isEmpty() ? "data" : array.name() + "_data");
-                                    inst.setOperand(k, data);
-                                }
-                            }
-                        }
                     }
                     case Opcode.FieldLoad _f -> unsupported(inst, printer);
                     case Opcode.FieldStore(var field) when classes.containsKey(inst.operand(0)) -> lowerFieldStore(inst, field, printer);
@@ -410,75 +368,6 @@ public final class AbiLowering {
         added.forEach(launch::addOperand);
     }
 
-    /**
-     * An array chosen at run time reaches a block argument from several places. It is headerless only
-     * if every array that can reach it is: mixing the two would make one of them read at the wrong
-     * address, so a merge of both is refused rather than lowered one way or the other. Iterated to a
-     * fixed point, since a block argument can feed another one (a loop-carried array).
-     */
-    private void propagateHeaderless(Function function, IrPrinter printer) {
-        if (headerlessParams.isEmpty()) {
-            return;
-        }
-        // Optimistic, not pessimistic: assume every array block argument is headerless, then demote
-        // the ones an incoming headered value reaches. Growing a known-headerless set instead never
-        // terminates on a cycle, because the backedge is the argument being decided, so a loop over
-        // two headerless arrays would be refused as a mix although no headered array is in it.
-        var candidates = new ArrayList<uk.ac.manchester.tornado.tc.ir.BlockArg>();
-        for (var block : function.blocks()) {
-            if (block == function.entry()) {
-                continue;
-            }
-            for (var arg : block.args()) {
-                if (elements.containsKey(arg)) {
-                    candidates.add(arg);
-                    headerless.add(arg);
-                }
-            }
-        }
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (var arg : candidates) {
-                if (!headerless.contains(arg)) {
-                    continue;
-                }
-                var block = arg.block();
-                int index = block.args().indexOf(arg);
-                for (var incoming : incoming(function, block, index)) {
-                    if (!headerless.contains(incoming)) {
-                        headerless.remove(arg);
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        // Now that the solution has settled, a merge that really does mix the two layouts is one
-        // whose incoming values disagree. Those are refused: the two are addressed differently and
-        // there is no single correct way to read the result.
-        for (var arg : candidates) {
-            var block = arg.block();
-            int index = block.args().indexOf(arg);
-            if (mixesLayouts(function, block, index)) {
-                diagnostics.add(new Diagnostic("TC-E3105", "the array reaching this point is a headerless device view on one path and a normal array on another, "
-                        + "and the two are addressed differently; keep them apart", "%" + printer.name(arg), uk.ac.manchester.tornado.tc.ir.Loc.UNKNOWN));
-            }
-        }
-    }
-
-    private boolean mixesLayouts(Function function, uk.ac.manchester.tornado.tc.ir.Block block, int index) {
-        boolean withHeader = false;
-        boolean without = false;
-        for (var incoming : incoming(function, block, index)) {
-            if (headerless.contains(incoming)) {
-                without = true;
-            } else {
-                withHeader = true;
-            }
-        }
-        return withHeader && without;
-    }
 
     private static List<Value> incoming(Function function, uk.ac.manchester.tornado.tc.ir.Block block, int index) {
         var values = new ArrayList<Value>();
@@ -494,11 +383,6 @@ public final class AbiLowering {
             }
         }
         return values;
-    }
-
-    /** Bytes between an array's base and its first element: none for a headerless device view. */
-    private long headerBytesOf(Value array) {
-        return headerless.contains(array) ? 0 : target.arrayHeaderBytes();
     }
 
     private void lowerLoad(Inst inst) {
@@ -677,27 +561,14 @@ public final class AbiLowering {
     }
 
     /**
-     * {@code (array + header) + sext(index) * sizeof(element)}. The data pointer {@code array + header}
-     * is a separate value named {@code <array>_data}: GVN shares it and LICM hoists it, and the emitter
-     * prints accesses through it as {@code a_data[i]}.
+     * {@code array + sext(index) * sizeof(element)}: element 0 is at the array pointer itself, for a
+     * global array as for a local (shared/private) one reached through an inlined helper.
      */
     private Value elementAddress(IrBuilder b, Value array, Value index, Type element) {
-        if (array.type() instanceof Type.PointerType(var space) && space != AddressSpace.GLOBAL) {
-            // A local (shared/private) array reached a Java-level access through an inlined helper: no header.
-            var wide = index.type().equals(Type.I64) ? index : b.convert(ConvertOp.SEXT, index, Type.I64);
-            return b.pointerOffset(array, ParallelLoopLowering.noSignedWrap(b.binary(BinaryOp.MUL, wide, b.constInt(Type.I64, sizeOf(element)))));
-        }
-        long header = headerBytesOf(array);
-        // A headerless device view's elements start at the pointer itself, so there is no data pointer
-        // to derive: indexing it through a `+ 0` offset would only add an instruction for GVN to remove.
-        var data = header == 0 ? array : b.pointerOffset(array, b.constInt(Type.I64, header));
-        if (data != array) {
-            data.setDerivedName(array.name().isEmpty() ? "data" : array.name() + "_data");
-        }
         var wide = index.type().equals(Type.I64) ? index : b.convert(ConvertOp.SEXT, index, Type.I64);
         // A sign-extended int index times an element size cannot overflow a long.
         var scaled = ParallelLoopLowering.noSignedWrap(b.binary(BinaryOp.MUL, wide, b.constInt(Type.I64, sizeOf(element))));
-        return b.pointerOffset(data, scaled);
+        return b.pointerOffset(array, scaled);
     }
 
     static int sizeOf(Type type) {

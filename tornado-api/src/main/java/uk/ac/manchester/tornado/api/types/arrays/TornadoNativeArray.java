@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.arrays;
 import java.lang.foreign.MemorySegment;
 import java.lang.management.ManagementFactory;
 import java.util.List;
+import java.util.Objects;
 
 import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
 import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
@@ -54,6 +55,27 @@ public abstract sealed class TornadoNativeArray //
         boolean isUncompressed = jvmArgs.contains("-XX:-UseCompressedOops") || jvmArgs.contains("-XX:-UseCompressedClassPointers");
 
         return isUncompressed ? "24" : "16";
+    }
+
+    /**
+     * Checks that {@code segment} can hold the elements of an array of {@code elementSize}-byte elements
+     * in place: element 0 at offset 0, nothing else in the segment.
+     *
+     * @return the segment, unchanged
+     * @throws IllegalArgumentException
+     *         if the segment is not native (a device transfer reads and writes it through its address), its
+     *         address is not aligned to the element size, or its size is not a whole number of elements
+     */
+    static MemorySegment checkWrappable(MemorySegment segment, int elementSize) {
+        Objects.requireNonNull(segment, "segment");
+        if (!segment.isNative()) {
+            throw new IllegalArgumentException("Only a native segment can be wrapped: a heap segment has no address a device transfer can use");
+        }
+        if (segment.address() % elementSize != 0) {
+            throw new IllegalArgumentException(format("The segment address (0x%x) is not aligned to the element size (%d)", segment.address(), elementSize));
+        }
+        ensureMultipleOfElementSize(segment.byteSize(), elementSize);
+        return segment;
     }
 
     /**
@@ -187,7 +209,7 @@ public abstract sealed class TornadoNativeArray //
      */
     public final DeviceViewBinding deviceViewBinding() {
         if (deviceView == null) {
-            throw new IllegalStateException("This array is not a device view: it was allocated on the host and has a header on the device");
+            throw new IllegalStateException("This array is not a device view: it was allocated on the host");
         }
         return deviceView;
     }
@@ -214,7 +236,7 @@ public abstract sealed class TornadoNativeArray //
         if (deviceView != null) {
             throw new IllegalStateException("This device view was created by a deviceView factory: use deviceViewBinding()");
         }
-        throw new IllegalStateException("This array is not a device view: it was allocated on the host and has a header on the device");
+        throw new IllegalStateException("This array is not a device view: it was allocated on the host");
     }
 
     /** Fails when an operation that needs host storage is attempted on a device view. */
