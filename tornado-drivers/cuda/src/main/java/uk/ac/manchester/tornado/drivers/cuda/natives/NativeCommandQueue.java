@@ -39,12 +39,18 @@ public class NativeCommandQueue {
      */
     public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
         CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
-        long headerBytes = headerSize * sizeDataType;
-        long payloadBytes = Math.max(sizeDest - headerBytes, 0);
+        // The header is counted in ints whatever the element type: scaling it by the element size skips
+        // the first elements of an 8-byte array, and overwrites part of the header of a 1- or 2-byte one.
+        long headerBytes = headerSize * Integer.BYTES;
+        long sourceOffset = offset * sizeDataType + headerBytes;
+        long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
+        if (payloadBytes <= 0) {
+            return destDevicePtr;
+        }
         if (queue != null) {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
         }
-        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr + headerBytes, srcDevicePtr + (offset * sizeDataType) + headerBytes, payloadBytes);
+        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr + headerBytes, srcDevicePtr + sourceOffset, payloadBytes);
         if (result != CUDADriverAPI.CUDA_SUCCESS) {
             return result;
         }
