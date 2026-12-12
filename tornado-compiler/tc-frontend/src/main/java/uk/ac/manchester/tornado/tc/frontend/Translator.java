@@ -198,6 +198,17 @@ final class Translator {
             // Enum values are ordinals inside the kernel; a kernel's own parameters come from the host.
             var type = function.kind() == Function.Kind.KERNEL ? Bindings.type(descriptor) : typeOf(descriptor);
             var name = code.localAt(slot, 0).map(ClassFile.LocalVariable::name).orElse("arg" + slot);
+            var mapped = function.kind() == Function.Kind.KERNEL && descriptor.startsWith("L") ? source.mappedType(descriptor.substring(1, descriptor.length() - 1)).filter(MappedType::buffer)
+                    : Optional.<MappedType>empty();
+            if (mapped.isPresent()) {
+                // An interface-mapped buffer: the byte array holding it, read through accessors (MappedAccessors).
+                var bytes = entry.addArg(new Type.ArrayType(Type.I8), name);
+                var view = MappedAccessors.root(builder, bytes, mapped.get().internalName());
+                view.setDerivedName(name);
+                ssa.write(localKey(slot, 'A'), entry, view);
+                slot++;
+                continue;
+            }
             var box = boxType(descriptor);
             if (box.isPresent()) {
                 Value value;
@@ -252,6 +263,10 @@ final class Translator {
         }
         removeUnreachable();
         ssa.removeTrivialArguments();
+        var mappedProblems = MappedAccessors.lower(function, source::mappedType);
+        if (!mappedProblems.isEmpty()) {
+            throw new FrontendError(mappedProblems.get(0));
+        }
         removeWriteOnlyObjects();
         removeCompileTimeOperands();
         checkVectorParamsUnchanged();
@@ -1515,6 +1530,31 @@ final class Translator {
         }
     }
 
+    /** An accessor of an interface-mapped type: a {@code tornado.mapped.access}, lowered once SSA is complete. */
+    private void mappedCall(MappedType type, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, List<Value> args, int bci) {
+        var accessor = type.accessors().get(ref.name() + ref.descriptor());
+        if (accessor == null) {
+            throw error("TC-E1019", ref.owner().replace('/', '.') + "." + ref.name() + ref.descriptor() + " is not an accessor of mapped type " + type.internalName().replace('/', '.')
+                    + " (default and other methods of mapped types are not compiled yet)", bci);
+        }
+        var operands = new ArrayList<>(args);
+        switch (accessor.kind()) {
+            case SET, SET_AT -> {
+                // Stored at its memory width (sub-int members narrow, like array stores).
+                var memory = Bindings.elementType(accessor.element());
+                var value = operands.get(operands.size() - 1);
+                operands.set(operands.size() - 1, memory.equals(value.type()) ? value : builder.convert(ConvertOp.TRUNC, value, memory));
+                MappedAccessors.access(builder, accessor, operands);
+            }
+            case GET, GET_AT, LENGTH -> {
+                var loaded = MappedAccessors.access(builder, accessor, operands);
+                var element = loaded.type();
+                push(element.equals(Type.I8) || element.equals(Type.I16) ? builder.convert(accessor.element().equals("C") || accessor.element().equals("Z") ? ConvertOp.ZEXT : ConvertOp.SEXT, loaded, Type.I32) : loaded);
+            }
+            case VIEW, VIEW_AT -> push(MappedAccessors.access(builder, accessor, operands));
+        }
+    }
+
     private void invoke(Insn insn) {
         var ref = classFile.constants().member(insn.index());
         // Java-exact math: the StrictMath-specified functions are inlined (to FdLibm), not bound.
@@ -1526,6 +1566,13 @@ final class Translator {
             args.add(0, pop());
         }
         var returnType = typeOf(ref.descriptor().substring(ref.descriptor().indexOf(')') + 1));
+        if (insn.opcode() == INVOKEINTERFACE && args.get(0).type() instanceof Type.ObjectType(var receiverClass)) {
+            var mapped = source.mappedType(receiverClass.replace('.', '/'));
+            if (mapped.isPresent()) {
+                mappedCall(mapped.get(), ref, args, insn.bci());
+                return;
+            }
+        }
         if (ref.owner().equals(ARITHMETIC_EXCEPTION) && ref.name().equals("<init>") && !args.isEmpty() && exceptionCodes.containsKey(args.get(0))) {
             // new ArithmeticException(message): the message says which error code it is ("/ by zero").
             if (args.size() > 1 && args.get(1) instanceof Inst m && m.opcode() instanceof Opcode.Intrinsic(var n) && n.equals(STRING)
