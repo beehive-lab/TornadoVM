@@ -258,6 +258,8 @@ public class TestArrayLayout extends TornadoTestBase {
             assertThrows(IllegalArgumentException.class, () -> FloatArray.wrap(memory.asSlice(2, 8)));
             assertThrows(IllegalArgumentException.class, () -> DoubleArray.wrap(memory.asSlice(4, 16)));
             assertThrows(IllegalArgumentException.class, () -> HalfFloatArray.wrap(memory.asSlice(1, 4)));
+            // A copy from the device writes to the segment.
+            assertThrows(IllegalArgumentException.class, () -> FloatArray.wrap(memory.asReadOnly()));
             // A byte array may start anywhere and have any length.
             assertEquals(5, ByteArray.wrap(memory.asSlice(1, 5)).getSize());
             // Empty is a valid array.
