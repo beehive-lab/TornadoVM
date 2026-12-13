@@ -138,17 +138,12 @@ public final class CharArray extends TornadoNativeArray {
     }
 
     /**
-     * Wraps an existing {@link MemorySegment} without copying it: element 0 of the array is byte 0 of the
-     * segment, its length is the segment's size in elements, and nothing is written to the segment. The array
-     * and the segment share their storage, and the segment must stay alive while the array is in use.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         native memory whose size is a whole number of elements and whose address is aligned to the
-     *         element size; it may be empty
-     * @return A new {@link CharArray} backed by {@code segment}.
      * @throws IllegalArgumentException
-     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
-     *         elements long
+     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
+     *         number of elements
      */
     public static CharArray wrap(MemorySegment segment) {
         return new CharArray(checkWrappable(segment, CHAR_BYTES));

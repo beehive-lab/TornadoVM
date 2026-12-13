@@ -88,9 +88,7 @@ public final class TcCompiler {
      * The result of compiling one function. {@code readsLengths} is false when the function (its
      * callees inlined) reads no array length and launches no kernel, so its code does not depend on the lengths of its
      * array arguments; true when it does or when that was not checked (no argument facts).
-     * {@code lengthArguments} are the positions (Java parameter order) of the array arguments whose
-     * lengths the kernel takes as hidden {@code long} arguments after its own, in that order (see
-     * {@link AbiLowering}); empty when every length folded.
+     * {@code lengthArguments}: see {@link AbiLowering.Result#lengthArguments()}.
      */
     public record Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
             List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features, boolean readsLengths, List<Integer> lengthArguments) {
@@ -128,7 +126,7 @@ public final class TcCompiler {
     private List<ValueSpecialisation.Fact> facts = List.of();
     /** Whether the function reads an array length, found when it is specialised (see {@link Compilation#readsLengths}). */
     private boolean readsLengths = true;
-    /** Positions of the array parameters given hidden length parameters by ABI lowering (see {@link Compilation#lengthArguments}). */
+    /** See {@link AbiLowering.Result#lengthArguments()}. */
     private List<Integer> lengthArguments = List.of();
     /** Whether this function is a kernel launched from the device, which takes every array length as a hidden parameter. */
     private boolean deviceLaunched;

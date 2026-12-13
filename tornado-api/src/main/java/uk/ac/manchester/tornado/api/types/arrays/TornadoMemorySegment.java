@@ -31,9 +31,7 @@ public class TornadoMemorySegment {
     private MemorySegment segment;
 
     /**
-     * Byte alignment of the segments this class allocates: element 0 is at offset 0, so the elements
-     * get the alignment of the allocation itself, enough for any element type and for 16-byte vector
-     * accesses.
+     * Alignment of the segments this class allocates: enough for any element type and 16-byte vector accesses.
      */
     public static final long ALIGNMENT = 16;
 

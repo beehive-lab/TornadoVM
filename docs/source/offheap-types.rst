@@ -75,7 +75,8 @@ Arrays that TornadoVM allocates are aligned to 16 bytes.
 
 ``wrap(segment)`` creates an array over memory that the caller owns, such as a memory-mapped file or a buffer from a native library, without copying it.
 Nothing is written to the segment: element 0 is its byte 0, and the array's length is the segment's size in elements.
-The segment must be native, its address must be aligned to the element size, and its size must be a whole number of elements; ``wrap`` throws an ``IllegalArgumentException`` otherwise.
+The segment must be native and writable, its address must be aligned to the element size, and its size must be a whole number of elements; ``wrap`` throws an ``IllegalArgumentException`` otherwise.
+A copy back from the device writes to the segment, so a file must be mapped with ``FileChannel.MapMode.PRIVATE`` (or ``READ_WRITE``), not ``READ_ONLY``.
 The array and the segment share their storage, so the segment must stay alive as long as the array is used.
 
 .. code:: java
@@ -92,8 +93,10 @@ That header is gone. Code that knew about it changes as follows:
 * ``fromSegmentShallow(segment)`` is replaced by ``wrap(segment)``. The segment holds the elements only, with no header in front of them, and ``wrap`` writes nothing to it (``fromSegmentShallow`` wrote the length into its first bytes).
 * ``getSegmentWithHeader()`` and ``getNumBytesOfSegmentWithHeader()`` are removed: use ``getSegment()`` and ``getNumBytesOfSegment()``. The collection, matrix, image and volume types lose ``getSegmentWithHeader()`` and ``getNumBytesWithHeader()``: use ``getSegment()`` and ``getNumBytes()``.
 * ``TornadoNativeArray.ARRAY_HEADER`` is removed. An offset computed with it is now 0.
+* ``TornadoMemorySegment(long segmentByteSize, long numElements)`` becomes ``TornadoMemorySegment(long segmentByteSize)``, and its ``get*AtIndex`` and ``setAtIndex`` methods lose their ``baseIndex`` argument: indices count from the start of the segment.
 * ``-Dtornado.panama.objectHeader`` is ignored, with a warning. ``-Dtornado.cuda.payloadAlignment`` and ``-Dtornado.hip.payloadAlignment`` are removed: device buffers start at the allocation, which CUDA and HIP align to 256 bytes.
 * Prebuilt kernels receive a pointer to element 0 of each array: remove the ``+ 16`` (or ``+ 24``) from their address arithmetic, and keep a single kernel file for compressed and uncompressed oops. The length is not in device memory any more; pass it as a scalar argument if the kernel needs it.
+* A kernel from ``tc emit`` whose array lengths do not fold declares them as trailing ``long`` parameters named ``<array>_len``, and ``tc emit`` prints a note when it does. Pass them after the kernel's own arguments when you run it as a prebuilt task, or give the lengths with ``--arg name=length`` so that they fold.
 * Native libraries called through library tasks receive a pointer to element 0, as before.
 
 Kernels compiled by TornadoVM need no change: ``getSize()`` and ``.length`` keep working on the device.

@@ -26,10 +26,8 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 /**
- * The element count a kernel sees for an array argument: what the compiler folds in when it can, and
- * what the runtime passes as a hidden {@code long} argument when it cannot (see
- * {@link TornadoInstalledCode#getLengthArguments()}). Device buffers hold elements only, so the
- * length never comes from device memory.
+ * The element count a kernel sees for an array argument, whether folded by the compiler or passed as a
+ * hidden argument ({@link TornadoInstalledCode#getLengthArguments()}).
  */
 public final class KernelArrayLength {
 
@@ -42,8 +40,7 @@ public final class KernelArrayLength {
      * @param argument
      *     a TornadoVM native array or a Java primitive array
      * @param batchThreads
-     *     the elements of the chunk this launch processes when the task runs in batches, 0 otherwise:
-     *     each device buffer then holds one chunk
+     *     elements per chunk when the task runs in batches, 0 otherwise
      */
     public static long of(Object argument, long batchThreads) {
         return switch (argument) {

@@ -256,8 +256,7 @@ public final class TcHook {
      * A kernel compiled by TC. {@code generic} when its code was shared across tasks: compiled
      * without the array lengths (see dynamic shapes (see {@link #DYNAMIC_SHAPES})) or with scalars as runtime values. Such
      * code can need more registers than the task's own specialisation; see {@link #compileSpecialised}.
-     * {@code lengthArguments}: the positions of the array arguments whose lengths the kernel takes as
-     * hidden {@code long} arguments after its own (see {@code TornadoInstalledCode.getLengthArguments}).
+     * {@code lengthArguments}: see {@code AbiLowering.Result#lengthArguments()}.
      */
     public record Kernel(byte[] source, String entryName, Optional<DomainTree> domain, long nanos, AtomicSlots.Info atomics, KernelFeatures features, boolean generic,
             List<Integer> lengthArguments) {

@@ -47,9 +47,7 @@ import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
  * </p>
  *
  * <p>
- * The kernel reaches element {@code i} at {@code i * elementSize} bytes from where the buffer is bound,
- * as for any array: nothing is written into it besides what the kernel stores (see
- * {@code ValueSpecialisation.Fact.DeviceView} for its length).
+ * Element {@code i} is {@code i * elementSize} bytes from where the buffer is bound.
  * </p>
  *
  * <p>
@@ -147,7 +145,7 @@ public class MetalExternalDeviceBuffer implements XPUBuffer {
         return contents + binding.byteOffset();
     }
 
-    /** The data starts at the bound offset, as for any buffer. */
+    /** The data starts at the bound offset. */
     @Override
     public long libraryOffset() {
         return binding.byteOffset();

@@ -51,14 +51,10 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * <li>An unused {@code KernelContext} parameter is removed from the signature.</li>
  * </ul>
  *
- * <p><b>Hidden length parameters.</b> A length the compiler cannot make a constant comes from a hidden
- * {@code i64} parameter, appended after the user parameters, one per array parameter whose length the
- * kernel still reads, in parameter order. {@link Result#lengthArguments()} lists the positions (Java
- * parameter order) they belong to, for the runtime to pass the lengths at launch. A kernel whose
- * lengths all fold has none. An array chosen at run time (a block argument) carries its length in a
- * companion block argument; an array read from an object field takes it from the field's slot in the
- * object's device copy ({@link ObjectLayout#ARRAY_LENGTH_OFFSET}). A kernel launched from the device
- * takes a hidden length for every array parameter, and the launching kernel passes them.</p>
+ * <p><b>Hidden length parameters.</b> A length that does not fold is passed as a trailing {@code i64}
+ * parameter, one per array parameter, in parameter order ({@link Result#lengthArguments()}). Merged
+ * arrays carry it in a companion block argument; array fields read it from
+ * {@link ObjectLayout#ARRAY_LENGTH_OFFSET}; device-launched kernels take one for every array.</p>
  *
  * <p>Error codes: {@code TC-E3101} construct not yet supported by ABI lowering;
  * {@code TC-E3104} {@code getSize()} in a device function on an array whose length it is not given.</p>
@@ -75,10 +71,7 @@ public final class AbiLowering {
         DEVICE_FUNCTION
     }
 
-    /**
-     * The outcome of lowering: the diagnostics, and the positions (Java parameter order) of the array
-     * parameters whose lengths follow the user parameters as hidden {@code i64} parameters, in order.
-     */
+    /** The diagnostics, and the positions of the arrays given hidden length parameters (see the class doc). */
     public record Result(List<Diagnostic> diagnostics, List<Integer> lengthArguments) {
     }
 
@@ -144,12 +137,8 @@ public final class AbiLowering {
         this.function = function;
         var printer = new IrPrinter(false);
         printer.printFunction(function);
-        // The positions the length facts refer to are positions in the function's parameter list as it
-        // arrives. This loop also removes parameters from that same list, so asking the live list where
-        // a parameter is gives a different answer once anything before it has gone: an unused
-        // KernelContext ahead of the arrays shifts every later array down one, and its length would be
-        // taken for the next array's. Fix the positions first, from a snapshot, and the removals cannot
-        // move them.
+        // Snapshot the parameter positions: the loop below removes parameters (an unused KernelContext),
+        // which would shift the positions the length facts refer to.
         var original = List.copyOf(function.params());
         for (int position = 0; position < original.size(); position++) {
             var param = original.get(position);

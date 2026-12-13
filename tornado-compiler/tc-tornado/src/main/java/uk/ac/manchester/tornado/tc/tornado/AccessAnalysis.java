@@ -70,8 +70,7 @@ public final class AccessAnalysis {
             for (var inst : block.insts()) {
                 switch (inst.opcode()) {
                     case Opcode.ArrayLoad l when derived.contains(inst.operand(0)) -> bits |= READ;
-                    // Kept as a read, as when the length was stored with the elements: data movement
-                    // does not change with the layout.
+                    // Counted as a read so that data movement is unchanged; the length itself is not in device memory.
                     case Opcode.ArrayLength l when derived.contains(inst.operand(0)) -> bits |= READ;
                     case Opcode.ArrayStore s when derived.contains(inst.operand(0)) -> {
                         bits |= WRITE;

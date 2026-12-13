@@ -42,10 +42,8 @@ public interface TornadoInstalledCode {
     }
 
     /**
-     * Positions (Java parameter order) of the array arguments whose element counts this code takes as
-     * hidden {@code long} arguments after its own arguments, in that order: the lengths the compiler
-     * could not fold to constants. Empty for code that takes none, which includes every prebuilt kernel.
-     * The runtime computes each value with {@link KernelArrayLength#of}.
+     * Positions (Java parameter order) of the array arguments whose lengths follow the kernel's own
+     * arguments as hidden {@code long}s (see {@code AbiLowering}). Empty for prebuilt kernels.
      */
     default int[] getLengthArguments() {
         return new int[0];
