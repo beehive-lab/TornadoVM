@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -142,6 +143,18 @@ public final class FieldLayout {
             return JavaKind.fromJavaClass(type).getByteCount();
         }
         return isArray(type) ? ARRAY_FIELD_BYTES : REFERENCE_BYTES;
+    }
+
+    /**
+     * Writes reference {@code field} of {@code object} at the buffer's position: the offset of the
+     * referenced copy from the object's copy ({@code relativeOffset}), scaled, and for an array its length.
+     */
+    public static void putReference(ByteBuffer buffer, Field field, Object object, long relativeOffset) {
+        int slot = buffer.position();
+        buffer.putInt((int) (relativeOffset / REFERENCE_SCALE));
+        if (isArray(field.getType())) {
+            buffer.putLong(slot + ARRAY_LENGTH_OFFSET, arrayLength(get(field, object)));
+        }
     }
 
     /** Whether a field of this type holds an array, and so carries the array's length in its slot. */

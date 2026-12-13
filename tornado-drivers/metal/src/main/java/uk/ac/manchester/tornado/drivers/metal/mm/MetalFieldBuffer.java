@@ -214,13 +214,7 @@ public class MetalFieldBuffer implements XPUBuffer {
                 shouldNotReachHere("unable to write primitive to buffer: ", e.getMessage());
             }
         } else if (wrappedFields[index] != null) {
-            // A compressed reference: the field's copy relative to this object's, scaled (see FieldLayout).
-            long relativeOffset = wrappedFields[index].getBufferOffset() - this.bufferOffset;
-            buffer.putInt((int) (relativeOffset / FieldLayout.REFERENCE_SCALE));
-            if (FieldLayout.isArray(fieldType)) {
-                // A kernel reads the length of an array it reaches through a field from the field's slot (see FieldLayout).
-                buffer.putLong(buffer.position() - FieldLayout.REFERENCE_BYTES + FieldLayout.ARRAY_LENGTH_OFFSET, FieldLayout.arrayLength(FieldLayout.get(field, obj)));
-            }
+            FieldLayout.putReference(buffer, field, obj, wrappedFields[index].getBufferOffset() - this.bufferOffset);
         } else {
             unimplemented("field type %s", fieldType.getName());
         }
