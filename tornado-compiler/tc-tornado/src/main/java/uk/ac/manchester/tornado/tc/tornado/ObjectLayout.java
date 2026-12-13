@@ -37,6 +37,9 @@ public record ObjectLayout(String className, Map<String, Integer> offsets, Map<S
     /** Bytes a compressed reference is scaled by. */
     public static final int REFERENCE_SCALE = 8;
 
+    /** Bytes a field holding an array takes: the reference, then the array's {@code i64} element count. 8-aligned. */
+    public static final int ARRAY_FIELD_BYTES = 16;
+
     /** Bytes from an array field's reference to the array's {@code i64} element count. */
     public static final int ARRAY_LENGTH_OFFSET = 8;
 }

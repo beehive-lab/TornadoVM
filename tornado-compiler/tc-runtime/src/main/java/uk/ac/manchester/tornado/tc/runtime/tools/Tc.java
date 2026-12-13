@@ -258,6 +258,14 @@ public final class Tc {
                 }
                 continue;
             }
+            if (!c.lengthArguments().isEmpty()) {
+                // A prebuilt kernel is launched with the task's arguments only: say what else it needs.
+                int n = c.lengthArguments().size();
+                var note = location(kernel) + "note: the kernel takes " + n + " array length" + (n == 1 ? "" : "s") + " as hidden trailing long parameter" + (n == 1 ? "" : "s")
+                        + " (the *_len parameters): a prebuilt task must pass them after its own arguments, or fold them with --arg name=length";
+                err.println(note);
+                out.println("// " + note);
+            }
             out.print(c.source());
             if (all) {
                 out.println();

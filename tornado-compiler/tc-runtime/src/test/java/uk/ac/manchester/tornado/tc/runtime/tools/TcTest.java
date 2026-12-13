@@ -159,9 +159,18 @@ public class TcTest {
     @Test
     public void typeLayoutsMatchTheRuntimesFieldLayout() throws Exception {
         try (var loader = new URLClassLoader(new URL[] { Path.of(API).toUri().toURL() }, ClassLoader.getPlatformClassLoader())) {
-            assertEquals(Map.of("COLUMNS", 16, "ROWS", 20, "numElements", 24, "storage", 28), names(TypeLayouts.offsets(loader.loadClass("uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat"), true)));
-            assertEquals(Map.of("numElements", 16, "storage", 20), names(TypeLayouts.offsets(loader.loadClass("uk.ac.manchester.tornado.api.types.collections.VectorFloat4"), true)));
+            assertEquals(Map.of("COLUMNS", 16, "ROWS", 20, "storage", 24, "numElements", 40), names(TypeLayouts.offsets(loader.loadClass("uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat"), true)));
+            assertEquals(Map.of("storage", 16, "numElements", 32), names(TypeLayouts.offsets(loader.loadClass("uk.ac.manchester.tornado.api.types.collections.VectorFloat4"), true)));
             assertEquals(Map.of("storage", 16), names(TypeLayouts.offsets(loader.loadClass("uk.ac.manchester.tornado.api.types.vectors.Float4"), true)));
+        }
+    }
+
+    /** An array field takes 16 bytes, 8-aligned (the reference, then the length), as in the runtime's FieldLayout. */
+    @Test
+    public void typeLayoutsGiveArrayFieldsALengthSlot(@TempDir Path dir) throws Exception {
+        javac(dir, "Mixed", "import uk.ac.manchester.tornado.api.types.arrays.FloatArray; public class Mixed { FloatArray data; int count; float[] values; byte flag; }");
+        try (var loader = new URLClassLoader(new URL[] { dir.toUri().toURL(), Path.of(API).toUri().toURL() }, ClassLoader.getPlatformClassLoader())) {
+            assertEquals(Map.of("data", 16, "values", 32, "count", 48, "flag", 52), names(TypeLayouts.offsets(loader.loadClass("Mixed"), true)));
         }
     }
 
@@ -214,6 +223,31 @@ public class TcTest {
         assertFalse(r.err().contains("note:"), r.err());
     }
 
+    private static final String SUM_KERNEL = String.join("\n", //
+            "import uk.ac.manchester.tornado.api.types.arrays.FloatArray;", //
+            "class Sums {", //
+            "    static void sum(FloatArray a, FloatArray out) {", //
+            "        float s = 0;", //
+            "        for (int i = 0; i < a.getSize(); i++) {", //
+            "            s += a.get(i);", //
+            "        }", //
+            "        out.set(0, s);", //
+            "    }", //
+            "}", "");
+
+    @Test
+    public void hiddenLengthParametersAreSaid(@TempDir Path dir) throws IOException {
+        javac(dir, "Sums", SUM_KERNEL);
+        var cp = dir + File.pathSeparator + API;
+        var r = run("emit", "--cp", cp, "Sums", "sum");
+        assertEquals(0, r.status(), r.err());
+        assertTrue(r.err().contains("note: the kernel takes 1 array length as hidden trailing long parameter"), r.err());
+        assertTrue(r.out().contains("a_len"), r.out());
+        var given = run("emit", "--arg", "a=1024", "--cp", cp, "Sums", "sum");
+        assertEquals(0, given.status(), given.err());
+        assertFalse(given.err().contains("hidden"), given.err());
+    }
+
     private static final String AXPY_KERNEL = String.join("\n", //
             "import uk.ac.manchester.tornado.api.annotations.Parallel;", //
             "import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;", //
@@ -257,7 +291,7 @@ public class TcTest {
         assertTrue(strict.out().contains("__fmul_rn("), strict.out());
         assertTrue(strict.out().contains("__dmul_rn("), strict.out());
         assertFalse(FMA_CALL.matcher(strict.out()).find(), strict.out());
-        assertFalse(strict.err().contains("note:"), strict.err());
+        assertFalse(strict.err().contains("note: --strict-fp"), strict.err());
 
         // Elsewhere the guarantee is a pragma the build can override, and tc says so rather than succeeding quietly.
         var opencl = run("emit", "--target", "opencl", "--strict-fp", "--cp", cp, "Axpy", "axpy");
@@ -276,7 +310,7 @@ public class TcTest {
             var relaxed = run("emit", "--target", target, "--cp", cp, "Axpy", "saxpy");
             assertEquals(0, relaxed.status(), relaxed.err());
             assertFalse(relaxed.out().contains("contract(off)") || relaxed.out().contains("FP_CONTRACT OFF"), target + ": " + relaxed.out());
-            assertFalse(relaxed.err().contains("note:"), relaxed.err());
+            assertFalse(relaxed.err().contains("note: --strict-fp"), relaxed.err());
         }
     }
 
