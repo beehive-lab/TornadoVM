@@ -109,6 +109,10 @@ public class OCLMemorySegmentWrapper implements XPUBuffer {
         segment = segmentOf(reference);
         final int returnEvent;
         final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : bufferSize;
+        if (partialReadSize == 0 && numBytes == 0) {
+            // An empty array: OpenCL rejects a 0-byte copy (CL_INVALID_VALUE).
+            return -1;
+        }
         if (partialReadSize != 0) {
             // Partial Copy Out due to an under demand copy by the user
             // in this case the host offset is equal to the device offset
@@ -126,6 +130,9 @@ public class OCLMemorySegmentWrapper implements XPUBuffer {
     public void write(long executionPlanId, Object reference) {
         MemorySegment segment;
         segment = segmentOf(reference);
+        if (bufferSize == 0) {
+            return; // An empty array: OpenCL rejects a 0-byte copy.
+        }
         if (batchSize <= 0) {
             deviceContext.writeBuffer(executionPlanId, toBuffer(), bufferOffset, bufferSize, segment.address(), 0, null);
         } else {
@@ -139,6 +146,9 @@ public class OCLMemorySegmentWrapper implements XPUBuffer {
         segment = segmentOf(reference);
 
         final int returnEvent;
+        if (bufferSize == 0) {
+            return -1; // An empty array: OpenCL rejects a 0-byte copy.
+        }
         if (batchSize <= 0) {
             returnEvent = deviceContext.enqueueReadBuffer(executionPlanId, toBuffer(), bufferOffset, bufferSize, segment.address(), hostOffset, (useDeps) ? events : null);
         } else {
@@ -154,6 +164,9 @@ public class OCLMemorySegmentWrapper implements XPUBuffer {
         segment = segmentOf(reference);
 
         int internalEvent;
+        if (bufferSize == 0) {
+            return returnEvents; // An empty array: OpenCL rejects a 0-byte copy.
+        }
         if (batchSize <= 0) {
             internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, toBuffer(), bufferOffset, bufferSize, segment.address(), hostOffset, (useDeps) ? events : null);
         } else {
