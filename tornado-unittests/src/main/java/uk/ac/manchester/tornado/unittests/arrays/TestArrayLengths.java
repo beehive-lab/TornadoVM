@@ -166,6 +166,28 @@ public class TestArrayLengths extends TornadoTestBase {
         assertEquals(1234, out.get(0));
     }
 
+    @Test
+    public void testLengthInKernelLaunchedFromTheDeviceWithDynamicShapes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.OPENCL);
+        assertNotBackend(TornadoVMBackendType.METAL);
+        for (int size : new int[] { 1024, 4096 }) {
+            IntArray a = new IntArray(size);
+            IntArray out = new IntArray(1);
+
+            TaskGraph taskGraph = new TaskGraph("dps") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, a) //
+                    .task("t0", TestArrayLengths::launchLengthChild, new KernelContext(), a, out) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+            WorkerGrid worker = new WorkerGrid1D(32);
+            worker.setLocalWork(32, 1, 1);
+            try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                executionPlan.withDynamicShapes().withGridScheduler(new GridScheduler("dps.t0", worker)).execute();
+            }
+
+            assertEquals(size, out.get(0));
+        }
+    }
+
     // CHECKSTYLE:OFF
     private static class Inner {
         final FloatArray data;

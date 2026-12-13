@@ -86,7 +86,7 @@ public final class TcCompiler {
 
     /**
      * The result of compiling one function. {@code readsLengths} is false when the function (its
-     * callees inlined) reads no array length, so its code does not depend on the lengths of its
+     * callees inlined) reads no array length and launches no kernel, so its code does not depend on the lengths of its
      * array arguments; true when it does or when that was not checked (no argument facts).
      * {@code lengthArguments} are the positions (Java parameter order) of the array arguments whose
      * lengths the kernel takes as hidden {@code long} arguments after its own, in that order (see
@@ -576,7 +576,9 @@ public final class TcCompiler {
 
     /** Folds what the argument values made constant (loop bounds such as n + 1), so later steps see constants. */
     private List<Diagnostic> specialise() {
-        readsLengths = function.blocks().stream().anyMatch(b -> b.insts().stream().anyMatch(i -> i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.ArrayLength));
+        // A device launch passes the child the lengths of the arrays it launches with (AbiLowering).
+        readsLengths = function.blocks().stream().anyMatch(b -> b.insts().stream().anyMatch(i -> i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.ArrayLength
+                || i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.Intrinsic(var name) && name.equals("tornado.device_launch")));
         ValueSpecialisation.run(function, facts);
         // Through inlined getters too: merging blocks removes the call's return argument.
         for (int round = 0; round < 4 && (new Canonicalizer().run(function) | new CfgSimplify().run(function)); round++) {
