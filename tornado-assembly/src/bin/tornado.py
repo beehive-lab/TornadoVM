@@ -52,13 +52,16 @@ __OPENCL_EXPORTS__ = "/etc/exportLists/opencl-exports"
 __METAL_EXPORTS__ = "/etc/exportLists/metal-exports"
 __CUDA_EXPORTS__ = "/etc/exportLists/cuda-exports"
 __HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
-__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
+__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet,com.github.luben.zstd_jni"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
 __METAL_MODULE__ = "tornado.drivers.metal"
 __CUDA_MODULE__ = "tornado.drivers.cuda"
 __HIP_MODULE__ = "tornado.drivers.hip"
 __ENABLE_NATIVE_ACCESS__ = "--enable-native-access="
 __FFM_MODULE__ = "tornado.runtime"
+# The JNI codecs the Parquet host tier reads ZSTD and Snappy pages with (zstd-jni is an explicit module,
+# so it is added by name; snappy-java is automatic and resolved with tornado.portable.parquet)
+__CODEC_MODULES__ = "com.github.luben.zstd_jni,snappy.java"
 __CUBLAS_MODULE__ = "tornado.cublas"
 __CLBLAST_MODULE__ = "tornado.clblast"
 __CURAND_MODULE__ = "tornado.curand"
@@ -1257,7 +1260,7 @@ class TornadoVMRunnerTool():
         # java.lang.foreign rather than a JNI library of their own, and every one of those lookups
         # goes through tornado.runtime. Those are restricted methods, so without this the lookup
         # fails outright (JDK 21) or warns on every run.
-        javaFlags = javaFlags + __ENABLE_NATIVE_ACCESS__ + __FFM_MODULE__ + " "
+        javaFlags = javaFlags + __ENABLE_NATIVE_ACCESS__ + __FFM_MODULE__ + "," + __CODEC_MODULES__ + " "
         if ("opencl-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + opencl + " "
             tornadoAddModules = tornadoAddModules + "," + __OPENCL_MODULE__ + "," + __CLBLAST_MODULE__

@@ -170,6 +170,7 @@
                      clash with an application's own), and Hadoop is a compile-time API only -->
                 <excludes>
                     <exclude>org.apache.parquet:*</exclude>
+                    <exclude>dev.hardwood:*</exclude>
                     <exclude>org.apache.hadoop:*</exclude>
                     <exclude>io.airlift:aircompressor</exclude>
                     <exclude>commons-pool:commons-pool</exclude>

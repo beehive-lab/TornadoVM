@@ -22,6 +22,7 @@
 
     <properties>
         <parquet.version>1.16.0</parquet.version>
+        <hardwood.version>1.1.0.CR1</hardwood.version>
     </properties>
 
     <!--
@@ -48,12 +49,30 @@
             <artifactId>tornado-cudf</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- The host tier reads Parquet through Hardwood, shaded and relocated here; its Snappy and
+             Zstandard codecs are JNI libraries, which cannot be relocated, so they ship as their own jars -->
+        <dependency>
+            <groupId>dev.hardwood</groupId>
+            <artifactId>hardwood-core</artifactId>
+            <version>${hardwood.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial.snappy</groupId>
+            <artifactId>snappy-java</artifactId>
+            <version>1.1.10.8</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.luben</groupId>
+            <artifactId>zstd-jni</artifactId>
+            <version>1.5.7-9</version>
+        </dependency>
         <dependency>
             <groupId>org.apache.parquet</groupId>
             <artifactId>parquet-hadoop</artifactId>
             <version>${parquet.version}</version>
             <exclusions>
-                <!-- JNI codecs cannot be relocated; tier C uses aircompressor (pure Java) instead -->
+                <!-- the writer and the device reader's host stage take aircompressor (pure Java, relocated);
+                     the JNI codecs the host tier's reads use are declared above, unshaded -->
                 <exclusion>
                     <groupId>org.xerial.snappy</groupId>
                     <artifactId>snappy-java</artifactId>
@@ -107,6 +126,7 @@
                                     <include>org.apache.parquet:parquet-format-structures</include>
                                     <include>org.apache.parquet:parquet-jackson</include>
                                     <include>io.airlift:aircompressor</include>
+                                    <include>dev.hardwood:hardwood-core</include>
                                     <include>commons-pool:commons-pool</include>
                                     <include>org.slf4j:slf4j-api</include>
                                     <include>org.locationtech.jts:jts-core</include>
@@ -136,6 +156,10 @@
                                 <relocation>
                                     <pattern>shaded.parquet</pattern>
                                     <shadedPattern>uk.ac.manchester.tornado.portable.parquet.shaded.jackson</shadedPattern>
+                                </relocation>
+                                <relocation>
+                                    <pattern>dev.hardwood</pattern>
+                                    <shadedPattern>uk.ac.manchester.tornado.portable.parquet.shaded.dev.hardwood</shadedPattern>
                                 </relocation>
                                 <relocation>
                                     <pattern>io.airlift.compress</pattern>
