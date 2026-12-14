@@ -355,7 +355,9 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testClosedStorageRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs storage it can close)
         Arena arena = Arena.ofShared();
+        // Checkstyle: end shared arena
         FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES, 16));
         TaskGraph graph = graph("closed", weights, new FloatArray(SIZE), new FloatArray(SIZE));
         arena.close();
@@ -396,7 +398,9 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testCloseableArenaRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs a closeable arena)
         try (Arena arena = Arena.ofShared()) {
+        // Checkstyle: end shared arena
             FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(65536, 65536));
             assertFalse(isOnUnifiedMemory(weights));
             TaskGraph graph = graph("closeable", weights, new FloatArray(weights.getSize()), new FloatArray(weights.getSize()));
