@@ -508,7 +508,19 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         if (buffer instanceof HIPMemorySegmentWrapper segmentWrapper && deviceObjectState instanceof XPUDeviceBufferState xpuState) {
             segmentWrapper.setTransferredEveryExecution(xpuState.isTransferredEveryExecution());
         }
-        buffer.allocate(object, batchSize, access);
+        try {
+            buffer.allocate(object, batchSize, access);
+        } catch (RuntimeException allocationFailure) {
+            try {
+                buffer.markAsFreeBuffer();
+                if (TornadoOptions.isDeallocateBufferEnabled()) {
+                    buffer.deallocate();
+                }
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            }
+            throw allocationFailure;
+        }
         // The state takes the buffer only once it is allocated: a failed allocation (out of device
         // memory) must not leave the state holding a buffer whose address is the unallocated sentinel.
         // A retry of the plan would otherwise reuse it (a locked FIRST_EXECUTION input: a copy to

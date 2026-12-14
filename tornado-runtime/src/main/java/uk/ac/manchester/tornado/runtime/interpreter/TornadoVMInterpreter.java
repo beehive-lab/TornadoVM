@@ -703,20 +703,29 @@ public class TornadoVMInterpreter {
         }
 
         // total size of objects pre-allocated and current allocation
-        boolean[] hadBuffer = new boolean[objectStates.length];
-        for (int i = 0; i < objectStates.length; i++) {
-            hadBuffer[i] = objectStates[i].hasObjectBuffer();
-        }
+        XPUBuffer[] previousBuffers = new XPUBuffer[objectStates.length];
+        boolean[] previousLocks = new boolean[objectStates.length];
+        boolean[] previousContents = new boolean[objectStates.length];
         long allocationSize;
-        try {
-            allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
-        } catch (RuntimeException e) {
-            // Typically out of device memory part-way through the objects. Give back what this call
-            // allocated, so that the plan can run again once memory is freed: a buffer left behind is
-            // never locked (that happens below, after the loop) and the next allocation of the object
-            // stops at "A device memory leak might be occurring".
-            releaseAllocationsOfFailedAlloc(objectStates, hadBuffer);
-            throw e;
+        // allocateObjects is synchronized on the device. Keep the snapshot and rollback under the
+        // same monitor: plans can share object states, and a rollback must not free a buffer another
+        // plan has just installed into one of them.
+        synchronized (interpreterDevice) {
+            for (int i = 0; i < objectStates.length; i++) {
+                XPUDeviceBufferState state = objectStates[i];
+                previousBuffers[i] = state.getXPUBuffer();
+                previousLocks[i] = state.isLockedBuffer();
+                previousContents[i] = state.hasContent();
+            }
+            try {
+                allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+            } catch (RuntimeException e) {
+                // Typically out of device memory part-way through the objects. Return any replacement
+                // buffers to the provider and restore the states this allocation call received.
+                releaseAllocationsOfFailedAlloc(
+                        objectStates, previousBuffers, previousLocks, previousContents, e);
+                throw e;
+            }
         }
         long allocationsTotalSize = allocationSize + preAllocatedSizes;
         for (XPUDeviceBufferState state : objectStates) {
@@ -758,21 +767,29 @@ public class TornadoVMInterpreter {
         return NO_EVENT;
     }
 
-    /** Releases the buffers a failed {@link #executeAlloc} created, keeping the objects' lock flags. */
-    private void releaseAllocationsOfFailedAlloc(XPUDeviceBufferState[] objectStates, boolean[] hadBuffer) {
+    /** Releases buffers replaced by a failed {@link #executeAlloc}, restoring each prior state. */
+    private void releaseAllocationsOfFailedAlloc(
+            XPUDeviceBufferState[] objectStates,
+            XPUBuffer[] previousBuffers,
+            boolean[] previousLocks,
+            boolean[] previousContents,
+            RuntimeException allocationFailure) {
         for (int i = 0; i < objectStates.length; i++) {
             XPUDeviceBufferState state = objectStates[i];
-            if (hadBuffer[i] || !state.hasObjectBuffer() || state.isUnifiedMemory()) {
+            XPUBuffer previous = previousBuffers[i];
+            XPUBuffer current = state.getXPUBuffer();
+            if (current == null || current == previous || state.isUnifiedMemory()) {
                 continue;
             }
-            boolean locked = state.isLockedBuffer();
             state.setLockBuffer(false); // deallocate() never frees a locked buffer
             try {
                 interpreterDevice.deallocate(state);
-            } catch (RuntimeException ignored) {
-                // the allocation failure is the error to report
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
             } finally {
-                state.setLockBuffer(locked);
+                state.setXPUBuffer(previous);
+                state.setContents(previousContents[i]);
+                state.setLockBuffer(previousLocks[i]);
             }
         }
     }

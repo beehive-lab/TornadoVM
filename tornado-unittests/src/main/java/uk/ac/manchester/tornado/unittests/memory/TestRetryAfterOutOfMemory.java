@@ -23,9 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.WorkerGrid;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
@@ -49,16 +52,24 @@ public class TestRetryAfterOutOfMemory extends TornadoTestBase {
 
     private static final int ELEMENTS = 150_000_000; // 600 MB a buffer: two do not fit a 1 GB budget
 
-    public static void copy(IntArray input, IntArray samples) {
-        for (@Parallel int j = 0; j < samples.getSize(); j++) {
+    public static void copy(KernelContext context, IntArray input, IntArray samples) {
+        int j = context.globalIdx;
+        if (j < samples.getSize()) {
             samples.set(j, input.get(j * 1000) + 1);
         }
+    }
+
+    private static GridScheduler grid(String graphName) {
+        WorkerGrid worker = new WorkerGrid1D(1024);
+        worker.setGlobalWork(1024, 1, 1);
+        worker.setLocalWork(256, 1, 1);
+        return new GridScheduler(graphName + ".copy", worker);
     }
 
     private static TaskGraph graph(String name, IntArray input, IntArray samples) {
         return new TaskGraph(name) //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, input) //
-                .task("copy", TestRetryAfterOutOfMemory::copy, input, samples) //
+                .task("copy", TestRetryAfterOutOfMemory::copy, new KernelContext(), input, samples) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, samples);
     }
 
@@ -89,14 +100,17 @@ public class TestRetryAfterOutOfMemory extends TornadoTestBase {
 
         TornadoExecutionPlan holder = new TornadoExecutionPlan(graph("holder", first, firstSamples).snapshot());
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("retry", second, secondSamples).snapshot())) {
-            holder.execute(); // 600 MB stays on the device
+            holder.withGridScheduler(grid("holder")).execute(); // 600 MB stays on the device
             check(first, firstSamples);
 
-            RuntimeException failure = assertThrows(RuntimeException.class, plan::execute);
+            RuntimeException failure =
+                    assertThrows(
+                            RuntimeException.class,
+                            () -> plan.withGridScheduler(grid("retry")).execute());
             assertTrue(isOutOfMemory(failure), "expected an out-of-memory failure, got " + failure);
 
             holder.freeDeviceMemory(); // the memory the second plan needs
-            plan.execute(); // the same plan, again
+            plan.withGridScheduler(grid("retry")).execute(); // the same plan, again
             check(second, secondSamples);
         } finally {
             holder.close();
@@ -115,9 +129,12 @@ public class TestRetryAfterOutOfMemory extends TornadoTestBase {
 
         try (TornadoExecutionPlan holder = new TornadoExecutionPlan(graph("holder2", first, firstSamples).snapshot());
                 TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("retry2", second, secondSamples).snapshot())) {
-            holder.execute();
+            holder.withGridScheduler(grid("holder2")).execute();
             for (int attempt = 0; attempt < 3; attempt++) {
-                RuntimeException failure = assertThrows(RuntimeException.class, plan::execute);
+                RuntimeException failure =
+                        assertThrows(
+                                RuntimeException.class,
+                                () -> plan.withGridScheduler(grid("retry2")).execute());
                 assertTrue(isOutOfMemory(failure), "attempt " + attempt + ": expected an out-of-memory failure, got " + failure);
             }
         }
