@@ -548,8 +548,12 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         final XPUBuffer buffer;
         TornadoInternalError.guarantee(deviceObjectState.isAtomicRegionPresent() || !deviceObjectState.hasObjectBuffer() || batchSize != 0, "A device memory leak might be occurring.");
         buffer = createDeviceBuffer(object.getClass(), object, (MetalDeviceContext) getDeviceContext(), batchSize, access);
-        deviceObjectState.setXPUBuffer(buffer);
         buffer.allocate(object, batchSize, access);
+        // Attach the buffer to the state only once its device memory exists. A failed allocation
+        // (e.g. TornadoOutOfMemoryException) must leave the state without a buffer: the state's
+        // buffer is locked for reuse, so the next execution would otherwise skip the allocation
+        // and transfer into a buffer that has no device memory.
+        deviceObjectState.setXPUBuffer(buffer);
         return buffer;
     }
 
