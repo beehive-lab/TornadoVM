@@ -125,7 +125,7 @@ things on the default module path get in the way:
   cache refuses non-empty directories on them. `.` also makes the JVM treat any jar in the current
   directory as a module. If you run from a directory holding your application jar, that fails with
   `FindException: Unable to derive module descriptor`.
-- **The SDK's test and example modules, in SDKs up to 8.1.0.** These SDKs keep
+- **The SDK's test and example modules, in SDKs up to 8.3.0.** These SDKs keep
   `tornado-unittests` and `tornado-examples` in `share/java/tornado`. `tornado.unittests` provides
   a `TornadoLibraryProvider`, so service binding resolves it in every application, and with it the
   incubator module `jdk.incubator.vector` (the `WARNING: Using incubator modules` line). With an
@@ -134,7 +134,7 @@ things on the default module path get in the way:
   both in `share/java/tornado-misc`, which `tornado` adds to the module path only for commands
   that name them (`-m tornado.examples/...`, `-m tornado.unittests/...`, `tornado-test`).
 
-On an SDK up to 8.1.0, point the argfile at a directory that holds every SDK module except those
+On an SDK up to 8.3.0, point the argfile at a directory that holds every SDK module except those
 two:
 
 ```bash
