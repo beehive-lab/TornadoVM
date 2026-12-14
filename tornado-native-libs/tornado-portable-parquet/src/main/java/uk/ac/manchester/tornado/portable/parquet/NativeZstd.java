@@ -76,14 +76,14 @@ final class NativeZstd {
             if (ctx.address() == 0) {
                 throw new IllegalStateException("ZSTD_createDCtx returned NULL");
             }
-            arena = Arena.ofShared();
+            arena = FFMSupport.sharedArena();
             buffer = arena.allocate(1 << 20, 64);
         }
 
         /** A source buffer of at least {@code length} bytes; a grown buffer replaces and frees the old one. */
         MemorySegment buffer(long length) {
             if (buffer.byteSize() < length) {
-                Arena grown = Arena.ofShared();
+                Arena grown = FFMSupport.sharedArena();
                 MemorySegment next = grown.allocate(Math.max(length, buffer.byteSize() * 2), 64);
                 arena.close();
                 arena = grown;
