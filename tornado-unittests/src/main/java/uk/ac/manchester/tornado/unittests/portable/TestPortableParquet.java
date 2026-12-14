@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.unittests.portable;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -329,6 +331,30 @@ public class TestPortableParquet extends TestCudfColumns {
                 total += g;
             }
             assertEquals(N, total, "rows over the row groups");
+        }
+    }
+
+    /**
+     * The host tier reads Snappy and Zstandard pages through Hardwood and its JNI codecs, which an SDK
+     * defines in a module layer of their own: after a read under every codec, none of them is a
+     * module of the boot layer or a class the application can load, so an application that brings
+     * its own versions of them keeps those.
+     */
+    @Test
+    public void testHostTierLibrariesStayPrivate() throws TornadoExecutionPlanException, IOException {
+        Source source = new Source();
+        for (int compression = 0; compression <= 2; compression++) {
+            Path path = Files.createTempFile("tornado-tierc-private-" + compression, ".parquet");
+            path.toFile().deleteOnExit();
+            write(source, path, compression, 97);
+            assertSame(source, read(path), "codec " + compression);
+        }
+        for (String module : List.of("com.github.luben.zstd_jni", "snappy.java", "dev.hardwood.core", "tornado.portable.parquet.hardwood")) {
+            assertTrue(ModuleLayer.boot().findModule(module).isEmpty(), module + " is a module of the boot layer");
+        }
+        ClassLoader application = TestPortableParquet.class.getClassLoader();
+        for (String type : List.of("com.github.luben.zstd.Zstd", "org.xerial.snappy.Snappy", "dev.hardwood.reader.ParquetFileReader")) {
+            assertThrows(ClassNotFoundException.class, () -> Class.forName(type, false, application), type + " is visible to the application");
         }
     }
 
