@@ -93,6 +93,20 @@ public final class MetalObjects {
      */
     private static final Map<Long, Long> UNIFIED_MEMORY_OFFSETS = new ConcurrentHashMap<>();
 
+    /** Host memory mapped by {@link #mapOnUnifiedMemory}: its device, address and page-rounded length. */
+    private record MappedRange(long device, long address, long length) {
+    }
+
+    /**
+     * The buffer that maps each range, and how many mappings share it. Every task graph that
+     * consumes the same memory gets this one buffer: Metal counts each buffer whole against the
+     * device, so a second buffer over the same pages would count them twice. Example: a plan with
+     * prefill and decode graphs over 15 GiB of weights allocates 15 GiB, not 30.
+     */
+    private static final Map<MappedRange, long[]> MAPPED_RANGES = new HashMap<>();
+
+    private static final Map<Long, MappedRange> RANGE_OF_BUFFER = new HashMap<>();
+
     private MetalObjects() {
     }
 
@@ -351,6 +365,19 @@ public final class MetalObjects {
     }
 
     public static void releaseMemObject(long buffer) {
+        synchronized (MAPPED_RANGES) {
+            MappedRange range = RANGE_OF_BUFFER.get(buffer);
+            if (range != null) {
+                long[] shared = MAPPED_RANGES.get(range);
+                if (--shared[1] > 0) {
+                    // Another mapping of the same memory still uses the buffer.
+                    ObjCRuntime.release(buffer);
+                    return;
+                }
+                MAPPED_RANGES.remove(range);
+                RANGE_OF_BUFFER.remove(buffer);
+            }
+        }
         // A command buffer still in flight keeps its own reference to the buffer.
         BUFFER_USES.remove(buffer);
         UNIFIED_MEMORY_OFFSETS.remove(buffer);
@@ -1333,16 +1360,26 @@ public final class MetalObjects {
         long start = address - address % PAGE_SIZE;
         long offset = address - start;
         long length = ((offset + segment.byteSize() + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE;
-        long buffer = MetalAPI.newBufferWithBytesNoCopy(device, start, length, MetalAPI.MTL_RESOURCE_STORAGE_MODE_SHARED);
-        if (buffer == 0) {
-            throw new TornadoMemoryException("consumeFromUnifiedMemory: Metal refused to map " + segment.byteSize() + " bytes of host memory");
+        MappedRange range = new MappedRange(device, address, length);
+        synchronized (MAPPED_RANGES) {
+            long[] shared = MAPPED_RANGES.get(range);
+            if (shared != null) {
+                shared[1]++;
+                return ObjCRuntime.retain(shared[0]);
+            }
+            long buffer = MetalAPI.newBufferWithBytesNoCopy(device, start, length, MetalAPI.MTL_RESOURCE_STORAGE_MODE_SHARED);
+            if (buffer == 0) {
+                throw new TornadoMemoryException("consumeFromUnifiedMemory: Metal refused to map " + segment.byteSize() + " bytes of host memory");
+            }
+            if (MetalAPI.bufferContents(buffer) + offset != address) {
+                ObjCRuntime.release(buffer);
+                throw new TornadoMemoryException("consumeFromUnifiedMemory: Metal buffer contents do not alias the supplied host storage");
+            }
+            UNIFIED_MEMORY_OFFSETS.put(buffer, offset);
+            MAPPED_RANGES.put(range, new long[] { buffer, 1 });
+            RANGE_OF_BUFFER.put(buffer, range);
+            return buffer;
         }
-        if (MetalAPI.bufferContents(buffer) + offset != address) {
-            ObjCRuntime.release(buffer);
-            throw new TornadoMemoryException("consumeFromUnifiedMemory: Metal buffer contents do not alias the supplied host storage");
-        }
-        UNIFIED_MEMORY_OFFSETS.put(buffer, offset);
-        return buffer;
     }
 
     /**
