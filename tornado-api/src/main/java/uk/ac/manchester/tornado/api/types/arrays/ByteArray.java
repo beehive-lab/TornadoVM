@@ -22,12 +22,14 @@ import uk.ac.manchester.tornado.api.internal.annotations.SegmentElementSize;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 
 import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /**
@@ -109,9 +111,8 @@ public final class ByteArray extends TornadoNativeArray {
      */
     private static ByteArray createSegment(byte[] values) {
         ByteArray array = new ByteArray(values.length);
-        for (int i = 0; i < values.length; i++) {
-            array.set(i, values[i]);
-        }
+        // one bulk copy rather than a bounds-checked store per element
+        MemorySegment.copy(values, 0, array.getSegment(), JAVA_BYTE, 0, values.length);
         return array;
     }
 
@@ -216,9 +217,8 @@ public final class ByteArray extends TornadoNativeArray {
      */
     public byte[] toHeapArray() {
         byte[] outputArray = new byte[getSize()];
-        for (int i = 0; i < getSize(); i++) {
-            outputArray[i] = get(i);
-        }
+        // one bulk copy rather than a bounds-checked load per element
+        MemorySegment.copy(getSegment(), JAVA_BYTE, 0, outputArray, 0, outputArray.length);
         return outputArray;
     }
 
@@ -477,36 +477,52 @@ public final class ByteArray extends TornadoNativeArray {
     /**
      * Constructs a {@link ByteArray} that is a device view: no host memory is allocated, and the
      * array stands for a device allocation somebody else owns, bound later with
-     * {@code bindCUDADeviceBuffer}.
+     * {@code bindDeviceBuffer}.
      */
-    private ByteArray(CUDADeviceViewBinding binding) {
+    private ByteArray(DeviceViewBinding binding) {
         this.numberOfElements = binding.capacityElements();
         this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
         this.baseIndex = arrayHeaderSize / BYTE_BYTES;
         this.segmentByteSize = 0;
         this.segment = null;
-        markAsCUDADeviceView(binding);
+        markAsDeviceView(binding);
     }
 
     /**
      * Creates a device-only view that can address up to {@code capacityElements} elements of
      * foreign device memory. Unlike {@code new ByteArray(n)} this allocates nothing, on the host or
      * on the device, and the view carries no array header, so element {@code i} is at
-     * {@code address + i * 1}. Bind an address with
-     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindCUDADeviceBuffer} before
-     * executing a plan that uses it. Host accessors are not available on a view, and the address
-     * stays the caller's to free. {@link CUDADeviceViewBinding} states the contract in full.
+     * {@code i * 1} bytes from the start of the binding. Bind a device buffer with
+     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer} before
+     * executing a plan that uses it. Host accessors are not available on a view, and the buffer
+     * stays the caller's to free. {@link DeviceViewBinding} states the contract in full.
      *
      * @param capacityElements
      *         the largest number of elements any binding of this view may hold.
      * @return A detached {@link ByteArray} device view.
+     */
+    public static ByteArray deviceView(long capacityElements) {
+        return new ByteArray(new DeviceViewBinding(checkNumElements(capacityElements), BYTE_BYTES));
+    }
+
+    /**
+     * Creates a device-only view. See {@link #deviceView(long)}.
+     */
+    public static ByteArray deviceView(int capacityElements) {
+        return deviceView((long) capacityElements);
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(long)} for code written against the CUDA-only API. The
+     * view can only be bound to a CUDA device address; a view for another backend comes from
+     * {@link #deviceView(long)}.
      */
     public static ByteArray cudaDeviceView(long capacityElements) {
         return new ByteArray(new CUDADeviceViewBinding(checkNumElements(capacityElements), BYTE_BYTES));
     }
 
     /**
-     * Creates a device-only view. See {@link #cudaDeviceView(long)}.
+     * Compatibility form of {@link #deviceView(int)}. See {@link #cudaDeviceView(long)}.
      */
     public static ByteArray cudaDeviceView(int capacityElements) {
         return cudaDeviceView((long) capacityElements);
@@ -519,7 +535,7 @@ public final class ByteArray extends TornadoNativeArray {
 
     @Override
     public long getSizeLong() {
-        return isCUDADeviceView() ? cudaDeviceViewBinding().logicalLength() : numberOfElements;
+        return isDeviceView() ? deviceViewBinding().logicalLength() : numberOfElements;
     }
 
     /**
@@ -529,7 +545,7 @@ public final class ByteArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        checkNotCUDADeviceView("getSegment()");
+        checkNotDeviceView("getSegment()");
         return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
     }
 
@@ -540,7 +556,7 @@ public final class ByteArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegmentWithHeader() {
-        checkNotCUDADeviceView("getSegmentWithHeader()");
+        checkNotDeviceView("getSegmentWithHeader()");
         return segment.getSegment();
     }
 
@@ -552,7 +568,7 @@ public final class ByteArray extends TornadoNativeArray {
     @Override
     public long getNumBytesOfSegmentWithHeader() {
         // A device view has no header, so both byte counts are the same: the payload it spans.
-        return isCUDADeviceView() ? getNumBytesOfSegment() : segmentByteSize;
+        return isDeviceView() ? getNumBytesOfSegment() : segmentByteSize;
     }
 
     /**
@@ -562,7 +578,7 @@ public final class ByteArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegment() {
-        return isCUDADeviceView() ? getSizeLong() * BYTE_BYTES : segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return isDeviceView() ? getSizeLong() * BYTE_BYTES : segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
     }
 
     /**

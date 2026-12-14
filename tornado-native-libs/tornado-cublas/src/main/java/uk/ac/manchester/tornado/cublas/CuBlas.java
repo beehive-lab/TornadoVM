@@ -405,6 +405,70 @@ public final class CuBlas {
     }
 
     /**
+     * {@link #cublasGemmExFP16FP32} writing {@code C} from element {@code offsetC} on: one GEMM of
+     * several into column blocks of a shared output, as when separate weight matrices fill
+     * side-by-side slices of each output row ({@code ldc} the full row width).
+     *
+     * <p>
+     * The call writes only its own block, so {@code C} is always accessed {@code READ_WRITE},
+     * whatever {@code beta} is: elements outside the block keep their device contents. To keep
+     * host values there, transfer {@code C} to the device as well.
+     * </p>
+     *
+     * <p>
+     * The library is fastest when the output pointer is well aligned. An {@code offsetC} that is a
+     * multiple of 64 elements (256 bytes) keeps the block as aligned as the start of {@code C}; any
+     * other offset still gives correct results, possibly more slowly.
+     * </p>
+     *
+     * @throws IllegalArgumentException
+     *     if {@code offsetC} is negative, {@code ldc < m}, or the block does not fit in {@code C}.
+     */
+    public static LibraryTaskDescriptor cublasGemmExFP16FP32At(int transa, //
+            int transb, //
+            int m, //
+            int n, //
+            int k, //
+            float alpha, //
+            HalfFloatArray matrixA, //
+            int lda, //
+            HalfFloatArray matrixB, //
+            int ldb, //
+            float beta, //
+            FloatArray matrixC, //
+            int ldc, //
+            int offsetC) {
+        checkOutputBlock(m, n, matrixC.getSize(), ldc, offsetC);
+        Access[] accesses = readOnlyExcept(14, 11, beta);
+        accesses[11] = Access.READ_WRITE;
+        return new LibraryTaskDescriptor() //
+                .withLibrary(LIBRARY_NAME) //
+                .withFunction("cublasGemmExFP16FP32At") //
+                .withParameters(new Object[] { transa, transb, m, n, k, alpha, matrixA, lda, matrixB, ldb, beta, matrixC, ldc, offsetC }) //
+                .withAccess(accesses);
+    }
+
+    /**
+     * Checks that the column-major {@code m x n} block written from element {@code offsetC} with
+     * leading dimension {@code ldc} lies inside an output of {@code size} elements.
+     */
+    private static void checkOutputBlock(int m, int n, long size, int ldc, int offsetC) {
+        if (offsetC < 0) {
+            throw new IllegalArgumentException("offsetC must not be negative: " + offsetC);
+        }
+        if (m <= 0 || n <= 0) {
+            return;
+        }
+        if (ldc < m) {
+            throw new IllegalArgumentException("ldc (" + ldc + ") must be at least m (" + m + ")");
+        }
+        long end = offsetC + (long) (n - 1) * ldc + m;
+        if (end > size) {
+            throw new IllegalArgumentException("Output block [" + offsetC + ", " + end + ") does not fit in C of " + size + " elements");
+        }
+    }
+
+    /**
      * Mixed-precision matrix-matrix multiplication via {@code cublasGemmEx}:
      * bfloat16 inputs and output, FP32 accumulation ({@code CUBLAS_COMPUTE_32F})
      * on Tensor Cores. BF16 keeps FP32's exponent range (no {@code +-65504}

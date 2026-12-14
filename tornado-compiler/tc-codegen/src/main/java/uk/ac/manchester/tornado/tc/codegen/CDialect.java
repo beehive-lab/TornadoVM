@@ -34,7 +34,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect;
  * <p>Methods that spell a type or a conversion record the {@link Feature}s it needs, so the preamble
  * comes from what was used, never from scanning the emitted text.</p>
  */
-sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
+sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipDialect {
 
     /** Something the preamble must provide. */
     enum Feature {
@@ -63,6 +63,7 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
             case CUDA -> new CudaDialect();
             case OPENCL -> new OpenClDialect();
             case METAL -> new MetalDialect();
+            case HIP -> new HipDialect();
         };
     }
 
@@ -119,6 +120,15 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
         return Optional.empty();
     }
 
+    /**
+     * Under {@link Feature#NO_CONTRACT}, the function for a {@code float} ({@code dbl} false) or
+     * {@code double} multiply that the device compiler must not contract into an fma, or empty when the
+     * preamble already forbids contraction for the whole source (a pragma) and the operator is printed.
+     */
+    default Optional<String> strictMultiply(boolean dbl) {
+        return Optional.empty();
+    }
+
     default boolean printf() {
         return true;
     }
@@ -145,6 +155,14 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
         return false;
     }
 
+    /**
+     * Whether a loop TC marked {@code [unroll]} (a constant trip count, too large for TC's own
+     * unroller) is written with {@code #pragma unroll}, so the target compiler unrolls it fully.
+     */
+    default boolean unrollHints() {
+        return false;
+    }
+
     /** The same regions as arguments, passed on by a device launch. */
     String abiArguments();
 
@@ -154,11 +172,46 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
+    /** Alignment, in bytes, of every local (work-group shared) array. */
+    int LOCAL_ARRAY_ALIGNMENT = 16;
+
+    /**
+     * The attribute that follows the declarator of an array in {@code space}. Local arrays are aligned to
+     * {@link #LOCAL_ARRAY_ALIGNMENT} bytes: KernelContext's 16-byte local loads, 16-byte asynchronous
+     * copies and tensor-core fragment loads read whole 16-byte chunks, which the element type alone (4 bytes
+     * for float or int) does not guarantee when a kernel declares several local arrays.
+     */
+    default String arrayAlignment(AddressSpace space) {
+        return space == AddressSpace.SHARED ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    }
+
     /**
      * The pointee of a pointer to {@code element} (an already spelled type) in {@code space}, with any
      * address-space qualifier: {@code float} on CUDA; the core adds the {@code *}.
      */
     String pointee(AddressSpace space, String element);
+
+    /**
+     * How a read-only table of constants ({@code tc.table}) is declared inside the function, before
+     * its element type: {@code static const } on CUDA. Empty where the dialect cannot declare one there.
+     */
+    default Optional<String> tableQualifier() {
+        return Optional.empty();
+    }
+
+    /**
+     * The declaration of one dynamic shared-memory buffer of bytes named {@code name}, aligned to
+     * {@code alignment} bytes and sized by the runtime at launch, for kernels whose local arrays exceed the
+     * static shared-memory limit; empty when the dialect has none (the arrays then stay static).
+     */
+    default Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.empty();
+    }
+
+    /** A local array of {@code element} named {@code name} placed {@code offset} bytes into the dynamic buffer {@code buffer}. */
+    default String dynamicSharedArray(String element, String name, String buffer, long offset) {
+        return element + " *" + name + " = (" + element + " *) (" + buffer + " + " + offset + ");";
+    }
 
     /** A type the C core does not spell itself (half, bfloat16, vectors); empty if unsupported. */
     Optional<String> typeName(Type type, Set<Feature> features);

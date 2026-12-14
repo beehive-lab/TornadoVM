@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.cublas;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Random;
 
@@ -46,7 +47,9 @@ import uk.ac.manchester.tornado.cublas.CuBlasOptions;
 import uk.ac.manchester.tornado.cublas.enums.CuBlasOperation;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.cublas.provider.CuBlasLibraryProvider;
+import uk.ac.manchester.tornado.cublas.provider.HipBlasLibraryProvider;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
+import uk.ac.manchester.tornado.unittests.common.TornadoVMHIPNotSupported;
 
 /**
  * Unit tests for cuBLAS library tasks (hybrid API). Skipped (JUnit assumption)
@@ -66,7 +69,7 @@ public class TestCuBlas extends TornadoTestBase {
     private static final Random random = new Random(42);
 
     /**
-     * cuBLAS library tasks require the CUDA backend and libtornado-cublas.
+     * cuBLAS library tasks require the CUDA backend and cuBLAS, or the HIP backend and hipBLAS.
      * Following the test-infra convention, unavailable configurations throw the
      * typed *NotSupported exceptions that the TornadoTestRunner counts as
      * [UNSUPPORTED] (a JUnit Assume would be silently reported as PASS).
@@ -74,8 +77,14 @@ public class TestCuBlas extends TornadoTestBase {
     @BeforeEach
     public void cuBlasMustBeAvailable() {
         TornadoVMBackendType backendType = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
+        if (backendType == TornadoVMBackendType.HIP) {
+            if (!HipBlasLibraryProvider.isAvailable()) {
+                throw new TornadoVMHIPNotSupported("hipBLAS is not available on this host");
+            }
+            return;
+        }
         if (backendType != TornadoVMBackendType.CUDA) {
-            String message = "cuBLAS library tasks require the CUDA backend (default device is " + backendType + ")";
+            String message = "cuBLAS library tasks require the CUDA or HIP backend (default device is " + backendType + ")";
             switch (backendType) {
                 case OPENCL, METAL -> assertNotBackend(backendType, message);
                 default -> throw new TornadoVMCUDANotSupported(message);
@@ -346,6 +355,110 @@ public class TestCuBlas extends TornadoTestBase {
                 assertEquals(sum, matrixC.get(i * SIZE + j), 1e-3f * Math.max(1.0f, Math.abs(sum)));
             }
         }
+    }
+
+    private static HalfFloatArray randomHalfArray(int size) {
+        HalfFloatArray array = new HalfFloatArray(size);
+        for (int i = 0; i < size; i++) {
+            array.set(i, new HalfFloat(random.nextFloat() - 0.5f));
+        }
+        return array;
+    }
+
+    /** Checks row-major {@code c[r][offset + j] = x[r] . w[j]} for {@code j < n}. */
+    private static void assertBlock(HalfFloatArray x, HalfFloatArray w, FloatArray c, int m, int n, int k, int ldc, int offset) {
+        for (int r = 0; r < m; r++) {
+            for (int j = 0; j < n; j++) {
+                float expected = 0.0f;
+                for (int p = 0; p < k; p++) {
+                    expected += x.get(r * k + p).getFloat32() * w.get(j * k + p).getFloat32();
+                }
+                assertEquals(expected, c.get(r * ldc + offset + j), 1e-3f * Math.max(1.0f, Math.abs(expected)));
+            }
+        }
+    }
+
+    /**
+     * Two GEMMs fill side-by-side column blocks of one output: {@code C [m][n0 + n1] = X . [W0 | W1]^T}.
+     */
+    @Test
+    public void testGemmExFP16FP32At() throws TornadoExecutionPlanException {
+        final int m = SIZE;
+        final int k = SIZE;
+        final int n0 = 192;
+        final int n1 = 64;
+        final int ldc = n0 + n1;
+        HalfFloatArray x = randomHalfArray(m * k);
+        HalfFloatArray w0 = randomHalfArray(n0 * k);
+        HalfFloatArray w1 = randomHalfArray(n1 * k);
+        FloatArray c = new FloatArray(m * ldc);
+
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+        TaskGraph taskGraph = new TaskGraph("g") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, w0, w1) //
+                .libraryTask("block0", CuBlas::cublasGemmExFP16FP32At, opT, opN, n0, m, k, 1.0f, w0, k, x, k, 0.0f, c, ldc, 0) //
+                .libraryTask("block1", CuBlas::cublasGemmExFP16FP32At, opT, opN, n1, m, k, 1.0f, w1, k, x, k, 0.0f, c, ldc, n0) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.execute();
+        }
+
+        assertBlock(x, w0, c, m, n0, k, ldc, 0);
+        assertBlock(x, w1, c, m, n1, k, ldc, n0);
+    }
+
+    /**
+     * A single block GEMM with {@code beta == 0} must leave the rest of {@code C} as the host set it.
+     */
+    @Test
+    public void testGemmExFP16FP32AtKeepsOtherColumns() throws TornadoExecutionPlanException {
+        final int m = SIZE;
+        final int k = SIZE;
+        final int n0 = 64;
+        final int n1 = 64;
+        final int ldc = n0 + n1;
+        final float sentinel = 42.0f;
+        HalfFloatArray x = randomHalfArray(m * k);
+        HalfFloatArray w1 = randomHalfArray(n1 * k);
+        FloatArray c = new FloatArray(m * ldc);
+        c.init(sentinel);
+
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+        TaskGraph taskGraph = new TaskGraph("g") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, w1, c) //
+                .libraryTask("block1", CuBlas::cublasGemmExFP16FP32At, opT, opN, n1, m, k, 1.0f, w1, k, x, k, 0.0f, c, ldc, n0) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.execute();
+        }
+
+        for (int r = 0; r < m; r++) {
+            for (int j = 0; j < n0; j++) {
+                assertEquals(sentinel, c.get(r * ldc + j), 0.0f);
+            }
+        }
+        assertBlock(x, w1, c, m, n1, k, ldc, n0);
+    }
+
+    @Test
+    public void testGemmExFP16FP32AtRejectsBadOffset() {
+        final int m = 16;
+        final int k = 16;
+        final int n = 16;
+        final int ldc = 2 * n;
+        HalfFloatArray x = new HalfFloatArray(m * k);
+        HalfFloatArray w = new HalfFloatArray(n * k);
+        FloatArray c = new FloatArray(m * ldc);
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, ldc, -1));
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, ldc, n + 1));
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, n - 1, 0));
     }
 
     /** A float rounded to bfloat16 (nearest even), as its raw 16 bits. */

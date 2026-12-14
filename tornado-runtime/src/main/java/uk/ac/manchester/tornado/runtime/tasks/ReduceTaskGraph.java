@@ -35,8 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
-import uk.ac.manchester.tornado.api.KernelContext;
-import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.TornadoExecutionResult;
@@ -587,11 +585,9 @@ class ReduceTaskGraph {
             // A lambda task's first element is the lambda (the computation); a method task has none.
             for (int i = argOffset(task); i < (taskParameters.length - 1); i++) {
                 Object parameter = taskParameters[i];
-                // TileContext is host-side only for the same reason KernelContext is: it exists
-                // to be intrinsified and is never transferred. This check is separate from the
-                // one in TornadoTaskGraph, so a graph that mixes a tile task with a reduction
-                // reaches this one instead and needs the same exemption.
-                if (parameter instanceof Number || parameter instanceof KernelContext || parameter instanceof TileContext) {
+                // The same exemptions as TornadoTaskGraph's check: a graph with a reduction reaches
+                // this one instead, and an intermediate array between its tasks need not be transferred.
+                if (TornadoTaskGraph.isArgumentIgnorable(parameter)) {
                     continue;
                 }
                 if (!rewrittenTaskGraph.getArgumentsLookup().contains(parameter)) {

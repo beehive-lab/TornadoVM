@@ -466,7 +466,7 @@ public class CUDACommandQueue extends CommandQueue {
             long start = beginEvent(queue);
             queue.markPending();
             long dispatchStart = System.nanoTime();
-            int result = CUDADriverAPI.cuLaunchKernel(kernel.function, grid[0], grid[1], grid[2], block[0], block[1], block[2], 0, queue.stream(), kernelParameters(arena, kernel),
+            int result = CUDADriverAPI.cuLaunchKernel(kernel.function, grid[0], grid[1], grid[2], block[0], block[1], block[2], kernel.dynamicSharedMemoryBytes, queue.stream(), kernelParameters(arena, kernel),
                     MemorySegment.NULL);
             long launchEvent = endEvent(start, queue, dispatchStart);
             // A failed launch leaves the kernel's outputs untouched. Surfacing it makes the caller
@@ -514,6 +514,7 @@ public class CUDACommandQueue extends CommandQueue {
      */
     private static long transferToDevice(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
+        checkTransfer("cuMemcpyHtoDAsync", queue, hostPointer + hostOffset, devicePointer + deviceOffset, numBytes);
         NVTXAPI.rangePush(transferLabel(WRITE_LABELS, "H2D", numBytes));
         try {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
@@ -542,6 +543,7 @@ public class CUDACommandQueue extends CommandQueue {
     /** Device-to-host counterpart of {@link #transferToDevice}. */
     private static long transferToHost(CUDAHandles.Queue queue, long hostPointer, long hostOffset, long deviceOffset, long numBytes, long devicePointer, long[] events, boolean syncAfter)
             throws CUDAException {
+        checkTransfer("cuMemcpyDtoHAsync", queue, hostPointer + hostOffset, devicePointer + deviceOffset, numBytes);
         NVTXAPI.rangePush(transferLabel(READ_LABELS, "D2H", numBytes));
         try {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
@@ -567,6 +569,19 @@ public class CUDACommandQueue extends CommandQueue {
             return event;
         } finally {
             NVTXAPI.rangePop();
+        }
+    }
+
+    /**
+     * Refuses a copy whose arguments cannot be valid before it reaches the driver, which does not
+     * check them and dies with SIGSEGV instead. User-space host addresses and CUDA device addresses
+     * are positive on every platform the backend runs on, so a zero or negative address -- in
+     * particular the {@code -1} sentinel of a released buffer -- is never a real one (#1373).
+     */
+    private static void checkTransfer(String call, CUDAHandles.Queue queue, long host, long device, long numBytes) throws CUDAException {
+        if (host <= 0 || device <= 0 || numBytes < 0 || queue.stream() == 0) {
+            throw new CUDAException(String.format("%s refused: invalid argument (host=0x%x, device=0x%x, bytes=%d, stream=0x%x, thread=%s)", call, host, device, numBytes, queue.stream(),
+                    Thread.currentThread().getName()));
         }
     }
 
@@ -1019,6 +1034,23 @@ public class CUDACommandQueue extends CommandQueue {
         finish();
     }
 
+    /**
+     * Launches a previously instantiated graph like {@link #launchGraph(long)}, but, when
+     * {@code waitForCompletion} is false and the graph copies nothing to the host, returns as soon
+     * as the graph is launched. The stream is marked pending, so the next {@link #finish()} waits
+     * for the graph. A graph that copies to the host is always waited for.
+     */
+    public void launchGraph(long graphExecHandle, boolean waitForCompletion) {
+        if (waitForCompletion || hostCopyGraphs.contains(graphExecHandle)) {
+            launchGraph(graphExecHandle);
+            return;
+        }
+        long result = cuGraphLaunch(graphExecHandle, commandQueuePtr);
+        if (result != 0) {
+            throw new TornadoBailoutRuntimeException("cuGraphLaunch failed. CUresult=" + result);
+        }
+    }
+
     public void destroyGraph(long graphExecHandle) {
         hostCopyGraphs.remove(graphExecHandle);
         cuGraphExecDestroy(graphExecHandle);
@@ -1072,6 +1104,48 @@ public class CUDACommandQueue extends CommandQueue {
 
     public long enqueueMarker() {
         return enqueueMarker(null);
+    }
+
+    /**
+     * Records an event after everything enqueued on this queue so far. The caller owns the handle
+     * and gives it back with {@link #releaseFenceEvent}; it is not registered in any event pool,
+     * so it stays valid for other queues to wait on.
+     */
+    long recordFenceEvent() {
+        try {
+            return clEnqueueMarkerWithWaitList(commandQueuePtr, null);
+        } catch (CUDAException e) {
+            throw new TornadoBailoutRuntimeException(e.getMessage());
+        }
+    }
+
+    /** Makes later work on this queue wait, on the device, for an event recorded on any queue. */
+    void waitForFenceEvent(long handle) {
+        try {
+            clEnqueueWaitForEvents(commandQueuePtr, new long[] { 1, handle });
+        } catch (CUDAException e) {
+            throw new TornadoBailoutRuntimeException(e.getMessage());
+        }
+    }
+
+    /** Blocks the calling thread until the event recorded by {@link #recordFenceEvent} has completed. */
+    static void awaitFenceEvent(long handle) {
+        CUDAHandles.Event event = CUDAHandles.resolve(handle, CUDAHandles.Event.class);
+        if (event == null) {
+            return;
+        }
+        int result = CUDADriverAPI.cuEventSynchronize(event.event());
+        if (result != CUDADriverAPI.CUDA_SUCCESS) {
+            throw new TornadoBailoutRuntimeException(CUDADriverAPI.describe("cuEventSynchronize", result));
+        }
+    }
+
+    /**
+     * Releases an event recorded by {@link #recordFenceEvent}. Waits already enqueued on it are not
+     * affected: the driver frees the event once it has completed.
+     */
+    static void releaseFenceEvent(long handle) {
+        discardEvent(handle);
     }
 
     public void cleanup() {

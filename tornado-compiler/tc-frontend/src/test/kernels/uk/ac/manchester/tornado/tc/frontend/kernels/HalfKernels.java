@@ -54,4 +54,14 @@ public final class HalfKernels {
         context.localBarrier();
         out.set(context.localIdx, local[0].getFloat32());
     }
+
+    /** A private HalfFloat[] is an f16 array in private memory. */
+    public static void privateArray(HalfFloatArray in, HalfFloatArray out) {
+        for (@Parallel int i = 0; i < out.getSize(); i++) {
+            HalfFloat[] r = new HalfFloat[2];
+            r[0] = in.get(2 * i);
+            r[1] = in.get(2 * i + 1);
+            out.set(i, HalfFloat.add(r[0], r[1]));
+        }
+    }
 }

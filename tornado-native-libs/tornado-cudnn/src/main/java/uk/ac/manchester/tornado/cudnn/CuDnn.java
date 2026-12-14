@@ -38,6 +38,37 @@ public final class CuDnn {
 
     public static final String LIBRARY_NAME = "nvidia/cudnn";
 
+    /**
+     * Makes FP32 convolutions (forward, backward and fused) run in FP32 arithmetic: cuDNN's TF32
+     * tensor-core algorithms are excluded ({@code CUDNN_FMA_MATH} for the classic API, no
+     * tensor-core engines for the fused graph). The same as {@code -Dtornado.cudnn.fp32Math=fma};
+     * applies to plans created afterwards. By default cuDNN may run FP32 convolutions as TF32 on
+     * Ampere and later GPUs. No effect on FP16 convolutions.
+     */
+    public static void setStrictFp32(boolean strict) {
+        System.setProperty("tornado.cudnn.fp32Math", strict ? "fma" : "default");
+    }
+
+    /**
+     * Whether FP32 convolutions created now run in FP32 arithmetic ({@link #setStrictFp32}, or
+     * {@code -Dtornado.cudnn.fp32Math=fma}). The property takes {@code fma} or {@code default}; any
+     * other value is reported once on stderr and read as {@code default}.
+     */
+    public static boolean isStrictFp32() {
+        String value = System.getProperty("tornado.cudnn.fp32Math", "default").trim();
+        if (value.equalsIgnoreCase("fma")) {
+            return true;
+        }
+        if (!value.equalsIgnoreCase("default") && !value.isEmpty() && !value.equalsIgnoreCase(reportedFp32Math)) {
+            reportedFp32Math = value;
+            System.err.println("[tornado-cudnn] unknown -Dtornado.cudnn.fp32Math=" + value + ": expected fma or default; FP32 convolutions may run as TF32");
+        }
+        return false;
+    }
+
+    /** The last unknown {@code tornado.cudnn.fp32Math} value reported, so each is reported once. */
+    private static volatile String reportedFp32Math;
+
     private CuDnn() {
     }
 
@@ -180,6 +211,56 @@ public final class CuDnn {
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("cudnnConv2dNHWCFP16") //
                 .withParameters(new Object[] { input, filter, output, n, c, h, w, k, r, s, pad, stride }) //
+                .withAccess(accesses);
+    }
+
+    /** Epilogue flag of {@link #cudnnConv2dNHWCFused}: add a per-output-channel FP32 bias. */
+    public static final int CONV_BIAS = 1;
+
+    /** Epilogue flag of {@link #cudnnConv2dNHWCFused}: add a residual of the output's shape and layout. */
+    public static final int CONV_RESIDUAL = 2;
+
+    /** Epilogue flag of {@link #cudnnConv2dNHWCFused}: apply a ReLU last. */
+    public static final int CONV_RELU = 4;
+
+    /**
+     * {@link #cudnnConv2dNHWC} with its epilogue in the same kernel (cuDNN graph API):
+     * {@code output = relu(conv(input, filter) + bias + residual)}, where the {@code epilogue} flags
+     * {@link #CONV_BIAS}, {@link #CONV_RESIDUAL} and {@link #CONV_RELU} select the terms. The bias
+     * holds {@code k} values, one per output channel; the residual has the output's shape, NHWC.
+     * An array whose flag is off is not read: pass any array of its type, such as the input (never
+     * the output).
+     *
+     * <p>
+     * cuDNN's heuristics rank the engines of a fused convolution poorly, so the first time a shape
+     * runs, the first {@code plans} candidate engines (all of them when 0) are timed and the
+     * fastest is kept; timing them all finds the fastest kernel but takes longer, from tenths of a
+     * second to seconds per shape. Requires CUDA 12 or newer and, for most shapes, a Volta or newer
+     * GPU.
+     */
+    public static LibraryTaskDescriptor cudnnConv2dNHWCFused(FloatArray input, FloatArray filter, FloatArray bias, FloatArray residual, FloatArray output, //
+            int n, int c, int h, int w, int k, int r, int s, int pad, int stride, int epilogue, int plans) {
+        return convFused("cudnnConv2dNHWCFused", input, filter, bias, residual, output, n, c, h, w, k, r, s, pad, stride, epilogue, plans);
+    }
+
+    /**
+     * {@link #cudnnConv2dNHWCFused} on FP16 tensors with an FP32 bias, accumulated in FP32 on the
+     * tensor cores.
+     */
+    public static LibraryTaskDescriptor cudnnConv2dNHWCFusedFP16(HalfFloatArray input, HalfFloatArray filter, FloatArray bias, HalfFloatArray residual, HalfFloatArray output, //
+            int n, int c, int h, int w, int k, int r, int s, int pad, int stride, int epilogue, int plans) {
+        return convFused("cudnnConv2dNHWCFusedFP16", input, filter, bias, residual, output, n, c, h, w, k, r, s, pad, stride, epilogue, plans);
+    }
+
+    private static LibraryTaskDescriptor convFused(String function, Object input, Object filter, FloatArray bias, Object residual, Object output, //
+            int n, int c, int h, int w, int k, int r, int s, int pad, int stride, int epilogue, int plans) {
+        Access[] accesses = new Access[16];
+        java.util.Arrays.fill(accesses, Access.READ_ONLY);
+        accesses[4] = Access.WRITE_ONLY;
+        return new LibraryTaskDescriptor() //
+                .withLibrary(LIBRARY_NAME) //
+                .withFunction(function) //
+                .withParameters(new Object[] { input, filter, bias, residual, output, n, c, h, w, k, r, s, pad, stride, epilogue, plans }) //
                 .withAccess(accesses);
     }
 
