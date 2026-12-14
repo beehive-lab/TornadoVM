@@ -175,6 +175,7 @@
                             <exclude>org.junit.platform:*</exclude>
                             <exclude>org.opentest4j:*</exclude>
                             <exclude>org.opentest4j.reporting:*</exclude>
+                            <!-- JUnit's optional annotation dependencies: not needed to run the tests -->
                             <exclude>org.apiguardian:*</exclude>
                             <exclude>org.jspecify:*</exclude>
                             <!-- parquet-java and its libraries are shaded into tornado-portable-parquet, Hadoop is compile-time only -->
@@ -212,8 +213,6 @@
                             <include>org.junit.platform:*</include>
                             <include>org.opentest4j:*</include>
                             <include>org.opentest4j.reporting:*</include>
-                            <include>org.apiguardian:*</include>
-                            <include>org.jspecify:*</include>
                         </includes>
                     </dependencySet>
                 </dependencySets>
