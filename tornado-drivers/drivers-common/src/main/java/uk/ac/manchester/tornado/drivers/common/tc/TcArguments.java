@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.annotations.Reduce;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
+import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
@@ -37,6 +38,14 @@ import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
  * layouts of it and the objects it references, read from the host objects by reflection).
  */
 final class TcArguments {
+
+    static {
+        // The runtime writes object copies with FieldLayout; kernels read them with ObjectLayout's constants.
+        if (FieldLayout.ARRAY_LENGTH_OFFSET != ObjectLayout.ARRAY_LENGTH_OFFSET || FieldLayout.ARRAY_FIELD_BYTES != ObjectLayout.ARRAY_FIELD_BYTES
+                || FieldLayout.REFERENCE_SCALE != ObjectLayout.REFERENCE_SCALE) {
+            throw new ExceptionInInitializerError("FieldLayout and ObjectLayout disagree on the device layout of reference fields");
+        }
+    }
 
     private TcArguments() {
     }
@@ -56,7 +65,7 @@ final class TcArguments {
             boolean reduced = i < annotations.length && java.util.Arrays.stream(annotations[i]).anyMatch(Reduce.class::isInstance);
             if (reduced && argument instanceof TornadoNativeArray array) {
                 if (array.isDeviceView()) {
-                    // A reduction argument is compiled as headered, which would read past the start of foreign memory.
+                    // Reduction rewriting swaps in a TornadoVM array of partial results, which a view cannot be.
                     throw new TornadoRuntimeException("A device view cannot be the @Reduce parameter of " + method.getName() + ": reduction needs a TornadoVM array");
                 }
                 // The runtime has already swapped in the per-work-group partial-results array.
@@ -65,17 +74,13 @@ final class TcArguments {
                 // The same for a Java array (float[], int[], ...).
                 facts.add(new ValueSpecialisation.Fact.Reduce(java.lang.reflect.Array.getLength(argument)));
             } else if (argument instanceof TornadoNativeArray array && array.isDeviceView()) {
-                // A view of memory another library owns: no header, and its length is folded in only
+                // A view of memory another library owns: its length is folded in only
                 // when the view asked for it -- otherwise rebinding it to a new row count would key a
                 // fresh compilation for every batch.
-                var binding = array.deviceViewBinding();
-                facts.add(new ValueSpecialisation.Fact.DeviceView(binding.isLengthVisibleToKernel() ? binding.logicalLength() : -1));
-            } else if (argument instanceof TornadoNativeArray array) {
-                // In a batch each device buffer holds one chunk of batchThreads elements (with its
-                // header): lengths and indices are per chunk.
-                facts.add(new ValueSpecialisation.Fact.Length(batchThreads > 0 ? batchThreads : array.getSizeLong()));
-            } else if (batchThreads > 0 && argument != null && argument.getClass().isArray()) {
-                facts.add(new ValueSpecialisation.Fact.Length(batchThreads)); // a Java array chunk, as for native arrays
+                facts.add(new ValueSpecialisation.Fact.DeviceView(array.deviceViewBinding().isLengthVisibleToKernel() ? KernelArrayLength.of(array, batchThreads) : -1));
+            } else if (argument instanceof TornadoNativeArray || argument != null && argument.getClass().isArray()) {
+                // The same rule as a hidden length, so a folded and a passed length always agree.
+                facts.add(new ValueSpecialisation.Fact.Length(KernelArrayLength.of(argument, batchThreads)));
             } else if (isInstance(argument) && i < declared.length) {
                 facts.add(instanceFact(argument, declared[i]));
             } else {
@@ -221,7 +226,7 @@ final class TcArguments {
                 return java.util.Optional.empty();
             }
             if (arguments[i] instanceof TornadoNativeArray array) {
-                var segment = array.getSegmentWithHeader();
+                var segment = array.getSegment();
                 ranges.add(new long[] { i, segment.address(), segment.address() + segment.byteSize() });
             }
         }

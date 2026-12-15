@@ -35,13 +35,11 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Device-to-device copy of the payload, skipping the TornadoVM segment header. Returns the
-     * destination pointer; a failed HIP call throws.
+     * Device-to-device copy of the source elements from element {@code offset} on into the
+     * destination. Returns the destination pointer; a failed HIP call throws.
      *
-     * <p>{@code offset} counts elements of {@code sizeDataType} bytes, while {@code headerSize}
-     * counts {@code int}s: the caller passes {@code ARRAY_HEADER / Integer.BYTES}, because the header
-     * holds integers whatever the element type. The copy is clamped to what both buffers hold past
-     * their headers, as the OpenCL backend does.
+     * <p>{@code offset} counts elements of {@code sizeDataType} bytes. The copy is clamped to what
+     * both buffers hold, as the OpenCL backend does.
      *
      * <p>{@code hipMemcpyDtoD} is asynchronous with respect to the host and runs on the legacy
      * default stream, which TornadoVM's streams -- created {@code hipStreamNonBlocking} -- are not
@@ -50,13 +48,12 @@ public class NativeCommandQueue {
      * cannot start before the copy lands. Without the second synchronisation the destination task
      * graph can read the buffer as it was before the copy (seen on Windows with a Radeon 8060S).
      */
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
-        if (offset < 0 || headerSize < 0 || sizeDataType <= 0) {
-            throw new TornadoRuntimeException("Invalid device region: offset " + offset + ", header " + headerSize + ", element size " + sizeDataType);
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
+        if (offset < 0 || sizeDataType <= 0) {
+            throw new TornadoRuntimeException("Invalid device region: offset " + offset + ", element size " + sizeDataType);
         }
-        long headerBytes = Math.multiplyExact(headerSize, Integer.BYTES);
-        long sourceOffset = Math.addExact(Math.multiplyExact(offset, sizeDataType), headerBytes);
-        long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
+        long sourceOffset = Math.multiplyExact(offset, sizeDataType);
+        long payloadBytes = Math.min(sizeDest, sizeSource - sourceOffset);
         if (payloadBytes <= 0) {
             return destDevicePtr;
         }
@@ -65,7 +62,7 @@ public class NativeCommandQueue {
             check("hipCtxSetCurrent", HIPDriverAPI.hipCtxSetCurrent(queue.context()));
         }
         check("hipCtxSynchronize", HIPDriverAPI.hipCtxSynchronize());
-        check("hipMemcpyDtoD", HIPDriverAPI.hipMemcpyDtoD(destDevicePtr + headerBytes, srcDevicePtr + sourceOffset, payloadBytes));
+        check("hipMemcpyDtoD", HIPDriverAPI.hipMemcpyDtoD(destDevicePtr, srcDevicePtr + sourceOffset, payloadBytes));
         check("hipCtxSynchronize", HIPDriverAPI.hipCtxSynchronize());
         return destDevicePtr;
     }

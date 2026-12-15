@@ -81,7 +81,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
 
     @Override
     public long libraryOffset() {
-        return MetalObjects.bufferOffset(toBuffer()) + bufferOffset + TornadoNativeArray.ARRAY_HEADER;
+        return MetalObjects.bufferOffset(toBuffer()) + bufferOffset;
     }
 
     @Override
@@ -119,13 +119,13 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
         read(executionPlanId, reference, 0, 0, null, false);
     }
 
-    private MemorySegment getSegmentWithHeader(final Object reference) {
+    private MemorySegment segmentOf(final Object reference) {
         return switch (reference) {
-            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegmentWithHeader();
-            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegmentWithHeader();
-            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegmentWithHeader();
-            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegmentWithHeader();
-            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegmentWithHeader();
+            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegment();
+            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegment();
+            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegment();
+            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegment();
+            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegment();
             default -> throw new TornadoMemoryException("Memory Segment not supported: " + reference.getClass());
         };
     }
@@ -134,21 +134,16 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
     public int read(long executionPlanId, final Object reference, long hostOffset, long partialReadSize, int[] events, boolean useDeps) {
         checkTransferSupported();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         final int returnEvent;
         final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : bufferSize;
         if (partialReadSize != 0) {
             // Partial Copy Out due to an under demand copy by the user
             // in this case the host offset is equal to the device offset
             returnEvent = deviceContext.readBuffer(executionPlanId, toBuffer(), hostOffset, partialReadSize, segment.address(), hostOffset, (useDeps) ? events : null);
-        } else if (batchSize <= 0) {
-            // Partial Copy Out due to batch processing
-            returnEvent = deviceContext.readBuffer(executionPlanId, toBuffer(), bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         } else {
-            // Full copy out (default)
-            returnEvent = deviceContext.readBuffer(executionPlanId, toBuffer(), TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(), hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps)
-                    ? events
-                    : null);
+            // The whole buffer: the array, or the batch it currently holds
+            returnEvent = deviceContext.readBuffer(executionPlanId, toBuffer(), bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         }
 
         return useDeps ? returnEvent : -1;
@@ -159,7 +154,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
     public void write(long executionPlanId, Object reference) {
         checkTransferSupported();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         if (batchSize <= 0) {
             deviceContext.writeBuffer(executionPlanId, toBuffer(), bufferOffset, bufferSize, segment.address(), 0, null);
         } else {
@@ -171,7 +166,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
         checkTransferSupported();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         final int returnEvent;
         if (batchSize <= 0) {
@@ -187,7 +182,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
         checkTransferSupported();
         List<Integer> returnEvents = new ArrayList<>();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         int internalEvent;
         if (batchSize <= 0) {
@@ -197,10 +192,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
             // the current chunk (e.g. a full-chunk buffer serving the smaller remainder chunk), and
             // copying its full bufferSize would overrun the host segment.
             final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : bufferSize;
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, toBuffer(), 0, TornadoNativeArray.ARRAY_HEADER, segment.address(), 0, (useDeps) ? events : null);
-            returnEvents.add(internalEvent);
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, toBuffer(), bufferOffset + TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(),
-                    hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps) ? events : null);
+            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, toBuffer(), bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         }
         returnEvents.add(internalEvent);
         return returnEvents;
@@ -209,18 +201,18 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         if (batchSize <= 0) {
             bufferSize = segment.byteSize();
             bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
         } else {
             bufferSize = batchSize;
-            bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize + TornadoNativeArray.ARRAY_HEADER, access);
+            bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
         }
 
-        if (bufferSize <= 0) {
-            throw new TornadoMemoryException("[ERROR] Bytes Allocated <= 0: " + bufferSize);
+        if (bufferSize < 0) {
+            throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + bufferSize);
         }
 
         if (TornadoOptions.FULL_DEBUG) {
@@ -230,7 +222,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
 
     /** Uses the caller's storage as this buffer: Metal maps it in place, nothing is allocated or copied. */
     public void registerUnifiedMemory(TornadoNativeArray array) {
-        MemorySegment segment = array.getSegmentWithHeader();
+        MemorySegment segment = array.getSegment();
         bufferId = deviceContext.getPlatformContext().mapOnUnifiedMemory(segment);
         bufferSize = segment.byteSize();
         unifiedMemory = true;
@@ -308,7 +300,6 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
     public int getSizeOfType() {
         return sizeOfType;
     }
-
 
     @Override
     public boolean supportsAsyncRead() {

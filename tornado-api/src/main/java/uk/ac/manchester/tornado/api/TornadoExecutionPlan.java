@@ -276,7 +276,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * The buffer is <b>borrowed</b>: TornadoVM reads and (for a read-write view) writes through it
      * and does nothing else to it -- no allocation, no implicit transfer in either direction, no
-     * header written into it, no free. Keeping it alive while the plan may run, freeing it after,
+     * free. Keeping it alive while the plan may run, freeing it after,
      * and making another stream's data visible to this one are the caller's. Rebinding between
      * batches is the expected use; one view belongs to one plan at a time.
      * </p>
@@ -364,7 +364,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         Objects.requireNonNull(view, "view");
         if (!view.isDeviceView()) {
             throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device buffer. "
-                    + "A normal array owns a TornadoVM buffer with a header, and overwriting that with a foreign buffer would corrupt both.");
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign buffer would corrupt both.");
         }
         TornadoDevice planDevice = tornadoExecutor.getDevice(0);
         if (planDevice == null) {
@@ -457,7 +457,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         Objects.requireNonNull(view, "view");
         if (!view.isDeviceView()) {
             throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device address. "
-                    + "A normal array owns a TornadoVM buffer with a header, and overwriting that with a foreign pointer would corrupt both.");
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign pointer would corrupt both.");
         }
         TornadoDevice planDevice = tornadoExecutor.getDevice(0);
         if (planDevice != null && planDevice.getTornadoVMBackend() != TornadoVMBackendType.CUDA) {

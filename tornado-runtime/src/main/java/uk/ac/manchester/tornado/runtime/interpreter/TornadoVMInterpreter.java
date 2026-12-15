@@ -57,6 +57,7 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.EmptyEvent;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
+import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
@@ -1158,6 +1159,11 @@ public class TornadoVMInterpreter {
             }
         }
 
+        // The array lengths the compiler could not fold: hidden long arguments after the task's own.
+        for (int position : installedCode.getLengthArguments()) {
+            stackFrame.addCallArgument(KernelArrayLength.of(objects.get(launch.arguments()[position]), batchThreads), false);
+        }
+
         if (atomicsArray != null) {
             bufferAtomics = interpreterDevice.createOrReuseAtomicsBuffer(atomicsArray, Access.READ_WRITE);
             List<Integer> allEvents = bufferAtomics.enqueueWrite(planId(), null, 0, 0, null, false);
@@ -1208,7 +1214,7 @@ public class TornadoVMInterpreter {
                 arguments.callArgs()[i] = constants.get(argIndex);
             } else {
                 arguments.callArgs()[i] = objects.get(argIndex);
-                // First data element past the array header, as the backend exposes it to native libraries
+                // The array's element 0, as the backend exposes it to native libraries
                 final XPUBuffer buffer = resolveObjectState(argIndex).getXPUBuffer();
                 arguments.devicePointers()[i] = buffer.libraryAddress();
                 arguments.nativeBuffers()[i] = buffer.toBuffer();

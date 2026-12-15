@@ -24,7 +24,6 @@ import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 @SegmentElementSize(size = 1)
 public final class Int8Array extends TornadoNativeArray {
@@ -32,10 +31,6 @@ public final class Int8Array extends TornadoNativeArray {
     private TornadoMemorySegment segment;
 
     private long numberOfElements;
-
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -58,30 +53,23 @@ public final class Int8Array extends TornadoNativeArray {
      */
     public Int8Array(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        baseIndex = arrayHeaderSize / INT8_BYTES;
-        segmentByteSize = (long) numberOfElements * INT8_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * INT8_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link Int8Array} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap int8 *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private Int8Array(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / INT8_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, INT8_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -140,19 +128,20 @@ public final class Int8Array extends TornadoNativeArray {
     public static Int8Array fromSegment(MemorySegment segment) {
         long numElements = toNumElements(segment.byteSize(), INT8_BYTES);
         Int8Array int8Array = new Int8Array(numElements);
-        MemorySegment.copy(segment, 0, int8Array.segment.getSegment(), (long) int8Array.baseIndex, numElements);
+        MemorySegment.copy(segment, 0, int8Array.segment.getSegment(), 0, numElements);
         return int8Array;
     }
 
     /**
-     * Creates a new instance of the {@link Int8Array} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap int8 *header* and *data*.
-     * @return A new {@link Int8Array} instance that wraps the given segment.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
+     *         number of elements
      */
-    public static Int8Array fromSegmentShallow(MemorySegment segment) {
-        return new Int8Array(segment);
+    public static Int8Array wrap(MemorySegment segment) {
+        return new Int8Array(checkWrappable(segment, INT8_BYTES));
     }
 
     /**
@@ -208,7 +197,7 @@ public final class Int8Array extends TornadoNativeArray {
      *         The byte value to store at the specified index.
      */
     public void set(int index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -220,7 +209,7 @@ public final class Int8Array extends TornadoNativeArray {
      *         The byte value to store at the specified index.
      */
     public void set(long index, byte value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -231,7 +220,7 @@ public final class Int8Array extends TornadoNativeArray {
      * @return
      */
     public byte get(int index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     /**
@@ -242,7 +231,7 @@ public final class Int8Array extends TornadoNativeArray {
      * @return
      */
     public byte get(long index) {
-        return segment.getByteAtIndex(index, baseIndex);
+        return segment.getByteAtIndex(index);
     }
 
     /**
@@ -265,7 +254,7 @@ public final class Int8Array extends TornadoNativeArray {
      *         The byte value to initialize the {@link Int8Array} instance with.
      */
     public void init(byte value) {
-        segment.fill(baseIndex, numberOfElements, INT8_BYTES, value);
+        segment.fill(numberOfElements, INT8_BYTES, value);
     }
 
     /**
@@ -290,37 +279,17 @@ public final class Int8Array extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
-    }
-
-    /**
-     * Returns the underlying {@link MemorySegment} of the {@link Int8Array} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link Int8Array} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
         return segment.getSegment();
     }
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link Int8Array} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link Int8Array} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link Int8Array} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 
     /**
@@ -346,7 +315,7 @@ public final class Int8Array extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + offset;
+        long sliceOffsetInBytes = offset;
         long sliceByteLength = length;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         Int8Array slice = fromSegment(sliceSegment);

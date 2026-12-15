@@ -72,7 +72,7 @@ public class MemoryConsumptionTest extends TestMemoryCommon {
             long totalMemoryUsedInBytes = executionResult.getProfilerResult().getTotalDeviceMemoryUsage();
 
             // 3 Arrays
-            final long sizeAllocated = a.getNumBytesOfSegmentWithHeader() * 3;
+            final long sizeAllocated = a.getNumBytesOfSegment() * 3;
             assertEquals(sizeAllocated, totalMemoryUsedInBytes);
 
         }
@@ -90,7 +90,7 @@ public class MemoryConsumptionTest extends TestMemoryCommon {
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
             executionPlan.withProfiler(ProfilerMode.SILENT).execute();
             long currentMemoryUsageInBytes = executionPlan.getCurrentDeviceMemoryUsage();
-            final long sizeAllocated = a.getNumBytesOfSegmentWithHeader() * 3;
+            final long sizeAllocated = a.getNumBytesOfSegment() * 3;
             assertEquals(sizeAllocated, currentMemoryUsageInBytes);
         }
     }

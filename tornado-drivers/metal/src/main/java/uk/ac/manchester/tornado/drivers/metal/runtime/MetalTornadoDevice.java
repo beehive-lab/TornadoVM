@@ -155,7 +155,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         if (array.isDeviceView()) {
             throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: a device view has no host storage to consume; bind its device buffer instead");
         }
-        MemorySegment segment = array.getSegmentWithHeader();
+        MemorySegment segment = array.getSegment();
         if (!segment.isNative()) {
             throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the backing storage must be native memory");
         }
@@ -273,7 +273,6 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         return atomicsBuffer;
     }
 
-
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
         final MetalDeviceContextInterface deviceContext = getDeviceContext();
         final CompilableTask executable = (CompilableTask) task;
@@ -289,7 +288,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     @Override
     public TargetCaps tcTarget() {
         var d = getDeviceContext().getDevice();
-        return new TargetCaps(TargetCaps.Dialect.METAL, 0, d.isDeviceDoubleFPSupported(), true, (int) TornadoNativeArray.ARRAY_HEADER, d.getMaxThreadsPerBlock(),
+        return new TargetCaps(TargetCaps.Dialect.METAL, 0, d.isDeviceDoubleFPSupported(), true, d.getMaxThreadsPerBlock(),
                 (int) d.getDeviceLocalMemorySize(), 32, false, 0);
     }
 

@@ -132,7 +132,7 @@ public final class TcKernels {
         if (kernel.generic()) {
             kernel = TcHook.settled(method, kernel);
         }
-        var installed = installer.install(kernel.entryName(), kernel.source());
+        var installed = install(installer, kernel);
         // virtual devices install nothing and return null
         int maxThreads = installed != null ? installed.maxThreadsPerBlock() : Integer.MAX_VALUE;
         if (kernel.generic() && maxThreads < target.maxWorkGroupSize() && TcHook.unsettled(method, shared)) {
@@ -143,17 +143,17 @@ public final class TcKernels {
             var own = TcHook.compileSpecialised(method, executable.getArguments(), target, executable.getBatchThreads(), taskMeta.getNumThreads(),
                     (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable());
             if (own.isPresent()) {
-                var ownInstalled = installer.install(own.get().entryName(), own.get().source());
+                var ownInstalled = install(installer, own.get());
                 int ownThreads = ownInstalled.maxThreadsPerBlock();
                 installed.invalidate();
                 if (ownThreads <= maxThreads) {
                     // the task's code stays the shared kernel, installed again as the latest for its id
                     TcHook.settle(method, target, taskMeta.isStrictFloatingPoint(), kernel, false);
                     ownInstalled.invalidate();
-                    installed = installer.install(kernel.entryName(), kernel.source());
+                    installed = install(installer, kernel);
                 } else {
                     var bounded = TcHook.bounded(kernel, ownThreads);
-                    var boundedInstalled = bounded.isPresent() ? installer.install(bounded.get().entryName(), bounded.get().source()) : null;
+                    var boundedInstalled = bounded.isPresent() ? install(installer, bounded.get()) : null;
                     if (boundedInstalled != null && boundedInstalled.maxThreadsPerBlock() >= ownThreads) {
                         TcHook.settle(method, target, taskMeta.isStrictFloatingPoint(), kernel, false, ownThreads);
                         ownInstalled.invalidate();
@@ -168,7 +168,7 @@ public final class TcKernels {
                             // the specialisation installed again as the latest for its id
                             boundedInstalled.invalidate();
                             ownInstalled.invalidate();
-                            installed = installer.install(kernel.entryName(), kernel.source());
+                            installed = install(installer, kernel);
                         }
                     }
                 }
@@ -179,6 +179,16 @@ public final class TcKernels {
         if (REPORT_COMPILE_TIMES) {
             System.out.printf("[compile-times] compiler=tc method=%s.%s task=%s compilerNs=%d driverNs=%d%n", method.getDeclaringClass().getSimpleName(), method.getName(), taskMeta.getId(),
                     profiler.getTaskTimer(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId()), profiler.getTaskTimer(ProfilerType.TASK_COMPILE_DRIVER_TIME, taskMeta.getId()));
+        }
+        return installed;
+    }
+
+    /** Installs {@code kernel} and tells the installed code which hidden length arguments it takes. */
+    private static TornadoInstalledCode install(Installer installer, TcHook.Kernel kernel) {
+        var installed = installer.install(kernel.entryName(), kernel.source());
+        // virtual devices install nothing and return null
+        if (installed != null) {
+            installed.setLengthArguments(kernel.lengthArguments().stream().mapToInt(Integer::intValue).toArray());
         }
         return installed;
     }

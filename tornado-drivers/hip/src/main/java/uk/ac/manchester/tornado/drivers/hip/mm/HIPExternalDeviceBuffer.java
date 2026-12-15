@@ -46,9 +46,7 @@ import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
  * </p>
  *
  * <p>
- * The kernel reaches element {@code i} at {@code toBuffer() + i * elementSize}: no native-array
- * header is written into or read from the foreign buffer, which is why the argument has to be
- * compiled headerless (see {@code ValueSpecialisation.Fact.DeviceView}).
+ * Element {@code i} is at {@code toBuffer() + i * elementSize}.
  * </p>
  */
 public class HIPExternalDeviceBuffer implements XPUBuffer {
@@ -84,7 +82,7 @@ public class HIPExternalDeviceBuffer implements XPUBuffer {
         return 0;
     }
 
-    /** The data starts at the address itself: a borrowed buffer has no header to skip. */
+    /** The data starts at the address itself. */
     @Override
     public long libraryAddress() {
         return toBuffer();

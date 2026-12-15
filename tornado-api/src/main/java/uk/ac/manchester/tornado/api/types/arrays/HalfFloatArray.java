@@ -26,8 +26,6 @@ import uk.ac.manchester.tornado.api.types.vectors.Half4;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-
 /**
  * This class represents an array of half floats (float16 types) stored in native memory. The half float data is stored in a {@link MemorySegment}, which represents a contiguous region of off-heap
  * memory. The class also encapsulates methods for setting and getting half float values, for initializing the half float array, and for converting the array to and from different representations.
@@ -39,10 +37,6 @@ public final class HalfFloatArray extends TornadoNativeArray {
     private TornadoMemorySegment segment;
 
     private long numberOfElements;
-
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -65,30 +59,23 @@ public final class HalfFloatArray extends TornadoNativeArray {
      */
     public HalfFloatArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        baseIndex = arrayHeaderSize / HALF_FLOAT_BYTES;
-        segmentByteSize = (long) numberOfElements * HALF_FLOAT_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * HALF_FLOAT_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link HalfFloatArray} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap half-float *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private HalfFloatArray(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / HALF_FLOAT_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, HALF_FLOAT_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -149,19 +136,20 @@ public final class HalfFloatArray extends TornadoNativeArray {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, HALF_FLOAT_BYTES);
         HalfFloatArray halfFloatArray = new HalfFloatArray(numElements);
-        MemorySegment.copy(segment, 0, halfFloatArray.segment.getSegment(), (long) halfFloatArray.baseIndex * HALF_FLOAT_BYTES, byteSize);
+        MemorySegment.copy(segment, 0, halfFloatArray.segment.getSegment(), 0, byteSize);
         return halfFloatArray;
     }
 
     /**
-     * Creates a new instance of the {@link HalfFloatArray} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap half-float *header* and *data*.
-     * @return A new {@link HalfFloatArray} instance that wraps the given segment.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
+     *         number of elements
      */
-    public static HalfFloatArray fromSegmentShallow(MemorySegment segment) {
-        return new HalfFloatArray(segment);
+    public static HalfFloatArray wrap(MemorySegment segment) {
+        return new HalfFloatArray(checkWrappable(segment, HALF_FLOAT_BYTES));
     }
 
     /**
@@ -232,7 +220,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      *         The {@link HalfFloat} value to store at the specified index.
      */
     public void set(int index, HalfFloat value) {
-        segment.setAtIndex(index, value.getHalfFloatValue(), baseIndex);
+        segment.setAtIndex(index, value.getHalfFloatValue());
     }
 
     /**
@@ -244,7 +232,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      *         The {@link HalfFloat} value to store at the specified index.
      */
     public void set(long index, HalfFloat value) {
-        segment.setAtIndex(index, value.getHalfFloatValue(), baseIndex);
+        segment.setAtIndex(index, value.getHalfFloatValue());
     }
 
     /**
@@ -255,7 +243,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return
      */
     public HalfFloat get(int index) {
-        short halfFloatValue = segment.getShortAtIndex(index, baseIndex);
+        short halfFloatValue = segment.getShortAtIndex(index);
         return new HalfFloat(halfFloatValue);
     }
 
@@ -267,7 +255,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return
      */
     public HalfFloat get(long index) {
-        short halfFloatValue = segment.getShortAtIndex(index, baseIndex);
+        short halfFloatValue = segment.getShortAtIndex(index);
         return new HalfFloat(halfFloatValue);
     }
 
@@ -366,10 +354,10 @@ public final class HalfFloatArray extends TornadoNativeArray {
     public void init(HalfFloat value) {
         short bits = value.getHalfFloatValue();
         if (bits == 0) {
-            segment.fill(baseIndex, numberOfElements, HALF_FLOAT_BYTES, (byte) 0);
+            segment.fill(numberOfElements, HALF_FLOAT_BYTES, (byte) 0);
         } else if (numberOfElements > 0) {
-            segment.setAtIndex(0L, bits, baseIndex);
-            segment.replicateFirstElement(baseIndex, numberOfElements, HALF_FLOAT_BYTES);
+            segment.setAtIndex(0L, bits);
+            segment.replicateFirstElement(numberOfElements, HALF_FLOAT_BYTES);
         }
     }
 
@@ -395,37 +383,17 @@ public final class HalfFloatArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
-    }
-
-    /**
-     * Returns the underlying {@link MemorySegment} of the {@link HalfFloatArray} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link HalfFloatArray} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
         return segment.getSegment();
     }
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link HalfFloatArray} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link HalfFloatArray} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link HalfFloatArray} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 
     /**
@@ -451,7 +419,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * HALF_FLOAT_BYTES;
+        long sliceOffsetInBytes = (long) offset * HALF_FLOAT_BYTES;
         long sliceByteLength = (long) length * HALF_FLOAT_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         HalfFloatArray slice = fromSegment(sliceSegment);

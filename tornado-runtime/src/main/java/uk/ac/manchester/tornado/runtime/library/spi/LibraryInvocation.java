@@ -25,8 +25,8 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 /**
  * A single library-task call with its arguments already resolved by the
  * TornadoVM interpreter: reference arguments (off-heap arrays/tensors) carry
- * the address of their first data element in the TornadoVM-managed buffer
- * (past the array header), plus the native buffer object and the element's
+ * the address of their first data element in the TornadoVM-managed buffer,
+ * plus the native buffer object and the element's
  * byte offset inside it; primitive arguments carry their boxed value.
  */
 public final class LibraryInvocation {
@@ -69,7 +69,7 @@ public final class LibraryInvocation {
     }
 
     /**
-     * The address of the first data element (past the TornadoVM array header) of
+     * The address of the first data element of
      * a reference argument: a device pointer on CUDA, and a CPU address of the
      * shared-storage buffer on Metal. See {@code XPUBuffer.libraryAddress()}.
      */

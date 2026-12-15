@@ -22,13 +22,19 @@ package uk.ac.manchester.tornado.runtime.common;
 
 import static uk.ac.manchester.tornado.runtime.common.Tornado.getProperty;
 
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
-
-
 public class TornadoOptions {
 
     private static final String FALSE = "FALSE";
     private static final String TRUE = "TRUE";
+
+    static {
+        // Native arrays have no header any more, and their device buffers start at the allocation.
+        for (String removed : new String[] { "tornado.panama.objectHeader", "tornado.cuda.payloadAlignment", "tornado.hip.payloadAlignment" }) {
+            if (System.getProperty(removed) != null) {
+                System.err.println("[TornadoVM] -D" + removed + " is no longer supported and is ignored: native arrays have no header");
+            }
+        }
+    }
 
     /**
      * Default OpenCL Compiler Flags.
@@ -307,11 +313,6 @@ public class TornadoOptions {
      * configuration. False by default.
      */
     public static final boolean CONCURRENT_INTERPRETERS = Boolean.parseBoolean(System.getProperty("tornado.concurrent.devices", FALSE));
-
-    /**
-     * Panama Object Header in TornadoVM.
-     */
-    public static final long PANAMA_OBJECT_HEADER_SIZE = TornadoNativeArray.ARRAY_HEADER;
 
     /**
      * Option to define the maximum number of internal events related to OpenCL/CUDA events to keep alive.

@@ -28,7 +28,7 @@ public class NativeCommandQueue {
         return MetalObjects.mapOnDeviceMemoryRegion(destDevicePtr, srcDevicePtr);
     }
 
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
-        return MetalObjects.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeDataType, headerSize, sizeSource, sizeDest);
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
+        return MetalObjects.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeDataType, sizeSource, sizeDest);
     }
 }

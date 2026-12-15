@@ -25,7 +25,6 @@ import java.nio.ShortBuffer;
 import java.util.Arrays;
 
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /**
  * This class represents an array of shorts stored in native memory. The short data is stored in a {@link MemorySegment}, which represents a contiguous region of off-heap memory. The class also
@@ -36,9 +35,6 @@ public final class ShortArray extends TornadoNativeArray {
     private static final int SHORT_BYTES = 2;
     private TornadoMemorySegment segment;
     private long numberOfElements;
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -61,31 +57,23 @@ public final class ShortArray extends TornadoNativeArray {
      */
     public ShortArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        assert arrayHeaderSize >= 4;
-        baseIndex = arrayHeaderSize / SHORT_BYTES;
-        segmentByteSize = (long) numberOfElements * SHORT_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * SHORT_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link ShortArray} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap short *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private ShortArray(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / SHORT_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, SHORT_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
 
     }
 
@@ -146,19 +134,20 @@ public final class ShortArray extends TornadoNativeArray {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, SHORT_BYTES);
         ShortArray shortArray = new ShortArray(numElements);
-        MemorySegment.copy(segment, 0, shortArray.segment.getSegment(), (long) shortArray.baseIndex * SHORT_BYTES, byteSize);
+        MemorySegment.copy(segment, 0, shortArray.segment.getSegment(), 0, byteSize);
         return shortArray;
     }
 
     /**
-     * Creates a new instance of the {@link ShortArray} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap short *header* and *data*.
-     * @return A new {@link ShortArray} instance that wraps the given segment.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
+     *         number of elements
      */
-    public static ShortArray fromSegmentShallow(MemorySegment segment) {
-        return new ShortArray(segment);
+    public static ShortArray wrap(MemorySegment segment) {
+        return new ShortArray(checkWrappable(segment, SHORT_BYTES));
     }
 
     /**
@@ -228,7 +217,7 @@ public final class ShortArray extends TornadoNativeArray {
      *         The short value to store at the specified index.
      */
     public void set(int index, short value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -240,7 +229,7 @@ public final class ShortArray extends TornadoNativeArray {
      *         The short value to store at the specified index.
      */
     public void set(long index, short value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -251,7 +240,7 @@ public final class ShortArray extends TornadoNativeArray {
      * @return
      */
     public short get(int index) {
-        return segment.getShortAtIndex(index, baseIndex);
+        return segment.getShortAtIndex(index);
     }
 
     /**
@@ -262,7 +251,7 @@ public final class ShortArray extends TornadoNativeArray {
      * @return
      */
     public short get(long index) {
-        return segment.getShortAtIndex(index, baseIndex);
+        return segment.getShortAtIndex(index);
     }
 
     /**
@@ -286,10 +275,10 @@ public final class ShortArray extends TornadoNativeArray {
      */
     public void init(short value) {
         if (value == 0) {
-            segment.fill(baseIndex, numberOfElements, SHORT_BYTES, (byte) 0);
+            segment.fill(numberOfElements, SHORT_BYTES, (byte) 0);
         } else if (numberOfElements > 0) {
-            segment.setAtIndex(0L, value, baseIndex);
-            segment.replicateFirstElement(baseIndex, numberOfElements, SHORT_BYTES);
+            segment.setAtIndex(0L, value);
+            segment.replicateFirstElement(numberOfElements, SHORT_BYTES);
         }
     }
 
@@ -315,37 +304,17 @@ public final class ShortArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
-    }
-
-    /**
-     * Returns the underlying {@link MemorySegment} of the {@link ShortArray} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link ShortArray} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
         return segment.getSegment();
     }
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link ShortArray} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link ShortArray} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link ShortArray} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 
     /**
@@ -371,7 +340,7 @@ public final class ShortArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * SHORT_BYTES;
+        long sliceOffsetInBytes = (long) offset * SHORT_BYTES;
         long sliceByteLength = (long) length * SHORT_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         ShortArray slice = fromSegment(sliceSegment);

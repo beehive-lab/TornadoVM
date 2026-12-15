@@ -420,6 +420,11 @@ public final class CEmitter {
 
     private Result kernel(S.Kernel k) {
         elementTypes = k.elementTypes();
+        if (deviceFunction != null && k.params().stream().anyMatch(elementTypes::containsKey)) {
+            // A device function's parameters keep the types its descriptor gives them.
+            elementTypes = new HashMap<>(elementTypes);
+            k.params().forEach(elementTypes::remove);
+        }
         var used = new HashSet<String>();
         if (deviceFunction != null) {
             used.add(OUT); // the result pointer's name, taken first so that no parameter gets it
@@ -512,6 +517,16 @@ public final class CEmitter {
         header.append(")\n{\n");
 
         stringRowLines.forEach(l -> line(1, l));
+        // An array parameter is passed as bytes; one read as elements of a single type is declared
+        // typed once, as `float *a_data = (float *) a;`, and the body indexes that.
+        for (var p : k.params()) {
+            var element = elementTypes.get(p);
+            if (element != null) {
+                var data = cIdentifier(names.get(p) + "_data", used);
+                line(1, dataPointer(p, element) + data + " = (" + dataPointer(p, element) + ") " + names.get(p) + ";");
+                names.put(p, data);
+            }
+        }
         var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
         if (dynamicShared != null) {
             line(1, dynamicShared.declaration());
