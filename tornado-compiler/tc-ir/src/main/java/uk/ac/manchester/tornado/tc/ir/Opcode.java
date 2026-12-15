@@ -265,6 +265,25 @@ public sealed interface Opcode {
         }
     }
 
+    /**
+     * {@code ptr.index T %pointer[%index]}: the address of element {@code index} of an array of
+     * {@code T} at {@code pointer}, that is {@code pointer + sext(index) * sizeof(T)} bytes. The
+     * index is in elements, never negative for a Java array access, and cannot overflow once scaled.
+     * Kept until emission, it prints as {@code a[i]}: the structure an array access has in Java is
+     * not lowered to byte arithmetic and raised back.
+     */
+    record PointerIndex(Type element) implements Opcode {
+        @Override
+        public String mnemonic() {
+            return "ptr.index";
+        }
+
+        @Override
+        public boolean isPure() {
+            return true;
+        }
+    }
+
     record Load() implements Opcode {
         @Override
         public String mnemonic() {

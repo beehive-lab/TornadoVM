@@ -381,7 +381,7 @@ public class TcCompilerTest {
         var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.ParallelKernels", "vectorValue", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
         assertTrue(c.succeeded(), c.diagnostics().toString());
         // With math optimisations (the default) the products fuse into fmaf on CUDA.
-        assertTrue(c.source().contains("fmaf(*((float *) (v + 12LL)), 2.0f, fmaf(*((float *) v), 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
+        assertTrue(c.source().contains("fmaf(v_data[3], 2.0f, fmaf(v_data[0], 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
         assertTrue(c.source().contains("unsigned char *v"), c.source());
     }
 
