@@ -11,7 +11,7 @@ __kernel void maxReduction(__global long *_kernel_context, __constant uchar *_co
   // BLOCK 0
   ul_0  =  (ulong) input;
   ul_1  =  (ulong) result;
-  __local float adf_2[1024] __attribute__((aligned(16)));
+  __local float adf_2[1024];
   i_3  =  get_global_size(0);
   i_4  =  get_global_id(0);
   // BLOCK 1 MERGES [0 11 ]
