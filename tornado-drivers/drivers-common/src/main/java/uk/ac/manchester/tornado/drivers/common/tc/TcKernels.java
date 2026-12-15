@@ -133,7 +133,7 @@ public final class TcKernels {
             kernel = TcHook.settled(method, kernel);
         }
         var installed = install(installer, kernel);
-        // virtual devices install nothing and return null
+        // an installer that installs nothing returns null
         int maxThreads = installed != null ? installed.maxThreadsPerBlock() : Integer.MAX_VALUE;
         if (kernel.generic() && maxThreads < target.maxWorkGroupSize() && TcHook.unsettled(method, shared)) {
             // Code shared across tasks can need more registers than a task's own specialisation, and so
@@ -186,7 +186,7 @@ public final class TcKernels {
     /** Installs {@code kernel} and tells the installed code which hidden length arguments it takes. */
     private static TornadoInstalledCode install(Installer installer, TcHook.Kernel kernel) {
         var installed = installer.install(kernel.entryName(), kernel.source());
-        // virtual devices install nothing and return null
+        // an installer that installs nothing returns null
         if (installed != null) {
             installed.setLengthArguments(kernel.lengthArguments().stream().mapToInt(Integer::intValue).toArray());
         }

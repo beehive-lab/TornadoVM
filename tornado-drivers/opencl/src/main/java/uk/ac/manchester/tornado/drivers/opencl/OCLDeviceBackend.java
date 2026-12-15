@@ -22,8 +22,6 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl;
 
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
-
 /**
  * One OpenCL device as the runtime uses it: its device context and the TornadoVM memory regions on
  * it.
@@ -50,9 +48,7 @@ public final class OCLDeviceBackend {
         if (initialised) {
             return;
         }
-        if (!VIRTUAL_DEVICE_ENABLED) {
-            deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
-        }
+        deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
         initialised = true;
     }
 }

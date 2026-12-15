@@ -22,8 +22,6 @@
  */
 package uk.ac.manchester.tornado.drivers.hip;
 
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
-
 /**
  * One HIP device as the runtime uses it: its device context and the TornadoVM memory regions on
  * it.
@@ -50,10 +48,8 @@ public final class HIPDeviceBackend {
         if (initialised) {
             return;
         }
-        if (!VIRTUAL_DEVICE_ENABLED) {
-            deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
-            deviceContext.warmUp();
-        }
+        deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
+        deviceContext.warmUp();
         initialised = true;
     }
 }
