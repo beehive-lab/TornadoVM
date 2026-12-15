@@ -1189,6 +1189,256 @@ public class TileContext {
     /**
      * Joins two tiles along {@code axis}, {@code ct::cat}. Every other dimension has to match.
      */
+    // -------------------------------------------------------------------------------------
+    // Scalar operands
+    // -------------------------------------------------------------------------------------
+
+    /** {@code tile + scalar}: the scalar is converted to the tile's element type and broadcast. */
+    public Tile add(Tile a, double scalar) {
+        return map(a, v -> v + scalar);
+    }
+
+    /** {@code tile - scalar}. */
+    public Tile sub(Tile a, double scalar) {
+        return map(a, v -> v - scalar);
+    }
+
+    /** {@code tile * scalar}; for floating-point tiles the same as {@link #scale}. */
+    public Tile mul(Tile a, double scalar) {
+        return map(a, v -> v * scalar);
+    }
+
+    /** {@code tile / scalar}. */
+    public Tile div(Tile a, double scalar) {
+        return map(a, v -> v / scalar);
+    }
+
+    /** Elementwise maximum with a scalar, {@code ct::max(tile, scalar)} (e.g. ReLU with 0). */
+    public Tile maximum(Tile a, double scalar) {
+        return map(a, v -> Math.max(v, scalar));
+    }
+
+    /** Elementwise minimum with a scalar, {@code ct::min(tile, scalar)}. */
+    public Tile minimum(Tile a, double scalar) {
+        return map(a, v -> Math.min(v, scalar));
+    }
+
+    private Tile map(Tile a, java.util.function.DoubleUnaryOperator f) {
+        double[] values = a.getData().clone();
+        boolean integral = a.getDType() == DType.S32 || a.getDType() == DType.S8;
+        for (int i = 0; i < values.length; i++) {
+            double v = f.applyAsDouble(values[i]);
+            values[i] = integral ? (long) v : v;
+        }
+        return new Tile(a.getDType(), a.getShape(), values);
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Axis permutation
+    // -------------------------------------------------------------------------------------
+
+    /**
+     * Reorders the axes of a rank-2 tile, {@code ct::permute}: result axis {@code i} is input axis
+     * {@code axes[i]}. {@code permute(t, 1, 0)} is {@link #transpose}.
+     */
+    public Tile permute(Tile a, int axis0, int axis1) {
+        return permuteAxes(a, new int[] { axis0, axis1 });
+    }
+
+    /** Reorders the axes of a rank-3 tile, {@code ct::permute}. */
+    public Tile permute(Tile a, int axis0, int axis1, int axis2) {
+        return permuteAxes(a, new int[] { axis0, axis1, axis2 });
+    }
+
+    private Tile permuteAxes(Tile a, int[] order) {
+        int rank = a.getRank();
+        boolean[] seen = new boolean[rank];
+        if (order.length != rank) {
+            throw new IllegalArgumentException("[TileContext] permute needs " + rank + " axes for a rank-" + rank + " tile.");
+        }
+        for (int axis : order) {
+            if (axis < 0 || axis >= rank || seen[axis]) {
+                throw new IllegalArgumentException("[TileContext] permute needs each axis 0.." + (rank - 1) + " exactly once, got " + java.util.Arrays.toString(order) + ".");
+            }
+            seen[axis] = true;
+        }
+        int[] in = a.getShape();
+        int[] out = new int[rank];
+        for (int i = 0; i < rank; i++) {
+            out[i] = in[order[i]];
+        }
+        Tile result = Tile.allocate(a.getDType(), out);
+        int[] index = new int[rank];
+        int[] source = new int[rank];
+        int total = result.getData().length;
+        for (int linear = 0; linear < total; linear++) {
+            int rest = linear;
+            for (int axis = rank - 1; axis >= 0; axis--) {
+                index[axis] = rest % out[axis];
+                rest /= out[axis];
+            }
+            // Output axis k walks input axis order[k].
+            for (int k = 0; k < rank; k++) {
+                source[order[k]] = index[k];
+            }
+            int from = 0;
+            for (int k = 0; k < rank; k++) {
+                from = from * in[k] + source[k];
+            }
+            result.getData()[linear] = a.getData()[from];
+        }
+        return result;
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Gather and scatter: element indices instead of tile blocks
+    // -------------------------------------------------------------------------------------
+
+    /**
+     * Loads the elements of a rank-1 view at the positions in {@code index} (an S32 tile), a
+     * pointer-tile {@code ct::load}. The result has the index tile's shape. Unlike a partition load
+     * nothing is bounds-checked on the device: use {@link #gatherMasked} for indices that can fall
+     * outside the view.
+     */
+    public Tile gather(TensorView view, Tile index) {
+        return gatherAt(view, new Tile[] { index }, null, 0.0);
+    }
+
+    /**
+     * Loads {@code view[rows][columns]} of a rank-2 view; the two S32 index tiles broadcast against
+     * each other ({@code rows} of shape (m, 1) and {@code columns} of shape (1, n) address an m x n
+     * block, and swapping them in a {@link #scatter} transposes it).
+     */
+    public Tile gather(TensorView view, Tile rows, Tile columns) {
+        return gatherAt(view, new Tile[] { rows, columns }, null, 0.0);
+    }
+
+    /** {@link #gather(TensorView, Tile)} where {@code mask} (a PRED tile) is false reads {@code padding}. */
+    public Tile gatherMasked(TensorView view, Tile index, Tile mask, double padding) {
+        return gatherAt(view, new Tile[] { index }, mask, padding);
+    }
+
+    /** {@link #gather(TensorView, Tile, Tile)} where {@code mask} is false reads {@code padding}. */
+    public Tile gatherMasked(TensorView view, Tile rows, Tile columns, Tile mask, double padding) {
+        return gatherAt(view, new Tile[] { rows, columns }, mask, padding);
+    }
+
+    /** Stores {@code values} to the elements of a rank-1 view at the positions in {@code index}. */
+    public void scatter(TensorView view, Tile index, Tile values) {
+        scatterAt(view, new Tile[] { index }, values, null);
+    }
+
+    /** Stores {@code values} to {@code view[rows][columns]} of a rank-2 view. */
+    public void scatter(TensorView view, Tile rows, Tile columns, Tile values) {
+        scatterAt(view, new Tile[] { rows, columns }, values, null);
+    }
+
+    /** {@link #scatter(TensorView, Tile, Tile)} that skips the elements where {@code mask} is false. */
+    public void scatterMasked(TensorView view, Tile index, Tile values, Tile mask) {
+        scatterAt(view, new Tile[] { index }, values, mask);
+    }
+
+    /** {@link #scatter(TensorView, Tile, Tile, Tile)} that skips the elements where {@code mask} is false. */
+    public void scatterMasked(TensorView view, Tile rows, Tile columns, Tile values, Tile mask) {
+        scatterAt(view, new Tile[] { rows, columns }, values, mask);
+    }
+
+    private static void checkIndices(TensorView view, Tile[] indices) {
+        if (view.getRank() != indices.length) {
+            throw new IllegalArgumentException("[TileContext] " + indices.length + " index tile(s) for a rank-" + view.getRank() + " view.");
+        }
+        for (Tile index : indices) {
+            if (index.getDType() != DType.S32 && index.getDType() != DType.S8) {
+                throw new IllegalArgumentException("[TileContext] gather and scatter take S32 index tiles, got " + index.getDType() + ".");
+            }
+        }
+    }
+
+    /** The broadcast shape of the non-null tiles (CUDA Tile rules: equal ranks, extent 1 stretches). */
+    private static int[] shapeOf(Tile[] tiles) {
+        int[] shape = tiles[0].getShape().clone();
+        for (int t = 1; t < tiles.length; t++) {
+            if (tiles[t] == null) {
+                continue;
+            }
+            int[] other = tiles[t].getShape();
+            if (other.length != shape.length) {
+                throw new IllegalArgumentException("[TileContext] index and mask tiles must have the same rank.");
+            }
+            for (int i = 0; i < shape.length; i++) {
+                if (shape[i] != other[i] && shape[i] != 1 && other[i] != 1) {
+                    throw new IllegalArgumentException("[TileContext] dimension " + i + " does not broadcast: " + shape[i] + " against " + other[i] + ".");
+                }
+                shape[i] = Math.max(shape[i], other[i]);
+            }
+        }
+        return shape;
+    }
+
+    private static int elementIndex(TensorView view, Tile[] indices, int row, int column) {
+        if (indices.length == 1) {
+            int i = (int) broadcastRead(indices[0], row, column);
+            if (i < 0 || i >= view.getExtent(0)) {
+                return -1;
+            }
+            return view.linearIndexOf(0, i);
+        }
+        int r = (int) broadcastRead(indices[0], row, column);
+        int c = (int) broadcastRead(indices[1], row, column);
+        if (r < 0 || c < 0 || r >= view.getExtent(0) || c >= view.getExtent(1)) {
+            return -1;
+        }
+        return view.linearIndexOf(r, c);
+    }
+
+    private Tile gatherAt(TensorView view, Tile[] indices, Tile mask, double padding) {
+        checkIndices(view, indices);
+        Tile[] shaped = java.util.Arrays.copyOf(indices, indices.length + 1);
+        shaped[indices.length] = mask;
+        int[] shape = shapeOf(shaped);
+        if (shape.length > 2) {
+            throw new IllegalArgumentException("[TileContext] gather supports rank-1 and rank-2 index tiles.");
+        }
+        Tile result = Tile.allocate(view.getDType(), shape);
+        int rows = shape.length == 2 ? shape[0] : 1;
+        int columns = shape.length == 2 ? shape[1] : shape[0];
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                double value;
+                if (mask != null && broadcastRead(mask, row, column) == 0) {
+                    value = padding;
+                } else {
+                    int at = elementIndex(view, indices, row, column);
+                    if (at < 0) {
+                        throw new IndexOutOfBoundsException("[TileContext] gather index outside the view (use gatherMasked)");
+                    }
+                    value = view.readLinear(at);
+                }
+                result.getData()[row * columns + column] = value;
+            }
+        }
+        return result;
+    }
+
+    private void scatterAt(TensorView view, Tile[] indices, Tile values, Tile mask) {
+        checkIndices(view, indices);
+        int[] shape = values.getShape();
+        int rows = shape.length == 2 ? shape[0] : 1;
+        int columns = shape.length == 2 ? shape[1] : shape[0];
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                if (mask != null && broadcastRead(mask, row, column) == 0) {
+                    continue;
+                }
+                int at = elementIndex(view, indices, row, column);
+                if (at < 0) {
+                    throw new IndexOutOfBoundsException("[TileContext] scatter index outside the view (use scatterMasked)");
+                }
+                view.writeLinear(at, values.getData()[row * columns + column]);
+            }
+        }
+    }
+
     public Tile concat(Tile a, Tile b, int axis) {
         if (a.getRank() != b.getRank() || a.getRank() != 2) {
             throw new IllegalArgumentException("[TileContext] concat currently joins two rank-2 tiles.");

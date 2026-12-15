@@ -496,6 +496,13 @@ public class TcCompilerTest {
             var r = sum.source();
             assertTrue(r.contains("ct::tile<bool, ct::shape<1, 64>>") && r.contains(" > (float) 0.0") && r.contains("ct::select(") && r.contains("ct::sum(") && r.contains("1_ic)"), r);
             assertTrue(r.contains("ct::tile<float, ct::shape<1, 1>>"), r);
+            var gs = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gatherScatter", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(gs.succeeded(), gs.diagnostics().toString());
+            var s = gs.source();
+            assertTrue(s.contains("ct::load_masked(reinterpret_cast<float *>(in_data) + (ct::broadcast(") && s.contains("ct::shape<32, 64>{}) * (int) ("), s);
+            assertTrue(s.contains("ct::store_masked(reinterpret_cast<float *>(out_data) + ") && s.contains("ct::store(reinterpret_cast<float *>(out_data) + "), s);
+            assertTrue(s.contains("ct::permute(") && s.contains("ct::dimension_map<0, 1>{}") && s.contains(" + (float) (1.0)"), s);
+            assertTrue(s.contains("ct::full<ct::tile<float, ct::shape<32, 64>>>((float) ("), s);
         }
     }
 

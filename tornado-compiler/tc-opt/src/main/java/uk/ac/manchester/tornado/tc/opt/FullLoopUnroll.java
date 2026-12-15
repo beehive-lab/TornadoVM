@@ -108,7 +108,7 @@ public final class FullLoopUnroll implements Pass {
         }
         for (var b : List.of(header, body)) {
             for (var inst : b.insts()) {
-                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call || loadsOrMultipliesFragments(inst)) {
+                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call || loadsOrMultipliesFragments(inst) || loadsOrMultipliesTiles(inst)) {
                     return Optional.empty();
                 }
             }
@@ -212,6 +212,20 @@ public final class FullLoopUnroll implements Pass {
     private static boolean loadsOrMultipliesFragments(uk.ac.manchester.tornado.tc.ir.Inst inst) {
         return inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.fragment.load") || name.equals("tornado.fragment.mma"));
     }
+
+    /**
+     * A CUDA Tile load or multiply ({@code tile.load*}, {@code tile.mma}, {@code tile.binary.matmul}). The k-loop
+     * of a tile GEMM is left rolled for the tile compiler, which pipelines it; unrolled, a 64-step loop became 64
+     * straight-line mma (a 1024 GEMM with 64 x 64 x 16 tiles ran 1.8x slower and took nvcc 7 s on sm_89). The
+     * documented {@code -Dtornado.cuda.tile.unrollKLoop=true} unrolls it, which tile-api.rst measures faster for
+     * large tiles (128 x 128 x 64) on sm_86/89.
+     */
+    private static boolean loadsOrMultipliesTiles(uk.ac.manchester.tornado.tc.ir.Inst inst) {
+        return !UNROLL_TILE_K_LOOPS && inst.opcode() instanceof Opcode.Intrinsic(var name)
+                && (name.startsWith("tile.load") || name.equals("tile.mma") || name.equals("tile.binary.matmul"));
+    }
+
+    private static final boolean UNROLL_TILE_K_LOOPS = Boolean.getBoolean("tornado.cuda.tile.unrollKLoop");
 
     /** Whether {@code block} loads from or stores to a private array (an address derived from a private alloca). */
     private static boolean touchesPrivateArray(Block block) {

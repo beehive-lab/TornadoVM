@@ -90,6 +90,8 @@ public final class IntrinsicRegistry {
         pure("tornado.vector.insert", "a vector with one lane replaced", "lane");
         pure("tornado.vector.lane_at", "a lane by an index operand, until unrolling makes it constant");
         pure("tornado.vector.insert_at", "a lane replaced by an index operand, until unrolling makes it constant");
+        add("tornado.vector.load", EnumSet.of(Effect.READS), "a vector from consecutive elements of an array (operands: data, byte offset); one wide load where the address allows");
+        add("tornado.vector.store", EnumSet.of(Effect.WRITES), "a vector to consecutive elements of an array (operands: data, byte offset, vector); one wide store where the address allows");
         add("tornado.vector.store_param", EnumSet.of(Effect.WRITES), "writes a changed vector parameter back to its lanes in memory");
         // Synchronisation, warp and tensor-core operations.
         add("tornado.barrier.", EnumSet.of(Effect.CONVERGENT, Effect.READS, Effect.WRITES), "work-group barrier");
@@ -156,6 +158,10 @@ public final class IntrinsicRegistry {
         add("tile.store_masked", EnumSet.of(Effect.WRITES), "masked tile store");
         add("tile.atomic_store", EnumSet.of(Effect.WRITES, Effect.SIDE_EFFECT), "atomic tile store");
         add("tile.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "tile atomic read-modify-write");
+        add("tile.gather", EnumSet.of(Effect.READS), "tile load from element indices of a tensor view", "rank");
+        add("tile.gather_masked", EnumSet.of(Effect.READS), "masked tile load from element indices", "rank");
+        add("tile.scatter", EnumSet.of(Effect.WRITES), "tile store to element indices of a tensor view", "rank");
+        add("tile.scatter_masked", EnumSet.of(Effect.WRITES), "masked tile store to element indices", "rank");
         pure("tile.", "tile values, views and arithmetic (CUDA Tile)");
         // Frontend markers that never reach code generation.
         add("tc.vector_param_unchanged", EnumSet.of(Effect.SIDE_EFFECT), "frontend check: a device function must not change a vector argument");

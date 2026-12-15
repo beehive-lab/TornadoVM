@@ -24,7 +24,7 @@ import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 
-/** CUDA Tile kernels: a GEMM with a loop-carried accumulator, and a masked row reduction. */
+/** CUDA Tile kernels: a GEMM with a loop-carried accumulator, a masked row reduction, and element gather/scatter. */
 public final class TileKernels {
 
     private TileKernels() {
@@ -47,5 +47,17 @@ public final class TileKernels {
         Tile x = iv.load(tc.bidX(), 0);
         Tile kept = tc.select(tc.greaterThan(x, 0.0), x, tc.zeros(DType.F32, 1, 64));
         ov.store(tc.sum(kept, 1), tc.bidX(), 0);
+    }
+
+    /** Gather two rows of a strided-free view by index, add a scalar, scatter where the mask holds. */
+    public static void gatherScatter(TileContext tc, FloatArray in, FloatArray out, int m, int n) {
+        var iv = tc.view(in, m, n);
+        var ov = tc.view(out, m, n);
+        Tile rows = tc.reshape(tc.add(tc.iota(DType.S32, 32), tc.bidX() * 32), 32, 1);
+        Tile cols = tc.iota(DType.S32, 1, 64);
+        Tile inside = tc.lessThan(rows, m);
+        Tile v = tc.gatherMasked(iv, rows, cols, inside, 0.0);
+        tc.scatterMasked(ov, cols, rows, tc.permute(tc.add(v, 1.0), 0, 1), inside);
+        tc.scatter(ov, rows, cols, tc.full(DType.F32, tc.bidX() * 2.0, 32, 64));
     }
 }
