@@ -42,12 +42,12 @@ public final class CuDnn {
     /**
      * Makes FP32 convolutions (forward, backward and fused) run in FP32 arithmetic: cuDNN's TF32
      * tensor-core algorithms are excluded ({@code CUDNN_FMA_MATH} for the classic API, no
-     * tensor-core engines for the fused graph). The same as {@code -Dtornado.cudnn.fp32Math=fma};
+     * tensor-core engines for the fused graph). The same as {@code -Dtornado.cudnn.fp32.math=fma};
      * applies to plans created afterwards. By default cuDNN may run FP32 convolutions as TF32 on
      * Ampere and later GPUs. No effect on FP16 convolutions.
      */
     public static void setStrictFp32(boolean strict) {
-        System.setProperty("tornado.cudnn.fp32Math", strict ? "fma" : "default");
+        System.setProperty("tornado.cudnn.fp32.math", strict ? "fma" : "default");
     }
 
     /**

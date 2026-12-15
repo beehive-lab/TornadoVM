@@ -223,7 +223,7 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
             }
             if (plan == 0) {
                 throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDNN takes no fused convolution for (n, c, h, w, k, r, s, pad, stride, epilogue, plans) = " + planKey
-                        + (strict ? " that runs in FP32 arithmetic (tornado.cudnn.fp32Math=fma excludes TF32 tensor-core engines)"
+                        + (strict ? " that runs in FP32 arithmetic (tornado.cudnn.fp32.math=fma excludes TF32 tensor-core engines)"
                                 : " (requires libtornado-cudnn built against CUDA 12.0+; the reason is printed above)"));
             }
             context.growWorkspace(CuDnnNativeLib.convFusedPlanWorkspaceBytes(plan));
@@ -343,7 +343,7 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
             if (plan == 0 && strict) {
                 // as for the fused path: no algorithm for this shape, not a failure
                 throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDNN has no convolution algorithm for " + planKey
-                        + " that runs in FP32 arithmetic (tornado.cudnn.fp32Math=fma excludes TF32 tensor-core algorithms)");
+                        + " that runs in FP32 arithmetic (tornado.cudnn.fp32.math=fma excludes TF32 tensor-core algorithms)");
             }
             if (plan == 0) {
                 throw new TornadoRuntimeException("[ERROR] cuDNN convolution plan creation failed for " + planKey);

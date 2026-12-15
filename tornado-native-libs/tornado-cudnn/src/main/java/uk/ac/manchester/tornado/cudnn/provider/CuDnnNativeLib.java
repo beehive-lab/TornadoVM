@@ -481,7 +481,7 @@ final class CuDnnNativeLib {
     }
 
     /**
-     * Whether FP32 convolutions must run in FP32 arithmetic ({@code -Dtornado.cudnn.fp32Math=fma}, or
+     * Whether FP32 convolutions must run in FP32 arithmetic ({@code -Dtornado.cudnn.fp32.math=fma}, or
      * {@link uk.ac.manchester.tornado.cudnn.CuDnn#setStrictFp32}): read when a plan is created. By
      * default cuDNN may run them as TF32 on Ampere and later GPUs.
      */

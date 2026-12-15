@@ -50,7 +50,7 @@ public final class LibraryFlags {
             .defaultValue("default") //
             .description("FP32 convolutions: `fma` runs them in FP32 arithmetic; `default` lets cuDNN use TF32 where the device has it. "
                     + "For one program, use `CuDnn.setStrictFp32`.") //
-            .category(CATEGORY).deprecatedKey("tornado.cudnn.fp32Math", NEXT_RELEASE).build();
+            .category(CATEGORY).dynamic().deprecatedKey("tornado.cudnn.fp32Math", NEXT_RELEASE).build();
 
     public static final Option<String> TIER = Option.choice("tornado.lib.tier", "auto", "portable") //
             .defaultValue("auto") //
