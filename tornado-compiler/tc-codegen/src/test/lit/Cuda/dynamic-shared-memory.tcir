@@ -22,10 +22,7 @@ kernel @big(%out: ptr<global>, %i: i32) -> void {
   %floats = alloca.shared f32[8192] : ptr<shared>
   %flags = alloca.shared i32[3] : ptr<shared>
   %ints = alloca.shared i32[8192] : ptr<shared>
-  %four = const 4 : i64
-  %wide = sext %i : i64
-  %off = mul %wide, %four : i64
-  %f = ptr.offset %floats, %off : ptr<shared>
+  %f = ptr.index f32 %floats[%i] : ptr<shared>
   %x = load %f : f32
   store %out, %x
   ret

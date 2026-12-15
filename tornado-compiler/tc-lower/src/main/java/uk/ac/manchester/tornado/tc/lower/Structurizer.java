@@ -552,50 +552,13 @@ public final class Structurizer {
                 element = indexed;
                 continue;
             }
-            if (!(user.opcode() instanceof Opcode.PointerOffset) || user.operand(0) != data || stride(user.operand(1)) <= 0) {
-                return Optional.empty();
-            }
-            for (var access : user.users()) {
-                var type = switch (access.opcode()) {
-                    case Opcode.Load l -> access.type();
-                    case Opcode.Store s -> access.operand(0) == user ? access.operand(1).type() : null;
-                    default -> null;
-                };
-                if (type == null || (element != null && !element.equals(type)) || sizeOf(type) != stride(user.operand(1))) {
-                    return Optional.empty();
-                }
-                element = type;
-            }
+            return Optional.empty();
         }
         return Optional.ofNullable(element);
     }
 
     private boolean isArrayParameter(Value value) {
         return function.kind() == Function.Kind.KERNEL && value instanceof BlockArg && value.type() instanceof Type.PointerType && function.params().stream().anyMatch(p -> p == value);
-    }
-
-    /** {@code S} when {@code offset} is {@code sext(i) * S}, {@code i * S} or {@code sext(i)} (S = 1); else -1. */
-    static long stride(Value offset) {
-        if (offset instanceof Inst mul && mul.opcode() instanceof Opcode.Binary(var op) && op == Opcode.BinaryOp.MUL && mul.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var s)) {
-            return s;
-        }
-        if (offset instanceof Inst sext && sext.opcode() instanceof Opcode.Convert(var op) && op == Opcode.ConvertOp.SEXT) {
-            return 1;
-        }
-        return -1;
-    }
-
-    static int sizeOf(Type type) {
-        if (type instanceof Type.VectorType(var element, var length)) {
-            // A vector access is not an element access of its lane type: vec<4 x f32> is 16 bytes.
-            return sizeOf(element) * length;
-        }
-        return switch (type.text()) {
-            case "i8", "i1" -> 1;
-            case "i16", "f16", "bf16" -> 2;
-            case "i64", "f64" -> 8;
-            default -> 4;
-        };
     }
 
     private S.Expr expr(Value value) {
@@ -609,7 +572,6 @@ public final class Structurizer {
             if (isInline(inst)) {
                 var op = new S.Op(inst, inst.operands().stream().map(this::expr).toList());
                 return switch (inst.opcode()) {
-                    case Opcode.PointerOffset p -> elementAddress(inst, op);
                     case Opcode.PointerIndex(var element) -> op.operands().get(0) instanceof S.VarRef || op.operands().get(0) instanceof S.AllocaRef
                             ? new S.ElementAddress(op, op.operands().get(0), op.operands().get(1), element) : op;
                     default -> op;
@@ -617,43 +579,6 @@ public final class Structurizer {
             }
         }
         return new S.VarRef(variable(value));
-    }
-
-    /**
-     * {@code base + offset} as element {@code i} of {@code base}, when {@code base} is a typed data
-     * pointer or a local array of T and the offset is {@code sext(i) * sizeof(T)}, {@code i *
-     * sizeof(T)}, {@code sext(i)} for bytes, or a constant multiple of the size; else the plain address.
-     */
-    private S.Expr elementAddress(Inst address, S.Op op) {
-        var base = address.operand(0);
-        var element = base instanceof Inst b && b.opcode() instanceof Opcode.Alloca(var space, var e, var count) ? Optional.of(e) : elementTypeOf(base);
-        if (element.isEmpty() || !(op.operands().get(0) instanceof S.VarRef || op.operands().get(0) instanceof S.AllocaRef)) {
-            return op;
-        }
-        var index = elementIndex(address.operand(1), sizeOf(element.get()));
-        return index.<S.Expr> map(i -> new S.ElementAddress(op, op.operands().get(0), i, element.get())).orElse(op);
-    }
-
-    /** The element index a byte offset spells for elements of {@code size} bytes (the offset's arithmetic printed inline). */
-    private Optional<S.Expr> elementIndex(Value offset, int size) {
-        if (!(offset instanceof Inst o)) {
-            return Optional.empty();
-        }
-        if (o.opcode() instanceof Opcode.ConstInt(var bytes)) {
-            // A constant byte offset (an unrolled index): `r + 8` with 4-byte elements is r[2].
-            return bytes % size == 0 ? Optional.of(new S.Const(new Inst(new Opcode.ConstInt(bytes / size), Type.I32))) : Optional.empty();
-        }
-        if (!isInline(o)) {
-            return Optional.empty();
-        }
-        if (o.opcode() instanceof Opcode.Binary(var op) && op == Opcode.BinaryOp.MUL && o.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var s) && s == size) {
-            var i = o.operand(0);
-            return Optional.of(i instanceof Inst x && isInline(x) && x.opcode() instanceof Opcode.Convert(var conv) && conv == Opcode.ConvertOp.SEXT ? expr(x.operand(0)) : expr(i));
-        }
-        if (size == 1 && o.opcode() instanceof Opcode.Convert(var conv) && conv == Opcode.ConvertOp.SEXT) {
-            return Optional.of(expr(o.operand(0)));
-        }
-        return Optional.empty();
     }
 
     private S.Var variable(Value value) {
