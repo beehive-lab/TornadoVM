@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.internal.options;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -35,4 +36,11 @@ public interface OptionSource {
      * @return every key this source configures, used to report unknown and removed options
      */
     Set<String> keys();
+
+    /**
+     * @return the sources this one consults, highest precedence first; a single source is its own only layer
+     */
+    default List<OptionSource> layers() {
+        return List.of(this);
+    }
 }

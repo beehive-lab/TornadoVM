@@ -21,12 +21,15 @@
 package uk.ac.manchester.tornado.runtime.common;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import uk.ac.manchester.tornado.api.TornadoSetting;
 import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.internal.options.PropertiesFileSource;
+import uk.ac.manchester.tornado.api.options.Option;
 
 /**
  * Access to TornadoVM's configuration through {@link uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider}. Reads
@@ -70,15 +73,25 @@ public final class Tornado implements TornadoSetting {
     }
 
     /**
-     * Adds the properties of a file that are not already set, as if they had been given with {@code -D}.
+     * Adds the properties of a file that are not already set, as if they had been given with {@code -D}. An option
+     * already set with {@code -D} under any of its names keeps that setting.
      */
     @Override
     public void loadTornadoProperty(String filename) {
         PropertiesFileSource file = PropertiesFileSource.load(Path.of(filename), OptionResolver::warn);
+        OptionRegistry registry = OptionRegistry.catalog();
         for (String key : file.keys()) {
-            if (System.getProperty(key) == null) {
+            List<String> names = registry.find(key).map(Tornado::names).orElse(List.of(key));
+            if (names.stream().allMatch(name -> System.getProperty(name) == null)) {
                 file.lookup(key).ifPresent(value -> System.setProperty(key, value));
             }
         }
+    }
+
+    private static List<String> names(Option<?> option) {
+        List<String> names = new ArrayList<>();
+        names.add(option.key());
+        option.deprecations().forEach(deprecated -> names.add(deprecated.key()));
+        return names;
     }
 }

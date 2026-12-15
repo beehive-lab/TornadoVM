@@ -136,10 +136,25 @@ public final class OptionResolver {
         return text(option.key(), option.deprecations());
     }
 
+    /**
+     * The text of a key or of one of its former names. Layers are searched in order and each layer is searched for
+     * every name before the next, so that a former name passed with {@code -D} beats the current name set in a
+     * properties file.
+     */
     private Optional<String> text(String key, List<DeprecatedKey> deprecations) {
-        Optional<String> text = source.lookup(key);
+        for (OptionSource layer : source.layers()) {
+            Optional<String> text = text(layer, key, deprecations);
+            if (text.isPresent()) {
+                return text;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<String> text(OptionSource layer, String key, List<DeprecatedKey> deprecations) {
+        Optional<String> text = layer.lookup(key);
         for (DeprecatedKey deprecated : deprecations) {
-            Optional<String> old = source.lookup(deprecated.key());
+            Optional<String> old = layer.lookup(deprecated.key());
             if (old.isEmpty()) {
                 continue;
             }
@@ -166,23 +181,76 @@ public final class OptionResolver {
 
     /**
      * @return the value the option is set to, ignoring its default
+     * @throws InvalidOptionValueException
+     *     if the option is set to text its type does not accept
      */
     public <T> Optional<T> find(Option<T> option) {
         return text(option).flatMap(text -> parse(option.key(), option.parser(), text));
     }
 
     /**
+     * As {@link #resolve}, but an option set to text its type does not accept is reported once and takes its
+     * default, as TornadoVM did before options were typed.
+     */
+    public <T> T value(Option<T> option) {
+        return valueIfSet(option).or(option::defaultValue).orElseThrow(() -> new IllegalStateException("Option " + option.key() + " is not set and has no default"));
+    }
+
+    /**
+     * As {@link #find}, but an option set to text its type does not accept is reported once and is taken as unset.
+     */
+    public <T> Optional<T> valueIfSet(Option<T> option) {
+        try {
+            return find(option);
+        } catch (InvalidOptionValueException e) {
+            reportInvalid(e);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Reports, once per key, a value that is ignored because its type does not accept it.
+     */
+    public void reportInvalid(InvalidOptionValueException error) {
+        reportOnce("invalid:" + error.getKey(), error.getMessage() + ". The value is ignored and the default is used.");
+    }
+
+    /**
      * @return the value set for the task, or else the option's global fallback
      */
     public <T> Optional<T> lookup(TaskOption<T> option, String id) {
-        Optional<T> value = resolveTask(option, id);
+        Optional<T> value = lenient(() -> resolveTask(option, id));
         if (value.isEmpty()) {
-            value = option.globalFallbackKey().flatMap(key -> {
-                List<DeprecatedKey> deprecated = option.deprecations().stream().map(d -> new DeprecatedKey("tornado." + d.key(), d.dropIn())).toList();
-                return text(key, deprecated).flatMap(text -> parse(key, option.parser(), text));
-            });
+            value = lenient(() -> globalFallback(option));
         }
         return value;
+    }
+
+    /**
+     * As {@link #lookup}, but a value its type does not accept is thrown rather than reported.
+     *
+     * @throws InvalidOptionValueException
+     *     if the key for the task, or else the global fallback, is set to text the option does not accept
+     */
+    <T> Optional<T> lookupStrictly(TaskOption<T> option, String id) {
+        Optional<T> value = resolveTask(option, id);
+        return value.isPresent() ? value : globalFallback(option);
+    }
+
+    private <T> Optional<T> globalFallback(TaskOption<T> option) {
+        return option.globalFallbackKey().flatMap(key -> {
+            List<DeprecatedKey> deprecated = option.deprecations().stream().map(d -> new DeprecatedKey("tornado." + d.key(), d.dropIn())).toList();
+            return text(key, deprecated).flatMap(text -> parse(key, option.parser(), text));
+        });
+    }
+
+    private <T> Optional<T> lenient(java.util.function.Supplier<Optional<T>> read) {
+        try {
+            return read.get();
+        } catch (InvalidOptionValueException e) {
+            reportInvalid(e);
+            return Optional.empty();
+        }
     }
 
     public boolean isSetFor(TaskOption<?> option, String id) {

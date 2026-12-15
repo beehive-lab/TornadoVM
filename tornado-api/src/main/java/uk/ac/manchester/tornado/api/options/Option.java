@@ -121,20 +121,19 @@ public final class Option<T> {
     }
 
     /**
-     * @return the value of this option, from {@link OptionResolver#global()}
-     * @throws InvalidOptionValueException
-     *     if the option is set to text its type does not accept
+     * @return the value of this option, from {@link OptionResolver#global()}; its default when it is set to text its
+     *     type does not accept, which is reported once
      * @throws IllegalStateException
      *     if the option has no default and is not set; use {@link #find()} for such options
      */
     public T get() {
         OptionResolver resolver = OptionResolver.global();
         if (dynamic) {
-            return resolver.resolve(this);
+            return resolver.value(this);
         }
         Resolved<T> memo = resolved;
         if (memo == null || memo.resolver() != resolver) {
-            memo = new Resolved<>(resolver, resolver.resolve(this));
+            memo = new Resolved<>(resolver, resolver.value(this));
             resolved = memo;
         }
         return memo.value();
@@ -158,10 +157,11 @@ public final class Option<T> {
     }
 
     /**
-     * @return the value the option is set to, ignoring the default
+     * @return the value the option is set to, ignoring the default; empty when it is set to text its type does not
+     *     accept, which is reported once
      */
     public Optional<T> find() {
-        return OptionResolver.global().find(this);
+        return OptionResolver.global().valueIfSet(this);
     }
 
     /**

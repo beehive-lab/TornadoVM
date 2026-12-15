@@ -32,7 +32,6 @@ import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.internal.options.OptionDiagnostic;
 import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
-import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
@@ -54,11 +53,10 @@ public final class TornadoCoreRuntime implements TornadoRuntime {
 
     /**
      * Warns about every {@code -Dtornado.*} option that is unknown (with the closest existing one), removed,
-     * deprecated, or set under both its names; then parses every option that is set, so that a bad value stops
-     * TornadoVM here rather than when the option is first read.
-     *
-     * @throws InvalidOptionValueException
-     *     for the first option set to a value its type does not accept, after every such option is reported
+     * deprecated, or set under both its names; then parses every option that is set, so that a value its type
+     * does not accept is reported here rather than when the option is first read. Such a value is ignored and the
+     * option takes its default, as before options were typed, so a mistyped flag of a backend that is not even
+     * loaded does not stop TornadoVM.
      */
     private static void reportOptionProblems() {
         OptionResolver resolver = OptionResolver.global();
@@ -68,11 +66,7 @@ public final class TornadoCoreRuntime implements TornadoRuntime {
             // The resolver warns about a deprecated key when it reads it; report each once.
             resolver.reportOnce(diagnostic.key(), diagnostic.message());
         }
-        List<InvalidOptionValueException> errors = registry.validate(resolver.source());
-        if (!errors.isEmpty()) {
-            errors.forEach(error -> System.err.println("[TornadoVM] ERROR: " + error.getMessage()));
-            throw errors.get(0);
-        }
+        registry.validate(resolver.source()).forEach(resolver::reportInvalid);
     }
 
     private TornadoAcceleratorBackend createBackend(TornadoBackendProvider provider) {

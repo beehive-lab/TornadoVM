@@ -199,4 +199,34 @@ public class OptionResolverTest {
             System.clearProperty("tornado.test.live");
         }
     }
+
+    @Test
+    public void deprecatedKeyOnTheCommandLineWinsOverTheCurrentKeyInAFile() {
+        OptionResolver resolver = resolver(MapSource.of("tornado.testFlag", "true"), MapSource.of("tornado.test.flag", "false"));
+        assertTrue(resolver.resolve(FLAG));
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("-Dtornado.testFlag is deprecated"), warnings.get(0));
+    }
+
+    @Test
+    public void deprecatedTaskSuffixOnTheCommandLineWinsOverTheCurrentSuffixInAFile() {
+        assertEquals(Optional.of(8), resolver(MapSource.of("s0.t0.test.oldName", "8"), MapSource.of("s0.t0.test.renamed", "4")).lookup(RENAMED, "s0.t0"));
+    }
+
+    @Test
+    public void invalidValueIsReportedOnceAndTakesTheDefault() {
+        OptionResolver resolver = resolver(MapSource.of("tornado.test.number", "seven"));
+        assertEquals(7, resolver.value(NUMBER));
+        assertEquals(Optional.empty(), resolver.valueIfSet(NUMBER));
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).startsWith("Invalid value 'seven' for -Dtornado.test.number: expected int"), warnings.get(0));
+        assertTrue(warnings.get(0).endsWith("The value is ignored and the default is used."), warnings.get(0));
+    }
+
+    @Test
+    public void invalidPerTaskValueIsReportedAndTakesTheGlobalFallback() {
+        OptionResolver resolver = resolver(MapSource.of("s0.t0.test.block", "wide", "tornado.test.block", "64"));
+        assertEquals(Optional.of(64), resolver.lookup(BLOCK, "s0.t0"));
+        assertEquals(1, warnings.size());
+    }
 }

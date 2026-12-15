@@ -168,7 +168,9 @@ public final class OptionRegistry {
                 diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.REMOVED, String.format("-D%s was removed and is ignored. %s", key, removedOption.reason())));
             } else if (deprecated != null) {
                 String current = knownKeys.get(key);
-                Optional<String> currentText = source.lookup(current);
+                // As the resolver reads them: the first layer that sets either name decides
+                Optional<String> currentText = source.layers().stream().filter(layer -> layer.lookup(current).isPresent() || layer.lookup(key).isPresent()).findFirst()
+                        .flatMap(layer -> layer.lookup(current));
                 if (currentText.isEmpty()) {
                     diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.DEPRECATED, OptionResolver.deprecationMessage(key, current, deprecated.dropIn())));
                 } else if (!currentText.equals(source.lookup(key))) {
@@ -230,7 +232,7 @@ public final class OptionRegistry {
         for (TaskOption<?> taskOption : taskOptions) {
             try {
                 // Any id: with no per-task key set, only the global fallback is parsed.
-                quiet.lookup(taskOption, "\0");
+                quiet.lookupStrictly(taskOption, "\0");
             } catch (InvalidOptionValueException e) {
                 errors.add(e);
             }

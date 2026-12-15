@@ -45,6 +45,11 @@ public final class LayeredSource implements OptionSource {
     }
 
     @Override
+    public List<OptionSource> layers() {
+        return layers.stream().flatMap(layer -> layer.layers().stream()).toList();
+    }
+
+    @Override
     public Set<String> keys() {
         Set<String> keys = new TreeSet<>();
         layers.forEach(layer -> keys.addAll(layer.keys()));
