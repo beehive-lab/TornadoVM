@@ -22,7 +22,6 @@ package uk.ac.manchester.tornado.runtime.interpreter;
 
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
@@ -80,7 +79,7 @@ final class LibraryTaskLauncher {
      * @return the event of a marker after the call, or {@link EventLists#NO_EVENT} when neither
      *     dependencies nor the profiler need one
      */
-    int launch(StringBuilder log, LibraryTask task, Arguments arguments, int dependencySlot, long batchThreads, int[] waitList, boolean useDependencies) {
+    int launch(BytecodeTrace log, LibraryTask task, Arguments arguments, int dependencySlot, long batchThreads, int[] waitList, boolean useDependencies) {
         if (batchThreads != 0) {
             throw new TornadoRuntimeException("Batch processing (withBatch) is not supported for library task %s".formatted(task.getId()));
         }
@@ -98,9 +97,8 @@ final class LibraryTaskLauncher {
         final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
         final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, device, planId);
 
-        if (TornadoOptions.LOG_BYTECODES()) {
-            log.append(executionGraphs.logIndent());
-            DebugInterpreter.logLaunchTask(task, device, batchThreads, 0, dependencySlot, log);
+        if (log != null) {
+            log.launch(task, batchThreads, 0, dependencySlot);
         }
 
         // The CUDA-C backend does not expose device-event timestamps yet, so the call is timed on
