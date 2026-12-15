@@ -7,6 +7,7 @@ open module tornado.unittests {
     requires tornado.cublas;
     requires tornado.clblast;
     requires tornado.curand;
+    requires tornado.nvcomp;
     requires tornado.cufft;
     requires tornado.nccl;
     requires tornado.cudnn;
@@ -30,6 +31,7 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.cublas;
     exports uk.ac.manchester.tornado.unittests.clblast;
     exports uk.ac.manchester.tornado.unittests.curand;
+    exports uk.ac.manchester.tornado.unittests.nvcomp;
     exports uk.ac.manchester.tornado.unittests.nvtx;
     exports uk.ac.manchester.tornado.unittests.cufft;
     exports uk.ac.manchester.tornado.unittests.dnn;
