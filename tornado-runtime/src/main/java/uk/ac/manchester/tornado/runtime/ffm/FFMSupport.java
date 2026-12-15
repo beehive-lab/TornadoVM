@@ -385,7 +385,9 @@ public final class FFMSupport {
      */
     public static Arena sharedArena() {
         if (System.getProperty("org.graalvm.nativeimage.imagecode") == null) {
+            // Checkstyle: allow shared arena (the one place that may create it, on the JVM only)
             return Arena.ofShared();
+            // Checkstyle: end shared arena
         }
         return new AutoArena();
     }

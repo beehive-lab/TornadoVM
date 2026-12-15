@@ -12,7 +12,7 @@ __kernel void TestVirtualDeviceKernel_maxReduction(__global long *_kernel_contex
 {
   __global float *input_data = (__global float *) input;
   __global float *result_data = (__global float *) result;
-  __local float reduce_scratch[1024] __attribute__((aligned(16)));
+  __local float reduce_scratch[1024];
   long v3, v6, v12;
   int i, lid_x, active, half_;
   float acc, partial;

@@ -63,6 +63,7 @@ import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.portable.parquet.HostColumns.TypeId;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
 /**
  * {@code readParquetColumns} decoded on the device, after cuDF's Parquet reader: the host reads the
@@ -1161,7 +1162,7 @@ final class GpuParquetReader {
             return;
         }
         // the column chunks stay mapped until the read is done
-        try (Arena maps = Arena.ofShared()) {
+        try (Arena maps = FFMSupport.sharedArena()) {
             readMapped(maps, context, decompressor, stream, tasks, specs, columns, kinds, rows, stride, outInt32, outInt64, outFp64, outValid, nullable);
         }
     }
@@ -1193,7 +1194,7 @@ final class GpuParquetReader {
     /** Maps and parses every chunk of {@code tasks} and decompresses every page on the host, in parallel, into staging. */
     static Prepared hostStage(List<ChunkTask> tasks, Spec[] specs, Staging staging, Runnable release) {
         long t0 = System.nanoTime();
-        try (Arena maps = Arena.ofShared()) {
+        try (Arena maps = FFMSupport.sharedArena()) {
             RawChunk[] chunks = new RawChunk[tasks.size()];
             try {
                 java.util.stream.IntStream.range(0, tasks.size()).parallel().forEach(i -> chunks[i] = readRaw(tasks.get(i), maps));
@@ -1242,7 +1243,7 @@ final class GpuParquetReader {
     private static MemorySegment contextStaging(GpuContext context, long bytes) {
         if (context.host == null || context.host.byteSize() < bytes) {
             releaseHost(context);
-            context.hostArena = Arena.ofShared();
+            context.hostArena = FFMSupport.sharedArena();
             context.host = context.hostArena.allocate(grow(bytes), 4096);
             context.copy.register(context.host);
         }
@@ -1338,12 +1339,12 @@ final class GpuParquetReader {
         long t1 = System.nanoTime();
         long tDecompressed = 0;
         long tUploaded = 0;
-        try (Arena arena = Arena.ofShared()) {
+        try (Arena arena = FFMSupport.sharedArena()) {
             if (decompressor == null) {
                 // every page decompressed on the host, in parallel, into one pinned staging buffer: one upload
                 if (context.host == null || context.host.byteSize() < dataBytes) {
                     releaseHost(context);
-                    context.hostArena = Arena.ofShared();
+                    context.hostArena = FFMSupport.sharedArena();
                     context.host = context.hostArena.allocate(grow(dataBytes), 4096);
                     copy.register(context.host);
                 }
@@ -1608,7 +1609,7 @@ final class GpuParquetReader {
     private static MemorySegment pinnedTable(GpuContext context, long bytes) {
         if (context.table == null || context.table.byteSize() < bytes) {
             releaseTable(context);
-            context.tableArena = Arena.ofShared();
+            context.tableArena = FFMSupport.sharedArena();
             context.table = context.tableArena.allocate(grow(Math.max(bytes, 4096)), 4096);
             context.copy.register(context.table);
         }

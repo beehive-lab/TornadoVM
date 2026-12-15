@@ -511,6 +511,11 @@ public class HIPCommandQueue extends CommandQueue {
             waitEvents(queue, events);
             long start = beginEvent(queue);
             queue.markPending();
+            if (isCapturing(queue)) {
+                // The captured copy re-reads the host buffer on every launch, so the host must
+                // not write it again until the graph has run.
+                HOST_COPY_CAPTURES.add(queue.stream());
+            }
             long dispatchStart = System.nanoTime();
             int result = HIPDriverAPI.hipMemcpyHtoDAsync(devicePointer + deviceOffset, hostPointer + hostOffset, numBytes, queue.stream());
             // Record the completion event BEFORE draining, not after. Recording afterwards puts
@@ -912,15 +917,17 @@ public class HIPCommandQueue extends CommandQueue {
     private boolean capturing = false;
 
     /**
-     * With {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing back to the host is
-     * launched without waiting for it, so the next launch on the stream overlaps its execution.
+     * With {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing between the host and
+     * the device is launched without waiting for it, so the next launch on the stream overlaps its
+     * execution. A captured copy reads or writes host memory when the graph runs, so a graph with
+     * one is waited for.
      */
     private static final boolean ASYNC_GRAPH_LAUNCH = Boolean.getBoolean("tornado.hip.graph.asyncLaunch");
 
-    /** Streams whose capture in progress has recorded a device-to-host copy. */
+    /** Streams whose capture in progress has recorded a copy to or from the host. */
     private static final Set<Long> HOST_COPY_CAPTURES = ConcurrentHashMap.newKeySet();
 
-    /** The instantiated graphs of this queue that copy to the host. */
+    /** The instantiated graphs of this queue that copy to or from the host. */
     private final Set<Long> hostCopyGraphs = ConcurrentHashMap.newKeySet();
 
     private long streamOf() {
@@ -989,7 +996,7 @@ public class HIPCommandQueue extends CommandQueue {
      * blocks until completion so that captured device-to-host copies are
      * visible to the host once this call returns. With
      * {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing to
-     * the host returns as soon as it is launched.
+     * or from the host returns as soon as it is launched.
      */
     public void launchGraph(long graphExecHandle) {
         if (ASYNC_GRAPH_LAUNCH && !hostCopyGraphs.contains(graphExecHandle)) {

@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
+import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Loc;
@@ -39,6 +40,7 @@ import uk.ac.manchester.tornado.tc.ir.Opcode.BinaryOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.FloatPredicate;
 import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
 import uk.ac.manchester.tornado.tc.ir.Type;
+import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.Type.FloatType;
 import uk.ac.manchester.tornado.tc.ir.Type.IntType;
 import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
@@ -230,6 +232,78 @@ public final class CEmitter {
     private S.Stmt finalReturn;
     /** The device function's result pointer parameter. */
     private static final String OUT = "out";
+    /** Intrinsics that read a local array 16 bytes at a time: the array must be 16-byte aligned. */
+    private static final Set<String> WIDE_LOCAL_ACCESS = Set.of("tornado.local.load_float4");
+
+    /** The local allocations a 16-byte access reads, following pointer SSA values to their roots. */
+    private static Set<Inst> wideLocalAccesses(Function f) {
+        Set<Inst> wide = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        boolean[] unresolved = { false };
+        for (var block : f.blocks()) {
+            for (var inst : block.insts()) {
+                if (inst.opcode() instanceof Opcode.Intrinsic(var name) && WIDE_LOCAL_ACCESS.contains(name) && inst.operandCount() > 0) {
+                    collectWideLocalRoots(f, inst.operand(0), wide, unresolved);
+                }
+            }
+        }
+        // Unknown pointer-producing operations must not silently drop alignment. Aligning the
+        // remaining local arrays is safe and preserves the pre-optimization behavior.
+        if (unresolved[0]) {
+            for (var block : f.blocks()) {
+                for (var inst : block.insts()) {
+                    if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
+                        wide.add(inst);
+                    }
+                }
+            }
+        }
+        return wide;
+    }
+
+    private static void collectWideLocalRoots(Function f, Value pointer, Set<Inst> wide, boolean[] unresolved) {
+        Deque<Value> pending = new ArrayDeque<>();
+        Set<Value> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        pending.add(pointer);
+        while (!pending.isEmpty()) {
+            Value value = pending.removeFirst();
+            if (!visited.add(value)) {
+                continue;
+            }
+            if (value instanceof BlockArg arg) {
+                boolean hasIncoming = false;
+                int index = arg.index();
+                for (var source : f.blocks()) {
+                    var terminator = source.terminator().orElse(null);
+                    if (terminator == null) {
+                        continue;
+                    }
+                    for (var successor : terminator.successors()) {
+                        if (successor.target() == arg.block() && index < successor.args().size()) {
+                            pending.addLast(successor.args().get(index));
+                            hasIncoming = true;
+                        }
+                    }
+                }
+                if (!hasIncoming) {
+                    unresolved[0] = true;
+                }
+            } else if (value instanceof Inst inst) {
+                if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
+                    wide.add(inst);
+                } else if (inst.opcode() instanceof Opcode.PointerOffset) {
+                    pending.addLast(inst.operand(0));
+                } else if (inst.opcode() instanceof Opcode.Select) {
+                    pending.addLast(inst.operand(1));
+                    pending.addLast(inst.operand(2));
+                } else {
+                    unresolved[0] = true;
+                }
+            } else {
+                unresolved[0] = true;
+            }
+        }
+    }
+
     /** The index of the loops that zero private arrays allocated inside the kernel's control flow. */
     private String zeroIndex;
     private int flagJumps;
@@ -452,6 +526,7 @@ public final class CEmitter {
             line(1, dynamicShared.declaration());
             line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
         }
+        var wideLocal = wideLocalAccesses(f);
         for (var alloca : k.allocas()) {
             var a = alloca.kind();
             if (dynamicShared != null && dynamicShared.offsets().containsKey(alloca)) {
@@ -463,7 +538,7 @@ public final class CEmitter {
             // its declaration too would only cost every thread the stores up front (FdLibm's 20-element
             // arrays for sin's rare huge arguments cost 3x the whole function that way).
             var init = a.space() == AddressSpace.PRIVATE && f.entry().insts().stream().anyMatch(i -> i == alloca.inst()) ? " = {}" : "";
-            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + dialect.arrayAlignment(a.space()) + init + ";");
+            line(1, dialect.arrayQualifier(a.space()) + typeName(a.element()) + " " + allocaNames.get(alloca) + "[" + a.count() + "]" + dialect.arrayAlignment(a.space(), wideLocal.contains(alloca.inst())) + init + ";");
         }
         for (var block : f.blocks()) {
             for (var inst : block.insts()) {
