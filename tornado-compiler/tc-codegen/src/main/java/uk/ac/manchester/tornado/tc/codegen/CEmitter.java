@@ -200,6 +200,8 @@ public final class CEmitter {
     /** Read-only tables of constants ({@code tc.table}), each declared once at the top of the function. */
     private final Map<Inst, String> tableNames = new IdentityHashMap<>();
     private Map<S.Var, Type> elementTypes = Map.of();
+    /** Kernel parameters declared with their element type in the signature ({@code float *a}): no alias. */
+    private final Set<S.Var> typedParameters = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final CDialect dialect;
     private final Set<CDialect.Feature> features = java.util.EnumSet.noneOf(CDialect.Feature.class);
     private final String task;
@@ -420,6 +422,7 @@ public final class CEmitter {
 
     private Result kernel(S.Kernel k) {
         elementTypes = k.elementTypes();
+        typedParameters.clear();
         if (deviceFunction != null && k.params().stream().anyMatch(elementTypes::containsKey)) {
             // A device function's parameters keep the types its descriptor gives them.
             elementTypes = new HashMap<>(elementTypes);
@@ -503,7 +506,12 @@ public final class CEmitter {
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
             for (var p : k.params()) {
-                var declaration = declaration(p.type(), names.get(p));
+                // An array read as elements of one type is declared with that type: `float *a`.
+                var element = elementTypes.get(p);
+                var declaration = element != null ? dataPointer(p, element) + names.get(p) : declaration(p.type(), names.get(p));
+                if (element != null) {
+                    typedParameters.add(p);
+                }
                 if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
                     declaration = TileSpellings.restrict(declaration, names.get(p));
                 }
@@ -517,11 +525,11 @@ public final class CEmitter {
         header.append(")\n{\n");
 
         stringRowLines.forEach(l -> line(1, l));
-        // An array parameter is passed as bytes; one read as elements of a single type is declared
+        // Elsewhere an array parameter is declared as bytes; one read as elements of a single type is
         // typed once, as `float *a_data = (float *) a;`, and the body indexes that.
         for (var p : k.params()) {
             var element = elementTypes.get(p);
-            if (element != null) {
+            if (element != null && !typedParameters.contains(p)) {
                 var data = cIdentifier(names.get(p) + "_data", used);
                 line(1, dataPointer(p, element) + data + " = (" + dataPointer(p, element) + ") " + names.get(p) + ";");
                 names.put(p, data);

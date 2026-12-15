@@ -6,21 +6,18 @@
 ; CHECK-LABEL: #pragma OPENCL EXTENSION cl_khr_fp64 : enable
 ; CHECK-NEXT:  #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 ; CHECK-NEXT:  #pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
-; CHECK-LABEL: __kernel void VectorAdd_add(__global long *_kernel_context, __constant uchar *_constant_region, __local uchar *_local_region, __global int *_atomics, __global unsigned char *a, __global unsigned char *b, __global unsigned char *c, long a_len)
+; CHECK-LABEL: __kernel void VectorAdd_add(__global long *_kernel_context, __constant uchar *_constant_region, __local uchar *_local_region, __global int *_atomics, __global float *a, __global float *b, __global float *c, long a_len)
 ; CHECK-NEXT:  {
-; CHECK-NEXT:    __global float *a_data = (__global float *) a;
-; CHECK-NEXT:    __global float *b_data = (__global float *) b;
-; CHECK-NEXT:    __global float *c_data = (__global float *) c;
 ; CHECK-NEXT:    int n, s, i;
 ; CHECK-NEXT:    float x, y, z;
 ; CHECK-NEXT:    n = (int) a_len;
 ; CHECK-NEXT:    i = (int) get_global_id(0);
 ; CHECK-NEXT:    s = (int) get_global_size(0);
 ; CHECK-NEXT:    while (i < n) {
-; CHECK-NEXT:      x = a_data[i];
-; CHECK-NEXT:      y = b_data[i];
+; CHECK-NEXT:      x = a[i];
+; CHECK-NEXT:      y = b[i];
 ; CHECK-NEXT:      z = x + y;
-; CHECK-NEXT:      c_data[i] = z;
+; CHECK-NEXT:      c[i] = z;
 ; CHECK-NEXT:      i = (int) ((uint) i + (uint) s);
 ; CHECK-NEXT:    }
 ; CHECK-NEXT:  }

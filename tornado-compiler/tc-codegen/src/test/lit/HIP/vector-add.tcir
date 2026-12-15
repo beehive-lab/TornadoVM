@@ -12,21 +12,18 @@
 ; CHECK-NEXT:  static __device__ __forceinline__ long long tc_f2l(float x) { return tc_isnan(x) ? 0 : x >= 9223372036854775807.0f ? 9223372036854775807LL : x <= -9223372036854775808.0f ? (-9223372036854775807LL - 1) : (long long) x; }
 ; CHECK-NEXT:  static __device__ __forceinline__ long long tc_f2l(double x) { return tc_isnan(x) ? 0 : x >= 9223372036854775807.0 ? 9223372036854775807LL : x <= -9223372036854775808.0 ? (-9223372036854775807LL - 1) : (long long) x; }
 ; CHECK-NEXT:  #endif
-; CHECK-LABEL: extern "C" __global__ void VectorAdd_add(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, unsigned char *a, unsigned char *b, unsigned char *c, long long a_len)
+; CHECK-LABEL: extern "C" __global__ void VectorAdd_add(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, float *a, float *b, float *c, long long a_len)
 ; CHECK-NEXT:  {
-; CHECK-NEXT:    float *a_data = (float *) a;
-; CHECK-NEXT:    float *b_data = (float *) b;
-; CHECK-NEXT:    float *c_data = (float *) c;
 ; CHECK-NEXT:    int n, s, i;
 ; CHECK-NEXT:    float x, y, z;
 ; CHECK-NEXT:    n = (int) a_len;  // VectorAdd.java:20
 ; CHECK-NEXT:    i = (int) (blockIdx.x * blockDim.x + threadIdx.x);
 ; CHECK-NEXT:    s = (int) (gridDim.x * blockDim.x);
 ; CHECK-NEXT:    while (i < n) {
-; CHECK-NEXT:      x = a_data[i];  // VectorAdd.java:21
-; CHECK-NEXT:      y = b_data[i];  // VectorAdd.java:21
+; CHECK-NEXT:      x = a[i];  // VectorAdd.java:21
+; CHECK-NEXT:      y = b[i];  // VectorAdd.java:21
 ; CHECK-NEXT:      z = x + y;  // VectorAdd.java:21
-; CHECK-NEXT:      c_data[i] = z;  // VectorAdd.java:21
+; CHECK-NEXT:      c[i] = z;  // VectorAdd.java:21
 ; CHECK-NEXT:      i = (int) ((unsigned int) i + (unsigned int) s);
 ; CHECK-NEXT:    }
 ; CHECK-NEXT:  }
