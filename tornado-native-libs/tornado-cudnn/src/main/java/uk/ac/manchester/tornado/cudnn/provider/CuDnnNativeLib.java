@@ -53,6 +53,7 @@ final class CuDnnNativeLib {
     private static final int CUDNN_DATA_FLOAT = 0;
     private static final int CUDNN_DATA_HALF = 2;
     private static final int CUDNN_TENSOR_OP_MATH = 1;
+    private static final int CUDNN_FMA_MATH = 3;
     private static final int CUDNN_SOFTMAX_ACCURATE = 1;
     private static final int CUDNN_SOFTMAX_MODE_INSTANCE = 0;
     private static final int CUDNN_NOT_PROPAGATE_NAN = 0;
@@ -475,6 +476,25 @@ final class CuDnnNativeLib {
      * cuDNN's heuristics rank first.
      */
     static long createConvPlan(long handle, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction) {
+        return createConvPlan(handle, n, c, h, w, k, r, s, pad, stride, half, nhwc, direction, strictFp32());
+    }
+
+    /**
+     * Whether FP32 convolutions must run in FP32 arithmetic ({@code -Dtornado.cudnn.fp32Math=fma}, or
+     * {@link uk.ac.manchester.tornado.cudnn.CuDnn#setStrictFp32}): read when a plan is created. By
+     * default cuDNN may run them as TF32 on Ampere and later GPUs.
+     */
+    static boolean strictFp32() {
+        return uk.ac.manchester.tornado.cudnn.CuDnn.isStrictFp32();
+    }
+
+    /**
+     * {@link #createConvPlan(long, int, int, int, int, int, int, int, int, int, boolean, boolean, int)}
+     * with the FP32 maths given: with {@code strict}, an FP32 convolution's descriptor takes
+     * {@code CUDNN_FMA_MATH} and the heuristics only algorithms that run in FP32 arithmetic, so
+     * cuDNN cannot use TF32 tensor cores; no such algorithm, no plan (0).
+     */
+    static long createConvPlan(long handle, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction, boolean strict) {
         if (CREATE_TENSOR_DESCRIPTOR == null) {
             return 0;
         }
@@ -502,8 +522,11 @@ final class CuDnnNativeLib {
                 // the compute type stays FP32 for FP16 tensors: FP32 accumulation
                 status = (int) SET_CONVOLUTION_2D_DESCRIPTOR.invokeExact(convDesc, pad, pad, stride, stride, 1, 1, CUDNN_CROSS_CORRELATION, CUDNN_DATA_FLOAT);
             }
+            boolean fmaOnly = strict && !half;
             if (status == CUDNN_STATUS_SUCCESS && half) {
                 status = (int) SET_CONVOLUTION_MATH_TYPE.invokeExact(convDesc, CUDNN_TENSOR_OP_MATH);
+            } else if (status == CUDNN_STATUS_SUCCESS && fmaOnly) {
+                status = (int) SET_CONVOLUTION_MATH_TYPE.invokeExact(convDesc, CUDNN_FMA_MATH);
             }
             MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);
             if (status == CUDNN_STATUS_SUCCESS) {
@@ -515,11 +538,11 @@ final class CuDnnNativeLib {
             }
             int algo = CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_PRECOMP_GEMM;
             if (status == CUDNN_STATUS_SUCCESS && direction == CONV_BACKWARD_DATA) {
-                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_BACKWARD_DATA_ALGORITHM_V7, handle, filterDesc, outputDesc, convDesc, inputDesc);
+                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_BACKWARD_DATA_ALGORITHM_V7, handle, filterDesc, outputDesc, convDesc, inputDesc, fmaOnly);
             } else if (status == CUDNN_STATUS_SUCCESS && direction == CONV_BACKWARD_FILTER) {
-                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_BACKWARD_FILTER_ALGORITHM_V7, handle, inputDesc, outputDesc, convDesc, filterDesc);
+                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_BACKWARD_FILTER_ALGORITHM_V7, handle, inputDesc, outputDesc, convDesc, filterDesc, fmaOnly);
             } else if (status == CUDNN_STATUS_SUCCESS && (half || nhwc)) {
-                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_FORWARD_ALGORITHM_V7, handle, inputDesc, filterDesc, convDesc, outputDesc);
+                algo = heuristicAlgorithm(arena, GET_CONVOLUTION_FORWARD_ALGORITHM_V7, handle, inputDesc, filterDesc, convDesc, outputDesc, fmaOnly);
             }
             if (algo < 0) {
                 return 0;
@@ -556,9 +579,10 @@ final class CuDnnNativeLib {
      * descriptors in its argument order) return that supports the descriptors; its math type is set
      * on {@code convDesc}. The backward results have the forward result's layout. With
      * {@code -Dtornado.cudnn.deterministic=true} only algorithms cuDNN reports as deterministic are
-     * taken. Returns -1 when none qualifies.
+     * taken, and with {@code fmaOnly} only algorithms that run in FP32 arithmetic ({@code CUDNN_FMA_MATH}).
+     * Returns -1 when none qualifies.
      */
-    private static int heuristicAlgorithm(Arena arena, MethodHandle query, long handle, long desc1, long desc2, long convDesc, long desc3) throws Throwable {
+    private static int heuristicAlgorithm(Arena arena, MethodHandle query, long handle, long desc1, long desc2, long convDesc, long desc3, boolean fmaOnly) throws Throwable {
         MemorySegment count = FFMSupport.allocateArray(arena, C_INT, 1);
         MemorySegment perf = arena.allocate((long) ALGO_PERF_BYTES * ALGO_PERF_COUNT, 8);
         int status = (int) query.invokeExact(handle, desc1, desc2, convDesc, desc3, ALGO_PERF_COUNT, count, perf);
@@ -568,7 +592,8 @@ final class CuDnnNativeLib {
         for (int i = 0; i < count.get(C_INT, 0); i++) {
             MemorySegment result = perf.asSlice((long) i * ALGO_PERF_BYTES, ALGO_PERF_BYTES);
             boolean deterministic = !Boolean.getBoolean("tornado.cudnn.deterministic") || result.get(C_INT, ALGO_PERF_DETERMINISM) == CUDNN_DETERMINISTIC;
-            if (result.get(C_INT, ALGO_PERF_STATUS) == CUDNN_STATUS_SUCCESS && deterministic) {
+            boolean math = !fmaOnly || result.get(C_INT, ALGO_PERF_MATH_TYPE) == CUDNN_FMA_MATH;
+            if (result.get(C_INT, ALGO_PERF_STATUS) == CUDNN_STATUS_SUCCESS && deterministic && math) {
                 status = (int) SET_CONVOLUTION_MATH_TYPE.invokeExact(convDesc, result.get(C_INT, ALGO_PERF_MATH_TYPE));
                 return status == CUDNN_STATUS_SUCCESS ? result.get(C_INT, 0) : -1;
             }
@@ -660,10 +685,12 @@ final class CuDnnNativeLib {
 
     /**
      * A channels-last convolution forward with its epilogue fused (see CuDnn#cudnnConv2dNHWCFused):
-     * times the first {@code plans} candidate plans (all when 0) and keeps the fastest. Returns 0
-     * when cuDNN takes no plan for the shape.
+     * times the first {@code plans} candidate plans (all when 0) and keeps the fastest. With
+     * {@code strictFp32}, an FP32 convolution only takes plans that do not use tensor cores (no TF32).
+     * Returns 0 when cuDNN takes no plan for the shape.
      */
-    static native long createConvFusedPlan(long handle, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, int epilogue, int plans);
+    static native long createConvFusedPlan(long handle, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, int epilogue, int plans,
+            boolean strictFp32);
 
     static native long convFusedPlanWorkspaceBytes(long planPtr);
 

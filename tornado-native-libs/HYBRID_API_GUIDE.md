@@ -149,6 +149,7 @@ Factories (`uk.ac.manchester.tornado.cublas.CuBlas`):
 | `cublasSgemmTF32(...)` | SGEMM using TF32 tensor cores |
 | `cublasGemmExFP16(...)` | FP16 inputs and output, tensor-core GEMM |
 | `cublasGemmExFP16FP32(...)` | FP16 inputs, **FP32 output** — keeps accumulation precision at the boundary |
+| `cublasGemmExFP16FP32At(..., offsetC)` | As above, writing `C` from element `offsetC` on, so several GEMMs can fill column blocks of one output |
 | `cublasGemmExBF16(...)` | BF16 inputs and output (`BFloat16Array`), tensor-core GEMM |
 | `cublasSgemmStridedBatched(...)` | batched SGEMM |
 

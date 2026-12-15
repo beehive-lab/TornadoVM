@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 
 /**
@@ -381,7 +382,7 @@ final class ParquetPrefetcher {
             }
         }
         long size = Long.highestOneBit(Math.max(bytes, 1L << 20) - 1) << 1;
-        Arena arena = Arena.ofShared();
+        Arena arena = FFMSupport.sharedArena();
         MemorySegment segment = arena.allocate(size, 4096);
         try {
             copy.register(segment);

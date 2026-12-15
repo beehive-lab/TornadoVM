@@ -89,6 +89,9 @@ final class ExecutionGraphs {
 
     int launch(BytecodeTrace log, int graphId) {
         logBytecode(log, BytecodeTrace.Op.GRAPH_LAUNCH, graphId);
+        if (context.isDeviceWaitDeferred()) {
+            return device.launchExecutionGraph(context.getExecutionPlanId(), handles.get(graphId), false);
+        }
         return device.launchExecutionGraph(context.getExecutionPlanId(), handles.get(graphId));
     }
 

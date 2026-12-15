@@ -94,6 +94,7 @@ public class TornadoExecutionContext {
     private long executionPlanId;  // This is set at runtime. Thus, no need to clone this value.
     private long currentDeviceMemoryUsage;
     private boolean isExecutionGraphEnabled;
+    private boolean isDeviceWaitDeferred;
     private boolean isIntraPlanConcurrencyEnabled;
     private boolean isStagedTransfersEnabled;
     /** CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT requested with withCUDAPendingLaunchCount, 0 when unset. */
@@ -760,6 +761,19 @@ public class TornadoExecutionContext {
 
     public Map<String, List<Object>> getPersistedTaskToObjectsMap() {
         return persistedTaskToObjectsMap;
+    }
+
+    /**
+     * Whether this run of the task-graph leaves the device running when it returns: the interpreter
+     * skips its closing flush and launches execution graphs without waiting for them. The execution
+     * plan waits for the device once, after its last task-graph.
+     */
+    public void setDeviceWaitDeferred(boolean deferred) {
+        this.isDeviceWaitDeferred = deferred;
+    }
+
+    public boolean isDeviceWaitDeferred() {
+        return isDeviceWaitDeferred;
     }
 
     public void setExecutionGraphEnabled(boolean enabled) {

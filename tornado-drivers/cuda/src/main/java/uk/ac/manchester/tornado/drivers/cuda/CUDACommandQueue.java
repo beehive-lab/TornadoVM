@@ -1034,6 +1034,23 @@ public class CUDACommandQueue extends CommandQueue {
         finish();
     }
 
+    /**
+     * Launches a previously instantiated graph like {@link #launchGraph(long)}, but, when
+     * {@code waitForCompletion} is false and the graph copies nothing to the host, returns as soon
+     * as the graph is launched. The stream is marked pending, so the next {@link #finish()} waits
+     * for the graph. A graph that copies to the host is always waited for.
+     */
+    public void launchGraph(long graphExecHandle, boolean waitForCompletion) {
+        if (waitForCompletion || hostCopyGraphs.contains(graphExecHandle)) {
+            launchGraph(graphExecHandle);
+            return;
+        }
+        long result = cuGraphLaunch(graphExecHandle, commandQueuePtr);
+        if (result != 0) {
+            throw new TornadoBailoutRuntimeException("cuGraphLaunch failed. CUresult=" + result);
+        }
+    }
+
     public void destroyGraph(long graphExecHandle) {
         hostCopyGraphs.remove(graphExecHandle);
         cuGraphExecDestroy(graphExecHandle);

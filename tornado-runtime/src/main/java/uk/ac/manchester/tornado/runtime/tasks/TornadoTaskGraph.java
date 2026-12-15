@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -148,6 +149,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
     private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
+    /** Task-graph runs that left the device running for the execution plan to wait once ({@link #getDeferredWaitRunCount()}). */
+    private static final AtomicLong DEFERRED_WAIT_RUNS = new AtomicLong();
     private static final CompileInfo COMPILE_ONLY = new CompileInfo(true, false);
     private static final CompileInfo COMPILE_AND_UPDATE = new CompileInfo(true, true);
     private static final CompileInfo NOT_COMPILE_UPDATE = new CompileInfo(false, false);
@@ -207,6 +210,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
+    /**
+     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
+     * running a first execute at once cannot race on its initialisation.
+     */
+    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -493,7 +501,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void withGridScheduler(GridScheduler gridScheduler) {
         this.gridScheduler = gridScheduler;
-        checkGridSchedulerNames();
     }
 
     /** The grid scheduler set on this graph, or null: the reduction rewrite carries it over. */
@@ -2148,15 +2155,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void setupProfiler() {
-        if (isProfilerEnabled()) {
-            this.timeProfiler = new TimeProfiler();
-        } else {
-            this.timeProfiler = new EmptyProfiler();
+        if (!isProfilerEnabled()) {
+            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
+            this.timeProfiler = emptyProfiler;
+            executionContext.withProfiler(timeProfiler);
+            return;
         }
+        this.timeProfiler = new TimeProfiler();
         executionContext.withProfiler(timeProfiler);
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);
         }
+    }
+
+    /**
+     * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
+     * profiler it installed.
+     */
+    TornadoProfiler setupProfilerForTest() {
+        setupProfiler();
+        return timeProfiler;
+    }
+
+    /**
+     * Test probe, package-private: adds a task to the execution context only, without building bytecode.
+     */
+    void addTaskForTest(SchedulableTask task) {
+        executionContext.addTask(task);
     }
 
     private void bailout() {
@@ -2275,6 +2300,48 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         checkProfilerOn(executorFrame);
         return execute();
 
+    }
+
+    /**
+     * Leaves the device running only for a task-graph replayed as a CUDA graph on one CUDA device,
+     * with the profiler off (neither {@code withProfiler} on the plan nor {@code -Dtornado.profiler}):
+     * its single stream orders the next task-graph of the plan after it, and the profiler's totals
+     * need the device to have finished. The first execution, which compiles and captures the graph,
+     * still waits: its device contexts are only known once it has compiled. Any other task-graph (intra-plan concurrency,
+     * {@code tornado.vm.deps}, several device contexts, another backend) waits for the device before
+     * returning, so that the next task-graph of the plan starts only once its queues and contexts have
+     * finished, as when the plan waited after every task-graph.
+     */
+    /**
+     * Number of task-graph runs in this process that returned with the device still running, for the
+     * execution plan to wait once after its last task-graph. For tests and diagnostics: it shows
+     * whether a plan took that path.
+     */
+    public static long getDeferredWaitRunCount() {
+        return DEFERRED_WAIT_RUNS.get();
+    }
+
+    @Override
+    public TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executorFrame) {
+        boolean defer = executorFrame.getProfilerMode() == null //
+                && !TornadoOptions.isProfilerEnabled() //
+                && executionContext.isExecutionGraphEnabled() //
+                && !executionContext.isIntraPlanConcurrencyEnabled() //
+                && !TornadoOptions.VM_USE_DEPS //
+                && executionContext.getValidContextSize() == 1 //
+                && getDevice().getTornadoVMBackend() == TornadoVMBackendType.CUDA;
+        if (!defer) {
+            TornadoTaskGraphInterface graph = execute(executorFrame);
+            graph.waitOn();
+            return graph;
+        }
+        DEFERRED_WAIT_RUNS.incrementAndGet();
+        executionContext.setDeviceWaitDeferred(true);
+        try {
+            return execute(executorFrame);
+        } finally {
+            executionContext.setDeviceWaitDeferred(false);
+        }
     }
 
     private boolean isTaskNamePresent(String qualifiedTaskName) {

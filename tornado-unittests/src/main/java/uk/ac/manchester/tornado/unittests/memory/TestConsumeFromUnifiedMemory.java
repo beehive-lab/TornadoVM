@@ -220,6 +220,10 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         }
     }
 
+    /**
+     * Two plans that consume the same memory share one Metal buffer, which stays valid until the last of them releases
+     * it: Metal counts each buffer whole against the device's memory.
+     */
     @Test
     public void testBindingsReleaseIndependentlyInEitherOrder() throws Exception {
         requireMetalUnifiedMemory();
@@ -236,7 +240,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 first.execute();
                 assertEquals(before + 1, liveMetalBuffers());
                 second.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 TornadoExecutionPlan released = releaseFirst ? first : second;
                 TornadoExecutionPlan retained = releaseFirst ? second : first;
                 released.freeDeviceMemory();
@@ -246,7 +250,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 retained.execute();
                 assertEquals(6.0f, (releaseFirst ? outB : outA).get(0), 0.0f);
                 released.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 assertEquals(6.0f, (releaseFirst ? outA : outB).get(0), 0.0f);
             }
             assertEquals(before, liveMetalBuffers());
@@ -351,7 +355,9 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testClosedStorageRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs storage it can close)
         Arena arena = Arena.ofShared();
+        // Checkstyle: end shared arena
         FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES, 16));
         TaskGraph graph = graph("closed", weights, new FloatArray(SIZE), new FloatArray(SIZE));
         arena.close();
@@ -392,7 +398,9 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testCloseableArenaRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs a closeable arena)
         try (Arena arena = Arena.ofShared()) {
+        // Checkstyle: end shared arena
             FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(65536, 65536));
             assertFalse(isOnUnifiedMemory(weights));
             TaskGraph graph = graph("closeable", weights, new FloatArray(weights.getSize()), new FloatArray(weights.getSize()));

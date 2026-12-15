@@ -172,6 +172,35 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
+    /** Alignment, in bytes, required for local (work-group shared) arrays by this dialect. */
+    int LOCAL_ARRAY_ALIGNMENT = 16;
+
+    /**
+     * The attribute that follows the declarator of an array in {@code space}. Dialects that align every
+     * local array use {@link #LOCAL_ARRAY_ALIGNMENT} bytes because 16-byte asynchronous copies and
+     * tensor-core fragment loads read whole chunks. OpenCL aligns only local arrays read by
+     * {@code loadLocalFloat4}; that intrinsic's supported local array type is {@code float[]} (as in the
+     * KernelContext API). Reinterpreting a narrower local element type for this load is unsupported: NVIDIA
+     * OpenCL rejects some aligned local {@code short} declarations.
+     *
+     * @param wideAccess whether the kernel reads this array with a 16-byte access (see
+     *            {@link #alignsEveryLocalArray()})
+     */
+    default String arrayAlignment(AddressSpace space, boolean wideAccess) {
+        return space == AddressSpace.SHARED && (wideAccess || alignsEveryLocalArray()) ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    }
+
+    /**
+     * Whether every local array is aligned, or only those read with a 16-byte access. CUDA, HIP and Metal
+     * align them all (their asynchronous copies and fragment loads go through helpers that take any local
+     * pointer). OpenCL's only 16-byte local access is {@code tornado.local.load_float4}, and NVIDIA's OpenCL
+     * compiler rejects some kernels with an aligned local {@code short} array ("unsupported operation":
+     * HAT's flashAttentionF16 through the Babylon frontend), so it aligns only the arrays such a load reads.
+     */
+    default boolean alignsEveryLocalArray() {
+        return true;
+    }
+
     /**
      * The pointee of a pointer to {@code element} (an already spelled type) in {@code space}, with any
      * address-space qualifier: {@code float} on CUDA; the core adds the {@code *}.
