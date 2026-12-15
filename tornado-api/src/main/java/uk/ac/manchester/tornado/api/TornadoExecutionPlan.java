@@ -500,7 +500,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     public TornadoExecutionPlan withGraph(int graphIndex) {
         tornadoExecutor.selectGraph(graphIndex);
         if (executionFrame.getGridScheduler() != null) {
-            tornadoExecutor.withGridScheduler(executionFrame.getGridScheduler());
+            // withGridScheduler() validated the task names when the plan registered the scheduler:
+            // only attach it to the selected graph, without checking the names again.
+            tornadoExecutor.attachGridScheduler(executionFrame.getGridScheduler());
         }
         return new WithGraph(this, graphIndex);
     }

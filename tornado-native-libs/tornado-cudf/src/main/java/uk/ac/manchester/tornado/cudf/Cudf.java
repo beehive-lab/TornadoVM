@@ -420,6 +420,12 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int rowGroupStart, int rowGroupCount, int[] columns, CudfType[] types, long[] rowsHolder,
             int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        return readParquetColumnsTask(pathHolder, rowGroupStart, rowGroupCount, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
+    }
+
+    /** A {@code readParquetColumns} task whose range arguments are two ints, or the same holder twice. */
+    private static LibraryTaskDescriptor readParquetColumnsTask(StringBuilder pathHolder, Object rowGroupStart, Object rowGroupCount, int[] columns, CudfType[] types,
+            long[] rowsHolder, int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
         if (columns.length != types.length) {
             throw new IllegalArgumentException("readParquetColumns: " + columns.length + " columns but " + types.length + " types");
         }
@@ -432,6 +438,24 @@ public final class Cudf {
                 .withParameters(new Object[] { pathHolder, rowGroupStart, rowGroupCount, columns, kinds, rowsHolder, (long) stride, outInt32, outInt64, outFloat64, outValid,
                         nullable }) //
                 .withAccess(access);
+    }
+
+    /**
+     * {@link #readParquetColumns(StringBuilder, int, int, int[], CudfType[], long[], int, IntArray, LongArray, DoubleArray, ByteArray, boolean)}
+     * of the row groups {@code rowGroupHolder[0]} on, {@code rowGroupHolder[1]} of them (0 for all
+     * from the first), read when the task runs, as the path and the row count are. One plan then
+     * reads any range of any file: the row groups a reader's statistics keep, or one window of a
+     * large file at a time into arrays sized for the window.
+     *
+     * @param rowGroupHolder {@code [start, count]} of the range the task reads when it runs
+     */
+    public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int[] rowGroupHolder, int[] columns, CudfType[] types, long[] rowsHolder, int stride,
+            IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        if (rowGroupHolder.length != 2) {
+            throw new IllegalArgumentException("readParquetColumns: the row-group holder is [start, count], not " + rowGroupHolder.length + " ints");
+        }
+        // both range arguments are the holder: providers read the range through ParquetReadArgs
+        return readParquetColumnsTask(pathHolder, rowGroupHolder, rowGroupHolder, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
     }
 
     /**

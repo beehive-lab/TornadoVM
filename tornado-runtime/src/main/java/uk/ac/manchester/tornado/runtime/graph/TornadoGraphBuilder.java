@@ -186,7 +186,14 @@ public class TornadoGraphBuilder {
                     }
                 } else {
                     if (shouldPerformSharedObjectCopy(arg, context)) {
-                        createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        // The object is already bound on another device: transfer it to this device
+                        // as well. An EVERY_EXECUTION input must be uploaded on every run, so it gets
+                        // a stream-in, not a run-once copy-in.
+                        if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
+                            createStreamInNode(context, graph, objectNode, args, argIndex, persist);
+                        } else {
+                            createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        }
                     }
                     args[argIndex] = arg;
                 }

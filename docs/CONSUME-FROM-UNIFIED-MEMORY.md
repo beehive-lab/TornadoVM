@@ -73,7 +73,9 @@ scope; unknown implementations are refused. Revalidate this when changing JDKs.
 The storage, including the array header, must stay unchanged from the first execution until
 every consuming plan is closed. CPU reads are allowed; the caller must prevent writes through
 other aliases. Plan closure waits for device work and releases the device binding, never the
-caller's storage. Each consuming graph creates its own binding.
+caller's storage. Each consuming graph creates its own binding. On Metal, bindings of the same
+memory share one buffer, released when the last plan that uses it is closed: Metal counts every
+buffer whole against the device, so separate buffers over the same pages would count them twice.
 
 ## Restrictions
 

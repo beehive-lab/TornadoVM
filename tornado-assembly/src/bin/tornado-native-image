@@ -34,18 +34,17 @@ fi
 
 jars=$TORNADOVM_HOME/share/java/tornado
 mods=tornado.runtime,tornado.drivers.common
-for d in opencl cuda metal; do
+for d in opencl cuda metal hip; do
   ls "$jars"/tornado-drivers-$d-*.jar >/dev/null 2>&1 && mods=$mods,tornado.drivers.$d
 done
 mods=$mods${TORNADOVM_EXTRA_MODULES:+,$TORNADOVM_EXTRA_MODULES}
 access=ALL-UNNAMED,$mods
-jvm=(--enable-native-access="$access" -p "$jars" --add-modules "jdk.unsupported,java.management,jdk.management,$mods"
-     --add-opens java.base/java.lang=tornado.runtime)
+jvm=(--enable-native-access="$access" -p "$jars" --add-modules "jdk.unsupported,java.management,jdk.management,$mods")
 config=$out.native-config
 
 if [ $trace = 1 ]; then
   rm -rf "$config"
-  backends=$(echo "$mods" | tr ',' '\n' | grep -c '^tornado.drivers.\(opencl\|cuda\|metal\)$')
+  backends=$(echo "$mods" | tr ',' '\n' | grep -c '^tornado.drivers.\(opencl\|cuda\|metal\|hip\)$')
   for ((b = 0; b < backends; b++)); do
     echo "[native-image] tracing on backend $b"
     "$GRAALVM_HOME/bin/java" -agentlib:native-image-agent=config-merge-dir="$config" "${jvm[@]}" \

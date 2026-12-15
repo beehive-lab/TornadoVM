@@ -17,9 +17,9 @@ Via SDKMAN!:
    sdk install tornadovm                              # default: latest version, JDK 21, OpenCL backend
    sdk install tornadovm <version>-<jdk-version>-<backend>
    # e.g.:
-   sdk install tornadovm 8.2.0-jdk21-cuda
-   sdk install tornadovm 8.2.0-jdk22plus-metal
-   sdk install tornadovm 8.2.0-jdk22plus-opencl
+   sdk install tornadovm 8.3.0-jdk21-cuda
+   sdk install tornadovm 8.3.0-jdk22plus-metal
+   sdk install tornadovm 8.3.0-jdk22plus-opencl
 
 To install a specific JDK and/or backend combination, pass the candidate version as ``<version>-<jdk-version>-<backend>`` (``<backend>`` is ``opencl``, ``cuda``, ``metal``, or ``hip``). Run ``sdk list tornadovm`` to see all available combinations.
 
@@ -41,7 +41,7 @@ There are two SDK families, and ``<jdk-version>`` selects between them:
 
 Only the JDK 21 SDK is tied to a single JDK. The ``jdk22plus`` SDK is built once and runs unchanged on any JDK from 22 onwards — switching JDK needs no reinstall and no rebuild, only ``tornado --generate-argfile`` if you launch via the argfile rather than the ``tornado`` command.
 
-TornadoVM is also published on Maven Central, so you can add it directly to an existing Java project without installing the SDK at all. The artifact version's suffix must match the JDK family you run on: ``-jdk21`` or ``-jdk22plus``. Add ``tornado-runtime`` plus at least one backend driver: ``tornado-drivers-opencl``, ``tornado-drivers-metal`` or ``tornado-drivers-cuda``. The OpenCL and Metal drivers are on Maven Central from the release after 8.0.0.
+TornadoVM is also published on Maven Central, so you can add it directly to an existing Java project without installing the SDK at all. The artifact version's suffix must match the JDK family you run on: ``-jdk21`` or ``-jdk22plus``. Add ``tornado-runtime`` plus at least one backend driver: ``tornado-drivers-opencl``, ``tornado-drivers-metal``, ``tornado-drivers-cuda`` or ``tornado-drivers-hip``. The OpenCL and Metal drivers are on Maven Central from the release after 8.0.0, and the HIP driver from the release after 8.2.0. The HIP driver needs ROCm installed on the machine, but not the TornadoVM SDK.
 
 .. code-block:: xml
 
@@ -49,24 +49,24 @@ TornadoVM is also published on Maven Central, so you can add it directly to an e
    <dependency>
       <groupId>io.github.beehive-lab</groupId>
       <artifactId>tornado-runtime</artifactId>
-      <version>8.2.0-jdk21</version>
+      <version>8.3.0-jdk21</version>
    </dependency>
    <dependency>
       <groupId>io.github.beehive-lab</groupId>
       <artifactId>tornado-drivers-opencl</artifactId>
-      <version>8.2.0-jdk21</version>
+      <version>8.3.0-jdk21</version>
    </dependency>
 
    <!-- JDK 22 and newer, including 27 -->
    <dependency>
       <groupId>io.github.beehive-lab</groupId>
       <artifactId>tornado-runtime</artifactId>
-      <version>8.2.0-jdk22plus</version>
+      <version>8.3.0-jdk22plus</version>
    </dependency>
    <dependency>
       <groupId>io.github.beehive-lab</groupId>
       <artifactId>tornado-drivers-opencl</artifactId>
-      <version>8.2.0-jdk22plus</version>
+      <version>8.3.0-jdk22plus</version>
    </dependency>
 
 Every backend binds its native library through ``java.lang.foreign``, so these jars are a complete runtime on the plain classpath. Run with:
@@ -82,8 +82,8 @@ With `JBang <https://www.jbang.dev>`_:
 .. code-block:: java
 
    //JAVA 25
-   //DEPS io.github.beehive-lab:tornado-runtime:8.2.0-jdk22plus
-   //DEPS io.github.beehive-lab:tornado-drivers-opencl:8.2.0-jdk22plus
+   //DEPS io.github.beehive-lab:tornado-runtime:8.3.0-jdk22plus
+   //DEPS io.github.beehive-lab:tornado-drivers-opencl:8.3.0-jdk22plus
    //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
 
 For ``-jdk21`` artifacts use ``//JAVA 21`` and add ``//PREVIEW``.

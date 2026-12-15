@@ -774,12 +774,17 @@ final class Translator {
             case PUTSTATIC -> throw error("TC-E1003", "static field writes are not supported in kernels", insn.bci());
             case INVOKEVIRTUAL, INVOKESTATIC, INVOKEINTERFACE, INVOKESPECIAL -> invoke(insn);
             case ANEWARRAY -> {
-                // Only the Object[] of a varargs call (KernelContext.launch arguments) exists in a kernel.
+                // The Object[] of a varargs call (KernelContext.launch arguments), and private HalfFloat[]
+                // arrays (half values, as in a local HalfFloat[]): no other array of references exists in a kernel.
                 var length = pop();
-                if (!classFile.constants().className(insn.index()).equals("java/lang/Object") || !(length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n))) {
+                var elementClass = classFile.constants().className(insn.index());
+                if (elementClass.equals(Bindings.HALF_FLOAT)) {
+                    push(localArray(AddressSpace.PRIVATE, Type.F16, length));
+                } else if (elementClass.equals("java/lang/Object") && length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n)) {
+                    push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
+                } else {
                     throw error("TC-E1002", "arrays of references are not supported in kernels", insn.bci());
                 }
-                push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
             }
             case NEWARRAY -> {
                 var length = pop();
@@ -1576,6 +1581,8 @@ final class Translator {
         switch (binding.get()) {
             case Intrinsic(var name, var type, var immediates) -> {
                 var operands = insn.opcode() == INVOKESTATIC ? args : args.subList(1, args.size());
+                checkMmaShape(name, operands, insn.bci());
+                checkSwizzledRowLength(name, operands, insn.bci());
                 var result = builder.intrinsic(name, immediates, type, operands);
                 if (result.producesValue()) {
                     push(result);
@@ -1834,6 +1841,42 @@ final class Translator {
             result.add(descriptor.substring(start, i));
         }
         return result;
+    }
+
+    /** The one {@code MMAShape} each fixed-shape MMA intrinsic computes, by intrinsic name. */
+    private static final java.util.Map<String, String> MMA_SHAPES = java.util.Map.of("tornado.mma.m16n8k8_tf32", "M16N8K8");
+
+    /**
+     * Refuses an MMA call whose {@code MMAShape} argument (an enum constant, so its ordinal here) is not
+     * the shape the intrinsic computes: the shape operand is otherwise ignored, so a wrong one would run
+     * the other shape without a word.
+     */
+    private void checkMmaShape(String name, List<Value> operands, int bci) {
+        var expected = MMA_SHAPES.get(name);
+        if (expected == null || !(operands.get(operands.size() - 1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var ordinal))) {
+            return;
+        }
+        var shapes = source.enumInfo(Bindings.MMA_SHAPE);
+        if (shapes.isPresent() && ordinal != shapes.get().constants().indexOf(expected)) {
+            throw error("TC-E1016", "this MMA computes MMAShape." + expected + "; the call passes MMAShape." + shapes.get().constants().get((int) ordinal), bci);
+        }
+    }
+
+    /** Smallest {@code tileN} of {@code mmaLoadBPairSwizzled}: rows of 128 bytes, so the XOR stays in the row. */
+    private static final int MIN_SWIZZLED_TILE_N = 64;
+
+    /**
+     * Refuses a constant {@code tileN} of {@code mmaLoadBPairSwizzled} that is not a power of two of at
+     * least 64: the device code takes the row of an offset as a shift by log2 of the row length, so
+     * another length would read the wrong chunks without a word.
+     */
+    private void checkSwizzledRowLength(String name, List<Value> operands, int bci) {
+        if (!name.equals("tornado.mma.load_b.pair.swizzled") || !(operands.get(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var tileN))) {
+            return;
+        }
+        if (tileN < MIN_SWIZZLED_TILE_N || Long.bitCount(tileN) != 1) {
+            throw error("TC-E1017", "mmaLoadBPairSwizzled needs tileN to be a power of two of at least " + MIN_SWIZZLED_TILE_N + "; the call passes " + tileN, bci);
+        }
     }
 
     private FrontendError error(String code, String message, int bci) {

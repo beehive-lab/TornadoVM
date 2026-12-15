@@ -344,20 +344,37 @@ public class TestTileChaining extends TornadoTestBase {
         }
     }
 
-    // A tile task combined with an @Reduce task is deliberately NOT tested here, because
-    // ReduceTaskGraph keeps its own, stricter argument check and rewrites the graph:
-    //
-    //   * the rewrite creates a new TaskGraph with a generated name, so every task id changes
-    //     and a GridScheduler keyed on the original id stops matching. A tile task then runs
-    //     with no worker grid, which means one tile block, and the reduction silently returns
-    //     only the first tile's contribution.
-    //   * its check carries neither TornadoTaskGraph's exemption for native arrays nor an
-    //     allowance for a buffer arriving through consumeFromDevice, so an intermediate cannot
-    //     be left undeclared and the two stages cannot be split across graphs either.
-    //
-    // Both are pre-existing reduction behaviours rather than anything specific to tiles, so they
-    // are recorded rather than worked around. TileContext was added to that check's exemption
-    // list, which is the part that did belong here. Use tc.sum for a reduction inside a tile.
+    /**
+     * A tile task followed by an `@Reduce` task in one graph. The reduction rewrites the graph under
+     * a generated name: the tile task must keep its worker grid (else it runs as one tile block and
+     * the sum covers only the first tile), and the intermediate between the two tasks need not be
+     * transferred, as in a graph without a reduction.
+     */
+    @Test
+    public void testTileThenReduction() throws TornadoExecutionPlanException {
+        FloatArray input = new FloatArray(SIZE);
+        FloatArray doubled = new FloatArray(SIZE);
+        FloatArray total = new FloatArray(1);
+        java.util.Random random = new java.util.Random(61);
+        float expected = 0.0f;
+        for (int i = 0; i < SIZE; i++) {
+            input.set(i, random.nextFloat());
+            expected += 2.0f * input.get(i);
+        }
+
+        GridScheduler grid = new GridScheduler("reduce.tile", new WorkerGrid1D(SIZE / TILE));
+        TaskGraph graph = new TaskGraph("reduce") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("tile", TestTileChaining::tileDouble, new TileContext(), input, doubled, SIZE) //
+                .task("sum", TestTileChaining::sumInto, doubled, total) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, total);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).execute();
+        }
+
+        assertEquals(expected, total.get(0), 0.01f);
+    }
 
     /**
      * A tile task under an execution-plan memory limit.

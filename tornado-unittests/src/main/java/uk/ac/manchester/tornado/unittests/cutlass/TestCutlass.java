@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.cutlass.Cutlass;
 import uk.ac.manchester.tornado.cutlass.provider.ComposableKernelLibraryProvider;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.unittests.common.LibraryStreamPerThread;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
@@ -72,7 +73,7 @@ public class TestCutlass extends TornadoTestBase {
             }
         }
         try {
-            System.loadLibrary("tornado-cutlass");
+            FFMSupport.loadBundledJniLibrary("tornado-cutlass");
         } catch (UnsatisfiedLinkError e) {
             throw new TornadoVMCUDANotSupported("libtornado-cutlass is not available: " + e.getMessage());
         }

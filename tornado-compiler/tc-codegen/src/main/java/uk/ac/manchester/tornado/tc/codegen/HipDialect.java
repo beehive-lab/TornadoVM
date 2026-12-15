@@ -224,6 +224,6 @@ final class HipDialect implements CDialect {
 
     @Override
     public Optional<String> halfArithmetic(String op, Set<Feature> features) {
-        return cuda.halfArithmetic(op, features);
+        return Optional.of(CudaDialect.roundedHalfArithmetic(op));
     }
 }

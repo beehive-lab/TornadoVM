@@ -24,6 +24,7 @@ import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.cudf.ParquetReadArgs;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
@@ -101,8 +102,8 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
         long stream = device.getNativeStream(invocation.getExecutionPlanId());
         GpuParquetReader.GpuContext gpu = ((Context) invocation.getContext()).gpu;
         String path = invocation.getArg(0) == null ? null : invocation.getArg(0).toString();
-        int rowGroupStart = (Integer) invocation.getArg(1);
-        int rowGroupCount = (Integer) invocation.getArg(2);
+        int rowGroupStart = ParquetReadArgs.rowGroupStart(invocation.getArg(1));
+        int rowGroupCount = ParquetReadArgs.rowGroupCount(invocation.getArg(1), invocation.getArg(2));
         int[] columns = (int[]) invocation.getArg(3);
         int[] kinds = (int[]) invocation.getArg(4);
         long rows = ((long[]) invocation.getArg(5))[0];

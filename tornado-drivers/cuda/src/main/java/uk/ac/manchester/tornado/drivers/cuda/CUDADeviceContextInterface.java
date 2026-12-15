@@ -129,6 +129,10 @@ public interface CUDADeviceContextInterface extends TornadoDeviceContext {
         throw new UnsupportedOperationException("CUDA graph launch is not supported on this device context");
     }
 
+    default int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        return launchExecutionGraph(executionPlanId, executionGraphHandle);
+    }
+
     default void destroyExecutionGraph(long executionGraphHandle) {
         // no-op by default
     }

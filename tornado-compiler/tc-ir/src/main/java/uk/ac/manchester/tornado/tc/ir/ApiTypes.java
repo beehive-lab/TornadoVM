@@ -38,9 +38,21 @@ public final class ApiTypes {
     public static final Type.ObjectType MATRIX_8X8_FLOAT = new Type.ObjectType(API + "types.matrix.Matrix8x8Float");
     /** The half-precision fragment (MSL simdgroup_half8x8). */
     public static final Type.ObjectType MATRIX_8X8_HALF = new Type.ObjectType(API + "types.matrix.Matrix8x8Half");
+    /** A matrix fragment's A operand (KernelContext fragment* methods): a register value whose layout the dialect chooses. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_A = new Type.ObjectType(API + "types.matrix.MatrixFragmentA");
+    /** A matrix fragment's B operand. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_B = new Type.ObjectType(API + "types.matrix.MatrixFragmentB");
+    /** A matrix fragment accumulator. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_ACC = new Type.ObjectType(API + "types.matrix.MatrixFragmentAcc");
+
+    /** Whether {@code type} is one of the matrix-fragment types. */
+    public static boolean isMatrixFragment(Type type) {
+        return type.equals(MATRIX_FRAGMENT_A) || type.equals(MATRIX_FRAGMENT_B) || type.equals(MATRIX_FRAGMENT_ACC);
+    }
+
     /** Object types that stay values on the device (the dialect names their type), not Java objects. */
     public static boolean isDeviceValue(Type type) {
-        return type.equals(MATRIX_8X8_FLOAT) || type.equals(MATRIX_8X8_HALF);
+        return type.equals(MATRIX_8X8_FLOAT) || type.equals(MATRIX_8X8_HALF) || isMatrixFragment(type);
     }
 
     public static final Type.ObjectType DEVICE_KERNEL = new Type.ObjectType(API + "DeviceKernel");
