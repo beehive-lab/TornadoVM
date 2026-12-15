@@ -704,7 +704,7 @@ public class TornadoVMInterpreter {
         }
 
         // total size of objects pre-allocated and current allocation
-        long allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+        long allocationSize = allocateAllOrNone(objects, sizeBatch, objectStates, accesses);
         long allocationsTotalSize = allocationSize + preAllocatedSizes;
         for (XPUDeviceBufferState state : objectStates) {
             if (state.isUnifiedMemory()) {
@@ -743,6 +743,43 @@ public class TornadoVMInterpreter {
 
         profiler.accountAllocations(objectStates, allocationSize);
         return NO_EVENT;
+    }
+
+    /**
+     * Allocates the buffers of an ALLOC bytecode as a unit. If one allocation fails (for instance
+     * with {@link uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException}), the
+     * buffers this call created for the other objects are released before the failure is
+     * rethrown. Otherwise those objects would keep buffers whose contents were never written, and
+     * the next execution of the plan would either refuse to allocate them again or reuse them as
+     * if they were valid.
+     */
+    private long allocateAllOrNone(Object[] objects, long sizeBatch, XPUDeviceBufferState[] objectStates, Access[] accesses) {
+        boolean[] hadBuffer = new boolean[objectStates.length];
+        for (int i = 0; i < objectStates.length; i++) {
+            hadBuffer[i] = objectStates[i].hasObjectBuffer();
+        }
+        try {
+            return interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < objectStates.length; i++) {
+                XPUDeviceBufferState state = objectStates[i];
+                if (hadBuffer[i] || !state.hasObjectBuffer()) {
+                    continue;
+                }
+                // deallocate() keeps locked buffers, and these buffers must go: unlock for the
+                // release only, so the lock the graph set on the object still applies next time.
+                boolean locked = state.isLockedBuffer();
+                state.setLockBuffer(false);
+                try {
+                    interpreterDevice.deallocate(state);
+                } catch (RuntimeException | Error cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                } finally {
+                    state.setLockBuffer(locked);
+                }
+            }
+            throw failure;
+        }
     }
 
     private void increaseBatchNumber(long sizeBatch) {
