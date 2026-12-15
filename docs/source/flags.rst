@@ -114,7 +114,7 @@ Runtime and device selection
      - Run the tasks of a task graph concurrently on several devices, in one or several backends.
    * - ``-Dtornado.ooo.execution.enable``
      - ``false``
-     - Create device command queues that may run commands out of order. Formerly ``-Dtornado.ooo-execution.enable`` (until 8.1.0).
+     - Create device command queues that may run commands out of order. Formerly ``-Dtornado.ooo-execution.enable`` (until 8.4.0).
    * - ``-Dtornado.recover.bailout``
      - ``false``
      - When a task fails to compile or launch, run it as sequential Java on the host instead of failing. Off by default: the fallback is silent, so a broken device path looks like a working one.
@@ -132,7 +132,10 @@ Runtime and device selection
      - JSON description of the virtual device used by ``tornado.virtual.device``.
    * - ``-Dtornado.tvm.max.bytecode.size``
      - ``4096``
-     - Size in bytes of the buffer that holds the TornadoVM bytecodes of a task graph. Formerly ``-Dtornado.tvm.maxbytecodesize`` (until 8.1.0).
+     - Size in bytes of the buffer that holds the TornadoVM bytecodes of a task graph. Formerly ``-Dtornado.tvm.maxbytecodesize`` (until 8.4.0).
+   * - ``-Dtornado.home``
+     - $TORNADOVM_HOME, else ~/.tornadovm
+     - Root directory of TornadoVM's settings file (``etc/tornado.properties``) and on-disk code caches, for an application that uses TornadoVM from Maven with no SDK installed. Only read from the command line (``-D``).
    * - ``-Dtornado.options.file``
      - unset
      - Properties file of flags to apply to every run, such as for an application that uses TornadoVM from Maven without ``TORNADOVM_HOME``. Only read from the command line (``-D``). Its flags take precedence over ``$TORNADOVM_HOME/etc/tornado.properties``; ``-D`` takes precedence over both.
@@ -155,13 +158,13 @@ Debugging and logging
      - Print basic debug information.
    * - ``-Dtornado.debug.full``
      - ``false``
-     - Print detailed debug information; more verbose than ``tornado.debug``. Formerly ``-Dtornado.fullDebug`` (until 8.1.0).
+     - Print detailed debug information; more verbose than ``tornado.debug``. Formerly ``-Dtornado.fullDebug`` (until 8.4.0).
    * - ``-Dtornado.thread.info``
      - ``false``
-     - Print the thread configuration (global and local work sizes) of every kernel launch. Formerly ``-Dtornado.threadInfo`` (until 8.1.0).
+     - Print the thread configuration (global and local work sizes) of every kernel launch. Formerly ``-Dtornado.threadInfo`` (until 8.4.0).
    * - ``-Dtornado.print.kernel``
      - ``false``
-     - Print the source of every generated kernel (OpenCL C, CUDA C or Metal Shading Language). Formerly ``-Dtornado.printKernel`` (until 8.1.0).
+     - Print the source of every generated kernel (OpenCL C, CUDA C or Metal Shading Language). Formerly ``-Dtornado.printKernel`` (until 8.4.0).
    * - ``-Dtornado.print.kernel.dir``
      - *empty*
      - File the generated kernels are appended to; empty prints them on standard output.
@@ -312,8 +315,8 @@ CUDA backend
      - ``false``
      - Pin the host memory of every device buffer, not only of those transferred on every execution.
    * - ``-Dtornado.cuda.payload.alignment``
-     - ``32``
-     - Byte boundary the first element of a native array is aligned to in device memory. 32 keeps warp-wide accesses at four 32-byte L2 sectors instead of five. Formerly ``-Dtornado.cuda.payloadAlignment`` (until 8.1.0).
+     - ``128``
+     - Byte boundary the first element of a native array is aligned to in device memory. 128 keeps the 64-byte row pieces that ``cp.async`` GEMMs stage within one cache line (32 is enough for warp-wide accesses of whole lines). Formerly ``-Dtornado.cuda.payloadAlignment`` (until 8.4.0).
    * - ``-Dtornado.cuda.nvcc``
      - found from the CUDA toolkit
      - Path of the ``nvcc`` used to compile CUDA Tile kernels.
@@ -322,10 +325,51 @@ CUDA backend
      - Path of the CUDA device runtime (``libcudadevrt.a``), linked into kernels that launch kernels (``KernelContext.launch``).
    * - ``-Dtornado.cuda.dp.pending.launch.count``
      - driver default (2048)
-     - Maximum device-side kernel launches outstanding at once (``CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT``); a launch beyond it fails. A plan's ``withCUDAPendingLaunchCount(n)`` takes precedence. Formerly ``-Dtornado.cuda.dp.pendingLaunchCount`` (until 8.1.0).
+     - Maximum device-side kernel launches outstanding at once (``CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT``); a launch beyond it fails. A plan's ``withCUDAPendingLaunchCount(n)`` takes precedence. Formerly ``-Dtornado.cuda.dp.pendingLaunchCount`` (until 8.4.0).
    * - ``-Dtornado.staged.transfers``
      - ``false``
      - Experimental: upload large one-shot transfers through a ring of pinned staging buffers, overlapping the host copy with the DMA.
+
+HIP backend
+~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.hip.compile.profile``
+     - ``default``
+     - Named hipRTC option bundle: ``default`` (none), ``fast`` (``-ffast-math``), ``debug`` (``-gline-tables-only``, so profilers can attribute samples to the generated HIP C++) or ``repro`` (``-ffp-contract=off``).
+   * - ``-Dtornado.hip.compiler.flags``
+     - *empty*
+     - Options passed to hipRTC, added to those of ``tornado.hip.compile.profile`` and a plan's ``withCompilerFlags(...)``; an option of the same name replaces the profile's.
+   * - ``-Dtornado.hip.priority``
+     - ``0``
+     - Priority of the HIP backend when choosing the default backend; the highest priority comes first.
+   * - ``-Dtornado.hip.codecache.enable``
+     - ``true``
+     - Keep compiled HIP code objects on disk and reuse them in later runs, so a kernel goes through hipRTC once per source, device, options and toolkit.
+   * - ``-Dtornado.hip.codecache.dir``
+     - ``/var/hip-codecache``
+     - Directory, under ``$TORNADOVM_HOME``, of the HIP code object cache.
+   * - ``-Dtornado.hip.sched``
+     - ``yield``
+     - How a host thread waits for the device: ``yield``, ``spin``, ``blocking`` (sleeps until signalled) or ``auto``.
+   * - ``-Dtornado.hip.compute.streams``
+     - ``4``
+     - HIP streams per execution plan that independent kernels are spread over, so they can run concurrently.
+   * - ``-Dtornado.hip.host.pinning``
+     - ``true``
+     - Pin the host memory of buffers transferred on every execution; ``false`` uses pageable transfers.
+   * - ``-Dtornado.hip.host.pinning.all``
+     - ``false``
+     - Pin the host memory of every device buffer, not only of those transferred on every execution.
+   * - ``-Dtornado.hip.payload.alignment``
+     - ``256``
+     - Byte boundary the first element of a native array is aligned to in device memory. 256 keeps hipBLAS GEMMs at full speed; generated kernels only need 32. Formerly ``-Dtornado.hip.payloadAlignment`` (until 8.4.0).
 
 Metal backend
 ~~~~~~~~~~~~~
@@ -348,7 +392,7 @@ Metal backend
      - Record Metal command-buffer timestamps, which the TornadoVM profiler needs for kernel times.
    * - ``-Dtornado.metal.fast.math``
      - ``false``
-     - Compile Metal kernels with fast, relaxed math (``MTLMathModeFast``), trading some floating-point precision for speed. Formerly ``-Dtornado.metal.fastmath`` (until 8.1.0).
+     - Compile Metal kernels with fast, relaxed math (``MTLMathModeFast``), trading some floating-point precision for speed. Formerly ``-Dtornado.metal.fastmath`` (until 8.4.0).
    * - ``-Dtornado.metal.codecache.enable``
      - ``false``
      - Load a kernel's Metal library from ``tornado.metal.codecache.dir`` when it is there instead of compiling it, and write the compiled ones there.
@@ -383,7 +427,7 @@ TornadoVM compiler (TC)
      - Fuse multiplies and adds into ``fma``. ``false`` keeps the two roundings of the host, also in NVRTC (``--fmad=false``). For one execution plan only, use ``TornadoExecutionPlan.withStrictFloatingPoint()``.
    * - ``-Dtornado.enable.math.optimizations``
      - ``true``
-     - Rewrite math calls into faster equivalents, such as ``1/sqrt(x)`` into ``rsqrt(x)``. Formerly ``-Dtornado.enable.mathOptimizations`` (until 8.1.0).
+     - Rewrite math calls into faster equivalents, such as ``1/sqrt(x)`` into ``rsqrt(x)``. Formerly ``-Dtornado.enable.mathOptimizations`` (until 8.4.0).
    * - ``-Dtornado.experimental.partial.unroll``
      - ``false``
      - Experimental: partially unroll loops.
@@ -392,7 +436,7 @@ TornadoVM compiler (TC)
      - Compiler stages whose IR is written to ``tornado.tc.dump.dir``: ``none``, ``all`` or a comma-separated list.
    * - ``-Dtornado.tc.dump.dir``
      - ``tc-dumps``
-     - Directory of the compiler IR dumps and reports. Formerly ``-Dtornado.tc.dumpDir`` (until 8.1.0).
+     - Directory of the compiler IR dumps and reports. Formerly ``-Dtornado.tc.dumpDir`` (until 8.4.0).
    * - ``-Dtornado.tc.verify``
      - ``end``
      - When the compiler verifies its IR: ``end`` of the pipeline or after ``each`` stage.
@@ -410,7 +454,13 @@ TornadoVM compiler (TC)
      - Print a summary of the compilations at exit.
    * - ``-Dtornado.tc.compile.times``
      - ``false``
-     - With the profiler on, print the compiler's and the driver's compilation time of every task. Formerly ``-Dtornado.tc.compileTimes`` (until 8.1.0).
+     - With the profiler on, print the compiler's and the driver's compilation time of every task. Formerly ``-Dtornado.tc.compileTimes`` (until 8.4.0).
+   * - ``-Dtornado.tc.java.math``
+     - ``false``
+     - Java-exact math: ``Math.sin``, ``exp``, ``pow`` and the other functions ``StrictMath`` specifies are compiled from the JDK's FdLibm code instead of the device library, so their results are bit-identical to ``StrictMath``'s. Implies strict floating point (no fused multiply-adds). Formerly ``-Dtornado.tc.javaMath`` (until 8.4.0).
+   * - ``-Dtornado.fragment.portable``
+     - ``false``
+     - Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.
 
 Native libraries
 ~~~~~~~~~~~~~~~~
@@ -431,6 +481,24 @@ Native libraries
    * - ``-Dtornado.cudnn.deterministic``
      - ``false``
      - Choose only deterministic cuDNN algorithms.
+   * - ``-Dtornado.cudnn.fp32.math``
+     - ``default``
+     - FP32 convolutions: ``fma`` runs them in FP32 arithmetic; ``default`` lets cuDNN use TF32 where the device has it. For one program, use ``CuDnn.setStrictFp32``. Formerly ``-Dtornado.cudnn.fp32Math`` (until 8.4.0).
+   * - ``-Dtornado.lib.tier``
+     - ``auto``
+     - Library tier: ``auto`` uses the vendor library (cuDF, cuVS, ...) where it loads; ``portable`` hands every call to the portable TornadoVM kernels on every device.
+   * - ``-Dtornado.cudf.library``
+     - ``auto``
+     - Library behind the cuDF bindings: ``cudf``, ``hipdf``, or ``auto`` for cuDF where it loads, else hipDF.
+   * - ``-Dtornado.cuvs.library``
+     - ``auto``
+     - Library behind the cuVS bindings: ``cuvs``, ``hipvs``, or ``auto`` to choose by the backend.
+   * - ``-Dtornado.nccl.library``
+     - ``auto``
+     - Collective library: ``nccl``, ``rccl``, or ``auto`` for RCCL on HIP devices and NCCL elsewhere.
+   * - ``-Dtornado.hipcomp.library``
+     - the bundled libhipcomp.so
+     - Path or name of the hipCOMP library that decompresses Parquet pages on AMD GPUs.
 
 Internal and experimental options
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -455,10 +523,10 @@ For TornadoVM developers. They may change or disappear without a deprecation per
      - Class implementing the TornadoVM settings access.
    * - ``-Dtornado.fuzz.gen.dir``
      - temporary directory
-     - Directory the TornadoVM fuzzer writes its generated kernel classes to. Formerly ``-Dtornado.fuzz.genDir`` (until 8.1.0).
+     - Directory the TornadoVM fuzzer writes its generated kernel classes to. Formerly ``-Dtornado.fuzz.genDir`` (until 8.4.0).
    * - ``-Dtornado.cuda.graph.async.launch``
      - ``false``
-     - Launch a CUDA graph that copies nothing back to the host without waiting for it. Formerly ``-Dtornado.cuda.graph.asyncLaunch`` (until 8.1.0).
+     - Launch a CUDA graph that copies nothing back to the host without waiting for it. Formerly ``-Dtornado.cuda.graph.asyncLaunch`` (until 8.4.0).
    * - ``-Dtornado.staged.chunk.size``
      - ``16777216``
      - Size in bytes of each pinned staging buffer of ``tornado.staged.transfers``.
@@ -471,33 +539,63 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.staged.fill.threads``
      - half the cores, at most 8
      - Threads that fill a staging buffer of ``tornado.staged.transfers``.
+   * - ``-Dtornado.hip.graph.async.launch``
+     - ``false``
+     - Launch a HIP graph that copies nothing back to the host without waiting for it. Formerly ``-Dtornado.hip.graph.asyncLaunch`` (until 8.4.0).
    * - ``-Dtornado.metal.dispatch.batch``
      - ``true``
      - Encode kernels into shared command buffers committed in batches, instead of committing and waiting for every kernel.
    * - ``-Dtornado.metal.dispatch.batch.size``
      - ``2``
-     - Kernels per command buffer before it is committed, with ``tornado.metal.dispatch.batch``. Formerly ``-Dtornado.metal.dispatch.batchSize`` (until 8.1.0).
+     - Kernels per command buffer before it is committed, with ``tornado.metal.dispatch.batch``. Formerly ``-Dtornado.metal.dispatch.batchSize`` (until 8.4.0).
    * - ``-Dtornado.metal.dispatch.spin.wait``
      - ``true``
-     - Wait for a command buffer by polling the shared event it signals, instead of ``waitUntilCompleted``. Formerly ``-Dtornado.metal.dispatch.spinWait`` (until 8.1.0).
+     - Wait for a command buffer by polling the shared event it signals, instead of ``waitUntilCompleted``. Formerly ``-Dtornado.metal.dispatch.spinWait`` (until 8.4.0).
    * - ``-Dtornado.tc.memoize``
      - ``true``
      - Reuse a compilation for a task with the same method and facts as an earlier one.
    * - ``-Dtornado.tc.varying.scalars``
      - ``3``
-     - A scalar argument that took this many different values across the tasks of one kernel is compiled as a runtime value from then on; 0 specialises every value. Formerly ``-Dtornado.tc.varyingScalars`` (until 8.1.0).
+     - A scalar argument that took this many different values across the tasks of one kernel is compiled as a runtime value from then on; 0 specialises every value. Formerly ``-Dtornado.tc.varyingScalars`` (until 8.4.0).
    * - ``-Dtornado.tc.dynamic.shapes``
      - ``false``
-     - Compile every task as with ``withDynamicShapes()``: a kernel that never reads an array length is shared by tasks over arrays of any size. Formerly ``-Dtornado.tc.dynamicShapes`` (until 8.1.0).
+     - Compile every task as with ``withDynamicShapes()``: a kernel that never reads an array length is shared by tasks over arrays of any size. Formerly ``-Dtornado.tc.dynamicShapes`` (until 8.4.0).
    * - ``-Dtornado.tc.native.half``
      - ``true``
-     - Compute half-precision arithmetic in half; ``false`` computes it through float. Formerly ``-Dtornado.tc.nativeHalf`` (until 8.1.0).
+     - Compute half-precision arithmetic in half; ``false`` computes it through float. Formerly ``-Dtornado.tc.nativeHalf`` (until 8.4.0).
    * - ``-Dtornado.tc.signed.overflow.undefined``
      - ``false``
-     - Emit int and long arithmetic as plain C, where signed overflow is undefined: faster where the driver compiler exploits it, wrong where Java code relies on wrapping. Formerly ``-Dtornado.tc.signedOverflowUndefined`` (until 8.1.0).
+     - Emit int and long arithmetic as plain C, where signed overflow is undefined: faster where the driver compiler exploits it, wrong where Java code relies on wrapping. Formerly ``-Dtornado.tc.signedOverflowUndefined`` (until 8.4.0).
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
-     - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.1.0).
+     - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).
+   * - ``-Dtornado.lib.gpu.target.check``
+     - ``true``
+     - Use a ROCm library only on AMD GPUs it has code for; ``false`` skips the check. Formerly ``-Dtornado.lib.gpuTargetCheck`` (until 8.4.0).
+   * - ``-Dtornado.lib.cudf.gpu.targets``
+     - the architectures in the loaded library
+     - Comma-separated AMD GPU architectures hipDF is taken to have code for, instead of those read from the library. Formerly ``-Dtornado.lib.cudf.gpuTargets`` (until 8.4.0).
+   * - ``-Dtornado.lib.cuvs.gpu.targets``
+     - the architectures in the loaded library
+     - Comma-separated AMD GPU architectures hipVS is taken to have code for, instead of those read from the library. Formerly ``-Dtornado.lib.cuvs.gpuTargets`` (until 8.4.0).
+   * - ``-Dtornado.portable.dense.group.by``
+     - ``true``
+     - Group small integer keys by direct indexing in the portable tier; ``false`` always sorts. Formerly ``-Dtornado.portable.denseGroupBy`` (until 8.4.0).
+   * - ``-Dtornado.parquet.prefetch``
+     - ``4``
+     - Parquet reads the prefetcher prepares or runs at once.
+   * - ``-Dtornado.parquet.prefetch.upload``
+     - ``true``
+     - Upload a prefetched Parquet read ahead, on a stream of its own; ``false`` lets the read upload it. Formerly ``-Dtornado.parquet.prefetchUpload`` (until 8.4.0).
+   * - ``-Dtornado.parquet.stage2``
+     - ``true``
+     - Decompress the pages of a Parquet read without nulls in parallel and parse them on the device.
+   * - ``-Dtornado.parquet.gpu.verbose``
+     - ``false``
+     - Print why a Parquet read falls back to the host decoder.
+   * - ``-Dtornado.parquet.decode.all``
+     - ``true``
+     - Decode all columns of a Parquet read in one launch; ``false`` decodes a column a launch. Formerly ``-Dtornado.parquet.decodeAll`` (until 8.4.0).
 
 Removed options
 ~~~~~~~~~~~~~~~
@@ -513,121 +611,121 @@ Setting one of these prints a warning and has no effect. The warning is printed 
      - Reported until
    * - ``-Dtornado.check.parameters``
      - TornadoVM always behaves as with its default (true).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.circularevents``
      - TornadoVM always behaves as with its default (true).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.clean.atomics.space``
      - TornadoVM always behaves as with its default (false).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.cuda.batchGlobalLoads``
      - It had no effect. Its reader went with the Graal compiler.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.cuda.tile.hints``
      - It had no effect. Its reader went with the Graal compiler.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.cuda.tile.unrollKLoop``
      - It had no effect. Its reader went with the Graal compiler.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.debug.executionTime``
      - It had no effect. Use tornado.profiler.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.driver``
      - It had no effect. Use tornado.backend.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.dump.to.ip``
      - Sending profiler logs over a socket was removed. Use tornado.profiler.dump.dir.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.enable.fastMathOptimizations``
      - It had no effect. Use tornado.enable.math.optimizations.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.enable.ip.logging``
      - Sending profiler logs over a socket was removed.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.enable.nativeFunctions``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.enable.streamOut.blocking``
      - TornadoVM always behaves as with its default (true).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.eventpool.maxwaitevents``
      - TornadoVM always behaves as with its default (64).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.eventpool.size``
      - TornadoVM always behaves as with its default (1024).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.events.dump``
      - TornadoVM always behaves as with its default (false).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.events.log``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.experimental.reduce``
      - TornadoVM always behaves as with its default (true).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.feature.extraction``
      - Kernel feature extraction was removed.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.features.dump.dir``
      - Kernel feature extraction was removed.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.kernels.parallelise``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.load.annotation.implementation``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.load.annotation.parallel``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.logger.buildlir``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.logger.codegen``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.max.events``
      - TornadoVM always behaves as with its default (32768).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.metal.threadgroupHint``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.metal.threads.per.threadgroup.x``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.metal.threads.per.threadgroup.y``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.metal.threads.per.threadgroup.z``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.nccl.benchmark.cudaGraph``
      - Pass --cuda-graph to the NCCL benchmark instead.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.opencl.print``
      - It had no effect. Use tornado.print.kernel.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.opencl.syncflush``
      - TornadoVM always behaves as with its default (false).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.panama.objectHeader``
      - The array header size is derived from the JVM's compressed-pointer setting.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.platform``
      - It had no effect. Use tornado.backend.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.unroll.factor``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.vectors.enable``
      - It had no effect.
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.vm.deps``
      - TornadoVM always behaves as with its default (false).
-     - 8.1.0
+     - 8.4.0
    * - ``-Dtornado.vmflush``
      - TornadoVM always behaves as with its default (true).
-     - 8.1.0
+     - 8.4.0
 .. END GENERATED OPTIONS
 
 Adding a Flag

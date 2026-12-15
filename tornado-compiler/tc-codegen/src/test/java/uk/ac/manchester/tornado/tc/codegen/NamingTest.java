@@ -98,7 +98,7 @@ public class NamingTest {
     public void namesPrintedByTheEmitterSourcesAreReserved() throws java.io.IOException {
         var dir = java.nio.file.Path.of("src/main/java/uk/ac/manchester/tornado/tc/codegen");
         // Words in messages, comments and attributes, not calls.
-        var notCalls = java.util.Set.of("for", "if", "while", "switch", "inlined", "kernels", "lanes", "buffer", "threadgroup");
+        var notCalls = java.util.Set.of("for", "if", "while", "switch", "inlined", "kernels", "lanes", "buffer", "threadgroup", "aligned");
         var openclOnly = java.util.Set.of("as_uint", "as_ulong");
         var literal = java.util.regex.Pattern.compile("\"((?:[^\"\\\\\\n]|\\\\.)*)\"");
         var concatenated = java.util.regex.Pattern.compile("\"([A-Za-z][A-Za-z0-9_]*)\"\\s*\\+\\s*\"\\(");

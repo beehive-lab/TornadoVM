@@ -29,6 +29,7 @@ public enum OptionCategory {
     THREAD_SCHEDULING("Thread scheduling"),
     OPENCL("OpenCL backend"),
     CUDA("CUDA backend"),
+    HIP("HIP backend"),
     METAL("Metal backend"),
     COMPILER("TornadoVM compiler (TC)"),
     LIBRARIES("Native libraries");

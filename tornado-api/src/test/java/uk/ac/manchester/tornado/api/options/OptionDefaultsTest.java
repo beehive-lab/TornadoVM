@@ -146,7 +146,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.cuda.nvcc", null);
         DEFAULTS.put("tornado.cuda.devrt.path", null);
         DEFAULTS.put("tornado.cuda.dp.pendingLaunchCount", null);
-        DEFAULTS.put("tornado.cuda.payloadAlignment", "32");
+        DEFAULTS.put("tornado.cuda.payloadAlignment", "128");
         DEFAULTS.put("tornado.cuda.host.pinning", "True");
         DEFAULTS.put("tornado.cuda.host.pinning.all", "False");
         // OpenCL (also read by the CUDA code cache on develop)
@@ -166,12 +166,43 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.enable.mathOptimizations", "true");
         DEFAULTS.put("tornado.tc.nativeHalf", "true");
         DEFAULTS.put("tornado.tc.signedOverflowUndefined", "false");
+        DEFAULTS.put("tornado.tc.javaMath", "false");
+        DEFAULTS.put("tornado.fragment.portable", "false");
+        DEFAULTS.put("tornado.home", null);
+        // HIP backend
+        DEFAULTS.put("tornado.hip.compile.profile", "default");
+        DEFAULTS.put("tornado.hip.compiler.flags", "");
+        DEFAULTS.put("tornado.hip.priority", "0");
+        DEFAULTS.put("tornado.hip.codecache.enable", "true");
+        DEFAULTS.put("tornado.hip.codecache.dir", "/var/hip-codecache");
+        DEFAULTS.put("tornado.hip.sched", "yield");
+        DEFAULTS.put("tornado.hip.compute.streams", "4");
+        DEFAULTS.put("tornado.hip.host.pinning", "true");
+        DEFAULTS.put("tornado.hip.host.pinning.all", "false");
+        DEFAULTS.put("tornado.hip.payloadAlignment", "256");
+        DEFAULTS.put("tornado.hip.graph.asyncLaunch", "false");
         // Native libraries and tools
         DEFAULTS.put("tornado.mlx.metallib", null);
         DEFAULTS.put("tornado.cudnn.deterministic", "false");
         DEFAULTS.put("tornado.nccl.spinWaitMicros", "1000");
         DEFAULTS.put("tornado.nccl.benchmark.cudaGraph", "false");
         DEFAULTS.put("tornado.fuzz.genDir", null);
+        // Blank on develop, which meant choose by what loads: the closed set names it `auto`.
+        DEFAULTS.put("tornado.lib.tier", "auto");
+        DEFAULTS.put("tornado.cudf.library", "auto");
+        DEFAULTS.put("tornado.cuvs.library", "auto");
+        DEFAULTS.put("tornado.nccl.library", "auto");
+        DEFAULTS.put("tornado.lib.gpuTargetCheck", "true");
+        DEFAULTS.put("tornado.lib.cudf.gpuTargets", null);
+        DEFAULTS.put("tornado.lib.cuvs.gpuTargets", null);
+        DEFAULTS.put("tornado.cudnn.fp32Math", "default");
+        DEFAULTS.put("tornado.hipcomp.library", null);
+        DEFAULTS.put("tornado.portable.denseGroupBy", "true");
+        DEFAULTS.put("tornado.parquet.prefetch", "4");
+        DEFAULTS.put("tornado.parquet.prefetchUpload", "true");
+        DEFAULTS.put("tornado.parquet.stage2", "true");
+        DEFAULTS.put("tornado.parquet.gpu.verbose", "false");
+        DEFAULTS.put("tornado.parquet.decodeAll", "true");
 
         // Added with the options catalog
         DEFAULTS.put("tornado.options.file", null);

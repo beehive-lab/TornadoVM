@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.MathPeepholes;
 import uk.ac.manchester.tornado.tc.opt.Pass;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
+import uk.ac.manchester.tornado.tc.opt.UnrollHints;
 
 /**
  * The {@code tc-opt} tool: runs passes on TC-SSA and prints the result, verifying after every pass.
@@ -124,6 +125,7 @@ public final class OptTool {
             case "gvn" -> new GlobalValueNumbering();
             case "licm" -> new LoopInvariantCodeMotion();
             case "unroll" -> new FullLoopUnroll();
+            case "unroll-hints" -> new UnrollHints();
             case "math-peepholes" -> new MathPeepholes();
             case "fma-remat" -> new FmaRematerialization();
             case "float-narrowing" -> new FloatNarrowing();

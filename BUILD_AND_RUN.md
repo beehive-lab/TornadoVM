@@ -68,7 +68,6 @@ java @tornado-argfile \
 - `./mvnw clean install` builds all TornadoVM modules using Maven
 - The `tornado-argfile` contains all necessary JVM flags:
   - JVM mode (`-server`, and `--enable-preview` for the JDK 21 SDK)
-  - Native library paths (`-Djava.library.path=...`)
   - Module system configuration (`--module-path`, `--add-modules`, etc.)
   - The `--add-opens` TornadoVM needs and native access for its FFM bindings
 - The `@tornado-argfile` syntax tells Java to read arguments from the file
@@ -179,7 +178,7 @@ For IntelliJ IDEA, Eclipse, or VS Code, use Option 2:
 - Check that `--module-path` points to the built SDK location
 
 ### Native library errors
-- Verify `-Djava.library.path` in `tornado-argfile` points to correct location
+- TornadoVM loads the native libraries it ships from the SDK's `lib/`, next to `share/java/tornado`
 - Ensure native libraries were built successfully
 
 ### Class export errors

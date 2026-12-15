@@ -21,6 +21,7 @@
 package uk.ac.manchester.tornado.runtime.interpreter;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 
@@ -45,9 +46,17 @@ public class InterpreterUtilities {
         TornadoVMBackendType tornadoVMBackend = device.getTornadoVMBackend();
         if (tornadoVMBackend == TornadoVMBackendType.OPENCL) {
             return ColoursTerminal.CYAN + " " + device + " " + ColoursTerminal.RESET;
-        } else if (tornadoVMBackend == TornadoVMBackendType.CUDA) {
+        } else if (tornadoVMBackend == TornadoVMBackendType.CUDA || tornadoVMBackend == TornadoVMBackendType.HIP) {
             return ColoursTerminal.GREEN + " " + device + " " + ColoursTerminal.RESET;
         }
         return ColoursTerminal.YELLOW + " " + device + " " + ColoursTerminal.RESET;
+    }
+
+    /**
+     * @return whether the bytecodes are logged: printed ({@code tornado.print.bytecodes}) or written to a file
+     *     ({@code tornado.dump.bytecodes.dir})
+     */
+    static boolean logBytecodes() {
+        return DebugFlags.PRINT_BYTECODES.get() || !DebugFlags.DUMP_BYTECODES_DIR.get().isBlank();
     }
 }

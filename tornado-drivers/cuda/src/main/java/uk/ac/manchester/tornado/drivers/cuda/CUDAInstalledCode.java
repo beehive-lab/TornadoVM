@@ -86,6 +86,8 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     private final int[] frameWritten = new int[1];
     /** Grid and block size of a single-thread launch. */
     private final long[] oneThread = { 1 };
+    /** Whether the kernel uses matrix fragments, whose launches need whole 32-thread fragment groups. */
+    private final boolean usesFragments;
 
     public CUDAInstalledCode(String entryPoint, byte[] code, CUDADeviceContext deviceContext, CUDAProgram program, CUDAKernel kernel, boolean isSPIRVBinary) {
         this(entryPoint, code, deviceContext, program, kernel, isSPIRVBinary, false);
@@ -94,6 +96,7 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     public CUDAInstalledCode(String entryPoint, byte[] code, CUDADeviceContext deviceContext, CUDAProgram program, CUDAKernel kernel, boolean isSPIRVBinary, boolean isTileKernel) {
         this.name = entryPoint;
         this.code = code;
+        this.usesFragments = uk.ac.manchester.tornado.drivers.common.tc.TcKernels.usesFragments(code);
         this.deviceContext = deviceContext;
         this.program = program;
         this.kernel = kernel;
@@ -245,6 +248,9 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     }
 
     private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents) {
+        if (usesFragments) {
+            uk.ac.manchester.tornado.drivers.common.tc.TcKernels.checkFragmentWorkGroup(name, local);
+        }
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 

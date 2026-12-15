@@ -72,7 +72,7 @@ public class OptionRegistryTest {
         List<OptionDiagnostic> diagnostics = diagnose("tornado.threadInfo");
         assertEquals(1, diagnostics.size());
         assertEquals(OptionDiagnostic.Kind.DEPRECATED, diagnostics.get(0).kind());
-        assertEquals("-Dtornado.threadInfo is deprecated and will stop working in TornadoVM 8.1.0; use -Dtornado.thread.info instead.", diagnostics.get(0).message());
+        assertEquals("-Dtornado.threadInfo is deprecated and will stop working in TornadoVM 8.4.0; use -Dtornado.thread.info instead.", diagnostics.get(0).message());
     }
 
     @Test

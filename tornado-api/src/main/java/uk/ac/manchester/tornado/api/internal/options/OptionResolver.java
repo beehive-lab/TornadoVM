@@ -62,7 +62,7 @@ public final class OptionResolver {
 
     /**
      * @return the resolver every {@link Option#get()} uses: {@code -D} system properties first, then the file of
-     *     {@code -Dtornado.options.file}, then {@code $TORNADOVM_HOME/etc/tornado.properties}, with warnings on
+     *     {@code -Dtornado.options.file}, then {@code <tornado home>/etc/tornado.properties} (see {@link #tornadoHome()}), with warnings on
      *     standard error
      */
     public static OptionResolver global() {
@@ -104,11 +104,25 @@ public final class OptionResolver {
             }
             layers.add(PropertiesFileSource.load(file, OptionResolver::warn));
         }
-        String home = System.getenv(TORNADOVM_HOME);
-        if (home != null) {
-            layers.add(PropertiesFileSource.load(Path.of(home, PROPERTIES_FILE), OptionResolver::warn));
-        }
+        layers.add(PropertiesFileSource.load(Path.of(tornadoHome(), PROPERTIES_FILE), OptionResolver::warn));
         return new OptionResolver(new LayeredSource(layers), OptionResolver::warn);
+    }
+
+    /**
+     * Root directory of TornadoVM's settings file and on-disk caches: {@code -Dtornado.home}, then the
+     * {@code TORNADOVM_HOME} environment variable (set by the SDK), then {@code ~/.tornadovm}, so that an
+     * application using TornadoVM purely as Maven dependencies still gets a valid location. Read from the
+     * system properties only: the settings file it locates cannot set it.
+     */
+    public static String tornadoHome() {
+        String home = System.getProperty(RuntimeFlags.HOME.key());
+        if (home == null || home.isBlank()) {
+            home = System.getenv(TORNADOVM_HOME);
+        }
+        if (home == null || home.isBlank()) {
+            home = Path.of(System.getProperty("user.home"), ".tornadovm").toString();
+        }
+        return home;
     }
 
     public OptionSource source() {

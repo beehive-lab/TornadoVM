@@ -24,9 +24,9 @@ package uk.ac.manchester.tornado.api.internal.options;
 public final class Deadlines {
 
     /**
-     * The release after the one that introduced the options catalog (8.0.1): one release of warnings.
+     * The release after the one that introduces the options catalog (8.3.1): one release of warnings.
      */
-    public static final String NEXT_RELEASE = "8.1.0";
+    public static final String NEXT_RELEASE = "8.4.0";
 
     private Deadlines() {
     }

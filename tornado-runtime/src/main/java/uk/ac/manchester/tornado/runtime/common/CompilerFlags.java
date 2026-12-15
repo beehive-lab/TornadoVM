@@ -26,6 +26,7 @@ import java.util.Map;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 
 /**
@@ -83,6 +84,20 @@ public final class CompilerFlags {
     }
 
     /**
+     * The hipRTC options every HIP kernel is compiled with: those of {@code tornado.hip.compile.profile}, merged with
+     * {@code tornado.hip.compiler.flags}, plus what {@code tornado.enable.fma=false} needs.
+     *
+     * <p>
+     * {@code enable.fma=false} adds {@code -ffp-contract=off}, as it adds {@code --fmad=false} for CUDA: clang contracts a
+     * multiply and an add by default. It is only added when nothing has already specified {@code -ffp-contract}; an
+     * explicit setting wins.
+     * </p>
+     */
+    public static String hipDefaults() {
+        return HipDefaults.VALUE;
+    }
+
+    /**
      * Returns {@code base} with every option that {@code overrides} also sets replaced by the
      * overriding one, followed by the overriding options base did not have.
      *
@@ -134,6 +149,10 @@ public final class CompilerFlags {
             // --fmad wins, as it does in withStrictFloatingPoint().
             merged = merge("--fmad=false", merged);
         }
+        if (strictFloatingPoint && backend == TornadoVMBackendType.HIP) {
+            // The same for hipRTC, whose clang contracts by default.
+            merged = merge("-ffp-contract=off", merged);
+        }
         return merged;
     }
 
@@ -176,6 +195,18 @@ public final class CompilerFlags {
             String stated = merge(CudaCompileProfile.parse(CudaFlags.COMPILE_PROFILE.get()).getFlags(), CudaFlags.COMPILER_FLAGS.get());
             String fmaContraction = TcFlags.ENABLE_FMA.get() || stated.contains("-fmad") ? "" : "--fmad=false";
             return (stated + " " + fmaContraction).trim().replaceAll("\\s+", " ");
+        }
+    }
+
+    /** Computed once, the first time it is needed, as the options it reads are fixed for the run. */
+    private static final class HipDefaults {
+
+        private static final String VALUE = compute();
+
+        private static String compute() {
+            String stated = merge(HipCompileProfile.parse(HipFlags.COMPILE_PROFILE.get()).getFlags(), HipFlags.COMPILER_FLAGS.get());
+            String contraction = TcFlags.ENABLE_FMA.get() || stated.contains("-ffp-contract") ? "" : "-ffp-contract=off";
+            return (stated + " " + contraction).trim().replaceAll("\\s+", " ");
         }
     }
 }

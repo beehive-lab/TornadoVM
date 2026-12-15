@@ -61,6 +61,13 @@ public final class ProfilerActivation {
         return enabledFromApi;
     }
 
+    /**
+     * @return whether the API asked to keep the report instead of printing it, regardless of {@code -Dtornado.log.profiler}
+     */
+    public static boolean keepsReportFromApi() {
+        return keepReportFromApi;
+    }
+
     public static boolean isEnabled() {
         return enabledFromApi || ProfilerFlags.PROFILER.get();
     }

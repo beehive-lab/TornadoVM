@@ -215,7 +215,7 @@ public final class Structurizer {
         if (isLoopHeader(block)) {
             var inside = placed.stream().filter(c -> inLoop(block, c)).toList();
             var outside = placed.stream().filter(c -> !inLoop(block, c)).toList();
-            List<S.Stmt> loop = List.of(new S.Loop(label(block), nodeWithin(block, inside)));
+            List<S.Stmt> loop = List.of(new S.Loop(label(block), nodeWithin(block, inside), block.hasAttribute("unroll")));
             return wrap(outside, loop);
         }
         return nodeWithin(block, placed);

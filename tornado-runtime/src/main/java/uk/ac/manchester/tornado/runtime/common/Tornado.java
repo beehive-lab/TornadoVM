@@ -35,6 +35,16 @@ import uk.ac.manchester.tornado.api.internal.options.PropertiesFileSource;
  */
 public final class Tornado implements TornadoSetting {
 
+    /**
+     * Root directory for TornadoVM's settings file and on-disk caches. Resolved from the
+     * {@code tornado.home} system property, then the {@code TORNADOVM_HOME} environment variable (set
+     * by the SDK), and finally {@code ~/.tornadovm}, so that an application using TornadoVM purely as
+     * Maven dependencies, with no SDK installed, still gets a valid location.
+     */
+    public static String getTornadoHome() {
+        return OptionResolver.tornadoHome();
+    }
+
     @Override
     public void setTornadoProperty(String key, String value) {
         OptionRegistry.catalog().checkSetAtRunTime(key, value).ifPresent(OptionResolver::warn);

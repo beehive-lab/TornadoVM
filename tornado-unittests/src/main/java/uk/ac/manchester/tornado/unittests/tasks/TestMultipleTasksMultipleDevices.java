@@ -216,6 +216,41 @@ public class TestMultipleTasksMultipleDevices extends TornadoTestBase {
         }
     }
 
+    /**
+     * Two tasks on two devices read the same {@link DataTransferMode#EVERY_EXECUTION} inputs. Each
+     * execution must upload the current host values to both devices, not only to the device of the
+     * first task.
+     */
+    @Test
+    public void testSharedEveryExecutionInputsOnTwoDevices() throws TornadoExecutionPlanException {
+        IntArray x = new IntArray(NUM_ELEMENTS);
+        IntArray y = new IntArray(NUM_ELEMENTS);
+        IntArray o0 = new IntArray(NUM_ELEMENTS);
+        IntArray o1 = new IntArray(NUM_ELEMENTS);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .task("t0", TestMultipleTasksMultipleDevices::task2Saxpy, x, y, o0, 2) //
+                .task("t1", TestMultipleTasksMultipleDevices::task2Saxpy, x, y, o1, 2) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, o0, o1);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int run = 0; run < 3; run++) {
+                final int offset = run * 100;
+                IntStream.range(0, NUM_ELEMENTS).forEach(i -> {
+                    x.set(i, i + offset);
+                    y.set(i, 1 + offset);
+                });
+                executionPlan.execute();
+                for (int i = 0; i < NUM_ELEMENTS; i++) {
+                    int expected = 2 * (i + offset) + 1 + offset;
+                    assertEquals(expected, o0.get(i), "o0 in run " + run);
+                    assertEquals(expected, o1.get(i), "o1 in run " + run);
+                }
+            }
+        }
+    }
+
     private static String profiledDeviceId(String profileLog, String taskName) {
         Matcher matcher = Pattern.compile("\"" + Pattern.quote(taskName) + "\": \\{[^}]*?\"(?:DEVICE_ID|Device-ID)\": \"([^\"]+)\"").matcher(profileLog);
         return matcher.find() ? matcher.group(1) : null;

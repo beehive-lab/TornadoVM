@@ -17,10 +17,13 @@
  */
 package uk.ac.manchester.tornado.cudf.provider;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.cudf.Cudf;
+import uk.ac.manchester.tornado.cudf.ParquetReadArgs;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.library.spi.GpuCodeObjects;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
@@ -28,7 +31,8 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 
 /**
  * {@link TornadoLibraryProvider} for RAPIDS cuDF: sort, grouped aggregation, running sum and inner
- * join, each running on the task graph's own stream.
+ * join, each running on the task graph's own stream. On AMD GPUs the same shim is built against
+ * hipDF and runs on HIP devices.
  *
  * <p>
  * There is no handle to create and no workspace to size, which is the difference from cuSPARSE:
@@ -59,10 +63,31 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         return Cudf.LIBRARY_NAME;
     }
 
+    /**
+     * Whether the loaded cuDF has code for this GPU architecture. hipDF is built for a fixed list of
+     * AMD GPUs (the CDNA ones); on others it loads but has nothing to run, so the device is left to
+     * another provider. Always true for RAPIDS libcudf and when the architecture is unknown.
+     */
+    public static boolean runsOnArchitecture(String architecture) {
+        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libcudf.so", architecture);
+    }
+
+    /** Whether the shim is the hipDF build, whose tasks run on HIP devices rather than CUDA ones. */
+    public static boolean isHipdf() {
+        return CudfNativeLib.isHipdf();
+    }
+
     @Override
     public boolean canHandle(TornadoXPUDevice device) {
-        // CUDA devices only: the Metal backend also implements TornadoNativeStreamSupport
-        return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport && CudfNativeLib.isAvailable();
+        // CUDA devices, or HIP devices with the hipDF build: the Metal backend also implements
+        // TornadoNativeStreamSupport
+        TornadoVMBackendType backend = CudfNativeLib.isHipdf() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
+        // -Dtornado.lib.tier=portable hands the library to the portable tiers on every device
+        if ("portable".equals(LibraryFlags.TIER.get())) {
+            return false;
+        }
+        return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && CudfNativeLib.isAvailable()
+                && runsOnArchitecture(stream.getNativeArchitecture());
     }
 
     @Override
@@ -92,7 +117,8 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
             }
             case "containsRe" -> CudfNativeLib.containsRe(stream, (Long) invocation.getArg(0), invocation.getDevicePointer(1), invocation.getDevicePointer(2),
                     (Long) invocation.getArg(3), pathOf(invocation.getArg(4)), invocation.getDevicePointer(5));
-            case "readParquetColumns" -> CudfNativeLib.readParquetColumns(stream, pathOf(invocation.getArg(0)), (Integer) invocation.getArg(1), (Integer) invocation.getArg(2),
+            case "readParquetColumns" -> CudfNativeLib.readParquetColumns(stream, pathOf(invocation.getArg(0)), ParquetReadArgs.rowGroupStart(invocation.getArg(1)),
+                    ParquetReadArgs.rowGroupCount(invocation.getArg(1), invocation.getArg(2)),
                     (int[]) invocation.getArg(3), (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], (Long) invocation.getArg(6), invocation.getDevicePointer(7),
                     invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), (Boolean) invocation.getArg(11));
             case "containedIn" -> {

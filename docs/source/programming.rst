@@ -194,6 +194,17 @@ Both barriers synchronise a work-group (a CUDA block), not the whole grid.
 accesses visible to the rest of the block, so it is the correct mapping for
 ``globalBarrier()`` as well.
 
+On the CUDA backend, local arrays that add up to more than 48 KB per work-group
+are placed in dynamic shared memory: the kernel is compiled with one
+``extern __shared__`` buffer, opted in to the larger limit, and launched with
+the bytes it needs. The Java kernel does not change. The largest amount is the
+device's opt-in limit (99 KB on sm_86 and sm_89, 163 KB on sm_80, 227 KB on
+sm_90); a kernel that needs more is refused with an error naming the bytes
+requested and the limit. A larger block shrinks the L1 cache on GPUs that share
+the two, so it pays off mainly when the kernel reads global memory through
+``asyncCopyToLocal`` rather than through the cache. Kernels launched from the
+device keep static shared memory and the 48 KB limit.
+
 Backend support for the advanced operations
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -213,9 +224,11 @@ fallback, which would run without complaint and produce a wrong result.
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``simdSum``, ``simdShuffleDown``, ``simdBroadcastFirst``        | yes        | no     | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
+| ``simdShuffle`` (int, float)                                    | yes        | no     | yes   |
++-----------------------------------------------------------------+------------+--------+-------+
 | ``allocateHalf2LocalArray``                                     | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
-| ``mma*`` Tensor Core ops (FP16/BF16/INT8/FP8)                   | yes        | no     | no    |
+| ``mma*`` Tensor Core ops (FP16/BF16/TF32/INT8/FP8)              | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``asyncCopyToLocal`` and friends (``cp.async``, Ampere+)        | yes        | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
@@ -230,6 +243,204 @@ fallback, which would run without complaint and produce a wrong result.
 
 ``local only`` means the operation is supported when the array was allocated
 with ``KernelContext.allocateIntLocalArray(int)``; a global array is rejected.
+
+Scheduling barrier
+^^^^^^^^^^^^^^^^^^
+
+``kc.schedulingBarrier()`` stops the device compiler's instruction scheduler
+from moving instructions across that point. It synchronises no threads and
+orders nothing at run time. A kernel that loads the next step's operands into
+registers before it computes on the current ones places it after those loads:
+otherwise the scheduler may sink the loads to their uses and expose their
+latency again. On the HIP backend it is ``__builtin_amdgcn_sched_barrier(0)``,
+and the OpenCL backend emits the same fence when the OpenCL compiler targets an
+AMD GPU. CUDA, Metal and other OpenCL devices get no device instruction.
+TornadoVM's own compiler still keeps memory operations on their side of the
+call on every backend, so it can cost some load and store optimisations where
+the device has no such fence.
+
+.. code:: java
+
+   float next = in.get(i);
+   for (int s = 0; s < steps; s++) {
+       float current = next;
+       next = in.get((s + 1 < steps ? s + 1 : s) * n + i);
+       kc.schedulingBarrier();
+       sum += current;
+   }
+
+Warps on 64-lane AMD wavefronts (HIP backend)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``KernelContext`` warp operations (``simd*``, the warp votes, ``mma*``) are
+defined for 32-lane warps. On AMD GPUs with 32-lane wavefronts (RDNA) a warp is
+a wavefront. On AMD GPUs with 64-lane wavefronts (CDNA: ``gfx90a``, ``gfx942``,
+``gfx950``) the HIP backend runs each half of a wavefront as one warp, with the
+exact 32-lane results for shuffles, votes, reductions and MMA.
+
+The two warps of a 64-lane wavefront share one instruction stream, so they do
+not make independent forward progress the way NVIDIA warps do. A kernel in
+which threads of one warp wait in a loop for a value that a thread of the other
+warp of the same wavefront writes can hang where it completes on an NVIDIA GPU:
+the waiting loop can run first and never let the write execute. Order such
+accesses with ``localBarrier()`` instead.
+
+Where the compiler can prove the pattern, the HIP backend rejects the kernel on
+a 64-lane GPU with ``TC-E4019`` instead of letting it hang: a loop that only
+rereads local memory until it changes, with no barrier in it, where every
+thread that can write the value after the wait starts is in one wavefront and a
+waiting thread certainly shares it, as told by conditions on ``localIdx`` in a
+kernel that uses no other dimension. Waits that complete are accepted: the value
+is written before the wait starts (by the waiting thread itself, or before a
+barrier or another point where all threads meet again). A wait the compiler
+cannot decide is also accepted and can still hang, for example when the writing
+thread is chosen from data, in a kernel that uses ``localIdy`` or another second
+or third dimension, or when a thread in another wavefront can write the value:
+two wavefronts that release each other's waiters, or a ticket-style wait in
+which every thread writes after its own wait. The check
+does not cover waits on global memory, whose writer may be another work-group
+(which does make progress). The compiler does not know the work-group shape, so
+two launches of a rejected kernel would have completed: a kernel that uses only
+``localIdx`` launched with a 2D or 3D work-group, where a writer in another row
+releases the waiters (for example rows of 56 threads, the writer at
+``localIdx == 40`` and the waiters at ``localIdx < 8``: the writer of the second
+row is in a wavefront without waiters), and a work-group too small for any
+thread to reach the wait.
+
+MMA accumulation precision (HIP backend)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+On AMD GPUs the ``mma*`` operations run on MFMA (CDNA) or WMMA (RDNA3, RDNA4,
+``gfx1250``) instructions, which accumulate inside the instruction in single
+precision. The result is not always bit-identical to adding the products in
+order in ``float``:
+
+- MFMA (checked on ``gfx950``) and RDNA4 WMMA (checked on ``gfx1201``) return
+  the exact result when every product and partial sum is exactly representable.
+- RDNA3 and RDNA3.5 (``gfx11``) WMMA can be one or two ``float`` ulps off even
+  then (for example ``-1.5000001`` for an exact ``-1.5``): about ``1e-7``
+  relative to the sum of the magnitudes of the products. FP8 inputs, which are
+  widened exactly to halves on these GPUs, behave the same.
+- ``gfx1250`` keeps about 14 to 16 bits while it sums the products of an FP8
+  WMMA, so FP8 results can differ by up to about ``1e-4`` relative to the sum of
+  the magnitudes of the products. Its 16-bit forms behave like RDNA4.
+
+Compare MMA results with a relative tolerance rather than for bit equality.
+
+``mmaTF32`` has no AMD matrix instruction behind it: on HIP it multiplies the
+TF32-rounded operands in single precision, without matrix cores.
+
+16-byte local-memory access
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``asyncCopyToLocal`` and ``asyncCopyToLocal16`` also copy from a ``FloatArray``
+  into a ``float[]`` local array (one or four floats per copy) and from a
+  ``ShortArray`` (for example bf16 bits) into an ``int[]`` one (two or eight
+  values per copy), to stage FP32 and BF16 tiles with ``cp.async``.
+- ``loadLocalFloat4(tile, index)`` reads four consecutive floats of a local
+  array with one 16-byte load; ``index`` must be a multiple of four.
+- ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
+  store on the GPU backends; ``index`` must be a multiple of four.
+
+TF32 Tensor Core MMA
+^^^^^^^^^^^^^^^^^^^^
+
+``mmaTF32`` (``MMAShape.M16N8K8``, compute capability 8.0+) multiplies FP32
+data on Tensor Cores with a 10-bit mantissa and accumulates in FP32. The A and B
+fragments are rounded to TF32 (to nearest, ties away from zero) when they are
+made:
+
+- ``mmaLoadATF32(float[] tile, int tileK, int byteOffset)`` reads a 16x8 A
+  fragment from a row-major local ``float`` tile with ``ldmatrix``. ``tileK``
+  is only the row stride, so a padded tile (for example ``tileK = BK + 4``)
+  avoids bank conflicts.
+- ``mmaLoadBTF32(float[] tile, int tileK, int byteOffset)`` reads an 8x8 B
+  fragment from a tile that holds B column by column.
+- ``mmaFragmentATF32(a0, a1, a2, a3)`` and ``mmaFragmentBTF32(b0, b1)`` build the
+  fragments from values each lane holds, for example to read a row-major B tile
+  directly: lane ``L`` passes ``B[L % 4][L / 4]`` and ``B[L % 4 + 4][L / 4]``.
+- ``roundLocalTF32(tile, index)`` rounds four floats of a local tile in place;
+  a kernel that rounds each staged value once then reads its fragments with
+  ``mmaLoadATF32Unrounded`` and ``mmaFragmentBTF32Unrounded``.
+
+The accumulator is an ordinary ``mmaFragment`` and is stored with ``mmaStore``.
+
+Swizzled and paired fragment loads
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These loads keep ``ldmatrix`` free of shared-memory bank conflicts without
+padding the tiles, and load two B fragments with one instruction:
+
+- ``mmaLoadASwizzled`` and ``mmaLoadATF32Swizzled`` (and
+  ``mmaLoadATF32SwizzledUnrounded``) read an A fragment from a tile stored with
+  a 128-byte XOR swizzle: the 16-byte chunk at byte offset ``o`` is stored at
+  ``o ^ (((o >> 7) & 7) << 4)``. Apply the same permutation to the copy that
+  fills the tile.
+- ``mmaLoadBPair`` loads the FP16/BF16 B fragments of two 16x8 sub-tiles with
+  one ``ldmatrix.x4.trans``; ``mmaLoadBPairSwizzled`` does the same on a
+  row-major B tile whose 16-byte chunk ``c`` of row ``r`` is stored at chunk
+  ``c ^ (r & 7)``. ``mmaPairLow`` and ``mmaPairHigh`` take the two fragments.
+- ``mmaPairLowTF32(pair)`` and ``mmaPairHighTF32(pair)`` split a four-register
+  result into two TF32 B fragments. For ``A x B^T`` with B stored transposed
+  (rows of k), store the B tile like an A tile with bit 3 of the row swapped
+  with bit 0 of the 16-byte chunk: ``mmaLoadATF32`` on it then returns the B
+  fragments of two adjacent n tiles in one ``ldmatrix.x4``.
+
+Matrix fragments
+^^^^^^^^^^^^^^^^
+
+The ``fragment*`` operations of ``KernelContext`` multiply 16 x 16 x 16 FP16
+tiles with FP32 accumulation on every backend, without the kernel knowing how a
+device spreads a tile over its threads. A *fragment group* is
+``kc.fragmentGroupSize()`` threads (32 on every current device) that hold one
+tile between them; ``kc.fragmentGroupId()`` numbers the groups of a work-group.
+
+- ``fragmentLoadA`` loads a 16 x 16 tile of A (row-major, from row ``row0`` and
+  column ``k0``, leading dimension ``ld``); ``fragmentLoadBKMajor`` and
+  ``fragmentLoadBNMajor`` load B stored with k or n contiguous. Each reads a
+  ``HalfFloatArray``, a ``HalfFloat[]`` local array, or an ``int[]`` local array
+  holding packed pairs of halves.
+- ``fragmentZero``, ``fragmentFill`` and ``fragmentMultiplyAccumulate`` make and
+  update an accumulator; ``fragmentStore`` writes it to a ``FloatArray`` or a
+  ``float[]`` local array.
+- ``fragmentElements``, ``fragmentRowOf``, ``fragmentColOf``, ``fragmentGet``
+  and ``fragmentSet`` reach the accumulator elements a thread holds, for an
+  epilogue (a scale, a bias, a softmax) applied in registers.
+
+On NVIDIA GPUs from sm_80 the multiply is an ``mma.sync`` and on RDNA3 and
+RDNA4 a ``v_wmma_f32_16x16x16_f16``. Everywhere else a portable lowering
+computes the same result with ordinary arithmetic. The host reads which one a
+device gets from ``TornadoDevice.getMatrixFragmentCaps()``, whose
+``matrixUnits()`` is false for the portable lowering and whose
+``localSizeFor(groups)`` gives the work-group size for a number of groups. A
+k-loop of fragment loads and multiplies is never fully unrolled by the
+compiler, so that the portable lowering does not run out of registers.
+
+For example, one fragment group computes ``C = A . B`` for 16 x 16 tiles with B
+stored k-major (row ``n`` of B holds column ``n`` of the product):
+
+.. code:: java
+
+   public static void tile(KernelContext kc, HalfFloatArray a, HalfFloatArray b, FloatArray c, int k) {
+       if (kc.fragmentGroupId() == 0) {
+           MatrixFragmentAcc acc = kc.fragmentZero();
+           for (int k0 = 0; k0 < k; k0 += 16) {
+               MatrixFragmentA fa = kc.fragmentLoadA(a, 0, k0, k);
+               MatrixFragmentB fb = kc.fragmentLoadBKMajor(b, 0, k0, k);
+               acc = kc.fragmentMultiplyAccumulate(fa, fb, acc);
+           }
+           kc.fragmentStore(acc, c, 0, 0, 16);
+       }
+   }
+
+   int groupSize = device.getMatrixFragmentCaps().groupSize();
+   WorkerGrid1D worker = new WorkerGrid1D(groupSize);
+   worker.setLocalWork(groupSize, 1, 1);
+   GridScheduler scheduler = new GridScheduler("s0.t0", worker);
+
+``tornado-examples`` has a tiled GEMM built on fragments
+(``kernelcontext.matrices.MatrixFragmentGemm``), with local-memory staging and
+double buffering.
 
 Launching kernels from the device (CUDA Dynamic Parallelism)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

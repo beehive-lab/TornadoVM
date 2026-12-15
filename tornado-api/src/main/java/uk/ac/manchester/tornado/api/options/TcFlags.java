@@ -111,6 +111,18 @@ public final class TcFlags {
                     + "compiler exploits it, wrong where Java code relies on wrapping.") //
             .category(CATEGORY).internal().deprecatedKey("tornado.tc.signedOverflowUndefined", NEXT_RELEASE).build();
 
+    public static final Option<Boolean> JAVA_MATH = Option.bool("tornado.tc.java.math") //
+            .defaultValue(false) //
+            .description("Java-exact math: `Math.sin`, `exp`, `pow` and the other functions `StrictMath` specifies are compiled from the "
+                    + "JDK's FdLibm code instead of the device library, so their results are bit-identical to `StrictMath`'s. Implies "
+                    + "strict floating point (no fused multiply-adds).") //
+            .category(CATEGORY).deprecatedKey("tornado.tc.javaMath", NEXT_RELEASE).build();
+
+    public static final Option<Boolean> FRAGMENT_PORTABLE = Option.bool("tornado.fragment.portable") //
+            .defaultValue(false) //
+            .description("Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.") //
+            .category(CATEGORY).build();
+
     private TcFlags() {
     }
 }

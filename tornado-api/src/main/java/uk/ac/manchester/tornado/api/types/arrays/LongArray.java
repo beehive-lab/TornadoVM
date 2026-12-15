@@ -20,6 +20,9 @@ package uk.ac.manchester.tornado.api.types.arrays;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.internal.annotations.SegmentElementSize;
 
+import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
+
 import java.lang.foreign.MemorySegment;
 import java.nio.LongBuffer;
 import java.util.Arrays;
@@ -107,9 +110,8 @@ public final class LongArray extends TornadoNativeArray {
      */
     private static LongArray createSegment(long[] values) {
         LongArray array = new LongArray(values.length);
-        for (int i = 0; i < values.length; i++) {
-            array.set(i, values[i]);
-        }
+        // one bulk copy rather than a bounds-checked store per element
+        MemorySegment.copy(values, 0, array.getSegment(), JAVA_LONG, 0, values.length);
         return array;
     }
 
@@ -214,9 +216,8 @@ public final class LongArray extends TornadoNativeArray {
      */
     public long[] toHeapArray() {
         long[] outputArray = new long[getSize()];
-        for (int i = 0; i < getSize(); i++) {
-            outputArray[i] = get(i);
-        }
+        // one bulk copy rather than a bounds-checked load per element
+        MemorySegment.copy(getSegment(), JAVA_LONG, 0, outputArray, 0, outputArray.length);
         return outputArray;
     }
 
@@ -286,8 +287,11 @@ public final class LongArray extends TornadoNativeArray {
      *         The long value to initialize the {@link LongArray} instance with.
      */
     public void init(long value) {
-        for (long i = 0; i < numberOfElements; i++) {
-            segment.setAtIndex(i, value, baseIndex);
+        if (value == 0L) {
+            segment.fill(baseIndex, numberOfElements, LONG_BYTES, (byte) 0);
+        } else if (numberOfElements > 0) {
+            segment.setAtIndex(0L, value, baseIndex);
+            segment.replicateFirstElement(baseIndex, numberOfElements, LONG_BYTES);
         }
     }
 
@@ -296,14 +300,68 @@ public final class LongArray extends TornadoNativeArray {
      *
      * @return
      */
+    /**
+     * Constructs a {@link LongArray} that is a device view: no host memory is allocated, and the
+     * array stands for a device allocation somebody else owns, bound later with
+     * {@code bindDeviceBuffer}.
+     */
+    private LongArray(DeviceViewBinding binding) {
+        this.numberOfElements = binding.capacityElements();
+        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
+        this.baseIndex = arrayHeaderSize / LONG_BYTES;
+        this.segmentByteSize = 0;
+        this.segment = null;
+        markAsDeviceView(binding);
+    }
+
+    /**
+     * Creates a device-only view that can address up to {@code capacityElements} elements of
+     * foreign device memory. Unlike {@code new LongArray(n)} this allocates nothing, on the host or
+     * on the device, and the view carries no array header, so element {@code i} is at
+     * {@code i * 8} bytes from the start of the binding. Bind a device buffer with
+     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer} before
+     * executing a plan that uses it. Host accessors are not available on a view, and the buffer
+     * stays the caller's to free. {@link DeviceViewBinding} states the contract in full.
+     *
+     * @param capacityElements
+     *         the largest number of elements any binding of this view may hold.
+     * @return A detached {@link LongArray} device view.
+     */
+    public static LongArray deviceView(long capacityElements) {
+        return new LongArray(new DeviceViewBinding(checkNumElements(capacityElements), LONG_BYTES));
+    }
+
+    /**
+     * Creates a device-only view. See {@link #deviceView(long)}.
+     */
+    public static LongArray deviceView(int capacityElements) {
+        return deviceView((long) capacityElements);
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(long)} for code written against the CUDA-only API. The
+     * view can only be bound to a CUDA device address; a view for another backend comes from
+     * {@link #deviceView(long)}.
+     */
+    public static LongArray cudaDeviceView(long capacityElements) {
+        return new LongArray(new CUDADeviceViewBinding(checkNumElements(capacityElements), LONG_BYTES));
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(int)}. See {@link #cudaDeviceView(long)}.
+     */
+    public static LongArray cudaDeviceView(int capacityElements) {
+        return cudaDeviceView((long) capacityElements);
+    }
+
     @Override
     public int getSize() {
-        return toIntSize(numberOfElements);
+        return toIntSize(getSizeLong());
     }
 
     @Override
     public long getSizeLong() {
-        return numberOfElements;
+        return isDeviceView() ? deviceViewBinding().logicalLength() : numberOfElements;
     }
 
     /**
@@ -313,6 +371,7 @@ public final class LongArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
+        checkNotDeviceView("getSegment()");
         return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
     }
 
@@ -323,6 +382,7 @@ public final class LongArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegmentWithHeader() {
+        checkNotDeviceView("getSegmentWithHeader()");
         return segment.getSegment();
     }
 
@@ -333,7 +393,8 @@ public final class LongArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
+        // A device view has no header, so both byte counts are the same: the payload it spans.
+        return isDeviceView() ? getNumBytesOfSegment() : segmentByteSize;
     }
 
     /**
@@ -343,7 +404,7 @@ public final class LongArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return isDeviceView() ? getSizeLong() * LONG_BYTES : segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
     }
 
     /**

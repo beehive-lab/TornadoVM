@@ -505,8 +505,24 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         final XPUBuffer buffer;
         TornadoInternalError.guarantee(deviceObjectState.isAtomicRegionPresent() || !deviceObjectState.hasObjectBuffer() || batchSize != 0, "A device memory leak might be occurring.");
         buffer = createDeviceBuffer(object.getClass(), object, (OCLDeviceContext) getDeviceContext(), batchSize, access);
+        try {
+            buffer.allocate(object, batchSize, access);
+        } catch (RuntimeException allocationFailure) {
+            try {
+                buffer.markAsFreeBuffer();
+                if (RuntimeFlags.DEALLOCATE_BUFFERS.get()) {
+                    buffer.deallocate();
+                }
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            }
+            throw allocationFailure;
+        }
+        // The state takes the buffer only once it is allocated: a failed allocation (out of device
+        // memory) must not leave the state holding a buffer whose address is the unallocated sentinel.
+        // A retry of the plan would otherwise reuse it (a locked FIRST_EXECUTION input: a copy to
+        // address -1 that crashes the JVM in the driver) or stop at the guarantee above.
         deviceObjectState.setXPUBuffer(buffer);
-        buffer.allocate(object, batchSize, access);
         return buffer;
     }
 
@@ -630,6 +646,35 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     @Override
     public int enqueueBarrier(long executionPlanId, int[] events) {
         return getDeviceContext().enqueueBarrier(executionPlanId, events);
+    }
+
+    @Override
+    public Object recordFence(long executionPlanId) {
+        if (getDeviceContext() instanceof OCLDeviceContext context) {
+            return context.recordFence(executionPlanId);
+        }
+        return TornadoXPUDevice.super.recordFence(executionPlanId);
+    }
+
+    @Override
+    public void waitFence(long executionPlanId, Object fence) {
+        if (fence instanceof Long handle && getDeviceContext() instanceof OCLDeviceContext context) {
+            context.waitFence(executionPlanId, handle);
+        }
+    }
+
+    @Override
+    public void awaitFence(Object fence) {
+        if (fence instanceof Long handle) {
+            OCLDeviceContext.awaitFence(handle);
+        }
+    }
+
+    @Override
+    public void releaseFence(Object fence) {
+        if (fence instanceof Long handle) {
+            OCLDeviceContext.releaseFence(handle);
+        }
     }
 
     @Override

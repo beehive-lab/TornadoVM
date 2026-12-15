@@ -20,10 +20,14 @@ package uk.ac.manchester.tornado.api.types.arrays;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.internal.annotations.SegmentElementSize;
 
+import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
+
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 import java.util.Arrays;
 
+import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /**
@@ -105,9 +109,8 @@ public final class IntArray extends TornadoNativeArray {
      */
     private static IntArray createSegment(int[] values) {
         IntArray array = new IntArray(values.length);
-        for (int i = 0; i < values.length; i++) {
-            array.set(i, values[i]);
-        }
+        // one bulk copy rather than a bounds-checked store per element
+        MemorySegment.copy(values, 0, array.getSegment(), JAVA_INT, 0, values.length);
         return array;
     }
 
@@ -212,9 +215,8 @@ public final class IntArray extends TornadoNativeArray {
      */
     public int[] toHeapArray() {
         int[] outputArray = new int[getSize()];
-        for (int i = 0; i < getSize(); i++) {
-            outputArray[i] = get(i);
-        }
+        // one bulk copy rather than a bounds-checked load per element
+        MemorySegment.copy(getSegment(), JAVA_INT, 0, outputArray, 0, outputArray.length);
         return outputArray;
     }
 
@@ -284,8 +286,11 @@ public final class IntArray extends TornadoNativeArray {
      *         The int value to initialize the {@link IntArray} instance with.
      */
     public void init(int value) {
-        for (long i = 0; i < numberOfElements; i++) {
-            segment.setAtIndex(i, value, baseIndex);
+        if (value == 0) {
+            segment.fill(baseIndex, numberOfElements, INT_BYTES, (byte) 0);
+        } else if (numberOfElements > 0) {
+            segment.setAtIndex(0L, value, baseIndex);
+            segment.replicateFirstElement(baseIndex, numberOfElements, INT_BYTES);
         }
     }
 
@@ -294,14 +299,68 @@ public final class IntArray extends TornadoNativeArray {
      *
      * @return
      */
+    /**
+     * Constructs a {@link IntArray} that is a device view: no host memory is allocated, and the
+     * array stands for a device allocation somebody else owns, bound later with
+     * {@code bindDeviceBuffer}.
+     */
+    private IntArray(DeviceViewBinding binding) {
+        this.numberOfElements = binding.capacityElements();
+        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
+        this.baseIndex = arrayHeaderSize / INT_BYTES;
+        this.segmentByteSize = 0;
+        this.segment = null;
+        markAsDeviceView(binding);
+    }
+
+    /**
+     * Creates a device-only view that can address up to {@code capacityElements} elements of
+     * foreign device memory. Unlike {@code new IntArray(n)} this allocates nothing, on the host or
+     * on the device, and the view carries no array header, so element {@code i} is at
+     * {@code i * 4} bytes from the start of the binding. Bind a device buffer with
+     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer} before
+     * executing a plan that uses it. Host accessors are not available on a view, and the buffer
+     * stays the caller's to free. {@link DeviceViewBinding} states the contract in full.
+     *
+     * @param capacityElements
+     *         the largest number of elements any binding of this view may hold.
+     * @return A detached {@link IntArray} device view.
+     */
+    public static IntArray deviceView(long capacityElements) {
+        return new IntArray(new DeviceViewBinding(checkNumElements(capacityElements), INT_BYTES));
+    }
+
+    /**
+     * Creates a device-only view. See {@link #deviceView(long)}.
+     */
+    public static IntArray deviceView(int capacityElements) {
+        return deviceView((long) capacityElements);
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(long)} for code written against the CUDA-only API. The
+     * view can only be bound to a CUDA device address; a view for another backend comes from
+     * {@link #deviceView(long)}.
+     */
+    public static IntArray cudaDeviceView(long capacityElements) {
+        return new IntArray(new CUDADeviceViewBinding(checkNumElements(capacityElements), INT_BYTES));
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(int)}. See {@link #cudaDeviceView(long)}.
+     */
+    public static IntArray cudaDeviceView(int capacityElements) {
+        return cudaDeviceView((long) capacityElements);
+    }
+
     @Override
     public int getSize() {
-        return toIntSize(numberOfElements);
+        return toIntSize(getSizeLong());
     }
 
     @Override
     public long getSizeLong() {
-        return numberOfElements;
+        return isDeviceView() ? deviceViewBinding().logicalLength() : numberOfElements;
     }
 
     /**
@@ -311,7 +370,8 @@ public final class IntArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
+        // A device view has no header, so both byte counts are the same: the payload it spans.
+        return isDeviceView() ? getNumBytesOfSegment() : segmentByteSize;
     }
 
     /**
@@ -321,7 +381,7 @@ public final class IntArray extends TornadoNativeArray {
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return isDeviceView() ? getSizeLong() * INT_BYTES : segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
     }
 
     /**
@@ -331,6 +391,7 @@ public final class IntArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
+        checkNotDeviceView("getSegment()");
         return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
     }
 
@@ -341,6 +402,7 @@ public final class IntArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegmentWithHeader() {
+        checkNotDeviceView("getSegmentWithHeader()");
         return segment.getSegment();
     }
 

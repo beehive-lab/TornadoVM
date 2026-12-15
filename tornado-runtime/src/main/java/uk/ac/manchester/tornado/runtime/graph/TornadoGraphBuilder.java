@@ -148,6 +148,10 @@ public class TornadoGraphBuilder {
             } else if (op == TornadoGraphBitcodes.LOAD_REF.index()) {
                 final int variableIndex = buffer.getInt();
 
+                if (states.get(variableIndex).isUnifiedMemory() && Objects.requireNonNull(accesses)[argIndex] != Access.READ_ONLY) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports read-only task arguments");
+                }
+
                 // An object this task has already written, passed again to the same task (aliased
                 // arguments): bind it to the node of its first appearance. Its latest access node is
                 // the task's own write, so using that would make the task depend on itself.
@@ -162,7 +166,9 @@ public class TornadoGraphBuilder {
                     final ObjectNode objectNode = (ObjectNode) arg;
                     final LocalObjectState state = states.get(objectNode.getIndex());
 
-                    if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
+                    if (state.isUnifiedMemory()) {
+                        createAllocateNode(context, graph, arg, args, argIndex, persist);
+                    } else if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
                         createAllocateNode(context, graph, arg, args, argIndex, persist);
                     }  else if (state.isOnDevice()) {
                         createOnDeviceNode(context, graph, arg, args, argIndex, persist);
@@ -180,7 +186,14 @@ public class TornadoGraphBuilder {
                     }
                 } else {
                     if (shouldPerformSharedObjectCopy(arg, context)) {
-                        createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        // The object is already bound on another device: transfer it to this device
+                        // as well. An EVERY_EXECUTION input must be uploaded on every run, so it gets
+                        // a stream-in, not a run-once copy-in.
+                        if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
+                            createStreamInNode(context, graph, objectNode, args, argIndex, persist);
+                        } else {
+                            createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        }
                     }
                     args[argIndex] = arg;
                 }

@@ -25,7 +25,6 @@ on:
       - '!.claude/**'
       - '!**/LICENSE*'
       - '!**/NOTICE*'
-      - '!**/THIRD_PARTY_NOTICES*'
       # Images (README logos, docs figures): nothing a build or test reads.
       - '!**/*.png'
       - '!**/*.svg'
@@ -35,6 +34,7 @@ on:
       - '.github/workflows/gpu-ci.yml'
       - '.github/workflows/gpu-ci-platform.yml'
       - '.github/workflows/no-gpu-tests.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
 
 # As in gpu-ci.yml: one live run per branch, and a superseded pull request run is cancelled.

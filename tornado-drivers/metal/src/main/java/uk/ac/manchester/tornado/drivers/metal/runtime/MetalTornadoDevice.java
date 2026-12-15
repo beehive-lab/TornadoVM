@@ -51,6 +51,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
+import uk.ac.manchester.tornado.api.exceptions.TornadoUnifiedMemoryNotSupported;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.DeviceBufferState;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
@@ -58,14 +59,17 @@ import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
 import uk.ac.manchester.tornado.drivers.metal.MetalBackendImpl;
+import uk.ac.manchester.tornado.drivers.metal.MetalDevice;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContextInterface;
 import uk.ac.manchester.tornado.drivers.metal.MetalTargetDevice;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalDeviceType;
 import uk.ac.manchester.tornado.drivers.metal.MetalInstalledCode;
+import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalAtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalByteArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalCharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.metal.mm.MetalExternalDeviceBuffer;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalFieldBuffer;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalFloatArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalIntArrayWrapper;
@@ -91,6 +95,8 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     private static MetalBackendImpl driver = null;
     private static final Pattern NAME_PATTERN = Pattern.compile("^Metal (\\d)\\.(\\d).*");
     private static final Access[] ACCESS_TYPES = Access.values();
+    /** Scope implementation of {@code Arena.ofAuto()} on supported JDKs; unknown scopes are refused. */
+    private static final String AUTOMATIC_SESSION = "jdk.internal.foreign.ImplicitSession";
 
     private final MetalTargetDevice device;
     /** Scratch for {@link #countObjectsPerAccess}, indexed by {@link Access#ordinal()}. */
@@ -133,6 +139,49 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     public String getDescription() {
         final String availability = (device.isDeviceAvailable()) ? "available" : "not available";
         return String.format("%s %s (%s)", device.getDeviceName(), device.getDeviceType(), availability);
+    }
+
+    @Override
+    public boolean isUnifiedMemorySupported() {
+        return device instanceof MetalDevice physical && physical.hasDeviceUnifiedMemory();
+    }
+
+    @Override
+    public void checkOnUnifiedMemory(Object object) {
+        if (!(device instanceof MetalDevice physical) || !physical.hasDeviceUnifiedMemory()) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory is not supported on " + getDeviceName() + ": the device does not share memory with the host");
+        }
+        if (!(object instanceof TornadoNativeArray array)) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory only supports TornadoNativeArray inputs");
+        }
+        if (array.isDeviceView()) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: a device view has no host storage to consume; bind its device buffer instead");
+        }
+        MemorySegment segment = array.getSegmentWithHeader();
+        if (!segment.isNative()) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the backing storage must be native memory");
+        }
+        if (!segment.scope().isAlive()) {
+            throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory: the backing storage has been closed");
+        }
+        // Only an automatic arena guarantees that the memory stays allocated while Metal maps it:
+        // the device buffer keeps the segment reachable, and nothing else can free it.
+        if (!AUTOMATIC_SESSION.equals(segment.scope().getClass().getName())) {
+            throw new TornadoUnifiedMemoryNotSupported(
+                    "consumeFromUnifiedMemory: the backing storage must be owned by Arena.ofAuto(); closeable arenas and foreign/global storage are unsupported");
+        }
+        MetalObjects.checkUnifiedMemory(physical.getDevicePointer(), segment);
+    }
+
+    @Override
+    public void checkDeviceView(TornadoNativeArray view, Access access) {
+        MetalExternalDeviceBuffer.validateBinding(view.deviceViewBinding(), getDeviceContext(), access);
+    }
+
+    /** A plan gives the owner of a borrowed buffer nothing to wait on for this backend's command queue. */
+    @Override
+    public void finishDeviceViewWork(long executionPlanId) {
+        getDeviceContext().finishDeviceViewWork(executionPlanId);
     }
 
     @Override
@@ -411,6 +460,11 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
                 }
             }
         } else if (!type.isPrimitive()) {
+            // A device view stands for memory another library owns: borrow its MTLBuffer instead of
+            // allocating, transferring or freeing anything (see MetalExternalDeviceBuffer).
+            if (object instanceof TornadoNativeArray nativeArray && nativeArray.isDeviceView()) {
+                return new MetalExternalDeviceBuffer(deviceContext, nativeArray, access);
+            }
             if (object instanceof AtomicInteger) {
                 result = new MetalAtomicsBuffer(new int[] {}, deviceContext, access);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
@@ -495,8 +549,37 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         final XPUBuffer buffer;
         TornadoInternalError.guarantee(deviceObjectState.isAtomicRegionPresent() || !deviceObjectState.hasObjectBuffer() || batchSize != 0, "A device memory leak might be occurring.");
         buffer = createDeviceBuffer(object.getClass(), object, (MetalDeviceContext) getDeviceContext(), batchSize, access);
+        try {
+            buffer.allocate(object, batchSize, access);
+        } catch (RuntimeException allocationFailure) {
+            try {
+                buffer.markAsFreeBuffer();
+                if (RuntimeFlags.DEALLOCATE_BUFFERS.get()) {
+                    buffer.deallocate();
+                }
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            }
+            throw allocationFailure;
+        }
+        // The state takes the buffer only once it is allocated: a failed allocation (out of device
+        // memory) must not leave the state holding a buffer whose address is the unallocated sentinel.
+        // A retry of the plan would otherwise reuse it (a locked FIRST_EXECUTION input: a copy to
+        // address -1 that crashes the JVM in the driver) or stop at the guarantee above.
         deviceObjectState.setXPUBuffer(buffer);
-        buffer.allocate(object, batchSize, access);
+        return buffer;
+    }
+
+    /**
+     * Registers the caller's storage as the device buffer of a consumeFromUnifiedMemory input:
+     * Metal maps it in place, so nothing is allocated or copied. The runtime has already checked
+     * the input, its accesses and the execution mode.
+     */
+    private XPUBuffer newUnifiedMemoryBufferRegistration(Object object, long batchSize, DeviceBufferState deviceObjectState, Access access) {
+        TornadoInternalError.guarantee(batchSize == 0 && access == Access.READ_ONLY, "consumeFromUnifiedMemory inputs are read-only and never chunked");
+        MetalMemorySegmentWrapper buffer = new MetalMemorySegmentWrapper((MetalDeviceContext) getDeviceContext(), 0, access, NativeArrayLayouts.elementSizeOf(object).orElseThrow());
+        buffer.registerUnifiedMemory((TornadoNativeArray) object);
+        deviceObjectState.setXPUBuffer(buffer);
         return buffer;
     }
 
@@ -508,6 +591,13 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
             if (batchSize != 0) {
                 buffer.setSizeSubRegion(batchSize);
             }
+            if (buffer instanceof MetalExternalDeviceBuffer external) {
+                // Reusing a locked buffer skips the buffer's allocate(), which is where a borrowed
+                // view's binding is checked. It can have changed since.
+                external.validateForAccess(access);
+            }
+        } else if (state.isUnifiedMemory()) {
+            buffer = newUnifiedMemoryBufferRegistration(object, batchSize, state, access);
         } else {
             buffer = newDeviceBufferAllocation(object, batchSize, state, access);
         }
@@ -515,7 +605,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         if (buffer.getClass() == MetalAtomicsBuffer.class) {
             state.setAtomicRegion();
         }
-        return state.getXPUBuffer().size();
+        return state.getXPUBuffer().getAllocatedSize();
     }
 
     @Override
@@ -620,6 +710,28 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     @Override
     public int enqueueBarrier(long executionPlanId, int[] events) {
         return getDeviceContext().enqueueBarrier(executionPlanId, events);
+    }
+
+    @Override
+    public Object recordFence(long executionPlanId) {
+        if (getDeviceContext() instanceof MetalDeviceContext context) {
+            return context.recordFence(executionPlanId);
+        }
+        return TornadoXPUDevice.super.recordFence(executionPlanId);
+    }
+
+    @Override
+    public void waitFence(long executionPlanId, Object fence) {
+        // Command buffers of two queues are not ordered, and this backend encodes no event waits:
+        // the host waits, as it already does for a buffer bound by work pending on another queue.
+        awaitFence(fence);
+    }
+
+    @Override
+    public void awaitFence(Object fence) {
+        if (fence instanceof MetalDeviceContext.Fence metalFence) {
+            MetalDeviceContext.awaitFence(metalFence);
+        }
     }
 
     @Override

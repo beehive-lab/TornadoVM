@@ -420,6 +420,12 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int rowGroupStart, int rowGroupCount, int[] columns, CudfType[] types, long[] rowsHolder,
             int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        return readParquetColumnsTask(pathHolder, rowGroupStart, rowGroupCount, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
+    }
+
+    /** A {@code readParquetColumns} task whose range arguments are two ints, or the same holder twice. */
+    private static LibraryTaskDescriptor readParquetColumnsTask(StringBuilder pathHolder, Object rowGroupStart, Object rowGroupCount, int[] columns, CudfType[] types,
+            long[] rowsHolder, int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
         if (columns.length != types.length) {
             throw new IllegalArgumentException("readParquetColumns: " + columns.length + " columns but " + types.length + " types");
         }
@@ -432,6 +438,24 @@ public final class Cudf {
                 .withParameters(new Object[] { pathHolder, rowGroupStart, rowGroupCount, columns, kinds, rowsHolder, (long) stride, outInt32, outInt64, outFloat64, outValid,
                         nullable }) //
                 .withAccess(access);
+    }
+
+    /**
+     * {@link #readParquetColumns(StringBuilder, int, int, int[], CudfType[], long[], int, IntArray, LongArray, DoubleArray, ByteArray, boolean)}
+     * of the row groups {@code rowGroupHolder[0]} on, {@code rowGroupHolder[1]} of them (0 for all
+     * from the first), read when the task runs, as the path and the row count are. One plan then
+     * reads any range of any file: the row groups a reader's statistics keep, or one window of a
+     * large file at a time into arrays sized for the window.
+     *
+     * @param rowGroupHolder {@code [start, count]} of the range the task reads when it runs
+     */
+    public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int[] rowGroupHolder, int[] columns, CudfType[] types, long[] rowsHolder, int stride,
+            IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        if (rowGroupHolder.length != 2) {
+            throw new IllegalArgumentException("readParquetColumns: the row-group holder is [start, count], not " + rowGroupHolder.length + " ints");
+        }
+        // both range arguments are the holder: providers read the range through ParquetReadArgs
+        return readParquetColumnsTask(pathHolder, rowGroupHolder, rowGroupHolder, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
     }
 
     /**
@@ -697,6 +721,9 @@ public final class Cudf {
     }
 
     public static long[] parquetMetadata(String path) {
+        if (!uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider.isAvailable()) {
+            return (long[]) hostParquet("metadata", new Class<?>[] { String.class }, path);
+        }
         return CudfNativeLib.parquetMetadata(path);
     }
 
@@ -708,7 +735,30 @@ public final class Cudf {
      * twice or not at all, and a row count of the right total would not show it.
      */
     public static long[] parquetRowGroupRows(String path, int rowGroups) {
+        if (!uk.ac.manchester.tornado.cudf.provider.CudfLibraryProvider.isAvailable()) {
+            return (long[]) hostParquet("rowGroupRows", new Class<?>[] { String.class, int.class }, path, rowGroups);
+        }
         return CudfNativeLib.parquetRowGroupRows(path, rowGroups);
+    }
+
+    /**
+     * A footer query on the host, through tier C (tornado-portable-parquet), for a machine without
+     * the cuDF shim. Reflective because tier C depends on this module, not the other way round.
+     */
+    private static Object hostParquet(String method, Class<?>[] types, Object... args) {
+        try {
+            Class<?> host = Class.forName("uk.ac.manchester.tornado.portable.parquet.HostParquet");
+            return host.getMethod(method, types).invoke(null, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof RuntimeException runtime ? runtime : new IllegalStateException(e.getCause());
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return nativeFallback(method, args);
+        }
+    }
+
+    private static Object nativeFallback(String method, Object[] args) {
+        // no tier C on the module path: the shim's own error, as before
+        return method.equals("metadata") ? CudfNativeLib.parquetMetadata((String) args[0]) : CudfNativeLib.parquetRowGroupRows((String) args[0], (Integer) args[1]);
     }
 
     /** Whether the shim on this machine exports the Parquet reader. */

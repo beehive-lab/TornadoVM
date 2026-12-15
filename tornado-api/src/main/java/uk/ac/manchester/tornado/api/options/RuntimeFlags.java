@@ -106,6 +106,12 @@ public final class RuntimeFlags {
     /**
      * Read by the option resolver itself, before any other option, so it can only be given with {@code -D}.
      */
+    public static final Option<String> HOME = Option.string("tornado.home") //
+            .noDefault("$TORNADOVM_HOME, else ~/.tornadovm") //
+            .description("Root directory of TornadoVM's settings file (`etc/tornado.properties`) and on-disk code caches, for an application that "
+                    + "uses TornadoVM from Maven with no SDK installed. Only read from the command line (`-D`).") //
+            .category(CATEGORY).build();
+
     public static final Option<String> OPTIONS_FILE = Option.string("tornado.options.file") //
             .noDefault("unset") //
             .description("Properties file of flags to apply to every run, such as for an application that uses TornadoVM from Maven without "

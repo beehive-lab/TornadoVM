@@ -32,6 +32,7 @@ import java.util.TreeMap;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.DeprecatedKey;
+import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
@@ -54,6 +55,7 @@ public final class OptionRegistry {
             TaskFlags.class, //
             OpenCLFlags.class, //
             CudaFlags.class, //
+            HipFlags.class, //
             MetalFlags.class, //
             TcFlags.class, //
             LibraryFlags.class);

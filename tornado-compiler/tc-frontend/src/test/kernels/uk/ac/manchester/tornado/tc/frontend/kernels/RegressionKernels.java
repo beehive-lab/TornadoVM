@@ -19,7 +19,9 @@ package uk.ac.manchester.tornado.tc.frontend.kernels;
 
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.enums.MMAShape;
 import uk.ac.manchester.tornado.api.annotations.Reduce;
+import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat;
@@ -123,5 +125,79 @@ public final class RegressionKernels {
         float[] frag = ctx.mmaFragment(1.5f);
         clearFragment(frag);
         addFragment(x, frag, ctx.globalIdx * 4);
+    }
+
+    /** loadLocalFloat4 on a KernelContext local array: one 16-byte load. */
+    public static void localFloat4(KernelContext ctx, FloatArray in, FloatArray out) {
+        int id = ctx.localIdx;
+        float[] tile = ctx.allocateFloatLocalArray(256);
+        if (id < 64) {
+            tile[id] = in.get(id);
+        }
+        ctx.localBarrier();
+        if (id < 64) {
+            out.setFloat4(id * 4, ctx.loadLocalFloat4(tile, (id / 4) * 4));
+        }
+    }
+
+    /** loadLocalFloat4 on a private array: refused (TC-E1015). */
+    public static void privateFloat4(KernelContext ctx, FloatArray in, FloatArray out) {
+        int id = ctx.globalIdx;
+        float[] regs = new float[8];
+        for (int i = 0; i < 8; i++) {
+            regs[i] = in.get(id * 8 + i);
+        }
+        if (id < 64) {
+            out.setFloat4(id * 4, ctx.loadLocalFloat4(regs, (id & 1) * 4));
+        }
+    }
+
+    /** mmaTF32 with its own shape compiles; with another shape it is refused (TC-E1016). */
+    public static void tf32Shape(KernelContext ctx, FloatArray c, float x) {
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaFragmentATF32(x, x, x, x), ctx.mmaFragmentBTF32(x, x), acc, MMAShape.M16N8K8);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    /** A TF32 tile multiply as the GPU tests write it: local tiles, ldmatrix loads, mmaTF32 and mmaStore. */
+    public static void tf32LocalTiles(KernelContext ctx, FloatArray a, FloatArray b, FloatArray c) {
+        float[] aTile = ctx.allocateFloatLocalArray(16 * 8);
+        float[] bTile = ctx.allocateFloatLocalArray(8 * 8);
+        int lane = ctx.localIdx;
+        if (lane < 32) {
+            for (int i = lane; i < 16 * 8; i += 32) {
+                aTile[i] = a.get(i);
+            }
+            for (int i = lane; i < 8 * 8; i += 32) {
+                bTile[i] = b.get(i);
+            }
+        }
+        ctx.localBarrier();
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaLoadATF32(aTile, 8, 0), ctx.mmaLoadBTF32(bTile, 8, 0), acc, MMAShape.M16N8K8);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    /** mmaLoadBPairSwizzled with a valid row length (64 halves) compiles; with 96 it is refused (TC-E1017). */
+    public static void swizzledPairRow64(KernelContext ctx, FloatArray c) {
+        int[] bTile = ctx.allocateIntLocalArray(16 * 32);
+        float[] acc = ctx.mmaFragment(0.0f);
+        HalfFloat[] pair = ctx.mmaLoadBPairSwizzled(bTile, 64, 0);
+        acc = ctx.mma(ctx.mmaLoadA(bTile, 16), ctx.mmaPairLow(pair), acc, MMAShape.M16N8K16);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    public static void swizzledPairRow96(KernelContext ctx, FloatArray c) {
+        int[] bTile = ctx.allocateIntLocalArray(16 * 48);
+        float[] acc = ctx.mmaFragment(0.0f);
+        HalfFloat[] pair = ctx.mmaLoadBPairSwizzled(bTile, 96, 0);
+        acc = ctx.mma(ctx.mmaLoadA(bTile, 16), ctx.mmaPairLow(pair), acc, MMAShape.M16N8K16);
+        ctx.mmaStore(acc, c, 0, 0, 8);
+    }
+
+    public static void tf32WrongShape(KernelContext ctx, FloatArray c, float x) {
+        float[] acc = ctx.mmaFragment(0.0f);
+        acc = ctx.mmaTF32(ctx.mmaFragmentATF32(x, x, x, x), ctx.mmaFragmentBTF32(x, x), acc, MMAShape.M16N8K16);
+        ctx.mmaStore(acc, c, 0, 0, 8);
     }
 }

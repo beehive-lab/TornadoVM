@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.cutlass.provider;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
 /**
  * JNI bindings to libtornado-cutlass. CUTLASS device-API GEMM kernels are
@@ -36,7 +37,7 @@ final class CutlassNativeLib {
     static synchronized void load() {
         if (!loaded) {
             try {
-                System.loadLibrary("tornado-cutlass");
+                FFMSupport.loadBundledJniLibrary("tornado-cutlass");
                 loaded = true;
             } catch (UnsatisfiedLinkError e) {
                 throw new TornadoRuntimeException("[ERROR] Unable to load libtornado-cutlass. Build TornadoVM with the CUDA backend: " + e.getMessage());

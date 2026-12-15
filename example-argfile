@@ -15,19 +15,12 @@
 
 -server
 --enable-preview
--Djava.library.path=${TORNADOVM_HOME}/lib
 --module-path .:${TORNADOVM_HOME}/share/java/tornado
--Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph
--Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime
--Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado
 # --- inlined common-exports ---
---add-opens java.base/java.lang=tornado.runtime
 
 --enable-native-access=tornado.runtime
 # --- inlined opencl-exports ---
---add-opens java.base/java.lang=tornado.drivers.opencl
 
 # --- inlined cuda-exports ---
---add-opens java.base/java.lang=tornado.drivers.cuda
 
---add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,tornado.curand,tornado.cufft,tornado.cudnn,tornado.cusparse,tornado.cutlass,tornado.cudf,tornado.cuvs
+--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,tornado.curand,tornado.cufft,tornado.cudnn,tornado.cusparse,tornado.cutlass,tornado.cudf,tornado.cuvs

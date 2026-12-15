@@ -48,8 +48,10 @@ import uk.ac.manchester.tornado.drivers.cuda.enums.CUDABuildStatus;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDADeviceType;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDACompiler;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
+import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
+import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 
 public class CUDACodeCache {
 
@@ -95,7 +97,7 @@ public class CUDACodeCache {
     }
 
     private Path resolveDirectory(String dir) {
-        final String tornadoRoot = System.getenv("TORNADOVM_HOME");
+        final String tornadoRoot = Tornado.getTornadoHome();
         final String deviceDir = String.format("device-%d-%d", deviceContext.getPlatformContext().getPlatformIndex(), deviceContext.getDevice().getIndex());
         final Path outDir = Paths.get(tornadoRoot + "/" + dir + "/" + deviceDir);
         createOrReuseDirectory(outDir);
@@ -319,6 +321,10 @@ public class CUDACodeCache {
         CUDAKernel kernel = null;
         if (status == CL_BUILD_SUCCESS) {
             kernel = program.clCreateKernel(entryPoint);
+            int dynamicSharedMemory = DynamicSharedMemory.requestedBytes(source, entryPoint);
+            if (dynamicSharedMemory > 0) {
+                kernel.setDynamicSharedMemory(dynamicSharedMemory);
+            }
             kernelAvailable = true;
         }
 
