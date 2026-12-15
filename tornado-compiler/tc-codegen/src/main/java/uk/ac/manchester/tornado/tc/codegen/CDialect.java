@@ -172,14 +172,16 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
-    /** Alignment, in bytes, of every local (work-group shared) array. */
+    /** Alignment, in bytes, required for local (work-group shared) arrays by this dialect. */
     int LOCAL_ARRAY_ALIGNMENT = 16;
 
     /**
-     * The attribute that follows the declarator of an array in {@code space}. Local arrays are aligned to
-     * {@link #LOCAL_ARRAY_ALIGNMENT} bytes: KernelContext's 16-byte local loads, 16-byte asynchronous
-     * copies and tensor-core fragment loads read whole 16-byte chunks, which the element type alone (4 bytes
-     * for float or int) does not guarantee when a kernel declares several local arrays.
+     * The attribute that follows the declarator of an array in {@code space}. Dialects that align every
+     * local array use {@link #LOCAL_ARRAY_ALIGNMENT} bytes because 16-byte asynchronous copies and
+     * tensor-core fragment loads read whole chunks. OpenCL aligns only local arrays read by
+     * {@code loadLocalFloat4}; that intrinsic's supported local array type is {@code float[]} (as in the
+     * KernelContext API). Reinterpreting a narrower local element type for this load is unsupported: NVIDIA
+     * OpenCL rejects some aligned local {@code short} declarations.
      *
      * @param wideAccess whether the kernel reads this array with a 16-byte access (see
      *            {@link #alignsEveryLocalArray()})
