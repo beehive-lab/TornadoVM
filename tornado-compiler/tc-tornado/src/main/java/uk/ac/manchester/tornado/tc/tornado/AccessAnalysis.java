@@ -107,6 +107,10 @@ public final class AccessAnalysis {
         if (name.contains("atomic") || name.equals("tornado.device_launch")) {
             return READ | WRITE;
         }
+        if (name.startsWith("tile.scatter")) {
+            // Writes the elements its indices name and keeps the rest: the array is copied in as well.
+            return READ | WRITE;
+        }
         if (name.contains("store")) {
             return WRITE;
         }

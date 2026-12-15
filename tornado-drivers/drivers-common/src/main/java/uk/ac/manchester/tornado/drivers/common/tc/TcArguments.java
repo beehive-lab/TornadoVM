@@ -90,6 +90,7 @@ final class TcArguments {
         if (batchIndexOffset > 0) {
             facts.add(new ValueSpecialisation.Fact.IndexOffset(batchIndexOffset));
         }
+        noAlias(arguments).ifPresent(facts::add);
         return facts;
     }
 
@@ -210,5 +211,32 @@ final class TcArguments {
     /** Native arrays are serialised without superclass fields (as the runtime's field buffers do). */
     private static boolean isChildOfNativeArray(Class<?> cls) {
         return TornadoNativeArray.class.isAssignableFrom(cls);
+    }
+
+    /**
+     * The TornadoVM-array arguments whose memory overlaps no other array argument's (two arrays, or one
+     * array passed twice, or two views of one allocation, overlap): empty when fewer than two arrays
+     * qualify, since a single array cannot alias another. Also empty when any argument is a device view:
+     * a view wraps another array's device buffer, which host addresses cannot see.
+     */
+    private static java.util.Optional<ValueSpecialisation.Fact> noAlias(Object[] arguments) {
+        var ranges = new java.util.ArrayList<long[]>();
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] instanceof TornadoNativeArray array && array.isDeviceView()) {
+                return java.util.Optional.empty();
+            }
+            if (arguments[i] instanceof TornadoNativeArray array) {
+                var segment = array.getSegment();
+                ranges.add(new long[] { i, segment.address(), segment.address() + segment.byteSize() });
+            }
+        }
+        var disjoint = new java.util.ArrayList<Integer>();
+        for (var r : ranges) {
+            boolean overlaps = ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
+            if (!overlaps) {
+                disjoint.add((int) r[0]);
+            }
+        }
+        return disjoint.size() >= 2 ? java.util.Optional.of(new ValueSpecialisation.Fact.NoAlias(java.util.List.copyOf(disjoint))) : java.util.Optional.empty();
     }
 }
