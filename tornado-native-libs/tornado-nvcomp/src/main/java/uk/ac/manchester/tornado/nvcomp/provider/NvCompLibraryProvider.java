@@ -19,6 +19,7 @@ import java.lang.foreign.MemorySegment;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.nvcomp.NvComp;
 import uk.ac.manchester.tornado.nvcomp.NvCompCodec;
@@ -112,7 +113,11 @@ public final class NvCompLibraryProvider implements TornadoLibraryProvider {
         LongArray compressedOffsets = (LongArray) invocation.getArg(1);
         ByteArray plain = (ByteArray) invocation.getArg(2);
         LongArray plainOffsets = (LongArray) invocation.getArg(3);
-        int chunks = ((Number) invocation.getArg(4)).intValue();
+        int chunks = invocation.getArg(4) instanceof IntArray holder ? holder.get(0) : ((Number) invocation.getArg(4)).intValue();
+        if (chunks < 0 || compressedOffsets.getSize() < chunks + 1L || plainOffsets.getSize() < chunks + 1L) {
+            throw new TornadoRuntimeException("[ERROR] NvComp.decompress: " + chunks + " chunks need " + (chunks + 1L) + " offsets each, not " + compressedOffsets.getSize() + " and "
+                    + plainOffsets.getSize());
+        }
         NvCompCodec codec = NvCompCodec.values()[((Number) invocation.getArg(5)).intValue()];
         if (chunks == 0) {
             return;

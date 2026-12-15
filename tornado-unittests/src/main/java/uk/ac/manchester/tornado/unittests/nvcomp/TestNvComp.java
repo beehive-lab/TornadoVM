@@ -35,6 +35,7 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.nvcomp.NvComp;
 import uk.ac.manchester.tornado.nvcomp.NvCompCodec;
@@ -172,6 +173,33 @@ public class TestNvComp extends TornadoTestBase {
             System.arraycopy(PLAIN_SIZES, 0, plainSizes, 3 * c, 3);
         }
         assertArrayEquals(expected, decompress(NvCompCodec.ZSTD, compressed, compressedSizes, plainSizes));
+    }
+
+    /** One plan, a different number of chunks each execution: the count is read from its holder when the task runs. */
+    @Test
+    public void testChunkCountHolder() throws TornadoExecutionPlanException {
+        ByteArray compressed = bytes(resource("chunks.zstd"));
+        LongArray compressedOffsets = offsets(ZSTD_SIZES);
+        LongArray plainOffsets = offsets(PLAIN_SIZES);
+        ByteArray plain = new ByteArray((int) plainOffsets.get(PLAIN_SIZES.length));
+        IntArray chunkCount = new IntArray(1);
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, compressed, compressedOffsets, plainOffsets, chunkCount) //
+                .libraryTask("decompress", NvComp::decompress, NvCompCodec.ZSTD, compressed, compressedOffsets, plain, plainOffsets, chunkCount) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, plain);
+        byte[] expected = plain();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int chunks = 1; chunks <= 3; chunks++) {
+                plain.init((byte) 0);
+                chunkCount.set(0, chunks);
+                executionPlan.execute();
+                byte[] got = toBytes(plain);
+                int end = (int) plainOffsets.get(chunks);
+                for (int i = 0; i < got.length; i++) {
+                    assertEquals(i < end ? expected[i] : 0, got[i], chunks + " chunks, byte " + i);
+                }
+            }
+        }
     }
 
     /** A plan executed again decompresses into the same buffers, reusing the context's tables. */

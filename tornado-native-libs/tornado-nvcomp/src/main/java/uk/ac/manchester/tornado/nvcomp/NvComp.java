@@ -13,6 +13,7 @@ package uk.ac.manchester.tornado.nvcomp;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 
 /**
@@ -99,6 +100,29 @@ public final class NvComp {
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction(DECOMPRESS) //
                 .withParameters(new Object[] { compressed, compressedOffsets, plain, plainOffsets, chunks, codec.ordinal() }) //
+                .withAccess(new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_WRITE, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY });
+    }
+
+    /**
+     * As {@link #decompress(NvCompCodec, ByteArray, LongArray, ByteArray, LongArray, int)}, with the
+     * chunk count read from {@code chunkCount[0]} on the host each time the task runs: a plan built
+     * once then decompresses a different number of chunks on each execution, which the offset
+     * arrays, sized for the most, then describe.
+     *
+     * @throws IllegalArgumentException
+     *     if {@code chunkCount} is empty
+     */
+    public static LibraryTaskDescriptor decompress(NvCompCodec codec, ByteArray compressed, LongArray compressedOffsets, ByteArray plain, LongArray plainOffsets, IntArray chunkCount) {
+        if (codec == null) {
+            throw new IllegalArgumentException("NvComp.decompress: no codec");
+        }
+        if (chunkCount.getSize() < 1) {
+            throw new IllegalArgumentException("NvComp.decompress: the chunk count holder is empty");
+        }
+        return new LibraryTaskDescriptor() //
+                .withLibrary(LIBRARY_NAME) //
+                .withFunction(DECOMPRESS) //
+                .withParameters(new Object[] { compressed, compressedOffsets, plain, plainOffsets, chunkCount, codec.ordinal() }) //
                 .withAccess(new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_WRITE, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY });
     }
 }
