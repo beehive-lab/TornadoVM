@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 /** How the bytecodes are shown: {@code -Dtornado.print.bytecodes.style=pretty|legacy}. */
@@ -34,9 +35,22 @@ enum BytecodeStyle {
     /** One {@code bc:} line per bytecode, as before the table. */
     LEGACY;
 
-    /** The style {@code tornado.print.bytecodes.style} selects; parsed on each call, so a bad value is reported where it is used. */
+    private static volatile boolean reported;
+
+    /**
+     * The style {@code tornado.print.bytecodes.style} selects. A value that is not a style is reported
+     * once and the table is used, so that a typo in a debugging flag does not fail the execution.
+     */
     static BytecodeStyle selected() {
-        return parse(TornadoOptions.PRINT_BYTECODES_STYLE);
+        try {
+            return parse(TornadoOptions.PRINT_BYTECODES_STYLE);
+        } catch (TornadoRuntimeException e) {
+            if (!reported) {
+                reported = true;
+                new TornadoLogger().warn("%s. The table is printed instead.", e.getMessage());
+            }
+            return PRETTY;
+        }
     }
 
     static BytecodeStyle parse(String value) {

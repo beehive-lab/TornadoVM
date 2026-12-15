@@ -20,8 +20,10 @@
  */
 package uk.ac.manchester.tornado.runtime.interpreter;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
@@ -115,6 +118,28 @@ class BytecodeRenderingTest {
                 │  8  − DEALLOC            #0 FloatArray[1024]                     kept for reuse         │
                 ╰─ 10 bytecodes · ⇡ 1 copy in, 4.0 KiB (1 present) · ⇣ 1 copy out, 4.0 KiB · ▶ 1 launch ──╯""";
         assertEquals(expected, table);
+    }
+
+    @Test
+    void aDependencyAfterAnUnloggedBytecodeWaitsOnThatBytecode() {
+        final List<Object> objects = vectorAddObjects();
+        final BytecodeTrace trace = new BytecodeTrace(device(), "main", 0, objects);
+        trace.at(0);
+        trace.copyInOnce(objects.get(0), 4120, 0, 0, 0, true);
+        // pc 1 runs but logs nothing, as the copy of an atomics object does
+        trace.at(1);
+        trace.at(2);
+        trace.addDependency(7, 1);
+        trace.at(3);
+        trace.launch(task("s0.t0", "vectorAdd"), 0, 0, 1);
+        final BytecodeTrace.Row launch = trace.rows().get(trace.rows().size() - 1);
+        assertArrayEquals(new int[] { 1 }, launch.waitsOn());
+    }
+
+    @Test
+    void anUnknownStyleIsReported() {
+        assertThrows(TornadoRuntimeException.class, () -> BytecodeStyle.parse("fancy"));
+        assertEquals(BytecodeStyle.LEGACY, BytecodeStyle.parse(" Legacy "));
     }
 
     @Test

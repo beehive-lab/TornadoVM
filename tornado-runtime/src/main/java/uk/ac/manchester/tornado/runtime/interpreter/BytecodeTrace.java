@@ -86,8 +86,10 @@ final class BytecodeTrace {
     /** The program counters whose events sit in each dependency slot, until a bytecode waits on them. */
     private final Map<Integer, List<Integer>> pending = new HashMap<>();
 
-    private int pc;
+    private int pc = -1;
     private int lastIssuedPc = -1;
+    /** Whether the instruction at {@link #pc} is an ADD_DEPENDENCY, which issues no event of its own. */
+    private boolean atDependency;
     private boolean capturing;
 
     BytecodeTrace(TornadoXPUDevice device, String thread, long planId, List<Object> objects) {
@@ -127,8 +129,16 @@ final class BytecodeTrace {
         return tasks;
     }
 
-    /** The program counter of the instruction about to run. */
+    /**
+     * The program counter of the instruction about to run. The instruction before it counts as the
+     * last one issued even when it logged nothing (the copy of an atomics object, for example), so an
+     * ADD_DEPENDENCY after it names the right producer.
+     */
     void at(int pc) {
+        if (this.pc >= 0 && !atDependency) {
+            lastIssuedPc = this.pc;
+        }
+        atDependency = false;
         this.pc = pc;
     }
 
@@ -194,6 +204,7 @@ final class BytecodeTrace {
 
     void addDependency(int lastEvent, int slot) {
         pending.computeIfAbsent(slot, s -> new ArrayList<>()).add(lastIssuedPc);
+        atDependency = true;
         rows.add(new Row(pc, Op.ADD_DEPENDENCY, capturing, null, 0, 0, 0, slot, Status.NONE, null, lastEvent, null, NONE));
     }
 
