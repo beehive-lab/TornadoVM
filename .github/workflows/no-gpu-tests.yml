@@ -1,4 +1,4 @@
-name: "No-GPU tests: TC + runtime [JDK 21-27]"
+name: "No-GPU tests: TC + runtime [JDK 21-28 EA]"
 
 # The unit tests that need no GPU, on standard GitHub-hosted runners: TC's (the compiler's lit file
 # tests, its API tests and the clean-room source rules) and tornado-api/tornado-runtime's. TC reads
@@ -69,6 +69,10 @@ jobs:
             setup_java_version: '26'
           - profile: jdk22plus
             setup_java_version: '27-ea'
+          # Value classes (JEP 401) are a preview feature from JDK 28: ValhallaKernelsTest (TC) and
+          # ValueObjectArgumentsTest (runtime) are skipped on every JDK above and run only here.
+          - profile: jdk22plus
+            setup_java_version: '28-ea'
     steps:
       - uses: actions/checkout@v4
 

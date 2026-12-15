@@ -452,7 +452,7 @@ public final class Verifier {
     }
 
     private void checkPostAbiType(Type type, java.util.function.Supplier<String> where, Loc loc) {
-        if (type instanceof ArrayType || (type instanceof ObjectType && !ApiTypes.isDeviceValue(type))) {
+        if (type instanceof ArrayType || type instanceof Type.ValueType || (type instanceof ObjectType && !ApiTypes.isDeviceValue(type))) {
             report("TC-E2112", "Java-level type " + type.text() + " after ABI lowering", where.get(), loc);
         }
     }

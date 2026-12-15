@@ -477,6 +477,28 @@ public final class IrParser {
                 expectPunct(">");
                 yield new Type.ObjectType(className);
             }
+            case "value" -> {
+                // value<pkg.Complex{re: f32, im: f32}>
+                expectPunct("<");
+                var className = expect(Kind.IDENT, "class name").text;
+                expectPunct("{");
+                var fields = new ArrayList<Type.ValueType.Field>();
+                if (!acceptPunct("}")) {
+                    do {
+                        var field = expect(Kind.IDENT, "field name");
+                        expectPunct(":");
+                        var type = parseType();
+                        try {
+                            fields.add(new Type.ValueType.Field(field.text, type));
+                        } catch (IllegalArgumentException e) {
+                            throw error("TC-E2006", field, e.getMessage());
+                        }
+                    } while (acceptPunct(","));
+                    expectPunct("}");
+                }
+                expectPunct(">");
+                yield new Type.ValueType(className, fields);
+            }
             case "tile", "tileview" -> {
                 expectPunct("<");
                 var dtype = expect(Kind.IDENT, "tile element type").text;

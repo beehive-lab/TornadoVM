@@ -262,6 +262,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestHistogramHalfFloat"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestReductionOptimizationLadder"),
     TestEntry("uk.ac.manchester.tornado.unittests.instances.TestInstances"),
+    TestEntry("uk.ac.manchester.tornado.unittests.instances.TestKernelAllocations"),
     TestEntry("uk.ac.manchester.tornado.unittests.matrices.TestMatrixTypes"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestAPI"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestArrayFactories"),
