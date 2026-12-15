@@ -18,6 +18,7 @@
 module tornado.api {
     requires java.management;
     exports uk.ac.manchester.tornado.api;
+    uses uk.ac.manchester.tornado.api.ObjectAdapter;
     exports uk.ac.manchester.tornado.api.annotations;
     exports uk.ac.manchester.tornado.api.common;
     exports uk.ac.manchester.tornado.api.enums;
@@ -42,6 +43,8 @@ module tornado.api {
     exports uk.ac.manchester.tornado.api.types.collections;
     opens uk.ac.manchester.tornado.api.types.collections;
     exports uk.ac.manchester.tornado.api.types.matrix;
+    exports uk.ac.manchester.tornado.api.types.mapped;
+    exports uk.ac.manchester.tornado.api.types.mapped.layout;
     opens uk.ac.manchester.tornado.api.types.matrix;
     opens uk.ac.manchester.tornado.api.types.images;
     exports uk.ac.manchester.tornado.api.types.images;
@@ -58,4 +61,6 @@ module tornado.api {
     opens uk.ac.manchester.tornado.api.runtime;
     exports uk.ac.manchester.tornado.api.plan.types;
     opens uk.ac.manchester.tornado.api.plan.types;
+
+    provides uk.ac.manchester.tornado.api.ObjectAdapter with uk.ac.manchester.tornado.api.types.mapped.internal.MappedAdapter;
 }

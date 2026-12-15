@@ -59,6 +59,7 @@ Beyond JIT-compiling Java bytecode to each backend, TornadoVM's runtime provides
 
    programming
    offheap-types
+   mapped-types
    unsupported
 
 .. toctree::

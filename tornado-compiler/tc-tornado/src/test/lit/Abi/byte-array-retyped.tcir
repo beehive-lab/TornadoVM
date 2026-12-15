@@ -1,0 +1,54 @@
+; A byte array read and written only as one wider type, at offsets that are multiples of its size (an
+; interface-mapped buffer of floats), is indexed as an array of that type: the byte offset j*28 + 4 becomes
+; element j*7 + 1 of 4 bytes, which the emitter prints as a float * access.
+; A byte array read as two types, or at an offset that is not a multiple, stays indexed in bytes.
+; RUN: tc-tornado --abi %s | FileCheck %s
+
+; CHECK-LABEL: device @uniform(
+; CHECK:         %[[SEVEN:[0-9]+]] = const 7 : i64
+; CHECK-NEXT:    %[[JS:[0-9]+]] = mul %j, %[[SEVEN]] : i64
+; CHECK-NEXT:    %[[ONE:[0-9]+]] = const 1 : i64
+; CHECK-NEXT:    %[[E:[0-9]+]] = add %[[JS]], %[[ONE]] : i64
+; CHECK:         %[[SZ:[0-9]+]] = const 4 : i64
+; CHECK-NEXT:    %[[SC:[0-9]+]] = mul %[[E]], %[[SZ]] : i64
+; CHECK:         load %{{[0-9]+}} : f32
+; CHECK:         store %{{[0-9]+}}, %x
+; CHECK-LABEL: device @mixed(
+; CHECK:         %[[B:[0-9]+]] = const 1 : i64
+; CHECK-NEXT:    %{{[0-9]+}} = mul %o, %[[B]] : i64
+; CHECK-LABEL: device @odd(
+; CHECK:         %[[B2:[0-9]+]] = const 1 : i64
+; CHECK-NEXT:    %{{[0-9]+}} = mul %o2, %[[B2]] : i64
+device @uniform(%b: array<i8>, %j: i64) -> void {
+^entry:
+  %s = const 28 : i64
+  %js = mul %j, %s : i64
+  %c4 = const 4 : i64
+  %o = add %js, %c4 : i64
+  %x = array.load %b[%o] : f32
+  %c8 = const 8 : i64
+  %o8 = add %js, %c8 : i64
+  array.store %b[%o8], %x
+  ret
+}
+
+device @mixed(%b: array<i8>, %j: i64) -> void {
+^entry:
+  %s = const 28 : i64
+  %js = mul %j, %s : i64
+  %c4 = const 4 : i64
+  %o = add %js, %c4 : i64
+  %x = array.load %b[%o] : f32
+  %y = array.load %b[%js] : i32
+  ret
+}
+
+device @odd(%b: array<i8>, %j: i64) -> void {
+^entry:
+  %s = const 28 : i64
+  %js = mul %j, %s : i64
+  %c2 = const 2 : i64
+  %o2 = add %js, %c2 : i64
+  %x = array.load %b[%o2] : f32
+  ret
+}
