@@ -491,6 +491,12 @@ public class TcCompilerTest {
             assertTrue(g.startsWith("#include \"cuda_tile.h\"") && g.contains("#include <cuda_fp16.h>") && g.contains("__tile_global__ void TileKernels_gemm("), g);
             assertTrue(g.contains("ct::tile<float, ct::shape<32, 32>> acc;") && g.contains("acc = ct::mma(") && g.contains("auto av = ct::partition_view{"), g);
             assertTrue(g.contains("reinterpret_cast<__half *>(a_data)") && g.contains("ct::full<ct::tile<float, ct::shape<32, 32>>>(0.0f)"), g);
+            var counted = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gemmCounted", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(counted.succeeded(), counted.diagnostics().toString());
+            assertTrue(counted.source().contains("ct::irange("), counted.source());
+            var early = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gemmEarlyExit", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(early.succeeded(), early.diagnostics().toString());
+            assertFalse(early.source().contains("ct::irange("), early.source());
             var sum = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "positiveRowSum", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
             assertTrue(sum.succeeded(), sum.diagnostics().toString());
             var r = sum.source();
@@ -501,6 +507,9 @@ public class TcCompilerTest {
             var s = gs.source();
             assertTrue(s.contains("ct::load_masked(reinterpret_cast<float *>(in_data) + (ct::broadcast(") && s.contains("ct::shape<32, 64>{}) * (int) ("), s);
             assertTrue(s.contains("ct::store_masked(reinterpret_cast<float *>(out_data) + ") && s.contains("ct::store(reinterpret_cast<float *>(out_data) + "), s);
+            // The (32, 1) mask is broadcast to the (32, 64) pointer tile in both masked forms.
+            assertTrue(java.util.regex.Pattern.compile("ct::load_masked\\(.*, ct::broadcast\\([^;]*, ct::shape<32, 64>\\{\\}\\), ct::full<").matcher(s).find(), s);
+            assertTrue(java.util.regex.Pattern.compile("ct::store_masked\\(.*, ct::broadcast\\([^;]*, ct::shape<32, 64>\\{\\}\\)\\);").matcher(s).find(), s);
             assertTrue(s.contains("ct::permute(") && s.contains("ct::dimension_map<0, 1>{}") && s.contains(" + (float) (1.0)"), s);
             assertTrue(s.contains("ct::full<ct::tile<float, ct::shape<32, 64>>>((float) ("), s);
         }

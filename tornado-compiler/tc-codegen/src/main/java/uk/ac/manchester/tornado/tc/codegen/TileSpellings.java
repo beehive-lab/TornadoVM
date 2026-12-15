@@ -194,7 +194,9 @@ final class TileSpellings {
     /**
      * A tile of element pointers for a gather or scatter: {@code base + offset + (rows * pitch + columns)}
      * over the broadcast {@code shape}. The appended operands start at {@code tail}: the array, then for
-     * a strided view its element offset and row stride, for a plain rank-2 view its column extent.
+     * a strided view its element offset and row stride, for a plain rank-2 view its column extent. The
+     * element offset is 32-bit {@code int} arithmetic: views of more than 2^31 - 1 elements are not
+     * addressable this way (documented in tile-api.rst).
      */
     private static String elementPointers(Inst inst, List<String> ops, String dtype, int rank, int tail, List<Integer> shape) {
         boolean strided = inst.immediates().integer("strided").orElse(0L) == 1;
@@ -211,6 +213,11 @@ final class TileSpellings {
             linear = "(ct::broadcast(" + ops.get(1) + ", " + full + ") * (int) (" + pitch + ") + ct::broadcast(" + ops.get(2) + ", " + full + "))";
         }
         return base + " + " + linear;
+    }
+
+    /** {@code tile} broadcast to {@code shape}: a mask narrower than the pointer tile (an extent of 1) is widened, as the masked pointer forms do not broadcast. */
+    private static String broadcastTo(String tile, List<Integer> shape) {
+        return "ct::broadcast(" + tile + ", " + shapeType(shape) + "{})";
     }
 
     /** A {@code ct::full} fill value in the tile's element type (it is part of the source, so it must fold). */
@@ -299,7 +306,7 @@ final class TileSpellings {
                 var pointers = elementPointers(inst, ops, type.dtype(), rank, rank + 1 + (name.endsWith("masked") ? 2 : 0), type.shape());
                 if (name.endsWith("masked")) {
                     var padding = "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(rank + 2) + "))";
-                    return "ct::load_masked(" + pointers + ", " + ops.get(rank + 1) + ", " + padding + ")";
+                    return "ct::load_masked(" + pointers + ", " + broadcastTo(ops.get(rank + 1), type.shape()) + ", " + padding + ")";
                 }
                 return "ct::load(" + pointers + ")";
             }
@@ -311,7 +318,7 @@ final class TileSpellings {
                 var pointers = elementPointers(inst, ops, viewType.dtype(), rank, rank + 2 + (name.endsWith("masked") ? 1 : 0), valuesType.shape());
                 var stored = valuesType.dtype().equals(viewType.dtype()) ? ops.get(1 + rank) : "ct::element_cast<" + cpp(viewType.dtype()) + ">(" + ops.get(1 + rank) + ")";
                 if (name.endsWith("masked")) {
-                    return "ct::store_masked(" + pointers + ", " + stored + ", " + ops.get(rank + 2) + ")";
+                    return "ct::store_masked(" + pointers + ", " + stored + ", " + broadcastTo(ops.get(rank + 2), valuesType.shape()) + ")";
                 }
                 return "ct::store(" + pointers + ", " + stored + ")";
             }

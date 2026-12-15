@@ -211,12 +211,16 @@ final class TcArguments {
     /**
      * The TornadoVM-array arguments whose memory overlaps no other array argument's (two arrays, or one
      * array passed twice, or two views of one allocation, overlap): empty when fewer than two arrays
-     * qualify, since a single array cannot alias another.
+     * qualify, since a single array cannot alias another. Also empty when any argument is a device view:
+     * a view wraps another array's device buffer, which host addresses cannot see.
      */
     private static java.util.Optional<ValueSpecialisation.Fact> noAlias(Object[] arguments) {
         var ranges = new java.util.ArrayList<long[]>();
         for (int i = 0; i < arguments.length; i++) {
-            if (arguments[i] instanceof TornadoNativeArray array && !array.isDeviceView()) {
+            if (arguments[i] instanceof TornadoNativeArray array && array.isDeviceView()) {
+                return java.util.Optional.empty();
+            }
+            if (arguments[i] instanceof TornadoNativeArray array) {
                 var segment = array.getSegmentWithHeader();
                 ranges.add(new long[] { i, segment.address(), segment.address() + segment.byteSize() });
             }

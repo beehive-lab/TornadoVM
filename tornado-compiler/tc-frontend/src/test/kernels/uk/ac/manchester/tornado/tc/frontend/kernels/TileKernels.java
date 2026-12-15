@@ -41,6 +41,34 @@ public final class TileKernels {
         cv.store(acc, tc.bidX(), tc.bidY());
     }
 
+    /** {@link #gemm} over {@code kTiles} k-steps: a counted F16 loop, emitted as a {@code ct::irange} loop. */
+    public static void gemmCounted(TileContext tc, HalfFloatArray a, HalfFloatArray b, FloatArray c, int n, int kTiles) {
+        PartitionView av = tc.partition(tc.view(a, n, n), 32, 32);
+        PartitionView bv = tc.partition(tc.view(b, n, n), 32, 32);
+        PartitionView cv = tc.partition(tc.view(c, n, n), 32, 32);
+        Tile acc = tc.zeros(DType.F32, 32, 32);
+        for (int k = 0; k < kTiles; k++) {
+            acc = tc.mma(av.load(tc.bidX(), k), bv.load(k, tc.bidY()), acc);
+        }
+        cv.store(acc, tc.bidX(), tc.bidY());
+    }
+
+    /** {@link #gemmCounted} whose k-loop can break early: it stays a while loop, as a range loop would lose k at the break. */
+    public static void gemmEarlyExit(TileContext tc, HalfFloatArray a, HalfFloatArray b, FloatArray c, int n, int kTiles, int stop) {
+        PartitionView av = tc.partition(tc.view(a, n, n), 32, 32);
+        PartitionView bv = tc.partition(tc.view(b, n, n), 32, 32);
+        PartitionView cv = tc.partition(tc.view(c, n, n), 32, 32);
+        Tile acc = tc.zeros(DType.F32, 32, 32);
+        int k = 0;
+        for (; k < kTiles; k++) {
+            acc = tc.mma(av.load(tc.bidX(), k), bv.load(k, tc.bidY()), acc);
+            if (k == stop) {
+                break;
+            }
+        }
+        cv.store(acc, tc.bidX(), k);
+    }
+
     public static void positiveRowSum(TileContext tc, FloatArray in, FloatArray out, int rows) {
         PartitionView iv = tc.partition(tc.view(in, rows, 64), 1, 64);
         PartitionView ov = tc.partition(tc.view(out, rows, 1), 1, 1);

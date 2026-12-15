@@ -1186,51 +1186,60 @@ public class TileContext {
         return new Tile(target, a.getShape(), values);
     }
 
-    /**
-     * Joins two tiles along {@code axis}, {@code ct::cat}. Every other dimension has to match.
-     */
     // -------------------------------------------------------------------------------------
     // Scalar operands
     // -------------------------------------------------------------------------------------
 
     /** {@code tile + scalar}: the scalar is converted to the tile's element type and broadcast. */
     public Tile add(Tile a, double scalar) {
-        return map(a, v -> v + scalar);
+        return map(a, scalar, (v, c) -> v + c, (v, c) -> v + c);
     }
 
     /** {@code tile - scalar}. */
     public Tile sub(Tile a, double scalar) {
-        return map(a, v -> v - scalar);
+        return map(a, scalar, (v, c) -> v - c, (v, c) -> v - c);
     }
 
     /** {@code tile * scalar}; for floating-point tiles the same as {@link #scale}. */
     public Tile mul(Tile a, double scalar) {
-        return map(a, v -> v * scalar);
+        return map(a, scalar, (v, c) -> v * c, (v, c) -> v * c);
     }
 
     /** {@code tile / scalar}. */
     public Tile div(Tile a, double scalar) {
-        return map(a, v -> v / scalar);
+        return map(a, scalar, (v, c) -> v / c, (v, c) -> v / c);
     }
 
     /** Elementwise maximum with a scalar, {@code ct::max(tile, scalar)} (e.g. ReLU with 0). */
     public Tile maximum(Tile a, double scalar) {
-        return map(a, v -> Math.max(v, scalar));
+        return map(a, scalar, Math::max, Math::max);
     }
 
     /** Elementwise minimum with a scalar, {@code ct::min(tile, scalar)}. */
     public Tile minimum(Tile a, double scalar) {
-        return map(a, v -> Math.min(v, scalar));
+        return map(a, scalar, Math::min, Math::min);
     }
 
-    private Tile map(Tile a, java.util.function.DoubleUnaryOperator f) {
+    /**
+     * Applies a tile-scalar operator as the device does: the scalar is first converted to the element
+     * type ({@code tile * (int) (1.5)} multiplies an S32 tile by 1), and integer tiles compute in
+     * integer arithmetic that wraps to the element width.
+     */
+    private Tile map(Tile a, double scalar, java.util.function.DoubleBinaryOperator floating, java.util.function.LongBinaryOperator integral) {
         double[] values = a.getData().clone();
-        boolean integral = a.getDType() == DType.S32 || a.getDType() == DType.S8;
-        for (int i = 0; i < values.length; i++) {
-            double v = f.applyAsDouble(values[i]);
-            values[i] = integral ? (long) v : v;
+        DType dtype = a.getDType();
+        if (dtype == DType.S32 || dtype == DType.S8) {
+            long c = dtype == DType.S32 ? (int) scalar : (byte) scalar;
+            for (int i = 0; i < values.length; i++) {
+                long v = integral.applyAsLong((long) values[i], c);
+                values[i] = dtype == DType.S32 ? (int) v : (byte) v;
+            }
+        } else {
+            for (int i = 0; i < values.length; i++) {
+                values[i] = floating.applyAsDouble(values[i], scalar);
+            }
         }
-        return new Tile(a.getDType(), a.getShape(), values);
+        return new Tile(dtype, a.getShape(), values);
     }
 
     // -------------------------------------------------------------------------------------
@@ -1348,7 +1357,7 @@ public class TileContext {
             throw new IllegalArgumentException("[TileContext] " + indices.length + " index tile(s) for a rank-" + view.getRank() + " view.");
         }
         for (Tile index : indices) {
-            if (index.getDType() != DType.S32 && index.getDType() != DType.S8) {
+            if (index.getDType() != DType.S32) {
                 throw new IllegalArgumentException("[TileContext] gather and scatter take S32 index tiles, got " + index.getDType() + ".");
             }
         }
@@ -1423,6 +1432,14 @@ public class TileContext {
     private void scatterAt(TensorView view, Tile[] indices, Tile values, Tile mask) {
         checkIndices(view, indices);
         int[] shape = values.getShape();
+        Tile[] shaped = java.util.Arrays.copyOf(indices, indices.length + 2);
+        shaped[indices.length] = mask;
+        shaped[indices.length + 1] = values;
+        int[] broadcast = shapeOf(shaped);
+        if (!java.util.Arrays.equals(broadcast, shape)) {
+            throw new IllegalArgumentException("[TileContext] the scatter indices and mask broadcast to " + java.util.Arrays.toString(broadcast)
+                    + ", wider than the values' shape " + java.util.Arrays.toString(shape) + ".");
+        }
         int rows = shape.length == 2 ? shape[0] : 1;
         int columns = shape.length == 2 ? shape[1] : shape[0];
         for (int row = 0; row < rows; row++) {
@@ -1439,6 +1456,9 @@ public class TileContext {
         }
     }
 
+    /**
+     * Joins two tiles along {@code axis}, {@code ct::cat}. Every other dimension has to match.
+     */
     public Tile concat(Tile a, Tile b, int axis) {
         if (a.getRank() != b.getRank() || a.getRank() != 2) {
             throw new IllegalArgumentException("[TileContext] concat currently joins two rank-2 tiles.");

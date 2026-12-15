@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.tc.tornado;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -122,7 +123,7 @@ final class TileAccessLowering {
             throw new TileTypeError(TileTypeError.MISMATCH, name.substring(5) + " with " + rank + " index tile(s) on a rank-" + view.rank() + " view", function, inst);
         }
         if (name.startsWith("tile.scatter")) {
-            checkScatter(inst, rank);
+            checkScatter(inst, rank, name.endsWith("masked"));
         }
         inst.setImmediates(Immediates.of("rank", rank, "strided", view.strided() ? 1 : 0));
         inst.addOperand(view.array());
@@ -134,13 +135,25 @@ final class TileAccessLowering {
         }
     }
 
-    private void checkScatter(Inst inst, int rank) {
+    private void checkScatter(Inst inst, int rank, boolean masked) {
         var operands = new TileTypeRules.Operands(function, inst, "tile.scatter");
         var values = operands.tile(1 + rank).orElseThrow(() -> operands.error(TileTypeError.MISMATCH, "the values of this scatter are not a typed tile"));
+        var shapes = new ArrayList<List<Integer>>();
         for (int i = 1; i <= rank; i++) {
             var index = operands.tile(i).orElseThrow(() -> operands.error(TileTypeError.MISMATCH, "a scatter index is not a typed tile"));
             operands.checkIndex(index);
-            operands.shapes(() -> TileShapes.broadcast(index.shape(), values.shape()));
+            shapes.add(index.shape());
+        }
+        if (masked) {
+            var mask = operands.tile(2 + rank).orElseThrow(() -> operands.error(TileTypeError.MISMATCH, "the mask of this scatter is not a typed tile"));
+            shapes.add(mask.shape());
+        }
+        shapes.add(values.shape());
+        // The element pointers are broadcast to the values' shape: indices or a mask that would widen
+        // it address elements the values do not cover.
+        var shape = operands.shapes(() -> TileShapes.broadcast(shapes));
+        if (!shape.equals(values.shape())) {
+            throw operands.error(TileTypeError.MISMATCH, "the scatter indices and mask broadcast to " + shape + ", wider than the values' shape " + values.shape());
         }
     }
 

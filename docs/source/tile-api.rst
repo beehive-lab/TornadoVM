@@ -505,6 +505,14 @@ choice:
 The property is read when a task is compiled, so it can be set for one compilation only, the
 same way as ``tornado.cuda.tile.hints``.
 
+Tile kernels compiled by TornadoVM's TC compiler keep every loop that loads or
+multiplies tiles rolled by default, on every architecture and for every tile shape: not only
+GEMM k-loops, but any loop whose body contains a ``load`` or an ``mma``. Element loops (scalar
+``get``/``set`` over a constant count) still unroll. A rolled 64-step k-loop of a 1024 GEMM with
+64x64x16 tiles ran in 191 µs where the unrolled one took 386 µs (RTX 4090), and the unrolled form
+took nvcc about 7 s to compile. ``-Dtornado.cuda.tile.unrollKLoop=true`` unrolls these loops
+again, for instance for the 128x128x64 tiles measured faster straight-line above.
+
 Rank
 ****
 
@@ -635,7 +643,10 @@ A partition load reads whole tiles at block coordinates. ``gather`` and ``scatte
 address single elements: each takes one ``S32`` index tile per view axis, and the index tiles
 (and a mask) broadcast against each other. They lower to CUDA Tile's pointer-tile
 ``ct::load``/``ct::load_masked``/``ct::store``/``ct::store_masked`` over
-``base + rows * pitch + columns``, for plain and strided views.
+``base + rows * pitch + columns``, for plain and strided views. The element offset
+``rows * pitch + columns`` is computed in 32-bit ``int``, so a gather or scatter can address at
+most 2^31 - 1 elements past the view's start; a larger array (a big embedding table, say) needs
+several views, each starting at an offset within that range.
 
 .. code-block:: java
 

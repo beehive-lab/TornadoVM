@@ -964,7 +964,10 @@ public final class CEmitter {
         if (!TileSpellings.rangeLoop(narrowMultiply(rest))) {
             return false;
         }
-        if (assigns(rest, index) || (hi instanceof S.VarRef(var bound) && assigns(rest, bound)) || continues(label, rest) || !(hi instanceof S.VarRef || hi instanceof S.Const)) {
+        if (assigns(rest, index) || (hi instanceof S.VarRef(var bound) && assigns(rest, bound)) || leaves(rest, Set.of())
+                || !(hi instanceof S.VarRef || hi instanceof S.Const)) {
+            // A break out of the loop would leave i at the iteration it broke on, which the fix-up after
+            // the range loop would overwrite with hi.
             return false;
         }
         var name = expr(new S.VarRef(index)).text;
@@ -1043,6 +1046,34 @@ public final class CEmitter {
             return null;
         }
         return body.subList(k, body.size());
+    }
+
+    /**
+     * Whether {@code body} breaks to, or continues, a label it does not itself define ({@code local} are the labels of the
+     * blocks and loops that enclose the statement within the body), so control leaves the enclosing loop.
+     */
+    private static boolean leaves(List<S.Stmt> body, Set<String> local) {
+        for (var stmt : body) {
+            boolean found = switch (stmt) {
+                case S.Break(var label) -> !local.contains(label);
+                case S.Continue(var label) -> !local.contains(label);
+                case S.If(var c, var t, var e) -> leaves(t, local) || leaves(e, local);
+                case S.Loop(var label, var b, var unroll) -> leaves(b, with(local, label));
+                case S.Labelled(var label, var b) -> leaves(b, with(local, label));
+                case S.Switch(var sel, var cases, var d) -> leaves(d, local) || cases.stream().anyMatch(c -> leaves(c.body(), local));
+                default -> false;
+            };
+            if (found) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> with(Set<String> labels, String label) {
+        var result = new HashSet<>(labels);
+        result.add(label);
+        return result;
     }
 
     private static boolean continues(String loop, List<S.Stmt> body) {

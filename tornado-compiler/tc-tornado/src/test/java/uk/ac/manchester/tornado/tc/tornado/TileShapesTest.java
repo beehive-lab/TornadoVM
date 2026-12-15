@@ -68,5 +68,6 @@ class TileShapesTest {
         assertFalse(TileShapes.isPowerOfTwo(0));
         assertTrue(TileShapes.isIndexType("S32"));
         assertFalse(TileShapes.isIndexType("F32"));
+        assertFalse(TileShapes.isIndexType("S8"));
     }
 }
