@@ -20,7 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda.runtime;
 
-import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
@@ -248,15 +247,6 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             return deviceContext.getInstalledCode(executionPlanId, task.getId(), name);
         }
         return TcKernels.compile(executable, tcTarget(), deviceContext, (entry, source) -> deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), entry, source));
-    }
-
-    /**
-     * {@inheritDoc} Matrix fragments run on the tensor cores from compute capability 8.0 (two mma.sync m16n8k16 per
-     * multiply), and portably before it or with {@code -Dtornado.fragment.portable=true}.
-     */
-    @Override
-    public MatrixFragmentCaps getMatrixFragmentCaps() {
-        return new MatrixFragmentCaps(32, 8, tcTarget().mma() && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
@@ -524,11 +514,23 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         if (buffer instanceof CUDAMemorySegmentWrapper segmentWrapper && deviceObjectState instanceof XPUDeviceBufferState xpuState) {
             segmentWrapper.setTransferredEveryExecution(xpuState.isTransferredEveryExecution());
         }
-        buffer.allocate(object, batchSize, access);
-        // Attach the buffer to the state only once its device memory exists. A failed allocation
-        // (e.g. TornadoOutOfMemoryException) must leave the state without a buffer: the state's
-        // buffer is locked for reuse, so the next execution would otherwise skip the allocation
-        // and transfer into a buffer that has no device memory.
+        try {
+            buffer.allocate(object, batchSize, access);
+        } catch (RuntimeException allocationFailure) {
+            try {
+                buffer.markAsFreeBuffer();
+                if (TornadoOptions.isDeallocateBufferEnabled()) {
+                    buffer.deallocate();
+                }
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            }
+            throw allocationFailure;
+        }
+        // The state takes the buffer only once it is allocated: a failed allocation (out of device
+        // memory) must not leave the state holding a buffer whose address is the unallocated sentinel.
+        // A retry of the plan would otherwise reuse it (a locked FIRST_EXECUTION input: a copy to
+        // address -1 that crashes the JVM in the driver) or stop at the guarantee above.
         deviceObjectState.setXPUBuffer(buffer);
         return buffer;
     }
@@ -766,11 +768,6 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     @Override
     public int launchExecutionGraph(long executionPlanId, long executionGraphHandle) {
         return getDeviceContext().launchExecutionGraph(executionPlanId, executionGraphHandle);
-    }
-
-    @Override
-    public int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
-        return getDeviceContext().launchExecutionGraph(executionPlanId, executionGraphHandle, waitForCompletion);
     }
 
     @Override
