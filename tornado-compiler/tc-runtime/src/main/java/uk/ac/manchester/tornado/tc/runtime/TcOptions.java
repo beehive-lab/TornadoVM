@@ -123,7 +123,8 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
 
     /** A plan with strict floating point: the multiply and the add round separately, as on the host. */
     public TcOptions withStrictFloatingPoint(boolean strict) {
-        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, javaMath) : this;
+        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction,
+                deviceFunctionModes, javaMath) : this;
     }
 
     /**
@@ -133,7 +134,8 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * Call {@link #withFusedMultiplyAdd} afterwards to allow contraction anyway.
      */
     public TcOptions withDeviceFunction(boolean on) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on ? false : fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, on, deviceFunctionModes, javaMath);
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on ? false : fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, on,
+                deviceFunctionModes, javaMath);
     }
 
     /**
