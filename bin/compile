@@ -382,8 +382,8 @@ export PATH="$TORNADOVM_HOME/bin:$PATH"
 def check_runtime_module_path(tornado_home):
     """
     Fails the build when share/java/tornado, the module path of every TornadoVM application, holds
-    anything but the TornadoVM modules: the test and example modules or a third-party jar such as
-    JUnit belong in share/java/tornado-misc (see tornado-assembly/assembly.xml).
+    the test or example modules or JUnit: those belong in share/java/tornado-misc (see
+    tornado-assembly/assembly.xml).
 
     A module there is resolved in every application. tornado.unittests, for example, provides a
     TornadoLibraryProvider, so service binding pulled it, JUnit and jdk.incubator.vector into every run.
@@ -394,14 +394,13 @@ def check_runtime_module_path(tornado_home):
     runtime_dir = os.path.join(tornado_home, "share", "java", "tornado")
     if not os.path.isdir(runtime_dir):
         return
+    # The test and example modules and JUnit's jars. A runtime dependency stays in share/java/tornado.
+    test_only = ("tornado-unittests-", "tornado-examples-", "junit-", "opentest4j-", "apiguardian-", "jspecify-")
     misplaced = sorted(
         jar for jar in os.listdir(runtime_dir)
-        if jar.endswith(".jar") and (
-            not (jar.startswith("tornado-") or jar.startswith("tc-"))
-            or jar.startswith("tornado-unittests-")
-            or jar.startswith("tornado-examples-")))
+        if jar.endswith(".jar") and jar.startswith(test_only))
     if misplaced:
-        print(f"[ERROR] {runtime_dir} is the runtime module path and must hold only the TornadoVM modules.")
+        print(f"[ERROR] {runtime_dir} is the runtime module path and must not hold test or example jars.")
         print("[ERROR] Move these jars to share/java/tornado-misc in tornado-assembly/assembly.xml:")
         for jar in misplaced:
             print(f"[ERROR]   {jar}")
