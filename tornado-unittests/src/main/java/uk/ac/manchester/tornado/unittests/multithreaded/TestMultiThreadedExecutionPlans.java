@@ -320,6 +320,67 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
         }
     }
 
+    private static void twice(KernelContext context, FloatArray input, FloatArray output) {
+        int idx = context.globalIdx;
+        if (idx < output.getSize()) {
+            output.set(idx, input.get(idx) * 2);
+        }
+    }
+
+    /**
+     * The pattern of issue #1428: threads that each create, run and close their own execution plans,
+     * sharing no data. A closed plan's buffers go back to the device's pool, so another thread's next
+     * plan binds buffers whose last use was on a queue that is being, or has been, released. Before
+     * the fix, the Metal backend waited on that queue's released shared event and crashed the JVM.
+     */
+    @Test
+    public void test07ClosePlansWhileOthersLaunch() throws Exception {
+        final int numThreads = 6;
+        final int plansPerThread = 300;
+        final int size = 4096;
+        final int localSize = 256;
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread[] threads = new Thread[numThreads];
+        for (int t = 0; t < numThreads; t++) {
+            final int id = t;
+            threads[t] = new Thread(() -> {
+                try {
+                    for (int p = 0; p < plansPerThread && failure.get() == null; p++) {
+                        FloatArray input = new FloatArray(size);
+                        FloatArray output = new FloatArray(size);
+                        input.init(id);
+                        KernelContext context = new KernelContext();
+                        String name = "closeWhileLaunch" + id + "x" + p;
+                        TaskGraph taskGraph = new TaskGraph(name) //
+                                .transferToDevice(DataTransferMode.FIRST_EXECUTION, input) //
+                                .task("twice", TestMultiThreadedExecutionPlans::twice, context, input, output) //
+                                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                        WorkerGrid workerGrid = new WorkerGrid1D(size);
+                        workerGrid.setLocalWork(localSize, 1, 1);
+                        GridScheduler gridScheduler = new GridScheduler(name + ".twice", workerGrid);
+                        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                            plan.withGridScheduler(gridScheduler).execute();
+                            plan.withGridScheduler(gridScheduler).execute();
+                        }
+                        for (int i = 0; i < size; i += 511) {
+                            assertEquals(id * 2.0f, output.get(i), 0.0f, "thread " + id + ", plan " + p + ", element " + i);
+                        }
+                    }
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                }
+            }, "tornadovm-plan-" + t);
+            threads[t].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError("an execution plan failed while others were closing", failure.get());
+        }
+    }
+
     private void compute(int size, int id, boolean profiling) throws TornadoExecutionPlanException {
         FloatArray input = new FloatArray(size);
         input.init(1.0f);
