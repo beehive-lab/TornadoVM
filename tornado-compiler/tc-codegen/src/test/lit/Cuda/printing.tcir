@@ -16,10 +16,11 @@
 ; CHECK-NEXT:  }
 ; CHECK-LABEL: extern "C" __global__ void cpasync(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, unsigned char *tile, int slot, unsigned char *src, int i, int j, unsigned char *out)
 ; CHECK-NEXT:  {
+; CHECK-NEXT:    int *out_data = (int *) out;
 ; CHECK-NEXT:    int v2;
 ; CHECK-NEXT:    tc_cp_async_4((int *) tile + slot, (const char *) src + (long long) (int) ((unsigned int) i + (unsigned int) j) * 2);
 ; CHECK-NEXT:    v2 = atomicSub(&_atomics[3], (int) ((unsigned int) i * (unsigned int) j)) - (int) ((unsigned int) i * (unsigned int) j);
-; CHECK-NEXT:    *((int *) out) = (int) ((unsigned int) v2 * (unsigned int) i);
+; CHECK-NEXT:    out_data[0] = (int) ((unsigned int) v2 * (unsigned int) i);
 ; CHECK-NEXT:  }
 ; CHECK-LABEL: __device__ static int bytes(unsigned char *p)
 ; CHECK-NEXT:  {

@@ -240,7 +240,7 @@ public final class FullLoopUnroll implements Pass {
                 if (a.opcode() instanceof Opcode.Alloca(var space, var element, var count) && space == uk.ac.manchester.tornado.tc.ir.AddressSpace.PRIVATE) {
                     return true;
                 }
-                if (!(a.opcode() instanceof Opcode.PointerOffset)) {
+                if (!(a.opcode() instanceof Opcode.PointerOffset || a.opcode() instanceof Opcode.PointerIndex)) {
                     break;
                 }
                 address = a.operand(0);

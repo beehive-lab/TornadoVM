@@ -290,7 +290,7 @@ public final class CEmitter {
             } else if (value instanceof Inst inst) {
                 if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
                     wide.add(inst);
-                } else if (inst.opcode() instanceof Opcode.PointerOffset) {
+                } else if (inst.opcode() instanceof Opcode.PointerOffset || inst.opcode() instanceof Opcode.PointerIndex) {
                     pending.addLast(inst.operand(0));
                 } else if (inst.opcode() instanceof Opcode.Select) {
                     pending.addLast(inst.operand(1));
@@ -1414,9 +1414,16 @@ public final class CEmitter {
             case Opcode.Select _s -> new R(wrap(expr(ops.get(0)), LOR) + " ? " + wrap(expr(ops.get(1)), COND) + " : " + wrap(expr(ops.get(2)), COND), COND);
             case Opcode.Convert(var op) -> convert(op, ops.get(0), inst.type());
             case Opcode.PointerOffset _p -> {
-                // Offsets are in bytes: a typed data pointer is converted back before adding.
-                var base = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) ? "(" + typeName(v.type()) + ") " + names.get(v) : wrap(expr(ops.get(0)), ADD);
+                // Offsets are in bytes: a typed data pointer or element address is converted back before adding.
+                var typed = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) || isElementPointer(ops.get(0));
+                var base = typed ? "(" + typeName(inst.type()) + ") " + wrap(expr(ops.get(0)), UNARY) : wrap(expr(ops.get(0)), ADD);
                 yield new R(base + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
+            }
+            case Opcode.PointerIndex(var element) -> {
+                // An element address not read as a whole element: typed pointer arithmetic, `a_data + i`.
+                var base = arrayName(ops.get(0), element);
+                var text = base != null ? base : "((" + pointerTo(ops.get(0), element) + ") " + wrap(expr(ops.get(0)), UNARY) + ")";
+                yield new R(text + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
             }
             case Opcode.Load _l -> deref(ops.get(0), inst.type());
             case Opcode.Intrinsic(var name) -> intrinsic(name, inst, ops);
@@ -1750,10 +1757,24 @@ public final class CEmitter {
         return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")";
     }
 
-    /** {@code name[index]} when {@code pointer} addresses an element of {@code type} of a named array, else null. */
+    /** True when {@code pointer} prints as a typed pointer ({@code a_data + i}), not as bytes. */
+    private static boolean isElementPointer(S.Expr pointer) {
+        return pointer instanceof S.ElementAddress || pointer instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex;
+    }
+
+    /**
+     * {@code name[index]} when {@code pointer} addresses an element of {@code type}: of a named array,
+     * or of any other pointer viewed as an array of {@code type} ({@code ((float *) p)[i]}); else null.
+     */
     private String element(S.Expr pointer, Type type) {
         if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type)) {
-            return arrayName(base, type) + "[" + expr(index).text + "]";
+            var name = arrayName(base, type);
+            if (name == null && deviceFunction != null) {
+                // A device function's pointers may be const string rows: keep the checked cast.
+                return null;
+            }
+            var array = name != null ? name : "((" + pointerTo(base, type) + ") " + wrap(expr(base), UNARY) + ")";
+            return array + "[" + expr(index).text + "]";
         }
         var array = arrayName(pointer, type);
         return array != null ? array + "[0]" : null;

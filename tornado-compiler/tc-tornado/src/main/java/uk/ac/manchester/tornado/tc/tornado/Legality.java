@@ -466,7 +466,7 @@ public final class Legality {
     }
 
     private static Value root(Value pointer) {
-        while (pointer instanceof Inst inst && inst.opcode() instanceof Opcode.PointerOffset) {
+        while (pointer instanceof Inst inst && (inst.opcode() instanceof Opcode.PointerOffset || inst.opcode() instanceof Opcode.PointerIndex)) {
             pointer = inst.operand(0);
         }
         return pointer;

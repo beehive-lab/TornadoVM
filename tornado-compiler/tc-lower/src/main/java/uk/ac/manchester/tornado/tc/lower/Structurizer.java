@@ -432,6 +432,10 @@ public final class Structurizer {
             // Widened byte offsets are ABI plumbing, not program values: print them inside the access.
             return true;
         }
+        if (opcode instanceof Opcode.PointerIndex) {
+            // An element address prints inside its access: `a_data[i]`.
+            return true;
+        }
         if (hasJavaName(inst) && !(opcode instanceof Opcode.PointerOffset)) {
             // A value the programmer named stays a variable, so the C reads like the Java.
             return false;
@@ -473,6 +477,7 @@ public final class Structurizer {
         for (var user : inst.users()) {
             boolean ok = switch (user.opcode()) {
                 case Opcode.PointerOffset p -> user.operand(1) == inst && user.operand(0) != inst;
+                case Opcode.PointerIndex p -> user.operand(1) == inst && user.operand(0) != inst;
                 case Opcode.Binary b -> user.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt && feedsOnlyAddresses(user, depth + 1);
                 case Opcode.Convert c -> feedsOnlyAddresses(user, depth + 1);
                 default -> false;
@@ -533,6 +538,20 @@ public final class Structurizer {
         }
         Type element = null;
         for (var user : data.users()) {
+            // ptr.index names its element type; element 0 (`ptr.index a[0]` folded away) is the pointer itself.
+            var indexed = switch (user.opcode()) {
+                case Opcode.PointerIndex(var e) when user.operand(0) == data && user.operand(1) != data -> e;
+                case Opcode.Load l when user.operand(0) == data -> user.type();
+                case Opcode.Store st when user.operand(0) == data && user.operand(1) != data -> user.operand(1).type();
+                default -> null;
+            };
+            if (indexed != null) {
+                if (element != null && !element.equals(indexed)) {
+                    return Optional.empty();
+                }
+                element = indexed;
+                continue;
+            }
             if (!(user.opcode() instanceof Opcode.PointerOffset) || user.operand(0) != data || stride(user.operand(1)) <= 0) {
                 return Optional.empty();
             }
@@ -589,7 +608,12 @@ public final class Structurizer {
             }
             if (isInline(inst)) {
                 var op = new S.Op(inst, inst.operands().stream().map(this::expr).toList());
-                return inst.opcode() instanceof Opcode.PointerOffset ? elementAddress(inst, op) : op;
+                return switch (inst.opcode()) {
+                    case Opcode.PointerOffset p -> elementAddress(inst, op);
+                    case Opcode.PointerIndex(var element) -> op.operands().get(0) instanceof S.VarRef || op.operands().get(0) instanceof S.AllocaRef
+                            ? new S.ElementAddress(op, op.operands().get(0), op.operands().get(1), element) : op;
+                    default -> op;
+                };
             }
         }
         return new S.VarRef(variable(value));
@@ -742,7 +766,7 @@ public final class Structurizer {
                 }
                 case Opcode.Load l -> {
                     var base = inst.operand(0);
-                    while (base instanceof Inst b && b.opcode() instanceof Opcode.PointerOffset) {
+                    while (base instanceof Inst b && (b.opcode() instanceof Opcode.PointerOffset || b.opcode() instanceof Opcode.PointerIndex)) {
                         // A data pointer TC named (a_data) reads as its array: a_val.
                         if (!b.name().isEmpty() && !b.name().chars().allMatch(Character::isDigit) && !b.hasDerivedName()) {
                             return b.name() + "_val";

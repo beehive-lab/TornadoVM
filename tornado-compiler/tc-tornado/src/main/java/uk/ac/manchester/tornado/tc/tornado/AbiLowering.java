@@ -43,7 +43,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  *
  * <ul>
  * <li>{@code array<T>} parameters become {@code ptr<global>} (the value is retyped in place).</li>
- * <li>{@code array.load %a[%i]} becomes {@code load(ptr.offset(%a, sext(%i) * sizeof(T)))}.</li>
+ * <li>{@code array.load %a[%i]} becomes {@code load(ptr.index T %a[%i])}.</li>
  * <li>{@code array.store} likewise becomes a {@code store}.</li>
  * <li>{@code array.length %a} becomes the array's element count: a constant when the runtime said
  * what it is ({@link ValueSpecialisation} folds most of these first), otherwise a hidden {@code i64}
@@ -446,7 +446,7 @@ public final class AbiLowering {
         var b = first == null ? new IrBuilder(entry).atEnd(entry) : new IrBuilder(entry).before(first);
         var lanes = new java.util.ArrayList<Value>();
         for (int l = 0; l < vec.length(); l++) {
-            var address = l == 0 ? param : b.pointerOffset(param, b.constInt(Type.I64, (long) l * sizeOf(vec.element())));
+            var address = b.pointerIndex(param, b.constInt(Type.I32, l), vec.element());
             lanes.add(b.load(address, vec.element()));
         }
         var value = b.intrinsic("tornado.vector.make", vec, lanes);
@@ -458,7 +458,7 @@ public final class AbiLowering {
                 if (updated != param) {
                     var s = IrBuilder.insertingBefore(user);
                     for (int l = 0; l < vec.length(); l++) {
-                        var address = l == 0 ? param : s.pointerOffset(param, s.constInt(Type.I64, (long) l * sizeOf(vec.element())));
+                        var address = s.pointerIndex(param, s.constInt(Type.I32, l), vec.element());
                         s.store(address, s.intrinsic("tornado.vector.lane", uk.ac.manchester.tornado.tc.ir.Immediates.of("lane", l), vec.element(), List.of(updated == param ? value : updated)));
                     }
                 }
@@ -550,14 +550,12 @@ public final class AbiLowering {
     }
 
     /**
-     * {@code array + sext(index) * sizeof(element)}: element 0 is at the array pointer itself, for a
-     * global array as for a local (shared/private) one reached through an inlined helper.
+     * {@code ptr.index T %array[%index]}: element 0 is at the array pointer itself, for a global
+     * array as for a local (shared/private) one reached through an inlined helper. The access keeps
+     * its element index; it is never spelled as a byte offset ({@code sext(index) * sizeof(T)}).
      */
     private Value elementAddress(IrBuilder b, Value array, Value index, Type element) {
-        var wide = index.type().equals(Type.I64) ? index : b.convert(ConvertOp.SEXT, index, Type.I64);
-        // A sign-extended int index times an element size cannot overflow a long.
-        var scaled = ParallelLoopLowering.noSignedWrap(b.binary(BinaryOp.MUL, wide, b.constInt(Type.I64, sizeOf(element))));
-        return b.pointerOffset(array, scaled);
+        return b.pointerIndex(array, index, element);
     }
 
     static int sizeOf(Type type) {
