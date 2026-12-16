@@ -246,15 +246,6 @@ public class TornadoOptions {
      */
     public static final boolean CIRCULAR_EVENTS = Boolean.parseBoolean(getProperty("tornado.circularevents", TRUE));
     /**
-     * Enables OpenCL code generation based on a virtual device. Default is False.
-     */
-    public static final boolean VIRTUAL_DEVICE_ENABLED = getBooleanValue("tornado.virtual.device", FALSE);
-    /**
-     * Specifies the virtual device properties file. Default value is
-     * virtual-device.json.
-     */
-    public static final String VIRTUAL_DEVICE_FILE = Tornado.getProperty("tornado.device.desc", "etc/virtual-device-template.json");
-    /**
      * Option to redirect profiler output.
      */
     public static final String PROFILER_DIRECTORY = getProperty("tornado.profiler.dump.dir", "");

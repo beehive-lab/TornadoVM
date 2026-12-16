@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
-
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteOrder;
@@ -35,9 +33,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDATornadoDevice;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualDeviceDescriptor;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualJSONParser;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualCUDAPlatform;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -64,28 +59,25 @@ public class CUDADriver {
     public static final int CUDA_SUCCESS = 0;
 
     static {
-        if (VIRTUAL_DEVICE_ENABLED) {
-            initializeVirtualPlatform();
-        } else {
-            // Initialize physical platform. The backend talks to libcuda and NVRTC directly through
-            // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
-            // present is the NVIDIA driver itself.
-            if (!CUDADriverAPI.isAvailable()) {
-                throw new TornadoRuntimeException("[ERROR] CUDA driver library (libcuda) not found");
-            }
-
-            try {
-                initialise();
-            } catch (final TornadoRuntimeException e) {
-                throw new TornadoRuntimeException("[ERROR] Initialization of the CUDADriver platform is not correct");
-            }
-
-            // add a shutdown hook to free-up all CUDADriver resources on VM exit
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                Thread.currentThread().setName("CUDADriver-Cleanup-Thread");
-                CUDADriver.cleanup();
-            }));
+        // The backend talks to libcuda and NVRTC directly through
+        // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
+        // present is the NVIDIA driver itself.
+        if (!CUDADriverAPI.isAvailable()) {
+            throw new TornadoRuntimeException("[ERROR] CUDA driver library (libcuda) not found");
         }
+
+        try {
+            initialise();
+        } catch (final TornadoRuntimeException e) {
+            throw new TornadoRuntimeException("[ERROR] Initialization of the CUDADriver platform is not correct");
+        }
+
+        // add a shutdown hook to free-up all CUDADriver resources on VM exit
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread.currentThread().setName("CUDADriver-Cleanup-Thread");
+            CUDADriver.cleanup();
+        }));
+
     }
 
     /**
@@ -129,17 +121,6 @@ public class CUDADriver {
 
     public static int getNumPlatforms() {
         return platforms.size();
-    }
-
-    private static void initializeVirtualPlatform() {
-        if (!initialised) {
-            VirtualDeviceDescriptor info = VirtualJSONParser.getDeviceDescriptor();
-
-            VirtualCUDAPlatform platform = new VirtualCUDAPlatform(info);
-            platforms.add(platform);
-
-            initialised = true;
-        }
     }
 
     public static void initialise() {
