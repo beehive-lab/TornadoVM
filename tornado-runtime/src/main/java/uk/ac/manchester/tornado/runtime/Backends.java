@@ -143,12 +143,8 @@ final class Backends {
          * every backend works on a host that lacks one vendor's runtime or GPUs.
          */
         private TornadoAcceleratorBackend unavailable(String reason) {
-            TornadoVMBackendType type;
-            try {
-                type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException e) {
-                type = TornadoVMBackendType.VIRTUAL;
-            }
+            // Every TornadoBackends constant names a TornadoVMBackendType (OpenCL, Metal, CUDA, HIP).
+            TornadoVMBackendType type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
             if (TornadoOptions.FULL_DEBUG) {
                 System.out.println("[INFO] TornadoVM backend " + provider.getName() + " unavailable: " + reason);
             }

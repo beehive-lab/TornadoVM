@@ -66,7 +66,7 @@ public interface HIPTargetDevice extends TornadoTargetDevice {
      * Number of asynchronous DMA copy engines ({@code hipDeviceAttributeAsyncEngineCount}).
      * {@code 0} = copies cannot overlap compute; {@code 1} = one direction can overlap compute;
      * {@code >= 2} = H2D and D2H can both overlap compute and each other. This is the hardware ceiling
-     * on the number of useful role-based transfer streams. Virtual devices report {@code 0}.
+     * on the number of useful role-based transfer streams.
      */
     default int getAsyncEngineCount() {
         return 0;
@@ -74,7 +74,7 @@ public interface HIPTargetDevice extends TornadoTargetDevice {
 
     /**
      * Whether the device can execute multiple kernels from the same context concurrently
-     * ({@code hipDeviceAttributeConcurrentKernels}). Virtual devices report {@code false}.
+     * ({@code hipDeviceAttributeConcurrentKernels}).
      */
     default boolean supportsConcurrentKernels() {
         return false;
