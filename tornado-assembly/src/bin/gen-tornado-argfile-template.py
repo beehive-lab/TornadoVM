@@ -199,6 +199,9 @@ def generate_argfile(backends, output_dir=None, name="tornado-argfile.template")
         "# ${TORNADOVM_HOME}/share/java/tornado-misc. Run an example with",
         "#   java @tornado.args -cp ${TORNADOVM_HOME}/share/java/tornado-misc/tornado-examples-<version>.jar <Main-Class>",
         "# or with `tornado -m tornado.examples/<Main-Class>`, which adds that directory itself.",
+        "# The unit tests and the JUnit console are modules, so that directory has to be on the module path:",
+        "# add it to the --module-path line below (a second --module-path option replaces the first), or",
+        "# run them with `tornado -m tornado.unittests/<Main-Class>` (or `tornado-test`).",
         "",
     ]
 
