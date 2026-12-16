@@ -142,7 +142,7 @@
                         <argument>-XX:-UseCompressedClassPointers</argument>
                         <argument>--enable-preview</argument>
                         <argument>-Djava.library.path=${env.TORNADOVM_HOME}/lib</argument>
-                        <argument>--module-path=.:${env.TORNADOVM_HOME}/share/java/tornado</argument>
+                        <argument>--module-path=.:${env.TORNADOVM_HOME}/share/java/tornado:${env.TORNADOVM_HOME}/share/java/tornado-misc</argument>
                         <argument>@${tornado.sdk}/etc/exportLists/common-exports</argument>
                         <argument>@${tornado.sdk}/etc/exportLists/opencl-exports</argument>
                         <argument>--add-modules</argument>
