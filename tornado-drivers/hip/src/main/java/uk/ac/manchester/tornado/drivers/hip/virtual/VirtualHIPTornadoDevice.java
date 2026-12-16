@@ -170,7 +170,7 @@ public class VirtualHIPTornadoDevice implements TornadoXPUDevice {
     private TornadoInstalledCode compileTask(SchedulableTask task) {
         // A virtual device has nothing to install on: print the kernel when asked.
         final CompilableTask executable = (CompilableTask) task;
-        return TcKernels.compile(executable, TargetCaps.HIP_GFX942, getDeviceContext(), (entry, source) -> {
+        return TcKernels.compile(executable, TargetCaps.HIP_GFX942, (entry, source) -> {
             if (executable.meta().isPrintKernelEnabled()) {
                 RuntimeUtilities.dumpKernel(source);
             }
