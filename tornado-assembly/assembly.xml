@@ -123,15 +123,6 @@
                 <include>*.dll</include>
             </includes>
         </fileSet>
-        <fileSet>
-            <directory>src/examples</directory>
-            <!-- Tornado full examples copied into examples directory -->
-            <outputDirectory>examples</outputDirectory>
-            <includes>
-                <include>**/*</include>
-            </includes>
-            <fileMode>0666</fileMode>
-        </fileSet>
     </fileSets>
     <moduleSets>
         <moduleSet>
