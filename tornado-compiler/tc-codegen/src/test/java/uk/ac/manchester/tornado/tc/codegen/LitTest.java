@@ -38,7 +38,8 @@ import uk.ac.manchester.tornado.tc.codegen.tools.EmitTool;
  * tests are built with clBuildProgram on the GPUs; when {@code utils/metalc/metalc} is built (on a Mac),
  * Metal tests are compiled by the Metal framework on the GPU; when {@code utils/hiprtccheck/hiprtccheck}
  * is built, HIP tests are compiled by hipRTC for a 64-wide and a 32-wide AMD GPU. A RUN line naming one of these tools is
- * skipped on a machine without it.
+ * skipped on a machine without it. {@code utils/mslcheck} is not part of the build: it type-checks Metal
+ * tests only when the environment sets {@code TC_MSLCHECK=1}.
  */
 public class LitTest {
 
@@ -64,11 +65,15 @@ public class LitTest {
             tools.put("clbuild", ExternalTool.of(".cl", List.of(clbuild.toAbsolutePath().toString(), "%in")));
         }
         // utils/mslcheck: Metal source type-checked by clang against a mock metal_stdlib (no Mac needed).
+        // Opt-in (TC_MSLCHECK=1): the mock header needs a clang that supports _Float16 on the host, so a
+        // build must not depend on whichever clang++ is on the PATH.
         var mslcheck = Path.of("..", "utils", "mslcheck", "mslcheck");
-        var clang = ExternalTool.find("clang++", System.getProperty("user.home") + "/.local/share/tc-llvm/bin");
-        if (java.nio.file.Files.isExecutable(mslcheck) && clang.isPresent()) {
-            features.add("mslcheck");
-            tools.put("mslcheck", ExternalTool.of(".metal", List.of("env", "CLANG=" + clang.get(), mslcheck.toAbsolutePath().toString(), "%in")));
+        if ("1".equals(System.getenv("TC_MSLCHECK")) && java.nio.file.Files.isExecutable(mslcheck)) {
+            var clang = ExternalTool.find("clang++", System.getProperty("user.home") + "/.local/share/tc-llvm/bin");
+            if (clang.isPresent()) {
+                features.add("mslcheck");
+                tools.put("mslcheck", ExternalTool.of(".metal", List.of("env", "CLANG=" + clang.get(), mslcheck.toAbsolutePath().toString(), "%in")));
+            }
         }
         // utils/metalc (see metalc.m for the build line): newLibraryWithSource on the Mac's GPU, as the driver compiles.
         var metalc = Path.of("..", "utils", "metalc", "metalc");
