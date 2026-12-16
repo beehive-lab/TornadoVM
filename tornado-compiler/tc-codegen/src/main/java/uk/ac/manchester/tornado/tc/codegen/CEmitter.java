@@ -505,9 +505,13 @@ public final class CEmitter {
             header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
+            // A kernel launched from the device keeps byte array parameters: its parent passes an array
+            // as bytes, because a launch argument is not an element access and leaves the parent's
+            // parameter untyped.
+            boolean launchedFromDevice = f.name().endsWith("_dp");
             for (var p : k.params()) {
                 // An array read as elements of one type is declared with that type: `float *a`.
-                var element = elementTypes.get(p);
+                var element = launchedFromDevice ? null : elementTypes.get(p);
                 var declaration = element != null ? dataPointer(p, element) + names.get(p) : declaration(p.type(), names.get(p));
                 if (element != null) {
                     typedParameters.add(p);
