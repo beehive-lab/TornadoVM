@@ -15,7 +15,7 @@
 
 -server
 --enable-preview
---module-path .:${TORNADOVM_HOME}/share/java/tornado
+--module-path ${TORNADOVM_HOME}/share/java/tornado
 # --- inlined common-exports ---
 
 --enable-native-access=tornado.runtime
