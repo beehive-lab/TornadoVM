@@ -23,6 +23,7 @@ import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.cudf.ParquetReadArgs;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
@@ -110,8 +111,9 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
                 case "readParquetStrings" -> HostReads.readParquetStrings(copy, stream, pathOf(invocation.getArg(0)), (Integer) invocation.getArg(1),
                         (Integer) invocation.getArg(2), (Integer) invocation.getArg(3), (Long) invocation.getArg(4), invocation.getDevicePointer(5), invocation.getDevicePointer(6),
                         (Long) invocation.getArg(7));
-                case "readParquetColumns" -> HostReads.readParquetColumns(copy, stream, pathOf(invocation.getArg(0)), (Integer) invocation.getArg(1),
-                        (Integer) invocation.getArg(2), (int[]) invocation.getArg(3), (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], (Long) invocation.getArg(6),
+                case "readParquetColumns" -> HostReads.readParquetColumns(copy, stream, pathOf(invocation.getArg(0)),
+                        ParquetReadArgs.rowGroupStart(invocation.getArg(1)), ParquetReadArgs.rowGroupCount(invocation.getArg(1), invocation.getArg(2)),
+                        (int[]) invocation.getArg(3), (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], (Long) invocation.getArg(6),
                         invocation.getDevicePointer(7), invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10),
                         (Boolean) invocation.getArg(11));
                 case "readParquetStringColumns" -> HostReads.readParquetStringColumns(copy, stream, pathOf(invocation.getArg(0)), (int[]) invocation.getArg(1),

@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.cudf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -235,6 +236,51 @@ public class TestCudfColumns extends TornadoTestBase {
         for (int i = 0; i < 6; i++) {
             assertEquals(id(4 + i), longs.get(i), "row " + (4 + i) + " of the file");
         }
+    }
+
+    /**
+     * One plan reads a different row-group range every execution, the range read from its holder
+     * when the task runs: the fixture's row groups hold rows 0-3, 4-7 and 8-9.
+     */
+    @Test
+    public void testReadParquetColumnsRowGroupHolder() throws TornadoExecutionPlanException {
+        int stride = ROWS;
+        LongArray longs = new LongArray(stride);
+        int[] range = { 1, 2 };
+        long[] rows = { 6 };
+
+        TaskGraph graph = new TaskGraph("cudf") //
+                .libraryTask("read", Cudf::readParquetColumns, new StringBuilder(fixture.toString()), range, new int[] { ID }, new CudfType[] { CudfType.INT64 }, rows, stride,
+                        new IntArray(1), longs, new DoubleArray(1), new ByteArray(1), false) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, longs);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+            for (int i = 0; i < 6; i++) {
+                assertEquals(id(4 + i), longs.get(i), "row " + (4 + i) + " of the file, from row groups 1 and 2");
+            }
+            range[0] = 0;
+            range[1] = 1;
+            rows[0] = 4;
+            plan.execute();
+            for (int i = 0; i < 4; i++) {
+                assertEquals(id(i), longs.get(i), "row " + i + " of the file, from row group 0");
+            }
+            range[1] = 0;
+            rows[0] = ROWS;
+            plan.execute();
+            for (int i = 0; i < ROWS; i++) {
+                assertEquals(id(i), longs.get(i), "row " + i + " of the file, from every row group");
+            }
+        }
+    }
+
+    /** A row-group holder is a start and a count. */
+    @Test
+    public void testReadParquetColumnsRefusesMalformedRowGroupHolder() {
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> Cudf.readParquetColumns(new StringBuilder(fixture.toString()), new int[] { 1 },
+                new int[] { ID }, new CudfType[] { CudfType.INT64 }, new long[] { 1 }, ROWS, new IntArray(1), new LongArray(ROWS), new DoubleArray(1), new ByteArray(1), false));
+        assertEquals("readParquetColumns: the row-group holder is [start, count], not 1 ints", refused.getMessage());
     }
 
     /**

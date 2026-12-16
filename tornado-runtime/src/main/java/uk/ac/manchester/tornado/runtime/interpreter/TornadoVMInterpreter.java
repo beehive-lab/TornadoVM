@@ -417,8 +417,7 @@ public class TornadoVMInterpreter {
                 // The uploads are the whole point of this pass, so wait for them: the caller is
                 // entitled to assume the data is on the device once the call returns.
                 interpreterDevice.sync(planId());
-            } else if (TornadoOptions.USE_VM_FLUSH && !graphExecutionContext.isDeviceWaitDeferred()) {
-                // A deferred wait leaves the device running; the plan waits for it once at the end.
+            } else if (TornadoOptions.USE_VM_FLUSH) {
                 interpreterDevice.flush(planId());
             }
         }
@@ -704,7 +703,30 @@ public class TornadoVMInterpreter {
         }
 
         // total size of objects pre-allocated and current allocation
-        long allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+        XPUBuffer[] previousBuffers = new XPUBuffer[objectStates.length];
+        boolean[] previousLocks = new boolean[objectStates.length];
+        boolean[] previousContents = new boolean[objectStates.length];
+        long allocationSize;
+        // allocateObjects is synchronized on the device. Keep the snapshot and rollback under the
+        // same monitor: plans can share object states, and a rollback must not free a buffer another
+        // plan has just installed into one of them.
+        synchronized (interpreterDevice) {
+            for (int i = 0; i < objectStates.length; i++) {
+                XPUDeviceBufferState state = objectStates[i];
+                previousBuffers[i] = state.getXPUBuffer();
+                previousLocks[i] = state.isLockedBuffer();
+                previousContents[i] = state.hasContent();
+            }
+            try {
+                allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+            } catch (RuntimeException e) {
+                // Typically out of device memory part-way through the objects. Return any replacement
+                // buffers to the provider and restore the states this allocation call received.
+                releaseAllocationsOfFailedAlloc(
+                        objectStates, previousBuffers, previousLocks, previousContents, e);
+                throw e;
+            }
+        }
         long allocationsTotalSize = allocationSize + preAllocatedSizes;
         for (XPUDeviceBufferState state : objectStates) {
             if (state.isUnifiedMemory()) {
@@ -743,6 +765,33 @@ public class TornadoVMInterpreter {
 
         profiler.accountAllocations(objectStates, allocationSize);
         return NO_EVENT;
+    }
+
+    /** Releases buffers replaced by a failed {@link #executeAlloc}, restoring each prior state. */
+    private void releaseAllocationsOfFailedAlloc(
+            XPUDeviceBufferState[] objectStates,
+            XPUBuffer[] previousBuffers,
+            boolean[] previousLocks,
+            boolean[] previousContents,
+            RuntimeException allocationFailure) {
+        for (int i = 0; i < objectStates.length; i++) {
+            XPUDeviceBufferState state = objectStates[i];
+            XPUBuffer previous = previousBuffers[i];
+            XPUBuffer current = state.getXPUBuffer();
+            if (current == null || current == previous || state.isUnifiedMemory()) {
+                continue;
+            }
+            state.setLockBuffer(false); // deallocate() never frees a locked buffer
+            try {
+                interpreterDevice.deallocate(state);
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            } finally {
+                state.setXPUBuffer(previous);
+                state.setContents(previousContents[i]);
+                state.setLockBuffer(previousLocks[i]);
+            }
+        }
     }
 
     private void increaseBatchNumber(long sizeBatch) {

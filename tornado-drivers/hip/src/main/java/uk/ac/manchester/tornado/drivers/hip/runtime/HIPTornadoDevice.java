@@ -20,7 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.hip.runtime;
 
-import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
@@ -244,17 +243,6 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     @Override
     public String getNativeArchitecture() {
         return getDeviceContext().getDevice() instanceof HIPDevice d ? d.getArchitecture() : null;
-    }
-
-    /**
-     * {@inheritDoc} Matrix fragments run on the WMMA units of RDNA3 and RDNA4 (one v_wmma_f32_16x16x16_f16 per
-     * multiply), and portably on other AMD GPUs or with {@code -Dtornado.fragment.portable=true}.
-     */
-    @Override
-    public MatrixFragmentCaps getMatrixFragmentCaps() {
-        var cores = tcTarget().matrixCores();
-        boolean wmma = cores == TargetCaps.MatrixCores.WMMA_GFX11 || cores == TargetCaps.MatrixCores.WMMA_GFX12;
-        return new MatrixFragmentCaps(32, 8, wmma && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
@@ -517,11 +505,27 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         final XPUBuffer buffer;
         TornadoInternalError.guarantee(deviceObjectState.isAtomicRegionPresent() || !deviceObjectState.hasObjectBuffer() || batchSize != 0, "A device memory leak might be occurring.");
         buffer = createDeviceBuffer(object.getClass(), object, (HIPDeviceContext) getDeviceContext(), batchSize, access);
-        deviceObjectState.setXPUBuffer(buffer);
         if (buffer instanceof HIPMemorySegmentWrapper segmentWrapper && deviceObjectState instanceof XPUDeviceBufferState xpuState) {
             segmentWrapper.setTransferredEveryExecution(xpuState.isTransferredEveryExecution());
         }
-        buffer.allocate(object, batchSize, access);
+        try {
+            buffer.allocate(object, batchSize, access);
+        } catch (RuntimeException allocationFailure) {
+            try {
+                buffer.markAsFreeBuffer();
+                if (TornadoOptions.isDeallocateBufferEnabled()) {
+                    buffer.deallocate();
+                }
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            }
+            throw allocationFailure;
+        }
+        // The state takes the buffer only once it is allocated: a failed allocation (out of device
+        // memory) must not leave the state holding a buffer whose address is the unallocated sentinel.
+        // A retry of the plan would otherwise reuse it (a locked FIRST_EXECUTION input: a copy to
+        // address -1 that crashes the JVM in the driver) or stop at the guarantee above.
+        deviceObjectState.setXPUBuffer(buffer);
         return buffer;
     }
 
