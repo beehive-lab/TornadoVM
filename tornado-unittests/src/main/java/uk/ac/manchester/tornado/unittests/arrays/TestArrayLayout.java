@@ -21,9 +21,16 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.LongFunction;
@@ -38,6 +45,7 @@ import uk.ac.manchester.tornado.api.TornadoExecutionResult;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.BFloat16Array;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
@@ -51,6 +59,7 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -258,12 +267,89 @@ public class TestArrayLayout extends TornadoTestBase {
             assertThrows(IllegalArgumentException.class, () -> FloatArray.wrap(memory.asSlice(2, 8)));
             assertThrows(IllegalArgumentException.class, () -> DoubleArray.wrap(memory.asSlice(4, 16)));
             assertThrows(IllegalArgumentException.class, () -> HalfFloatArray.wrap(memory.asSlice(1, 4)));
-            // A copy from the device writes to the segment.
-            assertThrows(IllegalArgumentException.class, () -> FloatArray.wrap(memory.asReadOnly()));
             // A byte array may start anywhere and have any length.
             assertEquals(5, ByteArray.wrap(memory.asSlice(1, 5)).getSize());
             // Empty is a valid array.
             assertEquals(0, IntArray.wrap(memory.asSlice(0, 0)).getSize());
+        }
+    }
+
+    public static void addOne(FloatArray in, FloatArray out) {
+        for (@Parallel int i = 0; i < in.getSize(); i++) {
+            out.set(i, in.get(i) + 1.0f);
+        }
+    }
+
+    public static void addOneInPlace(FloatArray a) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            a.set(i, a.get(i) + 1.0f);
+        }
+    }
+
+    private static MemorySegment readOnlyMapping(float value) throws IOException {
+        Path file = Files.createTempFile("tornado-read-only", ".bin");
+        try {
+            ByteBuffer bytes = ByteBuffer.allocate(256 * Float.BYTES).order(ByteOrder.nativeOrder());
+            while (bytes.hasRemaining()) {
+                bytes.putFloat(value);
+            }
+            Files.write(file, bytes.array());
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+                return channel.map(FileChannel.MapMode.READ_ONLY, 0, 256 * Float.BYTES, Arena.ofAuto());
+            }
+        } finally {
+            Files.delete(file);
+        }
+    }
+
+    /** A kernel reads an array over a file mapped read-only. */
+    @Test
+    public void testReadOnlySegmentAsInput() throws Exception {
+        FloatArray in = FloatArray.wrap(readOnlyMapping(2.0f));
+        FloatArray out = new FloatArray(256);
+        execute(new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, in) //
+                .task("t0", TestArrayLayout::addOne, in, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out));
+        assertEquals(3.0f, out.get(0), 0.0f);
+        assertEquals(3.0f, out.get(255), 0.0f);
+    }
+
+    /** A graph that would copy into a read-only array is refused when it is declared, in every mode. */
+    @Test
+    public void testReadOnlySegmentIsNotCopiedBack() throws Exception {
+        MemorySegment memory = Arena.ofAuto().allocate(256L * Float.BYTES, 16);
+        for (MemorySegment segment : List.of(readOnlyMapping(0.0f), memory.asReadOnly())) {
+            FloatArray array = FloatArray.wrap(segment);
+            for (int mode : new int[] { DataTransferMode.FIRST_EXECUTION, DataTransferMode.EVERY_EXECUTION, DataTransferMode.UNDER_DEMAND }) {
+                TaskGraph graph = new TaskGraph("s0") //
+                        .transferToDevice(DataTransferMode.EVERY_EXECUTION, array) //
+                        .task("t0", TestArrayLayout::addOneInPlace, array);
+                assertThrows(TornadoRuntimeException.class, () -> graph.transferToHost(mode, array));
+                assertThrows(TornadoRuntimeException.class, () -> graph.transferToHost(mode, new VectorFloat(array)));
+            }
+        }
+        assertEquals(0.0f, memory.getAtIndex(ValueLayout.JAVA_FLOAT, 0), 0.0f);
+    }
+
+    /**
+     * An input can be copied back through the execution result, though the graph does not declare it
+     * as an output: for a read-only array the copy itself is refused, whole or in part.
+     */
+    @Test
+    public void testReadOnlyInputIsNotCopiedBackOnDemand() throws Exception {
+        MemorySegment memory = Arena.ofAuto().allocate(256L * Float.BYTES, 16);
+        for (MemorySegment segment : List.of(readOnlyMapping(0.0f), memory.asReadOnly())) {
+            FloatArray array = FloatArray.wrap(segment);
+            TaskGraph graph = new TaskGraph("s0") //
+                    .transferToDevice(DataTransferMode.FIRST_EXECUTION, array) //
+                    .task("t0", TestArrayLayout::addOneInPlace, array);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+                TornadoExecutionResult result = plan.execute();
+                assertThrows(TornadoRuntimeException.class, () -> result.transferToHost(array));
+                assertThrows(TornadoRuntimeException.class, () -> result.transferToHost(new DataRange(array).withSize(16)));
+            }
+            assertEquals(0.0f, array.get(0), 0.0f);
         }
     }
 

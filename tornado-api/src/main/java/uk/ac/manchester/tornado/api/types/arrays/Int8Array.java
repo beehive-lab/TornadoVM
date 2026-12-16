@@ -137,8 +137,8 @@ public final class Int8Array extends TornadoNativeArray {
      * segment's size in elements. The segment must outlive the array.
      *
      * @throws IllegalArgumentException
-     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
-     *         number of elements
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements
      */
     public static Int8Array wrap(MemorySegment segment) {
         return new Int8Array(checkWrappable(segment, INT8_BYTES));

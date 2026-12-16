@@ -75,8 +75,9 @@ Arrays that TornadoVM allocates are aligned to 16 bytes.
 
 ``wrap(segment)`` creates an array over memory that the caller owns, such as a memory-mapped file or a buffer from a native library, without copying it.
 Nothing is written to the segment: element 0 is its byte 0, and the array's length is the segment's size in elements.
-The segment must be native and writable, its address must be aligned to the element size, and its size must be a whole number of elements; ``wrap`` throws an ``IllegalArgumentException`` otherwise.
-A copy back from the device writes to the segment, so a file must be mapped with ``FileChannel.MapMode.PRIVATE`` (or ``READ_WRITE``), not ``READ_ONLY``.
+The segment must be native, its address must be aligned to the element size, and its size must be a whole number of elements; ``wrap`` throws an ``IllegalArgumentException`` otherwise.
+The segment may be read-only, e.g., a file mapped with ``FileChannel.MapMode.READ_ONLY``: tasks can read the array, on the device or in place with ``consumeFromUnifiedMemory``.
+A copy back from the device writes to the segment, so ``transferToHost`` throws a ``TornadoRuntimeException`` for a read-only array; map the file with ``PRIVATE`` (or ``READ_WRITE``) for that.
 The array and the segment share their storage, so the segment must stay alive as long as the array is used.
 
 .. code:: java

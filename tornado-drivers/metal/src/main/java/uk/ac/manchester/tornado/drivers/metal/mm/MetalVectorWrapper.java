@@ -32,6 +32,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Payload;
+import uk.ac.manchester.tornado.api.memory.HostMemory;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
@@ -165,7 +166,7 @@ public class MetalVectorWrapper implements XPUBuffer {
             return deviceContext.enqueueReadBuffer(executionPlanId, bufferId, offset, bytes, (byte[]) value, hostOffset, waitEvents);
         } else if (kind == JavaKind.Object) {
             if (value instanceof TornadoNativeArray nativeArray) {
-                return deviceContext.enqueueReadBuffer(executionPlanId, bufferId, offset, bytes, nativeArray.getSegment().address(), hostOffset, waitEvents);
+                return deviceContext.enqueueReadBuffer(executionPlanId, bufferId, offset, bytes, HostMemory.writableAddress(nativeArray.getSegment()), hostOffset, waitEvents);
             } else {
                 throw new TornadoRuntimeException("Type not supported: " + value.getClass());
             }
@@ -245,7 +246,7 @@ public class MetalVectorWrapper implements XPUBuffer {
             return deviceContext.readBuffer(executionPlanId, bufferId, offset, bytes, (byte[]) value, hostOffset, waitEvents);
         } else if (kind == JavaKind.Object) {
             if (value instanceof TornadoNativeArray nativeArray) {
-                return deviceContext.readBuffer(executionPlanId, bufferId, offset, bytes, nativeArray.getSegment().address(), hostOffset, waitEvents);
+                return deviceContext.readBuffer(executionPlanId, bufferId, offset, bytes, HostMemory.writableAddress(nativeArray.getSegment()), hostOffset, waitEvents);
             } else {
                 throw new TornadoRuntimeException("Type not supported: " + value.getClass());
             }

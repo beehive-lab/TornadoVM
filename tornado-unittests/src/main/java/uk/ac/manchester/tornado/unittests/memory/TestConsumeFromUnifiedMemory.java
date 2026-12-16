@@ -168,6 +168,43 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         }
     }
 
+    /** A file mapped read-only is read in place, and a kernel that writes it is refused. */
+    @Test
+    public void testReadOnlyMapping() throws Exception {
+        requireUnifiedMemory();
+        Path file = Files.createTempFile("tornado-unified", ".bin");
+        try {
+            ByteBuffer bytes = ByteBuffer.allocate(SIZE * Float.BYTES).order(java.nio.ByteOrder.nativeOrder());
+            while (bytes.hasRemaining()) {
+                bytes.putFloat(3.0f);
+            }
+            Files.write(file, bytes.array());
+            FloatArray weights;
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+                weights = FloatArray.wrap(channel.map(FileChannel.MapMode.READ_ONLY, 0, SIZE * (long) Float.BYTES, Arena.ofAuto()));
+            }
+            assertTrue(isOnUnifiedMemory(weights));
+            FloatArray input = new FloatArray(SIZE);
+            FloatArray output = new FloatArray(SIZE);
+            input.init(2.0f);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("readOnly", weights, input, output).snapshot())) {
+                plan.execute();
+            }
+            assertEquals(6.0f, output.get(0), 0.0f);
+            assertEquals(6.0f, output.get(SIZE - 1), 0.0f);
+
+            var writes = new TaskGraph("writes").consumeFromUnifiedMemory(weights) //
+                    .task("multiply", TestConsumeFromUnifiedMemory::multiply, input, output, weights).snapshot();
+            assertThrows(TornadoRuntimeException.class, () -> {
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(writes)) {
+                    plan.execute();
+                }
+            });
+        } finally {
+            Files.delete(file);
+        }
+    }
+
     @Test
     public void testDisjointViewsAndIndependentPlans() throws Exception {
         requireUnifiedMemory();

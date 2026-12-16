@@ -40,15 +40,12 @@ public abstract sealed class TornadoNativeArray //
 
     /**
      * Checks that {@code segment} can back an array of {@code elementSize}-byte elements in place
-     * (native, writable, element-aligned, whole elements); returns it unchanged.
+     * (native, element-aligned, whole elements); returns it unchanged.
      */
     static MemorySegment checkWrappable(MemorySegment segment, int elementSize) {
         Objects.requireNonNull(segment, "segment");
         if (!segment.isNative()) {
             throw new IllegalArgumentException("Only a native segment can be wrapped: a heap segment has no address a device transfer can use");
-        }
-        if (segment.isReadOnly()) {
-            throw new IllegalArgumentException("A read-only segment cannot be wrapped: a copy from the device writes to it through its address (map a file with MapMode.PRIVATE instead)");
         }
         if (segment.address() % elementSize != 0) {
             throw new IllegalArgumentException(format("The segment address (0x%x) is not aligned to the element size (%d)", segment.address(), elementSize));
