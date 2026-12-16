@@ -22,6 +22,10 @@
 
     <properties>
         <parquet.version>1.16.0</parquet.version>
+        <hardwood.version>1.1.0.CR1</hardwood.version>
+        <!-- the codec versions Hardwood is built and tested with -->
+        <snappy.version>1.1.10.8</snappy.version>
+        <zstd.version>1.5.7-9</zstd.version>
     </properties>
 
     <!--
@@ -48,12 +52,33 @@
             <artifactId>tornado-cudf</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- The host tier reads Parquet through Hardwood and its JNI codecs, which the SDK keeps in
+             share/java/tornado-parquet and defines in a module layer of their own (HostReaders), so
+             an application keeps its own versions of them; they are compiled against only -->
+        <dependency>
+            <groupId>dev.hardwood</groupId>
+            <artifactId>hardwood-core</artifactId>
+            <version>${hardwood.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial.snappy</groupId>
+            <artifactId>snappy-java</artifactId>
+            <version>${snappy.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.github.luben</groupId>
+            <artifactId>zstd-jni</artifactId>
+            <version>${zstd.version}</version>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>org.apache.parquet</groupId>
             <artifactId>parquet-hadoop</artifactId>
             <version>${parquet.version}</version>
             <exclusions>
-                <!-- JNI codecs cannot be relocated; tier C uses aircompressor (pure Java) instead -->
+                <!-- the writer and the device reader's host stage take aircompressor (pure Java, relocated) -->
                 <exclusion>
                     <groupId>org.xerial.snappy</groupId>
                     <artifactId>snappy-java</artifactId>
@@ -85,6 +110,40 @@
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <!-- The Hardwood reader is its own jar: it is loaded in the Hardwood layer, which a
+                         package of this jar's automatic module would split -->
+                    <execution>
+                        <id>default-jar</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>uk/ac/manchester/tornado/portable/parquet/hardwood/**</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>hardwood-reader</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                        <configuration>
+                            <classifier>hardwood</classifier>
+                            <includes>
+                                <include>uk/ac/manchester/tornado/portable/parquet/hardwood/**</include>
+                            </includes>
+                            <archive>
+                                <manifestEntries>
+                                    <Automatic-Module-Name>tornado.portable.parquet.hardwood</Automatic-Module-Name>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>

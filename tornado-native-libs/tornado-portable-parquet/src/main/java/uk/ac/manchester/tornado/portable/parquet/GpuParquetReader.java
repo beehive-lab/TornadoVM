@@ -235,7 +235,7 @@ final class GpuParquetReader {
         long totalRows = -1;
         for (int f = 0; f < paths.size(); f++) {
             String file = paths.get(f);
-            try (ParquetFileReader reader = HostColumns.open(file)) {
+            try (ParquetFileReader reader = ParquetJava.open(file)) {
                 MessageType schema = reader.getFileMetaData().getSchema();
                 List<Type> fields = schema.getFields();
                 for (int c = 0; c < columns.length; c++) {
@@ -479,7 +479,7 @@ final class GpuParquetReader {
     /** What a field is read as, or a {@link Fallback} when this reader does not decode it. */
     private static Spec specOf(Type field, MessageType schema, int requestedKind) {
         int[] scale = new int[1];
-        TypeId id = HostColumns.classify(field, scale);
+        TypeId id = ParquetJava.classify(field, scale);
         if (id == TypeId.UNSUPPORTED || id == TypeId.STRING || id == TypeId.BOOL8) {
             throw new Fallback("type " + id);
         }

@@ -59,6 +59,7 @@ __CUDA_MODULE__ = "tornado.drivers.cuda"
 __HIP_MODULE__ = "tornado.drivers.hip"
 __ENABLE_NATIVE_ACCESS__ = "--enable-native-access="
 __FFM_MODULE__ = "tornado.runtime"
+__PORTABLE_PARQUET_MODULE__ = "tornado.portable.parquet"
 __CUBLAS_MODULE__ = "tornado.cublas"
 __CLBLAST_MODULE__ = "tornado.clblast"
 __CURAND_MODULE__ = "tornado.curand"
@@ -1260,7 +1261,9 @@ class TornadoVMRunnerTool():
         # java.lang.foreign rather than a JNI library of their own, and every one of those lookups
         # goes through tornado.runtime. Those are restricted methods, so without this the lookup
         # fails outright (JDK 21) or warns on every run.
-        javaFlags = javaFlags + __ENABLE_NATIVE_ACCESS__ + __FFM_MODULE__ + " "
+        # tornado.portable.parquet grants native access to the module layer its Parquet host tier
+        # defines for Hardwood and its JNI codecs, which is itself a restricted method
+        javaFlags = javaFlags + __ENABLE_NATIVE_ACCESS__ + __FFM_MODULE__ + "," + __PORTABLE_PARQUET_MODULE__ + " "
         if ("opencl-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + opencl + " "
             tornadoAddModules = tornadoAddModules + "," + __OPENCL_MODULE__ + "," + __CLBLAST_MODULE__

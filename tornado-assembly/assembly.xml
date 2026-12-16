@@ -170,6 +170,10 @@
                      clash with an application's own), and Hadoop is a compile-time API only -->
                 <excludes>
                     <exclude>org.apache.parquet:*</exclude>
+                    <exclude>dev.hardwood:*</exclude>
+                    <exclude>org.xerial.snappy:*</exclude>
+                    <exclude>com.github.luben:*</exclude>
+                    <exclude>io.github.beehive-lab:tornado-portable-parquet:jar:hardwood</exclude>
                     <exclude>org.apache.hadoop:*</exclude>
                     <exclude>io.airlift:aircompressor</exclude>
                     <exclude>commons-pool:commons-pool</exclude>
@@ -181,6 +185,19 @@
         </moduleSet>
     </moduleSets>
     <dependencySets>
+        <!-- The host tier's Hardwood layer, apart from the modules every application runs with -->
+        <dependencySet>
+            <outputDirectory>share/java/tornado-parquet</outputDirectory>
+            <unpack>false</unpack>
+            <useProjectArtifact>false</useProjectArtifact>
+            <useTransitiveDependencies>false</useTransitiveDependencies>
+            <includes>
+                <include>io.github.beehive-lab:tornado-portable-parquet:jar:hardwood</include>
+                <include>dev.hardwood:hardwood-core</include>
+                <include>org.xerial.snappy:snappy-java</include>
+                <include>com.github.luben:zstd-jni</include>
+            </includes>
+        </dependencySet>
         <dependencySet>
             <outputDirectory>lib</outputDirectory>
             <unpack>true</unpack>
