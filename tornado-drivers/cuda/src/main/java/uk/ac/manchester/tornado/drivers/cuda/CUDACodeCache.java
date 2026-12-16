@@ -264,8 +264,7 @@ public class CUDACodeCache {
         final boolean loadedFromCache = program != null;
         if (program == null) {
             if (isTileSource) {
-                // Compute capability comes from the concrete device: CUDATargetDevice is also
-                // implemented by the virtual device, which has no capability to report.
+                // Compute capability comes from the concrete device.
                 if (!(deviceContext.getDevice() instanceof CUDADevice tileDevice)) {
                     throw new TornadoDeviceTileNotSupported("A CUDA Tile kernel needs a physical CUDA device to select "
                             + "its target architecture, but this context reports "

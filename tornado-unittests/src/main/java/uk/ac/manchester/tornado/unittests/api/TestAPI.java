@@ -504,23 +504,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowFloat() {
+    public void testWrapSegmentFloat() {
         final int n = 10;
 
-        // Create a custom memory segment with FloatArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a FloatArray
         long dataSize = ValueLayout.JAVA_FLOAT.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_FLOAT.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_FLOAT, headerOffset + i, 20 + i);
+            segment.setAtIndex(ValueLayout.JAVA_FLOAT, i, 20 + i);
         }
 
-        // Create FloatArray using fromSegmentShallow method
-        FloatArray floatArray = FloatArray.fromSegmentShallow(segment);
+        // Wrap the segment as a FloatArray: no copy, nothing written to it
+        FloatArray floatArray = FloatArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, floatArray.getSize());
@@ -530,23 +528,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowHalfFloat() {
+    public void testWrapSegmentHalfFloat() {
         final int n = 10;
 
-        // Create a custom memory segment with HalfFloatArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a HalfFloatArray
         long dataSize = ValueLayout.JAVA_SHORT.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_SHORT.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_SHORT, headerOffset + i, Float.floatToFloat16(20 + i));
+            segment.setAtIndex(ValueLayout.JAVA_SHORT, i, Float.floatToFloat16(20 + i));
         }
 
-        // Create HalfFloatArray using fromSegmentShallow method
-        HalfFloatArray halfFloatArray = HalfFloatArray.fromSegmentShallow(segment);
+        // Wrap the segment as a HalfFloatArray: no copy, nothing written to it
+        HalfFloatArray halfFloatArray = HalfFloatArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, halfFloatArray.getSize());
@@ -556,23 +552,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowByte() {
+    public void testWrapSegmentByte() {
         final int n = 10;
 
-        // Create a custom memory segment with ByteArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a ByteArray
         long dataSize = ValueLayout.JAVA_BYTE.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_BYTE.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_BYTE, headerOffset + i, (byte) (20 + i));
+            segment.setAtIndex(ValueLayout.JAVA_BYTE, i, (byte) (20 + i));
         }
 
-        // Create ByteArray using fromSegmentShallow method
-        ByteArray byteArray = ByteArray.fromSegmentShallow(segment);
+        // Wrap the segment as a ByteArray: no copy, nothing written to it
+        ByteArray byteArray = ByteArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, byteArray.getSize());
@@ -582,23 +576,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowChar() {
+    public void testWrapSegmentChar() {
         final int n = 10;
 
-        // Create a custom memory segment with CharArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a CharArray
         long dataSize = ValueLayout.JAVA_CHAR.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_CHAR.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_CHAR, headerOffset + i, (char) (20 + i));
+            segment.setAtIndex(ValueLayout.JAVA_CHAR, i, (char) (20 + i));
         }
 
-        // Create CharArray using fromSegmentShallow method
-        CharArray charArray = CharArray.fromSegmentShallow(segment);
+        // Wrap the segment as a CharArray: no copy, nothing written to it
+        CharArray charArray = CharArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, charArray.getSize());
@@ -608,23 +600,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowDouble() {
+    public void testWrapSegmentDouble() {
         final int n = 10;
 
-        // Create a custom memory segment with DoubleArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a DoubleArray
         long dataSize = ValueLayout.JAVA_DOUBLE.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_DOUBLE.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_DOUBLE, headerOffset + i, 20 + i);
+            segment.setAtIndex(ValueLayout.JAVA_DOUBLE, i, 20 + i);
         }
 
-        // Create DoubleArray using fromSegmentShallow method
-        DoubleArray doubleArray = DoubleArray.fromSegmentShallow(segment);
+        // Wrap the segment as a DoubleArray: no copy, nothing written to it
+        DoubleArray doubleArray = DoubleArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, doubleArray.getSize());
@@ -634,23 +624,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowInt8() {
+    public void testWrapSegmentInt8() {
         final int n = 10;
 
-        // Create a custom memory segment with Int8Array layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a Int8Array
         long dataSize = ValueLayout.JAVA_BYTE.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_BYTE.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_BYTE, headerOffset + i, (byte) (20 + i));
+            segment.setAtIndex(ValueLayout.JAVA_BYTE, i, (byte) (20 + i));
         }
 
-        // Create Int8Array using fromSegmentShallow method
-        Int8Array int8Array = Int8Array.fromSegmentShallow(segment);
+        // Wrap the segment as a Int8Array: no copy, nothing written to it
+        Int8Array int8Array = Int8Array.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, int8Array.getSize());
@@ -660,23 +648,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowInt() {
+    public void testWrapSegmentInt() {
         final int n = 10;
 
-        // Create a custom memory segment with IntArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a IntArray
         long dataSize = ValueLayout.JAVA_INT.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_INT.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_INT, headerOffset + i, 20 + i);
+            segment.setAtIndex(ValueLayout.JAVA_INT, i, 20 + i);
         }
 
-        // Create IntArray using fromSegmentShallow method
-        IntArray intArray = IntArray.fromSegmentShallow(segment);
+        // Wrap the segment as a IntArray: no copy, nothing written to it
+        IntArray intArray = IntArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, intArray.getSize());
@@ -686,23 +672,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowLong() {
+    public void testWrapSegmentLong() {
         final int n = 10;
 
-        // Create a custom memory segment with LongArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a LongArray
         long dataSize = ValueLayout.JAVA_LONG.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_LONG.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_LONG, headerOffset + i, 20 + i);
+            segment.setAtIndex(ValueLayout.JAVA_LONG, i, 20 + i);
         }
 
-        // Create LongArray using fromSegmentShallow method
-        LongArray longArray = LongArray.fromSegmentShallow(segment);
+        // Wrap the segment as a LongArray: no copy, nothing written to it
+        LongArray longArray = LongArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, longArray.getSize());
@@ -712,23 +696,21 @@ public class TestAPI extends TornadoTestBase {
     }
 
     @Test
-    public void testBuildFromSegmentsShallowShort() {
+    public void testWrapSegmentShort() {
         final int n = 10;
 
-        // Create a custom memory segment with ShortArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
+        // A segment holding the elements of a ShortArray
         long dataSize = ValueLayout.JAVA_SHORT.byteSize() * n;
-        long totalSize = headerSize + dataSize;
+        long totalSize = dataSize;
         MemorySegment segment = Arena.ofAuto().allocate(totalSize);
 
-        // Set values in the data section
-        long headerOffset = headerSize / ValueLayout.JAVA_SHORT.byteSize();
+        // Set the elements: element 0 is at byte 0
         for (int i = 0; i < n; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_SHORT, headerOffset + i, (short) (20 + i));
+            segment.setAtIndex(ValueLayout.JAVA_SHORT, i, (short) (20 + i));
         }
 
-        // Create ShortArray using fromSegmentShallow method
-        ShortArray shortArray = ShortArray.fromSegmentShallow(segment);
+        // Wrap the segment as a ShortArray: no copy, nothing written to it
+        ShortArray shortArray = ShortArray.wrap(segment);
 
         // Verify the calculated size and data
         assertEquals(n, shortArray.getSize());

@@ -253,12 +253,12 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     @Override
     public TargetCaps tcTarget() {
         if (!(getDeviceContext().getDevice() instanceof CUDADevice d)) {
-            return TargetCaps.CUDA_SM89.withArrayHeaderBytes((int) TornadoNativeArray.ARRAY_HEADER);
+            return TargetCaps.CUDA_SM89;
         }
         int cc = d.getComputeCapabilityMajor() * 10 + d.getComputeCapabilityMinor();
         // fp64 on every CUDA device; native fp16 arithmetic from sm_53; device launches from sm_35.
         // Every NVIDIA GPU so far has 32-lane warps. The NVRTC version bounds the PTX ISA (FP8 MMA).
-        return new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, cc >= 53, (int) TornadoNativeArray.ARRAY_HEADER, d.getMaxThreadsPerBlock(), (int) d.getDeviceLocalMemorySize(), 32,
+        return new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, cc >= 53, d.getMaxThreadsPerBlock(), (int) d.getDeviceLocalMemorySize(), 32,
                 cc >= 35, Math.max(0, CUDAProgram.getNvrtcVersion()));
     }
 

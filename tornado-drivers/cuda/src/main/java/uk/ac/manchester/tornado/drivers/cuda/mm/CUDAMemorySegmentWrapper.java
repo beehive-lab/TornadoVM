@@ -43,44 +43,9 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     private static final int INIT_VALUE = -1;
 
-    /**
-     * Alignment, in bytes, that the first data element of a native array is placed on.
-     *
-     * <p>
-     * A warp reads 32 x 4 = 128 contiguous bytes and the L1-to-L2 path is addressed in 32-byte sectors, so an aligned
-     * warp-wide access is served by exactly 4 sectors. {@code cuMemAlloc} returns a suitably aligned base, but the
-     * generated kernel reaches the data at {@code base + ARRAY_HEADER} -- 16 bytes in -- and that sub-sector offset
-     * makes every warp-wide access straddle a fifth sector: 5 transactions instead of 4.
-     * </p>
-     *
-     * <p>
-     * For warp-wide accesses of whole lines, 32 bytes is enough: measured on an RTX 4090 (sm_89), a payload on a 32-,
-     * 64- or 128-byte boundary all give 4.00 sectors per request, while the 16-byte offset gives 5.00. Kernels that
-     * copy rows in pieces shorter than a line need more. A GEMM that stages 16 floats of each row per step with
-     * 16-byte {@code cp.async} reads 64-byte pieces; on a 32-byte boundary half of them span two 128-byte lines. At
-     * 4096^3, TF32 with B transposed runs at 42.4 TFLOP/s on an RTX 5070 Ti and 81.5 on an A100 with 32-byte
-     * alignment, and at 44.7 and 89.9 with 128-byte alignment (FP16, BF16 and FP32 GEMMs gain 1-2%). The default is
-     * therefore <b>128 bytes</b>, at a cost of 112 bytes of padding per buffer instead of 16.
-     * </p>
-     */
-    private static final long PAYLOAD_ALIGNMENT = Long.getLong("tornado.cuda.payloadAlignment", 128L);
-
-    /**
-     * Bytes prepended to the device allocation so that {@code base + HEADER_PAD + ARRAY_HEADER} is
-     * {@link #PAYLOAD_ALIGNMENT}-aligned. The kernel is handed the padded pointer and still indexes at
-     * {@code + ARRAY_HEADER}, so the generated code and any pre-built kernel are unchanged -- only where the buffer
-     * starts moves.
-     */
-    private static final long HEADER_PAD = PAYLOAD_ALIGNMENT <= 0 ? 0 : Math.floorMod(-TornadoNativeArray.ARRAY_HEADER, PAYLOAD_ALIGNMENT);
-
     private final CUDADeviceContext deviceContext;
     private final long batchSize;
     private long bufferId;
-    /**
-     * The address the buffer provider handed out, which is what has to be given back on release. {@link #bufferId} is
-     * this plus {@link #HEADER_PAD} whenever this wrapper owns its allocation.
-     */
-    private long bufferIdBase;
     private long bufferOffset;
     private long bufferSize;
 
@@ -103,7 +68,6 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         this.batchSize = batchSize;
         this.bufferSize = bufferSize;
         this.bufferId = INIT_VALUE;
-        this.bufferIdBase = INIT_VALUE;
         this.bufferOffset = 0;
         this.access = access;
         this.sizeOfType = sizeOfType;
@@ -148,7 +112,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     /** The size to transfer, read once; see {@link #liveBufferId()}. */
     private long liveBufferSize() {
         final long size = bufferSize;
-        if (size <= 0) {
+        if (size < 0) {
             throw new TornadoMemoryException("[ERROR] Transfer on a released device buffer (" + this + "): size " + size);
         }
         return size;
@@ -156,10 +120,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     @Override
     public void setBuffer(XPUBufferWrapper bufferWrapper) {
-        // A buffer handed over by someone else: it is not ours to pad or to release, so bufferIdBase tracks it
-        // unchanged and no alignment padding is applied.
         this.bufferId = bufferWrapper.buffer;
-        this.bufferIdBase = bufferWrapper.buffer;
         this.bufferOffset = bufferWrapper.bufferOffset;
 
         bufferWrapper.bufferOffset += bufferSize;
@@ -175,13 +136,13 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         read(executionPlanId, reference, 0, 0, null, false);
     }
 
-    private MemorySegment getSegmentWithHeader(final Object reference) {
+    private MemorySegment segmentOf(final Object reference) {
         return switch (reference) {
-            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegmentWithHeader();
-            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegmentWithHeader();
-            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegmentWithHeader();
-            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegmentWithHeader();
-            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegmentWithHeader();
+            case TornadoNativeArray tornadoNativeArray -> tornadoNativeArray.getSegment();
+            case TornadoCollectionInterface<?> tornadoCollectionInterface -> tornadoCollectionInterface.getSegment();
+            case TornadoImagesInterface<?> imagesInterface -> imagesInterface.getSegment();
+            case TornadoMatrixInterface<?> matrixInterface -> matrixInterface.getSegment();
+            case TornadoVolumesInterface<?> volumesInterface -> volumesInterface.getSegment();
             default -> throw new TornadoMemoryException("Memory Segment not supported: " + reference.getClass());
         };
     }
@@ -189,7 +150,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int read(long executionPlanId, final Object reference, long hostOffset, long partialReadSize, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         final int returnEvent;
         final long deviceBuffer = liveBufferId();
         final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : liveBufferSize();
@@ -197,14 +158,9 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             // Partial Copy Out due to an under demand copy by the user
             // in this case the host offset is equal to the device offset
             returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, hostOffset, partialReadSize, segment.address(), hostOffset, (useDeps) ? events : null);
-        } else if (batchSize <= 0) {
-            // Partial Copy Out due to batch processing
-            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         } else {
-            // Full copy out (default)
-            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(), hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps)
-                    ? events
-                    : null);
+            // The whole buffer: the array, or the batch it currently holds
+            returnEvent = deviceContext.readBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         }
 
         return useDeps ? returnEvent : -1;
@@ -214,7 +170,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
 
     public void write(long executionPlanId, Object reference) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
         if (batchSize <= 0) {
             deviceContext.writeBuffer(executionPlanId, liveBufferId(), bufferOffset, liveBufferSize(), segment.address(), 0, null);
         } else {
@@ -225,7 +181,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         final int returnEvent;
         if (batchSize <= 0) {
@@ -240,7 +196,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     public List<Integer> enqueueWrite(long executionPlanId, Object reference, long batchSize, long hostOffset, int[] events, boolean useDeps) {
         List<Integer> returnEvents = new ArrayList<>();
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
         int internalEvent;
         // Read the address and size once, so that the values checked are the values transferred.
@@ -258,10 +214,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             // the current chunk (e.g. a full-chunk buffer serving the smaller remainder chunk), and
             // copying its full bufferSize would overrun the host segment.
             final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : liveBufferSize();
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, 0, TornadoNativeArray.ARRAY_HEADER, segment.address(), 0, (useDeps) ? events : null);
-            returnEvents.add(internalEvent);
-            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, bufferOffset + TornadoNativeArray.ARRAY_HEADER, numBytes, segment.address(),
-                    hostOffset + TornadoNativeArray.ARRAY_HEADER, (useDeps) ? events : null);
+            internalEvent = deviceContext.enqueueWriteBuffer(executionPlanId, deviceBuffer, bufferOffset, numBytes, segment.address(), hostOffset, (useDeps) ? events : null);
         }
         returnEvents.add(internalEvent);
         return returnEvents;
@@ -270,23 +223,11 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
         MemorySegment segment;
-        segment = getSegmentWithHeader(reference);
+        segment = segmentOf(reference);
 
-        if (batchSize <= 0) {
-            // HEADER_PAD extra bytes are requested and skipped over, so that the data the kernel reaches at
-            // base + ARRAY_HEADER starts on a PAYLOAD_ALIGNMENT boundary. Every transfer below is expressed relative
-            // to toBuffer(), so shifting the base shifts the header and the payload together.
-            bufferSize = segment.byteSize();
-            bufferIdBase = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize + HEADER_PAD, access);
-            bufferId = bufferIdBase + HEADER_PAD;
-        } else {
-            // Batched slots are not padded. The slot size is chosen by the user (e.g. withBatch("300MB")) and is
-            // checked against the device heap, so growing the request by HEADER_PAD would turn an allocation that
-            // exactly fits into one that does not.
-            bufferSize = batchSize;
-            bufferIdBase = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize + TornadoNativeArray.ARRAY_HEADER, access);
-            bufferId = bufferIdBase;
-        }
+        // The payload starts at the base of the allocation, which the driver aligns for any access.
+        bufferSize = batchSize <= 0 ? segment.byteSize() : batchSize;
+        bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
 
         // Pin the full host segment of a buffer the task-graph transfers on every execution, so its
         // async H2D/D2H transfers DMA directly (no driver staging copy, true transfer/compute overlap).
@@ -314,8 +255,8 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             }
         }
 
-        if (bufferSize <= 0) {
-            throw new TornadoMemoryException("[ERROR] Bytes Allocated <= 0: " + bufferSize);
+        if (bufferSize < 0) {
+            throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + bufferSize);
         }
 
         if (TornadoOptions.FULL_DEBUG) {
@@ -337,9 +278,8 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             pinnedHostPointer = 0;
         }
 
-        deviceContext.getBufferProvider().markBufferReleased(bufferIdBase, access);
+        deviceContext.getBufferProvider().markBufferReleased(bufferId, access);
         bufferId = INIT_VALUE;
-        bufferIdBase = INIT_VALUE;
         bufferSize = INIT_VALUE;
 
         if (TornadoOptions.FULL_DEBUG) {
@@ -379,16 +319,12 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         final long sizeSource = oclMemorySegmentWrapper.bufferSize;
         final long sizeDest = bufferSize;
         this.bufferId = deviceContext.mapOnDeviceMemoryRegion(executionPlanId, this.bufferId, oclMemorySegmentWrapper.bufferId, offset, sizeOfType, sizeSource, sizeDest);
-        // The mapped region replaces this wrapper's allocation; keep release behaviour exactly as it was before the
-        // alignment padding was introduced, i.e. hand back whatever bufferId now points at.
-        this.bufferIdBase = this.bufferId;
     }
 
     @Override
     public int getSizeOfType() {
         return sizeOfType;
     }
-
 
     @Override
     public boolean supportsAsyncRead() {

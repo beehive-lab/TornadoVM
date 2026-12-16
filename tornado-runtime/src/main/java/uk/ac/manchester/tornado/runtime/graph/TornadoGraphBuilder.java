@@ -23,8 +23,12 @@ package uk.ac.manchester.tornado.runtime.graph;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
@@ -87,6 +91,28 @@ public class TornadoGraphBuilder {
         persistNode.addValue((ObjectNode) arg);
     }
 
+    /**
+     * A task reads an object that a task on another device wrote last. The current value exists
+     * only on the writer's device: copy it to the host after the writing task, then upload it to
+     * the reader's device on every execution. The graph records that the reader's device has to
+     * wait for the writer's device, so that the upload reads the copied-out value.
+     */
+    private static void createCrossDeviceTransfer(ContextNode readerContext, TornadoGraph graph, DependentReadNode lastWrite, AbstractNode[] args, int argIndex,
+            AllocateMultipleBuffersNode persistNode, Map<DependentReadNode, Set<Integer>> uploadedTo) {
+        final ContextNode writerContext = lastWrite.getContext();
+        if (!uploadedTo.containsKey(lastWrite)) {
+            final CopyOutNode copyOutNode = new CopyOutNode(writerContext);
+            copyOutNode.setValue(lastWrite);
+            graph.add(copyOutNode);
+            writerContext.addUse(copyOutNode);
+            uploadedTo.put(lastWrite, new HashSet<>());
+        }
+        if (uploadedTo.get(lastWrite).add(readerContext.getDeviceIndex())) {
+            createStreamInNode(readerContext, graph, lastWrite.getValue(), args, argIndex, persistNode);
+        }
+        graph.addDeviceDependency(writerContext.getDeviceIndex(), readerContext.getDeviceIndex());
+    }
+
     private static boolean shouldPerformSharedObjectCopy(AbstractNode arg, ContextNode contextNode) {
         return ((ContextOpNode) arg).getContext().getUses().size() != 1 && contextNode.getDeviceIndex() != ((ContextOpNode) arg).getContext().getDeviceIndex();
     }
@@ -134,6 +160,9 @@ public class TornadoGraphBuilder {
 
         // The node each object was bound to for its first appearance in the current task's argument list.
         final AbstractNode[] argNodeInTask = new AbstractNode[objects.size()];
+
+        // Objects written on one device and read on another: the devices each one was uploaded to.
+        final Map<DependentReadNode, Set<Integer>> crossDeviceUploads = new HashMap<>();
 
         boolean shouldExit = false;
         while (!shouldExit && buffer.hasRemaining()) {
@@ -187,9 +216,12 @@ public class TornadoGraphBuilder {
                 } else {
                     if (shouldPerformSharedObjectCopy(arg, context)) {
                         // The object is already bound on another device: transfer it to this device
-                        // as well. An EVERY_EXECUTION input must be uploaded on every run, so it gets
+                        // as well. If a task on that device wrote it, the value has to come from that
+                        // device. An EVERY_EXECUTION input must be uploaded on every run, so it gets
                         // a stream-in, not a run-once copy-in.
-                        if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
+                        if (arg instanceof DependentReadNode lastWrite) {
+                            createCrossDeviceTransfer(context, graph, lastWrite, args, argIndex, persist, crossDeviceUploads);
+                        } else if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
                             createStreamInNode(context, graph, objectNode, args, argIndex, persist);
                         } else {
                             createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
@@ -285,7 +317,8 @@ public class TornadoGraphBuilder {
 
         for (int i = 0; i < states.size(); i++) {
             if (states.get(i).isStreamOut()) {
-                if (objectNodes[i] instanceof DependentReadNode dependentRead) {
+                // Skip a write that is already copied out for a task on another device.
+                if (objectNodes[i] instanceof DependentReadNode dependentRead && !crossDeviceUploads.containsKey(dependentRead)) {
                     final DependentReadNode readNode = dependentRead;
                     context = readNode.getContext();
                     final CopyOutNode copyOutNode = new CopyOutNode(context);

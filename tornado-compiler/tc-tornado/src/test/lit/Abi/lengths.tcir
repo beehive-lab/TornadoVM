@@ -1,0 +1,38 @@
+; Where ABI lowering finds a length it was not given: a hidden i64 parameter per array parameter whose
+; length is read, appended after the user parameters in parameter order; for an array chosen at run
+; time, a companion block argument fed with the length of each incoming array; and for a launch from
+; the device, the lengths of the array arguments after the arguments themselves.
+; RUN: tc-tornado --abi %s | FileCheck %s
+
+; CHECK-LABEL: kernel @K.pick(%a: ptr<global>, %b: ptr<global>, %k: i32, %out: ptr<global>, %a_len: i64, %b_len: i64) -> void {
+; CHECK:         cond_br %{{[0-9a-z_]+}}, ^left, ^right
+; CHECK:       ^left:
+; CHECK-NEXT:    br ^join(%a, %a_len)
+; CHECK:       ^right:
+; CHECK-NEXT:    br ^join(%b, %b_len)
+; CHECK:       ^join(%x: ptr<global>, %x_len: i64):
+; CHECK-NEXT:    %n = trunc %x_len : i32
+; CHECK-NOT:     array.
+kernel @K.pick(%a: array<f32>, %b: array<f32>, %k: i32, %out: array<i32>) -> void {
+^entry:
+  %z = const 0 : i32
+  %t = icmp.slt %k, %z : i1
+  cond_br %t, ^left, ^right
+^left:
+  br ^join(%a)
+^right:
+  br ^join(%b)
+^join(%x: array<f32>):
+  %n = array.length %x : i32
+  array.store %out[%z], %n
+  ret
+}
+
+; CHECK-LABEL: kernel @P.run(%a: ptr<global>, %n: i32, %a_len: i64) -> void {
+; CHECK:         tornado.device_launch<{{.*}}>(%n, %one, %one, %one, %one, %one, %a, %n, %a_len)
+kernel @P.run(%a: array<i32>, %n: i32) -> void {
+^entry:
+  %one = const 1 : i32
+  tornado.device_launch<callee = "pkg.K.child", descriptor = "(Luk/ac/manchester/tornado/api/KernelContext;[II)V", mode = "default">(%n, %one, %one, %one, %one, %one, %a, %n)
+  ret
+}

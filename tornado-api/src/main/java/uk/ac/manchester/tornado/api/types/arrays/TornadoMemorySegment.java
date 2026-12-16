@@ -24,26 +24,25 @@ import java.lang.foreign.ValueLayout;
 /**
  * The {@code TornadoMemorySegment} class provides a high-level interface for managing a {@link MemorySegment} with support for different data types.
  * <p>
- * This class allows the allocation of a memory segment with a specific size, and provides methods to set and get values of various types at specific indices relative to a base index.
+ * This class allows the allocation of a memory segment with a specific size, and provides methods to set and get values of various types at specific indices counted from the start of the segment.
  * </p>
  */
 public class TornadoMemorySegment {
     private MemorySegment segment;
 
     /**
-     * Constructs a {@code TornadoMemorySegment} with a specified byte size and base index.
-     * <p>
-     * This constructor allocates a new memory segment of the specified byte size and initializes it with a given number of elements.
-     * </p>
+     * Alignment of the segments this class allocates: enough for any element type and 16-byte vector accesses.
+     */
+    public static final long ALIGNMENT = 16;
+
+    /**
+     * Allocates a zero-filled segment of {@code segmentByteSize} bytes, aligned to {@link #ALIGNMENT}.
      *
      * @param segmentByteSize
-     *         the size of the memory segment in bytes
-     * @param numElements
-     *         the number of elements to initialize in the segment
+     *         the size of the memory segment in bytes; zero is allowed
      */
-    public TornadoMemorySegment(long segmentByteSize, long numElements) {
-        this.segment = Arena.ofAuto().allocate(segmentByteSize, 1);
-        this.segment.setAtIndex(ValueLayout.JAVA_LONG, 0, numElements);
+    public TornadoMemorySegment(long segmentByteSize) {
+        this.segment = Arena.ofAuto().allocate(segmentByteSize, ALIGNMENT);
     }
 
     public TornadoMemorySegment(MemorySegment memorySegment) {
@@ -70,11 +69,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code float} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, float value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_FLOAT, (long) baseIndex + index, value);
+    public void setAtIndex(int index, float value) {
+        segment.setAtIndex(ValueLayout.JAVA_FLOAT, index, value);
     }
 
     /**
@@ -84,11 +81,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code float} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, float value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_FLOAT, (long) baseIndex + index, value);
+    public void setAtIndex(long index, float value) {
+        segment.setAtIndex(ValueLayout.JAVA_FLOAT, index, value);
     }
 
     /**
@@ -96,12 +91,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code float} value at the specified index
      */
-    public float getFloatAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_FLOAT, (long) baseIndex + index);
+    public float getFloatAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_FLOAT, index);
     }
 
     /**
@@ -109,12 +102,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code float} value at the specified index
      */
-    public float getFloatAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_FLOAT, (long) baseIndex + index);
+    public float getFloatAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_FLOAT, index);
     }
 
     /**
@@ -124,11 +115,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code double} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, double value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_DOUBLE, (long) baseIndex + index, value);
+    public void setAtIndex(int index, double value) {
+        segment.setAtIndex(ValueLayout.JAVA_DOUBLE, index, value);
     }
 
     /**
@@ -138,11 +127,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code double} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, double value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_DOUBLE, (long) baseIndex + index, value);
+    public void setAtIndex(long index, double value) {
+        segment.setAtIndex(ValueLayout.JAVA_DOUBLE, index, value);
     }
 
     /**
@@ -150,12 +137,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code double} value at the specified index
      */
-    public double getDoubleAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_DOUBLE, (long) baseIndex + index);
+    public double getDoubleAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_DOUBLE, index);
     }
 
     /**
@@ -163,12 +148,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code double} value at the specified index
      */
-    public double getDoubleAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_DOUBLE, (long) baseIndex + index);
+    public double getDoubleAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_DOUBLE, index);
     }
 
     /**
@@ -178,11 +161,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code byte} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, byte value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_BYTE, (long) baseIndex + index, value);
+    public void setAtIndex(int index, byte value) {
+        segment.setAtIndex(ValueLayout.JAVA_BYTE, index, value);
     }
 
     /**
@@ -192,11 +173,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code byte} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, byte value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_BYTE, (long) baseIndex + index, value);
+    public void setAtIndex(long index, byte value) {
+        segment.setAtIndex(ValueLayout.JAVA_BYTE, index, value);
     }
 
     /**
@@ -204,12 +183,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code byte} value at the specified index
      */
-    public byte getByteAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_BYTE, (long) baseIndex + index);
+    public byte getByteAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_BYTE, index);
     }
 
     /**
@@ -217,12 +194,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code byte} value at the specified index
      */
-    public byte getByteAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_BYTE, (long) baseIndex + index);
+    public byte getByteAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_BYTE, index);
     }
 
     /**
@@ -232,11 +207,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code char} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, char value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_CHAR, (long) baseIndex + index, value);
+    public void setAtIndex(int index, char value) {
+        segment.setAtIndex(ValueLayout.JAVA_CHAR, index, value);
     }
 
     /**
@@ -246,11 +219,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code char} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, char value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_CHAR, (long) baseIndex + index, value);
+    public void setAtIndex(long index, char value) {
+        segment.setAtIndex(ValueLayout.JAVA_CHAR, index, value);
     }
 
     /**
@@ -258,12 +229,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code char} value at the specified index
      */
-    public char getCharAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_CHAR, (long) baseIndex + index);
+    public char getCharAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_CHAR, index);
     }
 
     /**
@@ -271,12 +240,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code char} value at the specified index
      */
-    public char getCharAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_CHAR, (long) baseIndex + index);
+    public char getCharAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_CHAR, index);
     }
 
     /**
@@ -286,11 +253,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code int} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, int value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_INT, (long) baseIndex + index, value);
+    public void setAtIndex(int index, int value) {
+        segment.setAtIndex(ValueLayout.JAVA_INT, index, value);
     }
 
     /**
@@ -300,11 +265,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code int} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, int value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_INT, (long) baseIndex + index, value);
+    public void setAtIndex(long index, int value) {
+        segment.setAtIndex(ValueLayout.JAVA_INT, index, value);
     }
 
     /**
@@ -312,12 +275,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code int} value at the specified index
      */
-    public int getIntAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_INT, (long) baseIndex + index);
+    public int getIntAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_INT, index);
     }
 
     /**
@@ -325,12 +286,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code int} value at the specified index
      */
-    public int getIntAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_INT, (long) baseIndex + index);
+    public int getIntAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_INT, index);
     }
 
     /**
@@ -340,11 +299,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code long} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, long value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_LONG, (long) baseIndex + index, value);
+    public void setAtIndex(int index, long value) {
+        segment.setAtIndex(ValueLayout.JAVA_LONG, index, value);
     }
 
     /**
@@ -354,11 +311,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code long} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, long value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_LONG, (long) baseIndex + index, value);
+    public void setAtIndex(long index, long value) {
+        segment.setAtIndex(ValueLayout.JAVA_LONG, index, value);
     }
 
     /**
@@ -366,12 +321,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code long} value at the specified index
      */
-    public long getLongAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_LONG, (long) baseIndex + index);
+    public long getLongAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_LONG, index);
     }
 
     /**
@@ -379,12 +332,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code long} value at the specified index
      */
-    public long getLongAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_LONG, (long) baseIndex + index);
+    public long getLongAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_LONG, index);
     }
 
     /**
@@ -394,11 +345,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code short} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(int index, short value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_SHORT, (long) baseIndex + index, value);
+    public void setAtIndex(int index, short value) {
+        segment.setAtIndex(ValueLayout.JAVA_SHORT, index, value);
     }
 
     /**
@@ -408,11 +357,9 @@ public class TornadoMemorySegment {
      *         the index where the value will be set
      * @param value
      *         the {@code short} value to set
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      */
-    public void setAtIndex(long index, short value, int baseIndex) {
-        segment.setAtIndex(ValueLayout.JAVA_SHORT, (long) baseIndex + index, value);
+    public void setAtIndex(long index, short value) {
+        segment.setAtIndex(ValueLayout.JAVA_SHORT, index, value);
     }
 
     /**
@@ -420,12 +367,10 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code short} value at the specified index
      */
-    public short getShortAtIndex(int index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_SHORT, (long) baseIndex + index);
+    public short getShortAtIndex(int index) {
+        return segment.getAtIndex(ValueLayout.JAVA_SHORT, index);
     }
 
     /**
@@ -433,19 +378,15 @@ public class TornadoMemorySegment {
      *
      * @param index
      *         the index from which the value will be retrieved
-     * @param baseIndex
-     *         the base index used for calculating the actual index
      * @return the {@code short} value at the specified index
      */
-    public short getShortAtIndex(long index, int baseIndex) {
-        return segment.getAtIndex(ValueLayout.JAVA_SHORT, (long) baseIndex + index);
+    public short getShortAtIndex(long index) {
+        return segment.getAtIndex(ValueLayout.JAVA_SHORT, index);
     }
 
     /**
-     * Sets every byte of {@code numElements} elements, starting at the element {@code baseIndex}, to {@code value} with a single bulk fill.
+     * Sets every byte of the first {@code numElements} elements to {@code value} with a single bulk fill.
      *
-     * @param baseIndex
-     *         the index of the first element, in elements of {@code elementBytes} bytes
      * @param numElements
      *         the number of elements to fill
      * @param elementBytes
@@ -453,23 +394,21 @@ public class TornadoMemorySegment {
      * @param value
      *         the byte value to store
      */
-    public void fill(int baseIndex, long numElements, int elementBytes, byte value) {
-        segment.asSlice((long) baseIndex * elementBytes, numElements * elementBytes).fill(value);
+    public void fill(long numElements, int elementBytes, byte value) {
+        segment.asSlice(0, numElements * elementBytes).fill(value);
     }
 
     /**
-     * Copies the element at {@code baseIndex} into the following {@code numElements - 1} elements. The initialized prefix is doubled with
+     * Copies element 0 into the following {@code numElements - 1} elements. The initialized prefix is doubled with
      * {@link MemorySegment#copy} until the region is full, instead of storing one element at a time.
      *
-     * @param baseIndex
-     *         the index of the first element, which must already hold the value, in elements of {@code elementBytes} bytes
      * @param numElements
      *         the number of elements in the region, including the first one
      * @param elementBytes
      *         the size of one element in bytes
      */
-    public void replicateFirstElement(int baseIndex, long numElements, int elementBytes) {
-        MemorySegment data = segment.asSlice((long) baseIndex * elementBytes, numElements * elementBytes);
+    public void replicateFirstElement(long numElements, int elementBytes) {
+        MemorySegment data = segment.asSlice(0, numElements * elementBytes);
         long byteSize = data.byteSize();
         for (long filled = elementBytes; filled < byteSize; filled *= 2) {
             MemorySegment.copy(data, 0, data, filled, Math.min(filled, byteSize - filled));

@@ -4,7 +4,7 @@ extern "C" __global__ void dp_child(long *_kernel_context, unsigned char *_const
 {
   const int n = 1024;
   int i = blockIdx.x * blockDim.x + threadIdx.x;
-  int *data = (int *) (a + 16L);
+  int *data = (int *) a;
   if (i < n) data[i] = data[i] * 2;
 }
 
@@ -12,7 +12,7 @@ extern "C" __global__ void dp_tail(long *_kernel_context, unsigned char *_consta
 {
   const int n = 1024;
   int i = blockIdx.x * blockDim.x + threadIdx.x;
-  int *data = (int *) (a + 16L);
+  int *data = (int *) a;
   if (i < n) data[i] = data[i] + 1;
 }
 

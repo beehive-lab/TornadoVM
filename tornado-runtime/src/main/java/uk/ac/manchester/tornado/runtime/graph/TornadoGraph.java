@@ -22,6 +22,11 @@ package uk.ac.manchester.tornado.runtime.graph;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -40,10 +45,32 @@ public class TornadoGraph {
     private BitSet valid;
     private int nextNode;
 
+    // For each device index: the device indexes whose work it reads, so has to wait for.
+    private final Map<Integer, Set<Integer>> deviceDependencies = new HashMap<>();
+
     TornadoGraph() {
         nodes = new AbstractNode[INITIAL_SIZE];
         valid = new BitSet(INITIAL_SIZE);
         nextNode = 0;
+    }
+
+    /**
+     * Records that the work on device {@code readerDeviceIndex} reads data written by the work on
+     * device {@code writerDeviceIndex}. The indexes are those of {@code TornadoExecutionContext#getDevices()}.
+     */
+    void addDeviceDependency(int writerDeviceIndex, int readerDeviceIndex) {
+        deviceDependencies.computeIfAbsent(readerDeviceIndex, k -> new HashSet<>()).add(writerDeviceIndex);
+    }
+
+    /**
+     * @return the device indexes whose work has to finish before the work on {@code deviceIndex} starts.
+     */
+    public Set<Integer> getDevicesToWaitFor(int deviceIndex) {
+        return deviceDependencies.getOrDefault(deviceIndex, Collections.emptySet());
+    }
+
+    public boolean hasDeviceDependencies() {
+        return !deviceDependencies.isEmpty();
     }
 
     public AbstractNode getNode(int index) {

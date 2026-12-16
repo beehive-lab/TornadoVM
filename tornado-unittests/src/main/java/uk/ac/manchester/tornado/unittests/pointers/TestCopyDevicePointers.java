@@ -29,8 +29,11 @@ import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -80,6 +83,48 @@ public class TestCopyDevicePointers extends TornadoTestBase {
     public static void computeRowDouble(DoubleArray array) {
         for (@Parallel int i = 0; i < array.getSize(); i++) {
             array.set(i, array.get(i) + 0.5);
+        }
+    }
+
+    public static void iterativeUpdate2DByte(ByteArray array, int m, int n) {
+        for (@Parallel int i = 0; i < m; i++) {
+            for (int j = 0; j < n; j++) {
+                array.set(i * n + j, (byte) ((i * n + j) % 100));
+            }
+        }
+    }
+
+    public static void computeRowByte(ByteArray array) {
+        for (@Parallel int i = 0; i < array.getSize(); i++) {
+            array.set(i, (byte) (array.get(i) + 1));
+        }
+    }
+
+    public static void iterativeUpdate2DShort(ShortArray array, int m, int n) {
+        for (@Parallel int i = 0; i < m; i++) {
+            for (int j = 0; j < n; j++) {
+                array.set(i * n + j, (short) (i * n + j));
+            }
+        }
+    }
+
+    public static void computeRowShort(ShortArray array) {
+        for (@Parallel int i = 0; i < array.getSize(); i++) {
+            array.set(i, (short) (array.get(i) + 1));
+        }
+    }
+
+    public static void iterativeUpdate2DLong(LongArray array, int m, int n) {
+        for (@Parallel int i = 0; i < m; i++) {
+            for (int j = 0; j < n; j++) {
+                array.set(i * n + j, (i * n + j) * 1000000007L);
+            }
+        }
+    }
+
+    public static void computeRowLong(LongArray array) {
+        for (@Parallel int i = 0; i < array.getSize(); i++) {
+            array.set(i, array.get(i) + 1);
         }
     }
 
@@ -180,13 +225,11 @@ public class TestCopyDevicePointers extends TornadoTestBase {
     }
 
     /**
-     * Maps a row of a DoubleArray. The array header is a fixed number of bytes, so it must not be
-     * scaled by the 8-byte element size: doing so skips the first elements of the row.
+     * Maps a row of a DoubleArray (8-byte elements): the row starts {@code offset * 8} bytes into the
+     * source, and nothing before it is copied.
      */
     @Test
     public void testCopyDevicePointersMatrixDouble() throws TornadoExecutionPlanException {
-        assertNotBackend(TornadoVMBackendType.OPENCL);
-        assertNotBackend(TornadoVMBackendType.CUDA);
         final int size = 32;
 
         DoubleArray matrix = new DoubleArray(size * size);
@@ -208,6 +251,96 @@ public class TestCopyDevicePointers extends TornadoTestBase {
 
             for (int i = 0; i < size; i++) {
                 assertEquals(offset + i + 0.5, row.get(i), 0.0, "element " + i);
+            }
+        }
+    }
+
+    /**
+     * Maps a row of a ByteArray (1-byte elements).
+     */
+    @Test
+    public void testCopyDevicePointersMatrixByte() throws TornadoExecutionPlanException {
+        final int size = 32;
+
+        ByteArray matrix = new ByteArray(size * size);
+        TaskGraph taskGraph1 = new TaskGraph("s0") //
+                .task("s0", TestCopyDevicePointers::iterativeUpdate2DByte, matrix, size, size) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, matrix);
+
+        ByteArray row = new ByteArray(size);
+        TaskGraph taskGraph2 = new TaskGraph("s1") //
+                .transferToDevice(DataTransferMode.UNDER_DEMAND, row) //
+                .task("s1", TestCopyDevicePointers::computeRowByte, row) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, row);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph1.snapshot(), taskGraph2.snapshot())) {
+            executionPlan.withGraph(0).execute();
+            final int offset = 15 * size;
+            executionPlan.mapOnDeviceMemoryRegion(row, matrix, offset, 0, 1);
+            executionPlan.withGraph(1).execute();
+
+            for (int i = 0; i < size; i++) {
+                assertEquals((byte) ((offset + i) % 100 + 1), row.get(i), "element " + i);
+            }
+        }
+    }
+
+    /**
+     * Maps a row of a ShortArray (2-byte elements).
+     */
+    @Test
+    public void testCopyDevicePointersMatrixShort() throws TornadoExecutionPlanException {
+        final int size = 32;
+
+        ShortArray matrix = new ShortArray(size * size);
+        TaskGraph taskGraph1 = new TaskGraph("s0") //
+                .task("s0", TestCopyDevicePointers::iterativeUpdate2DShort, matrix, size, size) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, matrix);
+
+        ShortArray row = new ShortArray(size);
+        TaskGraph taskGraph2 = new TaskGraph("s1") //
+                .transferToDevice(DataTransferMode.UNDER_DEMAND, row) //
+                .task("s1", TestCopyDevicePointers::computeRowShort, row) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, row);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph1.snapshot(), taskGraph2.snapshot())) {
+            executionPlan.withGraph(0).execute();
+            final int offset = 15 * size;
+            executionPlan.mapOnDeviceMemoryRegion(row, matrix, offset, 0, 1);
+            executionPlan.withGraph(1).execute();
+
+            for (int i = 0; i < size; i++) {
+                assertEquals((short) (offset + i + 1), row.get(i), "element " + i);
+            }
+        }
+    }
+
+    /**
+     * Maps a row of a LongArray (8-byte elements), the integer counterpart of the DoubleArray case.
+     */
+    @Test
+    public void testCopyDevicePointersMatrixLong() throws TornadoExecutionPlanException {
+        final int size = 32;
+
+        LongArray matrix = new LongArray(size * size);
+        TaskGraph taskGraph1 = new TaskGraph("s0") //
+                .task("s0", TestCopyDevicePointers::iterativeUpdate2DLong, matrix, size, size) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, matrix);
+
+        LongArray row = new LongArray(size);
+        TaskGraph taskGraph2 = new TaskGraph("s1") //
+                .transferToDevice(DataTransferMode.UNDER_DEMAND, row) //
+                .task("s1", TestCopyDevicePointers::computeRowLong, row) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, row);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph1.snapshot(), taskGraph2.snapshot())) {
+            executionPlan.withGraph(0).execute();
+            final int offset = 15 * size;
+            executionPlan.mapOnDeviceMemoryRegion(row, matrix, offset, 0, 1);
+            executionPlan.withGraph(1).execute();
+
+            for (int i = 0; i < size; i++) {
+                assertEquals((offset + i) * 1000000007L + 1, row.get(i), "element " + i);
             }
         }
     }

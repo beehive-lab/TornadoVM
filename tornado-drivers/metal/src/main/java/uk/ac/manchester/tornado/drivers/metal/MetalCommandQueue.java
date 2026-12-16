@@ -27,10 +27,8 @@ import static uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandQueueInfo
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.common.CommandQueue;
 import uk.ac.manchester.tornado.drivers.metal.exceptions.MetalException;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
@@ -488,9 +486,8 @@ public class MetalCommandQueue extends CommandQueue {
         if (offset == 0) {
             ptr = NativeCommandQueue.mapOnDeviceMemoryRegion(destDevicePtr, srcDevicePtr);
         } else {
-            // FIXME: PoC to check custom ranges from the source array
-            final long headerSize = TornadoNativeArray.ARRAY_HEADER / JavaKind.Int.getByteCount(); // Header always contains integer values
-            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, headerSize, sizeSource, sizeDest);
+            // A copy of the source elements from element offset on, into the destination's own buffer.
+            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, sizeSource, sizeDest);
         }
         return ptr;
     }

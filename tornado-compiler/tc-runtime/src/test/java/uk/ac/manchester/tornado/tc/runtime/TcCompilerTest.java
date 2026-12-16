@@ -74,7 +74,7 @@ public class TcCompilerTest {
     /** Legality refuses what the device's capabilities rule out, before any code is generated. */
     @Test
     public void legalityChecksTheTargetCapabilities() {
-        var noDoubles = new TargetCaps(TargetCaps.Dialect.CUDA, 89, false, true, 16, 1024, 48 * 1024, 32, true, 0);
+        var noDoubles = new TargetCaps(TargetCaps.Dialect.CUDA, 89, false, true, 1024, 48 * 1024, 32, true, 0);
         var doubles = TcCompiler.compile(IrParser.parseFunction(KERNEL.replace("f32", "f64")), noDoubles, TcOptions.DEFAULTS);
         assertFalse(doubles.succeeded());
         assertEquals("TC-E4012", doubles.diagnostics().get(0).code());
@@ -82,13 +82,13 @@ public class TcCompilerTest {
 
         // Local memory over the reported size is left to the driver, which knows the real limit and
         // refuses with its reason (LocalMemoryFail on Metal).
-        var smallShared = new TargetCaps(TargetCaps.Dialect.CUDA, 89, true, true, 16, 1024, 512, 32, true, 0);
+        var smallShared = new TargetCaps(TargetCaps.Dialect.CUDA, 89, true, true, 1024, 512, 32, true, 0);
         var withShared = IrParser.parseFunction(KERNEL.replace("^entry:\n", "^entry:\n  %buf = alloca.shared f32[256] : ptr<shared>\n"));
         assertTrue(uk.ac.manchester.tornado.tc.tornado.Legality.run(withShared, smallShared).isEmpty());
     }
 
     private static TargetCaps cuda(int cc, int nvrtc) {
-        return new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, true, 16, 1024, 48 * 1024, 32, true, nvrtc);
+        return new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, true, 1024, 48 * 1024, 32, true, nvrtc);
     }
 
     private static List<String> legality(String intrinsic, TargetCaps target) {
@@ -112,7 +112,7 @@ public class TcCompilerTest {
     }
 
     private static TargetCaps hip(String arch) {
-        return TargetCaps.hip(arch, true, true, 16, 1024, 64 * 1024, arch.startsWith("gfx9") ? 64 : 32);
+        return TargetCaps.hip(arch, true, true, 1024, 64 * 1024, arch.startsWith("gfx9") ? 64 : 32);
     }
 
     /** HIP: MMA (FP8 included) on CDNA MFMA and on gfx11, gfx1200/gfx1201 and gfx1250 WMMA; TC-E4017 on any other GPU. */
@@ -215,7 +215,7 @@ public class TcCompilerTest {
         // warps that are wavefronts of their own, or progress independently
         assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, hip("gfx1100")));
         assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, TargetCaps.CUDA_SM89));
-        assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, new TargetCaps(TargetCaps.Dialect.OPENCL, 0, true, true, 16, 1024, 64 * 1024, 64, false, 0)));
+        assertEquals(List.of(), waitLegality(CAS_WAIT, exchange, new TargetCaps(TargetCaps.Dialect.OPENCL, 0, true, true, 1024, 64 * 1024, 64, false, 0)));
         // not a wait: the loop synchronises, or updates the flag itself
         var barrier = """
                   tornado.barrier.local()
@@ -381,7 +381,7 @@ public class TcCompilerTest {
         var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.ParallelKernels", "vectorValue", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
         assertTrue(c.succeeded(), c.diagnostics().toString());
         // With math optimisations (the default) the products fuse into fmaf on CUDA.
-        assertTrue(c.source().contains("fmaf(*((float *) v2), 2.0f, fmaf(*((float *) v), 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
+        assertTrue(c.source().contains("fmaf(*((float *) (v + 12LL)), 2.0f, fmaf(*((float *) v), 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
         assertTrue(c.source().contains("unsigned char *v"), c.source());
     }
 
@@ -490,12 +490,28 @@ public class TcCompilerTest {
             var g = gemm.source();
             assertTrue(g.startsWith("#include \"cuda_tile.h\"") && g.contains("#include <cuda_fp16.h>") && g.contains("__tile_global__ void TileKernels_gemm("), g);
             assertTrue(g.contains("ct::tile<float, ct::shape<32, 32>> acc;") && g.contains("acc = ct::mma(") && g.contains("auto av = ct::partition_view{"), g);
-            assertTrue(g.contains("reinterpret_cast<__half *>(a_data)") && g.contains("ct::full<ct::tile<float, ct::shape<32, 32>>>(0.0f)"), g);
+            assertTrue(g.contains("reinterpret_cast<__half *>(a)") && g.contains("ct::full<ct::tile<float, ct::shape<32, 32>>>(0.0f)"), g);
+            var counted = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gemmCounted", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(counted.succeeded(), counted.diagnostics().toString());
+            assertTrue(counted.source().contains("ct::irange("), counted.source());
+            var early = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gemmEarlyExit", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(early.succeeded(), early.diagnostics().toString());
+            assertFalse(early.source().contains("ct::irange("), early.source());
             var sum = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "positiveRowSum", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
             assertTrue(sum.succeeded(), sum.diagnostics().toString());
             var r = sum.source();
             assertTrue(r.contains("ct::tile<bool, ct::shape<1, 64>>") && r.contains(" > (float) 0.0") && r.contains("ct::select(") && r.contains("ct::sum(") && r.contains("1_ic)"), r);
             assertTrue(r.contains("ct::tile<float, ct::shape<1, 1>>"), r);
+            var gs = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "gatherScatter", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(gs.succeeded(), gs.diagnostics().toString());
+            var s = gs.source();
+            assertTrue(s.contains("ct::load_masked(reinterpret_cast<float *>(in) + (ct::broadcast(") && s.contains("ct::shape<32, 64>{}) * (int) ("), s);
+            assertTrue(s.contains("ct::store_masked(reinterpret_cast<float *>(out) + ") && s.contains("ct::store(reinterpret_cast<float *>(out) + "), s);
+            // The (32, 1) mask is broadcast to the (32, 64) pointer tile in both masked forms.
+            assertTrue(java.util.regex.Pattern.compile("ct::load_masked\\(.*, ct::broadcast\\([^;]*, ct::shape<32, 64>\\{\\}\\), ct::full<").matcher(s).find(), s);
+            assertTrue(java.util.regex.Pattern.compile("ct::store_masked\\(.*, ct::broadcast\\([^;]*, ct::shape<32, 64>\\{\\}\\)\\);").matcher(s).find(), s);
+            assertTrue(s.contains("ct::permute(") && s.contains("ct::dimension_map<0, 1>{}") && s.contains(" + (float) (1.0)"), s);
+            assertTrue(s.contains("ct::full<ct::tile<float, ct::shape<32, 64>>>((float) ("), s);
         }
     }
 
@@ -621,7 +637,8 @@ public class TcCompilerTest {
     public void writeOnlyAllocationsAreDropped() {
         var c = review("writeOnlyMatrix", java.util.List.of(new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.Length(4)));
         assertTrue(c.succeeded(), c.diagnostics().toString());
-        assertFalse(c.source().contains("10"), c.source());
+        // The matrix's store of 10 is gone with it.
+        assertFalse(c.source().contains("10.0f"), c.source());
         var read = review("readMatrix", java.util.List.of(new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.Length(1)));
         assertFalse(read.succeeded());
         assertEquals("TC-E1011", read.diagnostics().get(0).code());

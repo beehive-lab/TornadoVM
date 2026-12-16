@@ -173,17 +173,8 @@ public final class Matrix3DFloat4 extends Matrix3DType implements TornadoMatrixI
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
-    }
 }

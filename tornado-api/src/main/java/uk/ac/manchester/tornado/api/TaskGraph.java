@@ -1043,7 +1043,7 @@ public class TaskGraph implements TaskGraphInterface {
      * pages.</li>
      * </ul>
      *
-     * <p>The storage, including the array header, must stay unchanged until every consuming plan is
+     * <p>The storage must stay unchanged until every consuming plan is
      * closed. CPU reads are allowed; the caller must prevent writes through other aliases. Plan
      * closure releases the device binding, never the storage.
      *

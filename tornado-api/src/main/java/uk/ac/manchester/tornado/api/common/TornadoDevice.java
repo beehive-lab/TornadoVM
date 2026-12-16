@@ -219,9 +219,7 @@ public interface TornadoDevice {
     int getBackendIndex();
 
     /**
-     * Returns the number of processors available to the JVM. We need to overwrite
-     * this function only for Virtual Devices, where we read the value from the
-     * descriptor file.
+     * Returns the number of processors available to the JVM.
      */
     default int getAvailableProcessors() {
         return Runtime.getRuntime().availableProcessors();

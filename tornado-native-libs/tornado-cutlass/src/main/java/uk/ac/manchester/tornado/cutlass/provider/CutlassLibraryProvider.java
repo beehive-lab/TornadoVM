@@ -34,9 +34,10 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * device workspace. The workspace is sized in {@link #prepare} - before CUDA graph
  * capture starts - so {@link #dispatch} allocates nothing and is capture-safe.
  *
- * TornadoVM device pointers are the array base plus a 24-byte header, so their
- * guaranteed alignment is 8 bytes; the FP32 SIMT kernel (alignment 1) has no
- * constraint, while the tensor-op kernels enforce their own in the factory.
+ * A TornadoVM device pointer is the address of the array's first element: the start
+ * of the device allocation, or wherever a device view starts. The FP32 SIMT kernel
+ * (alignment 1) has no alignment constraint, while the tensor-op kernels enforce
+ * their own in the factory.
  */
 public final class CutlassLibraryProvider implements TornadoLibraryProvider {
 

@@ -167,61 +167,44 @@ How to debug
 Previously, we enabled debug information solely to display the thread and device configuration for each task.
 TornadoVM can dump additional information to help developers to trace where the code is executed.
 
-To access this information, you need to include the ``--printBytecodes`` flag in the above example from Section (:ref:`concurrent_execution`). By adding this flag, the following output will be displayed in conjunction with the thread information:
+To access this information, you need to include the ``--printBytecodes`` flag. The run below places the two tasks of ``TestConcurrentBackends#testTwoBackendsConcurrent`` on the CUDA and the OpenCL backends of one machine and runs them concurrently:
 
 .. code:: bash
 
-    $ tornado --threadInfo \
-        --printBytecodes \
+    $ tornado --printBytecodes \
         --enableConcurrentDevices \
-        --jvm=" -Dblur.red.device=0:0 -Dblur.green.device=0:1 -Dblur.blue.device=0:0" \
-        -m  tornado.examples/uk.ac.manchester.tornado.examples.compute.BlurFilter
+        --jvm="-Ds0.t0.device=1:0 -Ds0.t1.device=0:1" \
+        -m tornado.unittests/uk.ac.manchester.tornado.unittests.tools.TornadoTestRunner \
+        --params "uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends#testTwoBackendsConcurrent"
 
-The expected output after execution is:
+Each TornadoVM interpreter prints a table of the bytecodes it ran:
 
 .. code:: bash
 
-    Interpreter instance running bytecodes for:   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 Running in thread:  pool-1-thread-1
-    bc:  ALLOC [I@2ffe106e on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0
-    bc:  ALLOC [I@705e1b5b on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0
-    bc:  ALLOC [F@63f945a3 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0
-    bc:  TRANSFER_HOST_TO_DEVICE_ONCE  [Object Hash Code=0x2ffe106e] [I@2ffe106e on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0, offset=0 [event list=-1]
-    bc:  TRANSFER_HOST_TO_DEVICE_ONCE  [Object Hash Code=0x63f945a3] [F@63f945a3 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0, offset=0 [event list=-1]
-    bc:  LAUNCH  task blur.red - compute on  [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070, size=0, offset=0 [event list=0]
-    bc:  ALLOC [I@738395e4 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0
-    bc:  ALLOC [I@1d78beeb on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0
-    bc:  TRANSFER_HOST_TO_DEVICE_ONCE  [Object Hash Code=0x738395e4] [I@738395e4 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0, offset=0 [event list=-1]
-    bc:  LAUNCH  task blur.blue - compute on  [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070, size=0, offset=0 [event list=2]
-    bc:  TRANSFER_DEVICE_TO_HOST_ALWAYS [0x705e1b5b] [I@705e1b5b on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0, offset=0 [event list=3]
-    bc:  TRANSFER_DEVICE_TO_HOST_ALWAYS [0x1d78beeb] [I@1d78beeb on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 , size=0, offset=0 [event list=5]
-    bc:  DEALLOC [0x2ffe106e] [I@2ffe106e on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070
-    bc:  DEALLOC [0x705e1b5b] [I@705e1b5b on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070
-    bc:  DEALLOC [0x63f945a3] [F@63f945a3 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070
-    bc:  DEALLOC [0x738395e4] [I@738395e4 on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070
-    bc:  DEALLOC [0x1d78beeb] [I@1d78beeb on   [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070
-    bc:  BARRIER  event-list 17
-    bc:  END
+    ╭─ TornadoVM bytecodes · plan 1 · s0 · [Intel(R) OpenCL Graphics] -- Intel(R) UHD Graphics 770 · thread pool-1-thread-2 ──╮
+    │ pc  bytecode             operand                size  detail                                                            │
+    │  2  + ALLOC              #0 IntArray[8192]  32.0 KiB                                                                    │
+    │  3  ⇡ COPY_IN_ONCE       #0 IntArray[8192]  32.0 KiB                                                                    │
+    │  5  ▶ LAUNCH             s0.t1                        task1Multiplication                                               │
+    │  7  ⇣ COPY_OUT_BLOCKING  #0 IntArray[8192]  32.0 KiB                                                                    │
+    │ 10  − DEALLOC            #0 IntArray[8192]            kept for reuse                                                    │
+    ╰─ 6 bytecodes · ⇡ 1 copy in, 32.0 KiB · ⇣ 1 copy out, 32.0 KiB · ▶ 1 launch ─────────────────────────────────────────────╯
+    ╭─ TornadoVM bytecodes · plan 1 · s0 · [NVIDIA CUDA] -- NVIDIA GeForce RTX 4090 · thread pool-1-thread-1 ──╮
+    │ pc  bytecode             operand                size  detail                                             │
+    │  0  + ALLOC              #1 IntArray[8192]  32.0 KiB                                                     │
+    │  1  ⇡ COPY_IN_ONCE       #1 IntArray[8192]  32.0 KiB                                                     │
+    │  3  ▶ LAUNCH             s0.t0                        task0Initialization                                │
+    │  7  ⇣ COPY_OUT_BLOCKING  #1 IntArray[8192]  32.0 KiB                                                     │
+    │ 10  − DEALLOC            #1 IntArray[8192]            kept for reuse                                     │
+    ╰─ 6 bytecodes · ⇡ 1 copy in, 32.0 KiB · ⇣ 1 copy out, 32.0 KiB · ▶ 1 launch ──────────────────────────────╯
 
-    Interpreter instance running bytecodes for:   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 Running in thread:  pool-1-thread-2
-    bc:  ALLOC [I@41ac3343 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0
-    bc:  ALLOC [I@16c36388 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0
-    bc:  ALLOC [F@63f945a3 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0
-    bc:  TRANSFER_HOST_TO_DEVICE_ONCE  [Object Hash Code=0x41ac3343] [I@41ac3343 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0, offset=0 [event list=-1]
-    bc:  TRANSFER_HOST_TO_DEVICE_ONCE  [Object Hash Code=0x63f945a3] [F@63f945a3 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0, offset=0 [event list=-1]
-    bc:  LAUNCH  task blur.green - compute on  [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700, size=0, offset=0 [event list=1]
-    bc:  TRANSFER_DEVICE_TO_HOST_ALWAYS [0x16c36388] [I@16c36388 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700 , size=0, offset=0 [event list=4]
-    bc:  DEALLOC [0x41ac3343] [I@41ac3343 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700
-    bc:  DEALLOC [0x16c36388] [I@16c36388 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700
-    bc:  DEALLOC [0x63f945a3] [F@63f945a3 on   [Intel(R) OpenCL] -- 13th Gen Intel(R) Core(TM) i7-13700
-    bc:  BARRIER  event-list 17
-    bc:  END
+The title of each table names the task graphs that ran, the device and the Java thread of the interpreter. A ``LAUNCH`` row names the task, and its ``detail`` column the Java method the task runs.
 
-Let's take a closer look at the first line: Interpreter instance running bytecodes for: [NVIDIA CUDA] -- NVIDIA GeForce RTX 3070 Running in thread: pool-1-thread-1.
-
-This line reveals details about the TornadoVM interpreter's operation. We observe that we have two separate instances of the TornadoVM interpreter, each running independently within distinct Java threads. One instance operates within pool-1-thread-1, while the other operates in pool-1-thread-2.
+This reveals details about the TornadoVM interpreter's operation. We observe that we have two separate instances of the TornadoVM interpreter, each running independently within distinct Java threads. One instance operates within pool-1-thread-1, while the other operates in pool-1-thread-2.
 In the sequential execution scenario showcased earlier in this tutorial (:ref:`sequential_execution`), we would expect all instances of the TornadoVM interpreter to run from the main Java thread.
 
-This distinction is essential as it helps us understand how TornadoVM's bytecodes are executed in parallel, while also efficiently utilizing available hardware resources, such as the NVIDIA GeForce RTX 3070 GPU and the 13th Gen Intel(R) Core(TM) i7-13700 CPU (based on the earlier debug output).
+The objects are named by their index in the execution plan, their type and their length. When dependency tracking is on (``-Dtornado.vm.deps=true``), a ``waits on`` column lists the program counters (``pc``) of the bytecodes each one waits for.
+``--printBytecodes=legacy`` prints the one-line-per-bytecode ``bc:`` format of earlier releases.
 
 By comprehending these details, developers gain valuable information on how TornadoVM efficiently harnesses multi-threading capabilities.
 The feature of running multiple tasks on multiple devices results in enhanced performance and overall system efficiency.
