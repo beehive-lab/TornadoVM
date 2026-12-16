@@ -18,6 +18,7 @@ Breaking Changes
   ``-Dtornado.panama.objectHeader`` is ignored, and ``-Dtornado.cuda.payloadAlignment`` and ``-Dtornado.hip.payloadAlignment`` are removed.
   Prebuilt kernels receive a pointer to element 0, and kernels emitted by ``tc emit`` can take hidden trailing array-length parameters.
   See "Migrating from the array header" in :doc:`offheap-types`.
+- `#1440 <https://github.com/beehive-lab/TornadoVM/pull/1440>`_: Remove the deprecated code feature extraction: ``-Dtornado.feature.extraction`` and ``-Dtornado.features.dump.dir`` are ignored, and ``TcKernels.compile`` no longer takes a device context.
 
 TornadoVM 8.3.0
 ---------------
