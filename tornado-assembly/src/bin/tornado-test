@@ -139,6 +139,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.TestHello"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrays"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayInit"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLengths"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLayout"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestNativeArrayVectorLoads"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestLongIndexArrays"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestByteArrayWordAccess"),
@@ -184,6 +186,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileStridedViews"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileRecurrence"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileOpLevel"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileGatherScatter"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileFP8Arithmetic"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileRawBuffers"),
     TestEntry("uk.ac.manchester.tornado.unittests.clblast.TestCLBlast"),
@@ -417,15 +420,6 @@ __TEST_THE_WORLD__ = [
               testParameters=[
                   "-XX:CompileCommand=dontinline,uk/ac/manchester/tornado/unittests/tasks/TestMultipleFunctions.*"]),
 
-    ## Tests for Virtual Devices
-    TestEntry(testName="uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel",
-              testMethods=["testVirtualDeviceKernel"],
-              testParameters=[
-                  "-Dtornado.device.desc=" + os.environ["TORNADOVM_HOME"] + "/examples/virtual-device-GPU.json",
-                  "-Dtornado.print.kernel=True",
-                  "-Dtornado.virtual.device=True",
-                  "-Dtornado.print.kernel.dir=" + os.environ["TORNADOVM_HOME"] + "/virtualKernelOut.out"]),
-
     ## Tests for Multi-Thread and Memory
     TestEntry(testName="uk.ac.manchester.tornado.unittests.multithreaded.TestConcurrentSketches"),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.multithreaded.TestMultiThreadedExecutionPlans",
@@ -459,10 +453,6 @@ __TORNADO_TESTS_WHITE_LIST__ = [
     "uk.ac.manchester.tornado.unittests.math.TestMath#testMathTanh",
     "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanh",
     "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanhDouble",
-
-    ## Virtual devices are only available for OpenCL.
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel#testVirtualDeviceKernelGPU",
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel#testVirtualDeviceKernelCPU",
 
     ## Atomics are only available for OpenCL
     "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic12",
@@ -678,6 +668,9 @@ def composeAllOptions(args):
 
     if (args.printBytecodes):
         options = options + __TORNADOVM_PRINT_BC__
+
+    if (args.printBytecodesStyle != None):
+        options = options + "-Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
 
     if (args.jvmFlags != None):
         options = options + args.jvmFlags
@@ -1164,6 +1157,29 @@ def runTestTheWorldWithJunit(args):
             checkSystemStatus(os.system(command + " --params \"" + junitSelector(t.testName) + "\""), t.testName, junit=True)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(description='Tool to execute tests in Tornado')
@@ -1182,7 +1198,9 @@ def parseArguments():
     parser.add_argument('--junit', action="store_true", dest="junit", default=False,
                         help="Run with the JUnit Platform ConsoleLauncher")
     parser.add_argument('--printBytecodes', "-pbc", action="store_true", dest="printBytecodes", default=False,
-                        help="Print TornadoVM internal bytecodes")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--debug', "-d", action="store_true", dest="debugTornado", default=False,
                         help="Enable the Debug mode in Tornado")
     parser.add_argument('--fullDebug', action="store_true", dest="fullDebug", default=False,
@@ -1202,7 +1220,8 @@ def parseArguments():
                         help="Enable the profiler {silent|console}")
     parser.add_argument("--monitorClass", action="store", dest="monitorClass", default=None,
                         help="Monitor class to monitor the JVM process. Options: outOfMemoryMonitor")
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 

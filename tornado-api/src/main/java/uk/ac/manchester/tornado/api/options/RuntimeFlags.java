@@ -73,16 +73,6 @@ public final class RuntimeFlags {
             .description("Free every device buffer of an execution plan when the plan is closed.") //
             .category(CATEGORY).dynamic().build();
 
-    public static final Option<Boolean> VIRTUAL_DEVICE = Option.bool("tornado.virtual.device") //
-            .defaultValue(false) //
-            .description("Generate code for a virtual device described by `tornado.device.desc` instead of a real one.") //
-            .category(CATEGORY).build();
-
-    public static final Option<String> VIRTUAL_DEVICE_FILE = Option.string("tornado.device.desc") //
-            .defaultValue("etc/virtual-device-template.json") //
-            .description("JSON description of the virtual device used by `tornado.virtual.device`.") //
-            .category(CATEGORY).build();
-
     public static final Option<Integer> MAX_BYTECODE_SIZE = Option.integer("tornado.tvm.max.bytecode.size") //
             .defaultValue(4096) //
             .description("Size in bytes of the buffer that holds the TornadoVM bytecodes of a task graph.") //

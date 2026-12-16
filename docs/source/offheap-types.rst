@@ -31,15 +31,16 @@ Additionally, developers can create an instance of a TornadoVM native array by i
    public static FloatArray fromArray(float[] values);
    // from individual items to TornadoVM native array
    public static FloatArray fromElements(float... values);
-   // from Memory Segment to TornadoVM native array
-   public static FloatArray fromSegment(MemorySegment segment); 
+   // from Memory Segment to TornadoVM native array (copies the segment)
+   public static FloatArray fromSegment(MemorySegment segment);
+   // over a Memory Segment, without copying it (see "Memory layout" below)
+   public static FloatArray wrap(MemorySegment segment);
 
 The main methods that the off-heap types expose to manage the Memory Segment of each type are presented in the list below. 
 
 .. code:: java
 
-   public MemorySegment getSegment() // returns the memory segment without the Tornado Array Header as slice
-   public MemorySegment getSegmentWithHeader() //  returns the Memory Segment with the Tornado Array Header
+   public MemorySegment getSegment() // returns the memory segment that holds the elements
    public void set(int index, float value) // sets a value at a specific index
       E.g.:
           FloatArray floatArray = new FloatArray(16);
@@ -61,10 +62,44 @@ The main methods that the off-heap types expose to manage the Memory Segment of 
           FloatArray floatArray = new FloatArray(16);
           int size = floatArray.getSize(); // returns 16
    public float[] toHeapArray(); // Converts the data from off-heap to on-heap
-   public long getNumBytesOfSegmentWithHeader(); // Returns the total number of bytes the underlying Memory Segment occupies, including the header bytes
-   public long getNumBytesOfSegment(); // Returns the total number of bytes the underlying Memory Segment occupies, excluding the header bytes
-   
+   public long getNumBytesOfSegment(); // Returns the number of bytes the underlying Memory Segment occupies: the number of elements times the element size
+
 **NOTE:** The methods ``init()`` and ``clear()`` are essential because, contrary to their counterpart primitive arrays which are initialized by default with 0, the new types contain garbage values when first created.
+
+Memory layout
+~~~~~~~~~~~~~
+
+The Memory Segment of a native array holds its elements and nothing else: element 0 is at byte 0, and the segment is ``getSize() * getElementSize()`` bytes long.
+The length is not stored in the segment. The same layout is used on the device, so a pointer to a TornadoVM buffer is a pointer to element 0, whether it is handed to a native library or to a prebuilt kernel.
+Arrays that TornadoVM allocates are aligned to 16 bytes.
+
+``wrap(segment)`` creates an array over memory that the caller owns, such as a memory-mapped file or a buffer from a native library, without copying it.
+Nothing is written to the segment: element 0 is its byte 0, and the array's length is the segment's size in elements.
+The segment must be native and writable, its address must be aligned to the element size, and its size must be a whole number of elements; ``wrap`` throws an ``IllegalArgumentException`` otherwise.
+A copy back from the device writes to the segment, so a file must be mapped with ``FileChannel.MapMode.PRIVATE`` (or ``READ_WRITE``), not ``READ_ONLY``.
+The array and the segment share their storage, so the segment must stay alive as long as the array is used.
+
+.. code:: java
+
+   MemorySegment segment = arena.allocate(1024 * Float.BYTES, Float.BYTES);
+   FloatArray array = FloatArray.wrap(segment); // 1024 elements, backed by segment
+
+Migrating from the array header
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Native arrays used to start with a 16-byte header (24 bytes with uncompressed oops) that held the length, on the host and on the device.
+That header is gone. Code that knew about it changes as follows:
+
+* ``fromSegmentShallow(segment)`` is replaced by ``wrap(segment)``. The segment holds the elements only, with no header in front of them, and ``wrap`` writes nothing to it (``fromSegmentShallow`` wrote the length into its first bytes).
+* ``getSegmentWithHeader()`` and ``getNumBytesOfSegmentWithHeader()`` are removed: use ``getSegment()`` and ``getNumBytesOfSegment()``. The collection, matrix, image and volume types lose ``getSegmentWithHeader()`` and ``getNumBytesWithHeader()``: use ``getSegment()`` and ``getNumBytes()``.
+* ``TornadoNativeArray.ARRAY_HEADER`` is removed. An offset computed with it is now 0.
+* ``TornadoMemorySegment(long segmentByteSize, long numElements)`` becomes ``TornadoMemorySegment(long segmentByteSize)``, and its ``get*AtIndex`` and ``setAtIndex`` methods lose their ``baseIndex`` argument: indices count from the start of the segment.
+* ``tornado.panama.objectHeader``, ``tornado.cuda.payloadAlignment`` and ``tornado.hip.payloadAlignment`` are removed and reported at start-up if set: device buffers start at the allocation, which CUDA and HIP align to 256 bytes.
+* Prebuilt kernels receive a pointer to element 0 of each array: remove the ``+ 16`` (or ``+ 24``) from their address arithmetic, and keep a single kernel file for compressed and uncompressed oops. The length is not in device memory any more; pass it as a scalar argument if the kernel needs it.
+* A kernel from ``tc emit`` whose array lengths do not fold declares them as trailing ``long`` parameters named ``<array>_len``, and ``tc emit`` prints a note when it does. Pass them after the kernel's own arguments when you run it as a prebuilt task, or give the lengths with ``--arg name=length`` so that they fold.
+* Native libraries called through library tasks receive a pointer to element 0, as before.
+
+Kernels compiled by TornadoVM need no change: ``getSize()`` and ``.length`` keep working on the device.
 
 Arrays with more than ``Integer.MAX_VALUE`` elements
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

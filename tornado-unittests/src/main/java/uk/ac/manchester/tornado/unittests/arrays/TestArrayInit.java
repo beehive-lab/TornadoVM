@@ -35,7 +35,6 @@ import uk.ac.manchester.tornado.api.types.arrays.Int8Array;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -44,8 +43,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * {@code MemorySegment.copy}) instead of storing element by element.
  *
  * <p>Each test compares {@code init(v)} with the per-element {@code set()} loop it replaces, byte for
- * byte and including the array header, so a fill that starts at the wrong offset, overwrites the
- * header, stops short of the last element, or changes a bit pattern (-0.0, a NaN payload, a half or
+ * byte, so a fill that starts at the wrong offset, stops short of the last element, or changes a bit pattern (-0.0, a NaN payload, a half or
  * bfloat16 encoding) fails. Sizes cover empty arrays, every size around the doubling steps, and a
  * size that is not a power of two. No device is used.
  *
@@ -71,7 +69,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("FloatArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("FloatArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -87,7 +85,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("DoubleArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("DoubleArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -103,7 +101,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("IntArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("IntArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -119,7 +117,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("LongArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("LongArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -135,7 +133,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("ShortArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("ShortArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -151,7 +149,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("CharArray(" + size + ").init(" + (int) v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("CharArray(" + size + ").init(" + (int) v + ")", expected.getSegment(), actual.getSegment());
             }
         }
     }
@@ -167,7 +165,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected.set(i, v);
                 }
                 actual.init(v);
-                assertSameBytes("ByteArray(" + size + ").init(" + v + ")", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+                assertSameBytes("ByteArray(" + size + ").init(" + v + ")", expected.getSegment(), actual.getSegment());
 
                 Int8Array expected8 = new Int8Array(size);
                 Int8Array actual8 = new Int8Array(size);
@@ -175,7 +173,7 @@ public class TestArrayInit extends TornadoTestBase {
                     expected8.set(i, v);
                 }
                 actual8.init(v);
-                assertSameBytes("Int8Array(" + size + ").init(" + v + ")", expected8.getSegmentWithHeader(), actual8.getSegmentWithHeader());
+                assertSameBytes("Int8Array(" + size + ").init(" + v + ")", expected8.getSegment(), actual8.getSegment());
             }
         }
     }
@@ -201,7 +199,7 @@ public class TestArrayInit extends TornadoTestBase {
             expected.set(i, v);
         }
         actual.init(v);
-        assertSameBytes("HalfFloatArray(" + size + ")." + what, expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+        assertSameBytes("HalfFloatArray(" + size + ")." + what, expected.getSegment(), actual.getSegment());
     }
 
     @Test
@@ -212,12 +210,12 @@ public class TestArrayInit extends TornadoTestBase {
             for (short bits : bitPatterns) {
                 BFloat16Array expected = new BFloat16Array(size);
                 BFloat16Array actual = new BFloat16Array(size);
-                MemorySegment expectedSegment = expected.getSegmentWithHeader();
+                MemorySegment expectedSegment = expected.getSegment();
                 for (int i = 0; i < size; i++) {
-                    expectedSegment.set(ValueLayout.JAVA_SHORT, TornadoNativeArray.ARRAY_HEADER + 2L * i, bits);
+                    expectedSegment.set(ValueLayout.JAVA_SHORT, 2L * i, bits);
                 }
                 actual.init(bits);
-                assertSameBytes("BFloat16Array(" + size + ").init(bits 0x" + Integer.toHexString(bits & 0xffff) + ")", expectedSegment, actual.getSegmentWithHeader());
+                assertSameBytes("BFloat16Array(" + size + ").init(bits 0x" + Integer.toHexString(bits & 0xffff) + ")", expectedSegment, actual.getSegment());
             }
         }
     }
@@ -232,7 +230,7 @@ public class TestArrayInit extends TornadoTestBase {
             }
             actual.init(3f);
             actual.init(0f);
-            assertSameBytes("FloatArray(" + size + ") init(3) then init(0)", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+            assertSameBytes("FloatArray(" + size + ") init(3) then init(0)", expected.getSegment(), actual.getSegment());
         }
     }
 
@@ -251,7 +249,7 @@ public class TestArrayInit extends TornadoTestBase {
                 expectedSlice.set(i, -1.25f);
             }
             actual.slice(2, size - 4).init(-1.25f);
-            assertSameBytes("FloatArray(" + size + ") slice(2, " + (size - 4) + ").init(-1.25)", expected.getSegmentWithHeader(), actual.getSegmentWithHeader());
+            assertSameBytes("FloatArray(" + size + ") slice(2, " + (size - 4) + ").init(-1.25)", expected.getSegment(), actual.getSegment());
         }
     }
 }

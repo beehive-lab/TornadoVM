@@ -212,18 +212,8 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
     }
 
 }

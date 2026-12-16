@@ -68,6 +68,8 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.opencl.priority", "10");
         DEFAULTS.put("tornado.device.memory", "4GB");
         DEFAULTS.put("tornado.print.bytecodes", "FALSE");
+        DEFAULTS.put("tornado.print.bytecodes.style", "pretty");
+        DEFAULTS.put("tornado.print.bytecodes.color", (System.getenv("NO_COLOR") == null || System.getenv("NO_COLOR").isEmpty()) ? "TRUE" : "FALSE");
         DEFAULTS.put("tornado.staged.transfers", "FALSE");
         DEFAULTS.put("tornado.staged.chunk.size", Integer.toString(16 * 1024 * 1024));
         DEFAULTS.put("tornado.staged.ring.depth", "4");
@@ -147,6 +149,8 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.cuda.devrt.path", null);
         DEFAULTS.put("tornado.cuda.dp.pendingLaunchCount", null);
         DEFAULTS.put("tornado.cuda.payloadAlignment", "128");
+        DEFAULTS.put("tornado.cuda.tile.unroll.k.loop", "false");
+        DEFAULTS.put("tornado.cuda.tile.range.loops", "auto");
         DEFAULTS.put("tornado.cuda.host.pinning", "True");
         DEFAULTS.put("tornado.cuda.host.pinning.all", "False");
         // OpenCL (also read by the CUDA code cache on develop)

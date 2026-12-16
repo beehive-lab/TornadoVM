@@ -30,13 +30,9 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
-import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.hip.runtime.HIPTornadoDevice;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualDeviceDescriptor;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualJSONParser;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualHIPPlatform;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -63,28 +59,25 @@ public class HIPDriver {
     public static final int HIP_SUCCESS = 0;
 
     static {
-        if (RuntimeFlags.VIRTUAL_DEVICE.get()) {
-            initializeVirtualPlatform();
-        } else {
-            // Initialize physical platform. The backend talks to libamdhip64 and hipRTC directly through
-            // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
-            // present is the HIP runtime itself.
-            if (!HIPDriverAPI.isAvailable()) {
-                throw new TornadoRuntimeException("[ERROR] HIP runtime library (amdhip64) not found");
-            }
-
-            try {
-                initialise();
-            } catch (final TornadoRuntimeException e) {
-                throw new TornadoRuntimeException("[ERROR] Initialization of the HIPDriver platform is not correct");
-            }
-
-            // add a shutdown hook to free-up all HIPDriver resources on VM exit
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                Thread.currentThread().setName("HIPDriver-Cleanup-Thread");
-                HIPDriver.cleanup();
-            }));
+        // The backend talks to libamdhip64 and hipRTC directly through
+        // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
+        // present is the HIP runtime itself.
+        if (!HIPDriverAPI.isAvailable()) {
+            throw new TornadoRuntimeException("[ERROR] HIP runtime library (amdhip64) not found");
         }
+
+        try {
+            initialise();
+        } catch (final TornadoRuntimeException e) {
+            throw new TornadoRuntimeException("[ERROR] Initialization of the HIPDriver platform is not correct");
+        }
+
+        // add a shutdown hook to free-up all HIPDriver resources on VM exit
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread.currentThread().setName("HIPDriver-Cleanup-Thread");
+            HIPDriver.cleanup();
+        }));
+
     }
 
     /**
@@ -128,17 +121,6 @@ public class HIPDriver {
 
     public static int getNumPlatforms() {
         return platforms.size();
-    }
-
-    private static void initializeVirtualPlatform() {
-        if (!initialised) {
-            VirtualDeviceDescriptor info = VirtualJSONParser.getDeviceDescriptor();
-
-            VirtualHIPPlatform platform = new VirtualHIPPlatform(info);
-            platforms.add(platform);
-
-            initialised = true;
-        }
     }
 
     public static void initialise() {

@@ -88,7 +88,7 @@ task). It never goes through the JIT compiler. Instead:
   the provider factory, so the data-flow graph knows what to transfer and when.
 - It flows through the standard `ALLOC` / `TRANSFER` / `LAUNCH` bytecodes.
 - At `LAUNCH`, the interpreter resolves each *reference* argument to the **raw
-  device pointer** of its TornadoVM buffer (past the 24-byte array header) and
+  device pointer** of its element 0 in the TornadoVM buffer and
   dispatches the call through a **library provider** instead of launching a
   kernel. Scalars are passed through as boxed values.
 
@@ -265,8 +265,9 @@ new TaskGraph("ffn")
     .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
 ```
 
-**Constraint:** TornadoVM device pointers are only 8-byte aligned (array base +
-24-byte header), so the FP16 kernels use 4-half vector loads and require
+**Constraint:** TornadoVM device pointers are only guaranteed 8-byte alignment (an
+argument can start at an offset into its buffer, such as an array field of an
+object), so the FP16 kernels use 4-half vector loads and require
 **`k` and `n` to be multiples of 4** — the factory rejects other shapes with a
 clear message. FP32 SIMT has no constraint.
 
@@ -775,7 +776,7 @@ Key SPI types (in `tornado-runtime/.../runtime/library/spi/`):
   directly). **cuBLAS is column-major** — pass the transpose op or swap operands.
 - **Data types.** `FloatArray` (FP32), `HalfFloatArray` (FP16, via
   `new HalfFloat(float)` / `.get(i).getFloat32()`), `DoubleArray` (FP64, cuFFT
-  Z2Z). Device pointer = buffer base **+ 24-byte header**.
+  Z2Z). Device pointer = the array's element 0.
 - **Alignment.** Guaranteed 8-byte. The FP16 CUTLASS kernels therefore need
   `k, n` multiples of 4.
 - **`beta != 0`.** The output operand becomes `READ_WRITE`; transfer its initial

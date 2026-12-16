@@ -185,7 +185,7 @@ public class DeviceFunctionTest {
         var src = source("murmur3");
         assertTrue(src.startsWith("__device__ void UdfKernels_murmur3(int *out, cudf::string_view "), src);
         assertTrue(src.contains(".data();") && src.contains(".size_bytes();"), src);
-        assertFalse(src.contains("+ 16") || src.contains("16LL"), "a string row has no array header:\n" + src);
+        assertFalse(src.contains("+ 16") || src.contains("16LL"), "a string row is read from its data(), at no offset:\n" + src);
         var renamed = new String[1];
         cudfRename(src, "GENERIC_TRANSFORM_OP", renamed);
         assertEquals("UdfKernels_murmur3", renamed[0], src);
@@ -328,7 +328,7 @@ public class DeviceFunctionTest {
         /** TC generates for the compute capability nvcc builds for, so the two cannot disagree about the target. */
         TargetCaps target() {
             var b = TargetCaps.CUDA_SM89;
-            return new TargetCaps(b.dialect(), arch.cc(), b.fp64(), b.fp16(), b.arrayHeaderBytes(), b.maxWorkGroupSize(), b.localMemoryBytes(), b.warpSize(), b.deviceLaunch(), b.nvrtcVersion(),
+            return new TargetCaps(b.dialect(), arch.cc(), b.fp64(), b.fp16(), b.maxWorkGroupSize(), b.localMemoryBytes(), b.warpSize(), b.deviceLaunch(), b.nvrtcVersion(),
                     b.arch());
         }
     }

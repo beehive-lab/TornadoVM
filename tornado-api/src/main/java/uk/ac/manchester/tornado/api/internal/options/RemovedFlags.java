@@ -27,6 +27,8 @@ public final class RemovedFlags {
 
     private static final String NO_EFFECT = "It had no effect.";
     private static final String FIXED = "TornadoVM always behaves as with its default";
+    private static final String NO_HEADER = "Native arrays have no header, and their device buffers start at the allocation.";
+    private static final String VIRTUAL_DEVICE = "The virtual device was removed: headless compilation replaces it.";
 
     public static final List<RemovedOption> ALL = List.of(new RemovedOption("tornado.logger.codegen", NO_EFFECT), //
             new RemovedOption("tornado.logger.buildlir", NO_EFFECT), //
@@ -59,11 +61,16 @@ public final class RemovedFlags {
             new RemovedOption("tornado.enable.ip.logging", "Sending profiler logs over a socket was removed."), //
             new RemovedOption("tornado.dump.to.ip", "Sending profiler logs over a socket was removed. Use tornado.profiler.dump.dir."), //
             new RemovedOption("tornado.cuda.tile.hints", NO_EFFECT + " Its reader went with the Graal compiler."), //
-            new RemovedOption("tornado.cuda.tile.unrollKLoop", NO_EFFECT + " Its reader went with the Graal compiler."), //
             new RemovedOption("tornado.cuda.batchGlobalLoads", NO_EFFECT + " Its reader went with the Graal compiler."), //
             new RemovedOption("tornado.feature.extraction", "Kernel feature extraction was removed."), //
             new RemovedOption("tornado.features.dump.dir", "Kernel feature extraction was removed."), //
-            new RemovedOption("tornado.panama.objectHeader", "The array header size is derived from the JVM's compressed-pointer setting."), //
+            new RemovedOption("tornado.panama.objectHeader", NO_HEADER), //
+            new RemovedOption("tornado.cuda.payload.alignment", NO_HEADER), //
+            new RemovedOption("tornado.cuda.payloadAlignment", NO_HEADER), //
+            new RemovedOption("tornado.hip.payload.alignment", NO_HEADER), //
+            new RemovedOption("tornado.hip.payloadAlignment", NO_HEADER), //
+            new RemovedOption("tornado.virtual.device", VIRTUAL_DEVICE), //
+            new RemovedOption("tornado.device.desc", VIRTUAL_DEVICE), //
             new RemovedOption("tornado.nccl.benchmark.cudaGraph", "Pass --cuda-graph to the NCCL benchmark instead."), //
             new RemovedOption("tornado.load.annotation.implementation", NO_EFFECT), //
             new RemovedOption("tornado.load.annotation.parallel", NO_EFFECT));

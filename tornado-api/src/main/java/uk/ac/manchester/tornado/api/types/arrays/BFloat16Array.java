@@ -24,8 +24,6 @@ import uk.ac.manchester.tornado.api.types.BFloat16;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-
 /**
  * A native array of bfloat16 values (see {@link BFloat16}) stored in off-heap memory. Each element is the two-byte raw bfloat16 bit pattern held in a {@link MemorySegment}; this is a type-safe
  * container for what would otherwise be a {@link ShortArray} of bf16 bits.
@@ -43,10 +41,6 @@ public final class BFloat16Array extends TornadoNativeArray {
     private TornadoMemorySegment segment;
 
     private long numberOfElements;
-
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -69,30 +63,23 @@ public final class BFloat16Array extends TornadoNativeArray {
      */
     public BFloat16Array(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        baseIndex = arrayHeaderSize / BF16_BYTES;
-        segmentByteSize = (long) numberOfElements * BF16_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * BF16_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link BFloat16Array} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap bfloat16 *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private BFloat16Array(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / BF16_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, BF16_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -146,19 +133,20 @@ public final class BFloat16Array extends TornadoNativeArray {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, BF16_BYTES);
         BFloat16Array bfloat16Array = new BFloat16Array(numElements);
-        MemorySegment.copy(segment, 0, bfloat16Array.segment.getSegment(), (long) bfloat16Array.baseIndex * BF16_BYTES, byteSize);
+        MemorySegment.copy(segment, 0, bfloat16Array.segment.getSegment(), 0, byteSize);
         return bfloat16Array;
     }
 
     /**
-     * Creates a new instance of the {@link BFloat16Array} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap bfloat16 *header* and *data*.
-     * @return A new {@link BFloat16Array} instance that wraps the given segment.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
+     *         number of elements
      */
-    public static BFloat16Array fromSegmentShallow(MemorySegment segment) {
-        return new BFloat16Array(segment);
+    public static BFloat16Array wrap(MemorySegment segment) {
+        return new BFloat16Array(checkWrappable(segment, BF16_BYTES));
     }
 
     /**
@@ -215,7 +203,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      *         The raw bfloat16 {@code short} bit pattern.
      */
     public void set(int index, short bits) {
-        segment.setAtIndex(index, bits, baseIndex);
+        segment.setAtIndex(index, bits);
     }
 
     /**
@@ -227,7 +215,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      *         The raw bfloat16 {@code short} bit pattern.
      */
     public void set(long index, short bits) {
-        segment.setAtIndex(index, bits, baseIndex);
+        segment.setAtIndex(index, bits);
     }
 
     /**
@@ -239,7 +227,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return The raw bfloat16 {@code short} bit pattern at the given index.
      */
     public short get(int index) {
-        return segment.getShortAtIndex(index, baseIndex);
+        return segment.getShortAtIndex(index);
     }
 
     /**
@@ -251,7 +239,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return The raw bfloat16 {@code short} bit pattern at the given index.
      */
     public short get(long index) {
-        return segment.getShortAtIndex(index, baseIndex);
+        return segment.getShortAtIndex(index);
     }
 
     /**
@@ -263,7 +251,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      *         The float value to encode and store.
      */
     public void setFloat(int index, float value) {
-        segment.setAtIndex(index, BFloat16.bf16FromFloat(value), baseIndex);
+        segment.setAtIndex(index, BFloat16.bf16FromFloat(value));
     }
 
     /**
@@ -275,7 +263,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      *         The float value to encode and store.
      */
     public void setFloat(long index, float value) {
-        segment.setAtIndex(index, BFloat16.bf16FromFloat(value), baseIndex);
+        segment.setAtIndex(index, BFloat16.bf16FromFloat(value));
     }
 
     /**
@@ -321,10 +309,10 @@ public final class BFloat16Array extends TornadoNativeArray {
      */
     public void init(short bits) {
         if (bits == 0) {
-            segment.fill(baseIndex, numberOfElements, BF16_BYTES, (byte) 0);
+            segment.fill(numberOfElements, BF16_BYTES, (byte) 0);
         } else if (numberOfElements > 0) {
-            segment.setAtIndex(0L, bits, baseIndex);
-            segment.replicateFirstElement(baseIndex, numberOfElements, BF16_BYTES);
+            segment.setAtIndex(0L, bits);
+            segment.replicateFirstElement(numberOfElements, BF16_BYTES);
         }
     }
 
@@ -350,37 +338,17 @@ public final class BFloat16Array extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
-    }
-
-    /**
-     * Returns the underlying {@link MemorySegment} of the {@link BFloat16Array} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link BFloat16Array} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
         return segment.getSegment();
     }
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link BFloat16Array} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link BFloat16Array} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link BFloat16Array} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return segmentByteSize;
     }
 
     /**
@@ -406,7 +374,7 @@ public final class BFloat16Array extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * BF16_BYTES;
+        long sliceOffsetInBytes = (long) offset * BF16_BYTES;
         long sliceByteLength = (long) length * BF16_BYTES;
         MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
         BFloat16Array slice = fromSegment(sliceSegment);

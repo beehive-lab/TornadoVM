@@ -56,6 +56,17 @@ public final class DebugFlags {
             .description("Print the TornadoVM bytecodes of every task graph as it runs.") //
             .category(CATEGORY).build();
 
+    public static final Option<String> PRINT_BYTECODES_STYLE = Option.string("tornado.print.bytecodes.style") //
+            .defaultValue("pretty") //
+            .description("How `tornado.print.bytecodes` and `tornado.dump.bytecodes.dir` show the bytecodes: `pretty` (a table) or `legacy` "
+                    + "(one `bc:` line per bytecode). Another value is reported and the table is used.") //
+            .category(CATEGORY).build();
+
+    public static final Option<Boolean> PRINT_BYTECODES_COLOR = Option.bool("tornado.print.bytecodes.color") //
+            .defaultValue(() -> System.getenv("NO_COLOR") == null || System.getenv("NO_COLOR").isEmpty(), "true unless NO_COLOR is set") //
+            .description("Colour the bytecode table. Off by default when the `NO_COLOR` environment variable is set.") //
+            .category(CATEGORY).build();
+
     public static final Option<String> DUMP_BYTECODES_DIR = Option.string("tornado.dump.bytecodes.dir") //
             .defaultValue("") //
             .description("File the TornadoVM bytecodes are written to; empty does not write them.") //

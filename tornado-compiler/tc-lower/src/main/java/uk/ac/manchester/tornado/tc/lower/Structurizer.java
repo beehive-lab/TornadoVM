@@ -437,9 +437,9 @@ public final class Structurizer {
             return false;
         }
         if (opcode instanceof Opcode.PointerOffset) {
-            // Element addresses print as `a_data[i]`; the data pointer itself (base + constant) is one
-            // variable, and so is a decoded object reference (its offset is read from memory).
-            return !isDataPointer(inst) && !isReference(inst);
+            // Element addresses print as `a_data[i]`; a decoded object reference is one variable (its
+            // offset is read from memory).
+            return !isReference(inst);
         }
         if (opcode instanceof Opcode.Load && inst.users().size() == 1) {
             return loadCanMove(inst);
@@ -484,16 +484,6 @@ public final class Structurizer {
         return true;
     }
 
-    /** A pointer to the first element of an array: a parameter or allocation plus a constant offset. */
-    static boolean isDataPointer(Inst inst) {
-        // `array + header` of a global array. A constant offset into a local array (`r + 4` after
-        // unrolling) is an element address instead: it prints as `r[1]`, which keeps the array
-        // promotable to registers by nvcc (a byte-pointer cast of its address would not).
-        return inst.opcode() instanceof Opcode.PointerOffset
-                && !(inst.operand(0) instanceof Inst base && ((base.opcode() instanceof Opcode.PointerOffset && !isReference(base)) || base.opcode() instanceof Opcode.Alloca))
-                && inst.operand(1) instanceof Inst offset && offset.opcode() instanceof Opcode.ConstInt;
-    }
-
     /**
      * An object reference decoded from a field of a device copy ({@code object + 8 * u32}): its offset
      * depends on a load, so printing it at each use would re-read memory there.
@@ -532,9 +522,13 @@ public final class Structurizer {
         return evaluationPoint(user.users().get(0), depth + 1);
     }
 
-    /** The element type of a data pointer whose every use is an element access of one type and stride. */
-    private Optional<Type> elementTypeOf(Value value) {
-        if (!(value instanceof Inst data) || !isDataPointer(data)) {
+    /**
+     * The element type of a pointer to the first element of an array -- an array parameter of a kernel,
+     * or an array reference decoded from an object's field -- whose every use is an element access of
+     * one type and stride.
+     */
+    private Optional<Type> elementTypeOf(Value data) {
+        if (!(data instanceof Inst inst && isReference(inst)) && !isArrayParameter(data)) {
             return Optional.empty();
         }
         Type element = null;
@@ -555,6 +549,10 @@ public final class Structurizer {
             }
         }
         return Optional.ofNullable(element);
+    }
+
+    private boolean isArrayParameter(Value value) {
+        return function.kind() == Function.Kind.KERNEL && value instanceof BlockArg && value.type() instanceof Type.PointerType && function.params().stream().anyMatch(p -> p == value);
     }
 
     /** {@code S} when {@code offset} is {@code sext(i) * S}, {@code i * S} or {@code sext(i)} (S = 1); else -1. */

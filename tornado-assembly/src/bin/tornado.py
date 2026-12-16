@@ -51,6 +51,10 @@ __COMMON_EXPORTS__ = "/etc/exportLists/common-exports"
 __OPENCL_EXPORTS__ = "/etc/exportLists/opencl-exports"
 __METAL_EXPORTS__ = "/etc/exportLists/metal-exports"
 __CUDA_EXPORTS__ = "/etc/exportLists/cuda-exports"
+# Modules the SDK ships in share/java/tornado-misc instead of the runtime module path. Its directory joins
+# the module path only when the command names one of them (-m, --add-modules in --jvm).
+__MISC_DIR__ = "/share/java/tornado-misc"
+__MISC_MODULES_PATTERN__ = re.compile(r"(?<![\w.-])(tornado\.unittests|tornado\.examples|org\.junit\.platform\.console)(?=[/,\s\"']|$)")
 __HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
 __TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
@@ -999,6 +1003,11 @@ class TornadoVMRunnerTool():
         self.printRelease()
         self.getInstalledBackends(True)
 
+    def usesMiscModules(self, args):
+        """Whether the command runs a test or example module, which are not on the runtime module path."""
+        named = " ".join(value for value in (args.module_application, args.jvm_options) if value)
+        return __MISC_MODULES_PATTERN__.search(named) is not None
+
     def buildTornadoVMOptions(self, args):
         tornadoFlags = ""
         if (args.debug):
@@ -1016,6 +1025,9 @@ class TornadoVMRunnerTool():
 
         if (args.printBytecodes):
             tornadoFlags = tornadoFlags + __TORNADOVM_PRINT_BC__
+
+        if (args.printBytecodesStyle != None):
+            tornadoFlags = tornadoFlags + " -Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
 
         if (args.dump_bytecodes_dir != None):
             tornadoFlags = tornadoFlags + __TORNADOVM_DUMP_BYTECODES_DIR__ + args.dump_bytecodes_dir + " "
@@ -1040,6 +1052,8 @@ class TornadoVMRunnerTool():
         else:
             # An AOT cache (--aotCache) accepts no non-empty directory on its paths, so "." is left out.
             tornadoFlags = tornadoFlags + " --module-path " + ("" if args.aot_cache != None else "." + os.pathsep) + self.sdk + "/share/java/tornado"
+            if self.usesMiscModules(args):
+                tornadoFlags = tornadoFlags + os.pathsep + self.sdk + __MISC_DIR__
             # The caller's --module-path EXTENDS the module path built above, and it may carry
             # further JVM options packed into the same argument (the TornadoVM-Ray-Tracer launcher
             # passes its whole JFLAGS this way), so nothing may be glued onto its tail.
@@ -1407,6 +1421,29 @@ class TornadoVMRunnerTool():
         sys.exit(status)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(
@@ -1422,7 +1459,9 @@ def parseArguments():
     parser.add_argument('--printKernel', '-pk', action="store_true", dest="printKernel", default=False,
                         help="Print generated kernel (OpenCL, CUDA, HIP or Metal)")
     parser.add_argument('--printBytecodes', '-pbc', action="store_true", dest="printBytecodes", default=False,
-                        help="Print the generated TornadoVM bytecodes from the Task-Graphs")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--enableProfiler', action="store", dest="enable_profiler", default=None,
                         help="Enable the profiler {silent|console}")
     parser.add_argument('--dumpProfiler', action="store", dest="dump_profiler", default=None,
@@ -1480,7 +1519,8 @@ def parseArguments():
         parser.print_help()
         sys.exit(0)
 
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 

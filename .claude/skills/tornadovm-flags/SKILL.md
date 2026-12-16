@@ -65,7 +65,7 @@ Most flags are read once, the first time TornadoVM needs them. Setting one after
 | Verify TC IR after every stage | `-Dtornado.tc.verify=each` |
 | CUDA: line info for Nsight, fast math, reproducible | `-Dtornado.cuda.compile.profile=debug` / `fast` / `repro`; extra NVRTC options: `-Dtornado.cuda.compiler.flags=...` |
 | OpenCL compiler options / generated source | `-Dtornado.opencl.compiler.flags=...`, `-Dtornado.opencl.source.dump=true` |
-| Run without a GPU | `-Dtornado.virtual.device=true -Dtornado.device.desc=FILE.json` |
+| Compile without a GPU | `tc emit`, the headless compiler in the SDK's `bin/` (see `tornado-compiler/README.md`) |
 
 ## Start-up warnings
 

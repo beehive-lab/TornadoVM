@@ -111,6 +111,19 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         return kernel;
     }
 
+    /** See {@link TornadoInstalledCode#getLengthArguments()}. */
+    private int[] lengthArguments = new int[0];
+
+    @Override
+    public int[] getLengthArguments() {
+        return lengthArguments;
+    }
+
+    @Override
+    public void setLengthArguments(int[] positions) {
+        this.lengthArguments = positions.clone();
+    }
+
     @Override
     public boolean isValid() {
         return valid;

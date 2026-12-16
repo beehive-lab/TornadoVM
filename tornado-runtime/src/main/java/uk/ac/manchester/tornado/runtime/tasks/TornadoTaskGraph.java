@@ -1420,7 +1420,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 }
             }
             meta().getXPUDevice().checkOnUnifiedMemory(state.getObject());
-            MemorySegment segment = ((TornadoNativeArray) state.getObject()).getSegmentWithHeader();
+            MemorySegment segment = ((TornadoNativeArray) state.getObject()).getSegment();
             if (planTaskGraphs == null) {
                 validateUnifiedMemoryAliases(segment);
             } else {
@@ -1438,11 +1438,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                     // A device view has no host segment to compare. This proves nothing about the
                     // buffer bound to it, whose overlap with an import is the caller's to rule out.
                     case TornadoNativeArray array when array.isDeviceView() -> null;
-                    case TornadoNativeArray array -> array.getSegmentWithHeader();
-                    case TornadoCollectionInterface<?> collection -> collection.getSegmentWithHeader();
-                    case TornadoImagesInterface<?> image -> image.getSegmentWithHeader();
-                    case TornadoMatrixInterface<?> matrix -> matrix.getSegmentWithHeader();
-                    case TornadoVolumesInterface<?> volume -> volume.getSegmentWithHeader();
+                    case TornadoNativeArray array -> array.getSegment();
+                    case TornadoCollectionInterface<?> collection -> collection.getSegment();
+                    case TornadoImagesInterface<?> image -> image.getSegment();
+                    case TornadoMatrixInterface<?> matrix -> matrix.getSegment();
+                    case TornadoVolumesInterface<?> volume -> volume.getSegment();
                     case MemorySegment segment -> segment;
                     default -> null;
                 };

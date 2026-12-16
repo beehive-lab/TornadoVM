@@ -250,11 +250,11 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     @Override
     public TargetCaps tcTarget() {
         if (!(getDeviceContext().getDevice() instanceof HIPDevice d)) {
-            return TargetCaps.HIP_GFX942.withArrayHeaderBytes((int) TornadoNativeArray.ARRAY_HEADER);
+            return TargetCaps.HIP_GFX942;
         }
         // fp64 and fp16 arithmetic on every AMD GPU HIP supports; the wavefront is 64 lanes on CDNA and
         // 32 on RDNA; kernels cannot launch kernels.
-        return TargetCaps.hip(d.getArchitecture(), true, true, (int) TornadoNativeArray.ARRAY_HEADER, d.getMaxThreadsPerBlock(), (int) d.getDeviceLocalMemorySize(), d.getWarpSize());
+        return TargetCaps.hip(d.getArchitecture(), true, true, d.getMaxThreadsPerBlock(), (int) d.getDeviceLocalMemorySize(), d.getWarpSize());
     }
 
     private TornadoInstalledCode compilePreBuiltTask(long executionPlanId, SchedulableTask task) {

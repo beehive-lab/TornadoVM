@@ -102,7 +102,6 @@ public interface TornadoBackend {
      * <li>OpenCL: An OpenCL C Device</li>
      * <li>CUDA: An NVIDIA Device with CUDA Support</li>
      * <li>JAVA: A Java device. This might be removed in future versions</li>
-     * <li>VIRTUAL: A Virtual Device</li>
      * </ul>
      * 
      * @return {@link TornadoVMBackendType}

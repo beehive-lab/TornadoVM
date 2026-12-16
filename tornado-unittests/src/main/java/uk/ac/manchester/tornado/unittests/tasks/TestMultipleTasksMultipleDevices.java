@@ -251,6 +251,72 @@ public class TestMultipleTasksMultipleDevices extends TornadoTestBase {
         }
     }
 
+    /**
+     * Task {@code t0} updates an {@link DataTransferMode#EVERY_EXECUTION} input in place on one device,
+     * then task {@code t1} reads it on another device. {@code t1} must see the value written by
+     * {@code t0}, not the host copy uploaded before {@code t0} ran.
+     */
+    @Test
+    public void testWriteOnOneDeviceThenReadOnAnother() throws TornadoExecutionPlanException {
+        IntArray x = new IntArray(NUM_ELEMENTS);
+        IntArray y = new IntArray(NUM_ELEMENTS);
+        IntArray o1 = new IntArray(NUM_ELEMENTS);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .task("t0", TestMultipleTasksMultipleDevices::task1Multiplication, x, 0) //
+                .task("t1", TestMultipleTasksMultipleDevices::task2Saxpy, x, y, o1, 2) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, o1);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int run = 0; run < 3; run++) {
+                final int offset = run * 100;
+                IntStream.range(0, NUM_ELEMENTS).forEach(i -> {
+                    x.set(i, i + offset);
+                    y.set(i, 1 + offset);
+                });
+                executionPlan.execute();
+                for (int i = 0; i < NUM_ELEMENTS; i++) {
+                    int updatedX = (i + offset) * i;
+                    assertEquals(2 * updatedX + 1 + offset, o1.get(i), "o1 in run " + run);
+                }
+            }
+        }
+    }
+
+    /**
+     * As {@link #testWriteOnOneDeviceThenReadOnAnother()}, with the updated input also copied back to
+     * the host. That copy-out must finish before the second device uploads the input.
+     */
+    @Test
+    public void testWriteOnOneDeviceThenReadOnAnotherWithCopyOut() throws TornadoExecutionPlanException {
+        IntArray x = new IntArray(NUM_ELEMENTS);
+        IntArray y = new IntArray(NUM_ELEMENTS);
+        IntArray o1 = new IntArray(NUM_ELEMENTS);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .task("t0", TestMultipleTasksMultipleDevices::task1Multiplication, x, 0) //
+                .task("t1", TestMultipleTasksMultipleDevices::task2Saxpy, x, y, o1, 2) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, x, o1);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int run = 0; run < 3; run++) {
+                final int offset = run * 100;
+                IntStream.range(0, NUM_ELEMENTS).forEach(i -> {
+                    x.set(i, i + offset);
+                    y.set(i, 1 + offset);
+                });
+                executionPlan.execute();
+                for (int i = 0; i < NUM_ELEMENTS; i++) {
+                    int updatedX = (i + offset) * i;
+                    assertEquals(updatedX, x.get(i), "x in run " + run);
+                    assertEquals(2 * updatedX + 1 + offset, o1.get(i), "o1 in run " + run);
+                }
+            }
+        }
+    }
+
     private static String profiledDeviceId(String profileLog, String taskName) {
         Matcher matcher = Pattern.compile("\"" + Pattern.quote(taskName) + "\": \\{[^}]*?\"(?:DEVICE_ID|Device-ID)\": \"([^\"]+)\"").matcher(profileLog);
         return matcher.find() ? matcher.group(1) : null;

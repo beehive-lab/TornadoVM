@@ -48,7 +48,6 @@ import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
 import uk.ac.manchester.tornado.drivers.opencl.OCLBackendImpl;
@@ -257,7 +256,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         var d = getDeviceContext().getDevice();
         boolean fp16 = d.getDeviceExtensions().contains("cl_khr_fp16");
         // No warp width is assumed (sub-group sizes vary by vendor) and OpenCL 1.2 has no device-side enqueue.
-        return new TargetCaps(TargetCaps.Dialect.OPENCL, 0, d.isDeviceDoubleFPSupported(), fp16, (int) TornadoNativeArray.ARRAY_HEADER, d.getMaxThreadsPerBlock(),
+        return new TargetCaps(TargetCaps.Dialect.OPENCL, 0, d.isDeviceDoubleFPSupported(), fp16, d.getMaxThreadsPerBlock(),
                 (int) d.getDeviceLocalMemorySize(), 0, false, 0);
     }
 

@@ -123,6 +123,18 @@ public final class TcFlags {
             .description("Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.") //
             .category(CATEGORY).build();
 
+    public static final Option<Boolean> TILE_UNROLL_K_LOOP = Option.bool("tornado.cuda.tile.unroll.k.loop") //
+            .defaultValue(false) //
+            .description("Unroll the loops of CUDA Tile kernels that load or multiply tiles, which are kept rolled by default. Straight-line "
+                    + "k-loops can be faster for 128x128x64 tiles on compute capability 8.x.") //
+            .category(CATEGORY).dynamic().deprecatedKey("tornado.cuda.tile.unrollKLoop", NEXT_RELEASE).build();
+
+    public static final Option<String> TILE_RANGE_LOOPS = Option.choice("tornado.cuda.tile.range.loops", "auto", "always", "never") //
+            .defaultValue("auto") //
+            .description("Emit counted CUDA Tile loops as `ct::irange` loops: `auto` when they multiply 16-bit or narrower tiles, `always` or "
+                    + "`never`.") //
+            .category(CATEGORY).internal().dynamic().deprecatedKey("tornado.cuda.tile.rangeLoops", NEXT_RELEASE).build();
+
     private TcFlags() {
     }
 }

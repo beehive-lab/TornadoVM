@@ -23,7 +23,6 @@
 package uk.ac.manchester.tornado.drivers.cuda.mm;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
-import static uk.ac.manchester.tornado.runtime.TornadoCoreRuntime.getVMConfig;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableByteCount;
 
 import java.lang.reflect.Array;
@@ -31,7 +30,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -44,8 +42,6 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
 
     private static final int INIT_VALUE = -1;
     protected final CUDADeviceContext deviceContext;
-    private final int arrayHeaderSize;
-    private final int arrayLengthOffset;
     private final JavaKind kind;
     private final long batchSize;
     private long bufferId;
@@ -63,13 +59,6 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         this.bufferSize = INIT_VALUE;
         this.bufferOffset = 0;
         this.access = access;
-
-        arrayLengthOffset = getVMConfig().arrayOopDescLengthOffset();
-        // Raw Java arrays must use the fixed ARRAY_HEADER (PANAMA_OBJECT_HEADER_SIZE = 16) that the kernel codegen
-        // addresses with, not the JVM base offset getArrayBaseOffset returns (12 under compact object headers).
-        // Leaving it at 12 put the host buffer header out of step with the kernel (16), so raw-array reads/writes
-        // landed 4 bytes off and overran the buffer (results read back as 0). Mirrors OCLArrayWrapper.
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
         logger = new TornadoLogger(this.getClass());
     }
 
@@ -108,7 +97,7 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         this.bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            logger.info("allocated: array kind=%s, size=%s, length offset=%d, header size=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), arrayLengthOffset, arrayHeaderSize);
+            logger.info("allocated: array kind=%s, size=%s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
             logger.info("allocated: %s", toString());
         }
 
@@ -126,7 +115,7 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         bufferSize = INIT_VALUE;
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            logger.info("deallocated: array kind=%s, size=%s, length offset=%d, header size=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), arrayLengthOffset, arrayHeaderSize);
+            logger.info("deallocated: array kind=%s, size=%s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
             logger.info("deallocated: %s", toString());
         }
     }
@@ -141,28 +130,6 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         return bufferSize;
     }
 
-    /*
-     * Retrieves a buffer that will contain the contents of the array header. The
-     * header is also populated using the header from the given array.
-     */
-    private CUDAByteBuffer buildArrayHeader(final int arraySize) {
-        final CUDAByteBuffer header = getArrayHeader();
-        for (int i = 0; i < arrayLengthOffset; i++) {
-            header.buffer.put((byte) 0);
-        }
-        header.buffer.putInt(arraySize);
-        return header;
-    }
-
-    private CUDAByteBuffer buildArrayHeaderBatch(final long arraySize) {
-        final CUDAByteBuffer header = getArrayHeader();
-        for (int i = 0; i < arrayLengthOffset; i++) {
-            header.buffer.put((byte) 0);
-        }
-        header.buffer.putInt((int) arraySize);
-        return header;
-    }
-
     @Override
     public int enqueueRead(long executionPlanId, final Object value, long hostOffset, final int[] events, boolean useDeps) {
         final T array = cast(value);
@@ -171,7 +138,7 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         }
         final int returnEvent;
         // FIXME: <REFACTOR>
-        returnEvent = enqueueReadArrayData(executionPlanId, toBuffer(), arrayHeaderSize + bufferOffset, bufferSize - arrayHeaderSize, array, hostOffset, (useDeps) ? events : null);
+        returnEvent = enqueueReadArrayData(executionPlanId, toBuffer(), bufferOffset, bufferSize, array, hostOffset, (useDeps) ? events : null);
         return useDeps ? returnEvent : -1;
     }
 
@@ -200,21 +167,12 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         }
 
         ArrayList<Integer> listEvents = new ArrayList<>();
-        // We first write the header for the object, and then we write actual buffer
-        final int headerEvent;
-        if (batchSize <= 0) {
-            headerEvent = buildArrayHeader(Array.getLength(array)).enqueueWrite(executionPlanId, (useDeps) ? events : null);
-        } else {
-            headerEvent = buildArrayHeaderBatch(batchSize).enqueueWrite(executionPlanId, (useDeps) ? events : null);
-        }
         // Batch mode: honour the sub-region size like read() does - a reused (locked) buffer can be
         // larger than the current chunk (e.g. a full-chunk buffer serving the smaller remainder chunk),
         // and copying its full bufferSize would overrun the host array. Non-batch copies keep using
         // bufferSize (a sub-region may be set on them by the lazy partial sync, which is read-only).
-        final long numBytes = (batchSize > 0 && getSizeSubRegionSize() > 0) ? getSizeSubRegionSize() : (bufferSize - arrayHeaderSize);
-        final int returnEvent = enqueueWriteArrayData(executionPlanId, toBuffer(), arrayHeaderSize + bufferOffset, numBytes, array, hostOffset, (useDeps) ? events : null);
-
-        listEvents.add(headerEvent);
+        final long numBytes = (batchSize > 0 && getSizeSubRegionSize() > 0) ? getSizeSubRegionSize() : bufferSize;
+        final int returnEvent = enqueueWriteArrayData(executionPlanId, toBuffer(), bufferOffset, numBytes, array, hostOffset, (useDeps) ? events : null);
         listEvents.add(returnEvent);
         return listEvents;
     }
@@ -236,22 +194,6 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
      * @return Event information
      */
     protected abstract int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, T value, long hostOffset, int[] waitEvents);
-
-    private CUDAByteBuffer getArrayHeader() {
-        final CUDAByteBuffer header = new CUDAByteBuffer(deviceContext, bufferId, bufferOffset, arrayHeaderSize);
-        header.buffer.clear();
-        return header;
-    }
-
-    /*
-     * Retrieves a buffer that will contain the contents of the array header. This
-     * also re-sizes the buffer.
-     */
-    private CUDAByteBuffer prepareArrayHeader() {
-        final CUDAByteBuffer header = getArrayHeader();
-        header.buffer.position(header.buffer.capacity());
-        return header;
-    }
 
     @Override
     public void read(long executionPlanId, final Object value) {
@@ -279,18 +221,18 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         if (array == null) {
             throw new TornadoRuntimeException("[ERROR] output data is NULL");
         }
-        final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : (bufferSize - arrayHeaderSize);
-        return readArrayData(executionPlanId, toBuffer(), arrayHeaderSize + bufferOffset, numBytes, array, hostOffset, (useDeps) ? events : null);
+        final long numBytes = getSizeSubRegionSize() > 0 ? getSizeSubRegionSize() : bufferSize;
+        return readArrayData(executionPlanId, toBuffer(), bufferOffset, numBytes, array, hostOffset, (useDeps) ? events : null);
     }
 
     protected abstract int readArrayData(long executionPlanId, long bufferId, long offset, long bytes, T value, long hostOffset, int[] waitEvents);
 
     public long sizeOf(final T array) {
-        return arrayHeaderSize + ((long) Array.getLength(array) * (long) kind.getByteCount());
+        return (long) Array.getLength(array) * kind.getByteCount();
     }
 
     private long sizeOfBatch(long batchSize) {
-        return arrayHeaderSize + batchSize;
+        return batchSize;
     }
 
     @Override
@@ -316,31 +258,14 @@ public abstract class CUDAArrayWrapper<T> implements XPUBuffer {
         return String.format("buffer<%s> %s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
     }
 
-    /*
-     * Retrieves a buffer that will contain the contents of the array header. This
-     * also re-sizes the buffer.
-     */
-    private boolean validateArrayHeader(long executionPlanId, final T array) {
-        final CUDAByteBuffer header = prepareArrayHeader();
-        header.read(executionPlanId);
-        final int numElements = header.getInt(arrayLengthOffset);
-        final boolean valid = numElements == Array.getLength(array);
-        if (!valid) {
-            logger.fatal("Array: expected=%d, got=%d", Array.getLength(array), numElements);
-            header.dump(8);
-        }
-        return valid;
-    }
-
     @Override
     public void write(long executionPlanId, final Object value) {
         final T array = cast(value);
         if (array == null) {
             throw new TornadoRuntimeException("[ERROR] data is NULL");
         }
-        buildArrayHeader(Array.getLength(array)).write(executionPlanId);
         // TODO: Writing with offset != 0
-        writeArrayData(executionPlanId, toBuffer(), arrayHeaderSize + bufferOffset, bufferSize - arrayHeaderSize, array, 0, null);
+        writeArrayData(executionPlanId, toBuffer(), bufferOffset, bufferSize, array, 0, null);
     }
 
     protected abstract void writeArrayData(long executionPlanId, long bufferId, long offset, long bytes, T value, long hostOffset, int[] waitEvents);

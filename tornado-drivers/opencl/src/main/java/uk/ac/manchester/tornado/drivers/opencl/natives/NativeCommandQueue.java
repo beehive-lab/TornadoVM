@@ -38,19 +38,14 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Copies the payload of one device buffer into another through host mappings, skipping the
-     * TornadoVM segment header.
+     * Copies elements of one device buffer, from element {@code offset} on, to the start of another,
+     * through host mappings.
      *
      * <p>
-     * {@code offset} and {@code headerSize} are both counts of elements, not bytes: the caller
-     * passes {@code ARRAY_HEADER / sizeof(int)}. The JNI version this replaces mixed the two units,
-     * subtracting the element count {@code headerSize} from the byte count {@code sizeDest} to size
-     * the copy, which made every copy run past the end of the destination mapping -- three floats
-     * for a 16-byte header. Nothing caught it, because C does not bounds-check a mapped pointer.
-     * Here the payload is measured in bytes throughout, and the copy is clamped to what both
-     * mappings actually hold.
+     * {@code offset} counts elements; the sizes are in bytes. The copy is clamped to what both
+     * mappings hold.
      */
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment status = FFMSupport.allocateInt(arena);
             long source = OpenCLAPI.clEnqueueMapBuffer(commandQueuePtr, srcDevicePtr, OpenCLAPI.CL_TRUE, CL_MAP_READ, 0, sizeSource, 0, MemorySegment.NULL, MemorySegment.NULL, status);
@@ -58,12 +53,11 @@ public class NativeCommandQueue {
             if (source == 0 || destination == 0) {
                 return destDevicePtr;
             }
-            long headerBytes = headerSize * sizeDataType;
-            long sourceOffset = offset * sizeDataType + headerBytes;
-            long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
+            long sourceOffset = offset * sizeDataType;
+            long payloadBytes = Math.min(sizeDest, sizeSource - sourceOffset);
             if (payloadBytes > 0) {
                 MemorySegment from = FFMSupport.asSegment(source, sizeSource).asSlice(sourceOffset, payloadBytes);
-                MemorySegment to = FFMSupport.asSegment(destination, sizeDest).asSlice(headerBytes, payloadBytes);
+                MemorySegment to = FFMSupport.asSegment(destination, sizeDest).asSlice(0, payloadBytes);
                 MemorySegment.copy(from, 0, to, 0, payloadBytes);
             }
             OpenCLAPI.clEnqueueUnmapMemObject(commandQueuePtr, destDevicePtr, destination, 0, MemorySegment.NULL, MemorySegment.NULL);

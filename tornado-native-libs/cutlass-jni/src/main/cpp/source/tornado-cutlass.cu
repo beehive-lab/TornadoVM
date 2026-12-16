@@ -68,8 +68,8 @@ static int runGemm(typename Gemm::Arguments const &args, void *workspace, cudaSt
 // -----------------------------------------------------------------------------
 // FP16 tensor-core GEMM types (Ampere MMA, runs on sm_80+ incl. Ada sm_89).
 //
-// Operand alignment is 4 elements (8 bytes): TornadoVM device pointers are the
-// array base plus a 24-byte header, so only 8-byte alignment is guaranteed. The
+// Operand alignment is 4 elements (8 bytes): a TornadoVM device pointer can start
+// at an offset into its buffer, so only 8-byte alignment is guaranteed. The
 // default 128-bit (8-half) CUTLASS alignment would be rejected. The 4-element
 // alignment implies k and n must be multiples of 4 (enforced in the Java
 // factory). Accumulation is FP32; output is FP16. These are alias/function

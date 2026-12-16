@@ -75,7 +75,6 @@ public class DataRange {
     public void materialize() {
         // compute offset and size based on the information we have
 
-        long arrayHeader = TornadoNativeArray.ARRAY_HEADER;
         if (partialSize == 0) {
             // copy from offset to the end of the array
             partialSizeMaterialized = totalSizeInBytes;
@@ -83,14 +82,10 @@ public class DataRange {
             partialSizeMaterialized = partialSize * elementSize;
         }
 
-        if (offset == 0) {
-            // copy from the beginning
-            offsetMaterialized = arrayHeader;
-        } else {
-            offsetMaterialized = arrayHeader + (offset * elementSize);
-        }
+        // Element 0 is at byte 0, on the host and on the device.
+        offsetMaterialized = offset * elementSize;
 
-        if ((partialSizeMaterialized + offsetMaterialized) > (totalSizeInBytes + arrayHeader)) {
+        if ((partialSizeMaterialized + offsetMaterialized) > totalSizeInBytes) {
             throw new TornadoRuntimeException("[Error] Partial Copy size is larger than the array size. Check the value passed to the `withSize` method");
         }
 

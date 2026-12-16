@@ -225,13 +225,13 @@ public class TornadoExecutionContext {
             } else if (parameter instanceof TornadoVectorsInterface<?> tornadoVector) {
                 totalSize += tornadoVector.getNumBytes();
             } else if (parameter instanceof TornadoCollectionInterface<?> collection) {
-                totalSize += collection.getNumBytesWithHeader();
+                totalSize += collection.getNumBytes();
             } else if (parameter instanceof TornadoVolumesInterface<?> tornadoVolume) {
-                totalSize += tornadoVolume.getNumBytesWithHeader();
+                totalSize += tornadoVolume.getNumBytes();
             } else if (parameter instanceof TornadoMatrixInterface<?> tornadoMatrix) {
-                totalSize += tornadoMatrix.getNumBytesWithHeader();
+                totalSize += tornadoMatrix.getNumBytes();
             } else if (parameter instanceof TornadoImagesInterface<?> tornadoImage) {
-                totalSize += tornadoImage.getNumBytesWithHeader();
+                totalSize += tornadoImage.getNumBytes();
             } else if (parameter instanceof KernelContext || parameter instanceof TileContext || parameter instanceof AtomicInteger) {
                 // Host-side only: contributes nothing to the device footprint. TileContext belongs
                 // here for the same reason KernelContext does, and omitting it made a tile task
@@ -754,7 +754,6 @@ public class TornadoExecutionContext {
     public void setCurrentDeviceMemoryUsage(long currentDeviceMemoryUsage) {
         this.currentDeviceMemoryUsage = currentDeviceMemoryUsage;
     }
-
 
     public void addPersistedObject(String taskgraphUniqueName, Object value) {
         persistedTaskToObjectsMap.computeIfAbsent(taskgraphUniqueName, k -> new ArrayList<>()).add(value);

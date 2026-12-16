@@ -39,12 +39,14 @@ import uk.ac.manchester.tornado.runtime.domain.DomainTree;
 import uk.ac.manchester.tornado.runtime.domain.IntDomain;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.tc.codegen.FragmentLowering;
+import uk.ac.manchester.tornado.tc.codegen.TileSpellings;
 import uk.ac.manchester.tornado.tc.debug.HtmlReport;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.ErrorCodes;
 import uk.ac.manchester.tornado.tc.ir.Loc;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
+import uk.ac.manchester.tornado.tc.opt.FullLoopUnroll;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 import uk.ac.manchester.tornado.tc.runtime.TcOptions;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
@@ -76,6 +78,11 @@ public final class TcHook {
             "each".equals(TcFlags.VERIFY.get()), Optional.of(TcFlags.ONLY.get()).filter(only -> !only.isEmpty()), "html".equals(TcFlags.REPORT.get()), //
             TcFlags.MATH_OPTIMIZATIONS.get(), "?", TcFlags.ENABLE_FMA.get(), TcFlags.NATIVE_HALF.get(), TcFlags.SIGNED_OVERFLOW_UNDEFINED.get()) //
             .withJavaMath(TcFlags.JAVA_MATH.get());
+
+    static {
+        FullLoopUnroll.unrollTileLoopsFrom(TcFlags.TILE_UNROLL_K_LOOP::get);
+        TileSpellings.rangeLoopsFrom(TcFlags.TILE_RANGE_LOOPS::get);
+    }
 
     /**
      * A scalar argument that has taken this many different values across the tasks of one kernel
@@ -243,7 +250,7 @@ public final class TcHook {
 
     /** What a compilation leaves for later tasks (not its stages). */
     private record Compiled(String source, String entryName, long nanos, List<uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics,
-            String task, boolean taskInSource, boolean readsLengths) {
+            String task, boolean taskInSource, boolean readsLengths, List<Integer> lengthArguments) {
     }
 
     /** Most recent compilations; a model's layers share one entry per kernel. */
@@ -265,8 +272,10 @@ public final class TcHook {
      * A kernel compiled by TC. {@code generic} when its code was shared across tasks: compiled
      * without the array lengths (see dynamic shapes (see {@link #DYNAMIC_SHAPES})) or with scalars as runtime values. Such
      * code can need more registers than the task's own specialisation; see {@link #compileSpecialised}.
+     * {@code lengthArguments}: see {@code AbiLowering.Result#lengthArguments()}.
      */
-    public record Kernel(byte[] source, String entryName, Optional<DomainTree> domain, long nanos, AtomicSlots.Info atomics, boolean generic) {
+    public record Kernel(byte[] source, String entryName, Optional<DomainTree> domain, long nanos, AtomicSlots.Info atomics, boolean generic,
+            List<Integer> lengthArguments) {
     }
 
     private TcHook() {
@@ -407,7 +416,8 @@ public final class TcHook {
             return Optional.empty();
         }
         var withBound = source.substring(0, at) + "__global__ void __launch_bounds__(" + maxThreads + ", 1) " + kernel.entryName() + "(" + source.substring(at + entry.length());
-        return Optional.of(new Kernel(withBound.getBytes(StandardCharsets.UTF_8), kernel.entryName(), kernel.domain(), kernel.nanos(), kernel.atomics(), true));
+        return Optional.of(new Kernel(withBound.getBytes(StandardCharsets.UTF_8), kernel.entryName(), kernel.domain(), kernel.nanos(), kernel.atomics(), true,
+                kernel.lengthArguments()));
     }
 
     /**
@@ -554,7 +564,7 @@ public final class TcHook {
             System.out.printf("[TC] compiled %s in %.2f ms%n", name, c.nanos() / 1e6);
         }
         boolean taskInSource = c.source().contains(uk.ac.manchester.tornado.tc.codegen.CEmitter.DEVICE_LAUNCH_LABEL);
-        return Optional.of(new Compiled(c.source(), c.entryName(), c.nanos(), c.domain(), c.atomics(), options.task(), taskInSource, c.readsLengths()));
+        return Optional.of(new Compiled(c.source(), c.entryName(), c.nanos(), c.domain(), c.atomics(), options.task(), taskInSource, c.readsLengths(), c.lengthArguments()));
     }
 
     /** The kernel for one task: the launch domain depends on the task's thread count, not only on the code. */
@@ -576,7 +586,7 @@ public final class TcHook {
             }
             domain = Optional.of(tree);
         }
-        return Optional.of(new Kernel(c.source().getBytes(StandardCharsets.UTF_8), c.entryName(), domain, c.nanos(), c.atomics(), generic));
+        return Optional.of(new Kernel(c.source().getBytes(StandardCharsets.UTF_8), c.entryName(), domain, c.nanos(), c.atomics(), generic, c.lengthArguments()));
     }
 
     /** -Dtornado.tc.report=html: every stage of one compilation, refused ones included, in one page. */

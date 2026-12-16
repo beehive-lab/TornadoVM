@@ -30,13 +30,9 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
-import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
 import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLTornadoDevice;
-import uk.ac.manchester.tornado.drivers.opencl.virtual.VirtualDeviceDescriptor;
-import uk.ac.manchester.tornado.drivers.opencl.virtual.VirtualJSONParser;
-import uk.ac.manchester.tornado.drivers.opencl.virtual.VirtualOCLPlatform;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -55,28 +51,25 @@ public class OpenCL {
     public static final int CL_FALSE = 0;
 
     static {
-        if (RuntimeFlags.VIRTUAL_DEVICE.get()) {
-            initializeVirtualPlatform();
-        } else {
-            // Initialize physical platform. The backend talks to the OpenCL ICD loader directly
-            // through java.lang.foreign, so there is no TornadoVM native library to load here; what
-            // has to be present is an OpenCL installable client driver.
-            if (!OpenCLAPI.isAvailable()) {
-                throw new TornadoRuntimeException("[ERROR] OpenCL ICD loader (libOpenCL) not found");
-            }
-
-            try {
-                initialise();
-            } catch (final TornadoRuntimeException e) {
-                throw new TornadoRuntimeException("[ERROR] Initialization of the OpenCL platform is not correct");
-            }
-
-            // add a shutdown hook to free-up all OpenCL resources on VM exit
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                Thread.currentThread().setName("OpenCL-Cleanup-Thread");
-                OpenCL.cleanup();
-            }));
+        // The backend talks to the OpenCL ICD loader directly
+        // through java.lang.foreign, so there is no TornadoVM native library to load here; what
+        // has to be present is an OpenCL installable client driver.
+        if (!OpenCLAPI.isAvailable()) {
+            throw new TornadoRuntimeException("[ERROR] OpenCL ICD loader (libOpenCL) not found");
         }
+
+        try {
+            initialise();
+        } catch (final TornadoRuntimeException e) {
+            throw new TornadoRuntimeException("[ERROR] Initialization of the OpenCL platform is not correct");
+        }
+
+        // add a shutdown hook to free-up all OpenCL resources on VM exit
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread.currentThread().setName("OpenCL-Cleanup-Thread");
+            OpenCL.cleanup();
+        }));
+
     }
 
     /**
@@ -131,17 +124,6 @@ public class OpenCL {
 
     public static int getNumPlatforms() {
         return platforms.size();
-    }
-
-    private static void initializeVirtualPlatform() {
-        if (!initialised) {
-            VirtualDeviceDescriptor info = VirtualJSONParser.getDeviceDescriptor();
-
-            VirtualOCLPlatform platform = new VirtualOCLPlatform(info);
-            platforms.add(platform);
-
-            initialised = true;
-        }
     }
 
     public static void initialise() {

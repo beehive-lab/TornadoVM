@@ -83,8 +83,7 @@ The main methods that the off-heap types expose to manage the Memory Segment of 
           FloatArray floatArray = new FloatArray(16);
           int size = floatArray.getSize(); // returns 16
    public float[] toHeapArray(); // Converts the data from off-heap to on-heap
-   public long getNumBytesOfSegment(); // Returns the total number of bytes the underlying Memory Segment occupies, including the header bytes
-   public long getNumBytesWithoutHeader(); // Returns the total number of bytes the underlying Memory Segment occupies, excluding the header bytes
+   public long getNumBytesOfSegment(); // Returns the number of bytes the underlying Memory Segment occupies: the number of elements times the element size
    
 **NOTE:** The methods ``init()`` and ``clear()`` are essential because, contrary to their counterpart primitive arrays which are initialized by default with 0, the new types contain garbage values when first created.
 

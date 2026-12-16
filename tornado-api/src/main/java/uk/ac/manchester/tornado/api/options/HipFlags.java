@@ -75,12 +75,6 @@ public final class HipFlags {
             .description("Pin the host memory of every device buffer, not only of those transferred on every execution.") //
             .category(CATEGORY).build();
 
-    public static final Option<Long> PAYLOAD_ALIGNMENT = Option.longValue("tornado.hip.payload.alignment") //
-            .defaultValue(256L) //
-            .description("Byte boundary the first element of a native array is aligned to in device memory. 256 keeps hipBLAS GEMMs at full "
-                    + "speed; generated kernels only need 32.") //
-            .category(CATEGORY).deprecatedKey("tornado.hip.payloadAlignment", NEXT_RELEASE).build();
-
     public static final Option<Boolean> GRAPH_ASYNC_LAUNCH = Option.bool("tornado.hip.graph.async.launch") //
             .defaultValue(false) //
             .description("Launch a HIP graph that copies nothing back to the host without waiting for it.") //

@@ -7,6 +7,19 @@ This file summarizes the new features and major changes for each *TornadoVM* ver
 
 CHANGELOG
 
+Unreleased
+----------
+
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+- `#1427 <https://github.com/beehive-lab/TornadoVM/pull/1427>`_: Native arrays are stored without a header, on the host and on the device: element 0 is at offset 0.
+  ``fromSegmentShallow`` is replaced by ``wrap``; ``ARRAY_HEADER``, ``getSegmentWithHeader``, ``getNumBytesOfSegmentWithHeader`` and ``getNumBytesWithHeader`` are removed; ``TornadoMemorySegment`` loses its ``numElements`` and ``baseIndex`` arguments;
+  ``-Dtornado.panama.objectHeader`` is ignored, and ``-Dtornado.cuda.payloadAlignment`` and ``-Dtornado.hip.payloadAlignment`` are removed.
+  Prebuilt kernels receive a pointer to element 0, and kernels emitted by ``tc emit`` can take hidden trailing array-length parameters.
+  See "Migrating from the array header" in :doc:`offheap-types`.
+- `#1440 <https://github.com/beehive-lab/TornadoVM/pull/1440>`_: Remove the deprecated code feature extraction: ``-Dtornado.feature.extraction`` and ``-Dtornado.features.dump.dir`` are ignored, and ``TcKernels.compile`` no longer takes a device context.
+
 TornadoVM 8.3.0
 ---------------
 10/12/26

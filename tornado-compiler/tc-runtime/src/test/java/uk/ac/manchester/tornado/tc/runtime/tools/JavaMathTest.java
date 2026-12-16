@@ -138,26 +138,26 @@ public class JavaMathTest {
     private static final String HARNESS = String.join("\n", //
             "#include <cstdio>", //
             "#include <cstdlib>", //
-            "#include <cstring>", //
             "#include <vector>", //
             "#include <cuda_runtime.h>", //
             "static unsigned char *up(const std::vector<double> &v) {", //
-            "  size_t bytes = 16 + v.size() * 8; std::vector<unsigned char> h(bytes, 0); long long n = (long long) v.size();", //
-            "  memcpy(h.data(), &n, 8); memcpy(h.data() + 16, v.data(), v.size() * 8);", //
-            "  unsigned char *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, h.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
+            "  size_t bytes = v.size() * 8;", //
+            "  unsigned char *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, v.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
             "static std::vector<double> rd(const char *p, size_t n) {", //
             "  std::vector<double> v(n); FILE *f = fopen(p, \"rb\"); if (!f || fread(v.data(), 8, n, f) != n) exit(3); fclose(f); return v; }", //
             "int main(int argc, char **argv) {", //
             "  size_t n = strtoull(argv[1], 0, 10), w = strtoull(argv[2], 0, 10);", //
             "  auto x = up(rd(argv[3], n)); auto y = up(rd(argv[4], n)); auto o = up(std::vector<double>(n * w, 0.0));", //
-            "  JavaMath_all<<<(unsigned) ((n + 255) / 256), 256>>>(0, 0, 0, 0, x, y, o);", //
+            // Compiled without argument facts, the kernel takes x's length (its loop bound) as a hidden
+            // long argument after its own.
+            "  JavaMath_all<<<(unsigned) ((n + 255) / 256), 256>>>(0, 0, 0, 0, x, y, o, (long long) n);", //
             // The launch's own error, before the sync: a kernel the driver rejects (built for another
             // architecture, or PTX the driver is too old to compile) leaves cudaDeviceSynchronize and the
             // copy below both returning cudaSuccess, and the output buffer holding the zeros it was filled
             // with -- which would be compared against StrictMath as though the kernel had run.
             "  if (cudaGetLastError() != cudaSuccess) exit(4);", //
             "  if (cudaDeviceSynchronize() != cudaSuccess) exit(4);", //
-            "  std::vector<double> r(n * w); cudaMemcpy(r.data(), o + 16, n * w * 8, cudaMemcpyDeviceToHost);", //
+            "  std::vector<double> r(n * w); cudaMemcpy(r.data(), o, n * w * 8, cudaMemcpyDeviceToHost);", //
             "  FILE *f = fopen(argv[5], \"wb\"); fwrite(r.data(), 8, n * w, f); fclose(f); return 0; }", "");
 
     private static final double[] SPECIAL = { 0.0, -0.0, Double.MIN_VALUE, -Double.MIN_VALUE, 0x0.fffffffffffffp-1022, Double.MIN_NORMAL, -Double.MIN_NORMAL, Double.MAX_VALUE,

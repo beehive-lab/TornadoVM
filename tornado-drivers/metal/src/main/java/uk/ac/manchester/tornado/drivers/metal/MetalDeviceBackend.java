@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.metal;
 
-import uk.ac.manchester.tornado.api.options.RuntimeFlags;
-
 /**
  * One Metal device as the runtime uses it: its device context and the TornadoVM memory regions on
  * it.
@@ -48,9 +46,7 @@ public final class MetalDeviceBackend {
         if (initialised) {
             return;
         }
-        if (!RuntimeFlags.VIRTUAL_DEVICE.get()) {
-            deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
-        }
+        deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
         initialised = true;
     }
 }

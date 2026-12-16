@@ -76,12 +76,6 @@ public final class CudaFlags {
             .description("Pin the host memory of every device buffer, not only of those transferred on every execution.") //
             .category(CATEGORY).build();
 
-    public static final Option<Long> PAYLOAD_ALIGNMENT = Option.longValue("tornado.cuda.payload.alignment") //
-            .defaultValue(128L) //
-            .description("Byte boundary the first element of a native array is aligned to in device memory. 128 keeps the 64-byte row pieces "
-                    + "that `cp.async` GEMMs stage within one cache line (32 is enough for warp-wide accesses of whole lines).") //
-            .category(CATEGORY).deprecatedKey("tornado.cuda.payloadAlignment", NEXT_RELEASE).build();
-
     public static final Option<String> NVCC = Option.string("tornado.cuda.nvcc") //
             .noDefault("found from the CUDA toolkit") //
             .description("Path of the `nvcc` used to compile CUDA Tile kernels.") //

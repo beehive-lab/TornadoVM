@@ -11,13 +11,15 @@ TornadoVM includes a tool for launching applications from the command-line. ``to
 
 .. code-block:: bash
 
-   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-5.0.0-jdk21.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.0.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+
+SDKs up to 8.3.0 ship the examples jar in ``share/java/tornado`` instead of ``share/java/tornado-misc``.
 
 This is equivalent to:
 
 .. code-block:: bash
 
-   $ tornado -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-5.0.0-jdk21.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+   $ tornado -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.0.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 
 .. code-block:: bash
 

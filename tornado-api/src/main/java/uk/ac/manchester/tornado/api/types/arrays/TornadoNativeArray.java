@@ -18,8 +18,7 @@
 package uk.ac.manchester.tornado.api.types.arrays;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
-import java.util.List;
+import java.util.Objects;
 
 import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
 import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
@@ -31,11 +30,7 @@ import static java.lang.String.format;
  *
  * <p>
  * The class provides methods for retrieving the number of elements stored in the native arrays, for obtaining the underlying memory segment, for clearing the data, for calculating the total number of
- * bytes occupied by the memory segment, and for getting the number of bytes, excluding the array header size.
- * </p>
- *
- * <p>
- * The constant {@link ARRAY_HEADER} represents the size of the header in bytes.
+ * bytes occupied by the memory segment. The segment holds the elements and nothing else: element 0 is at byte 0.
  * </p>
  */
 public abstract sealed class TornadoNativeArray //
@@ -44,14 +39,22 @@ public abstract sealed class TornadoNativeArray //
         LongArray, ShortArray, Int8Array, FP8Array, BFloat16Array {
 
     /**
-     * The size of the header in bytes: 16, or 24 when the JVM runs with uncompressed pointers.
+     * Checks that {@code segment} can back an array of {@code elementSize}-byte elements in place
+     * (native, writable, element-aligned, whole elements); returns it unchanged.
      */
-    public static final long ARRAY_HEADER = headerSize();
-
-    private static long headerSize() {
-        List<String> jvmArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-        boolean isUncompressed = jvmArgs.contains("-XX:-UseCompressedOops") || jvmArgs.contains("-XX:-UseCompressedClassPointers");
-        return isUncompressed ? 24 : 16;
+    static MemorySegment checkWrappable(MemorySegment segment, int elementSize) {
+        Objects.requireNonNull(segment, "segment");
+        if (!segment.isNative()) {
+            throw new IllegalArgumentException("Only a native segment can be wrapped: a heap segment has no address a device transfer can use");
+        }
+        if (segment.isReadOnly()) {
+            throw new IllegalArgumentException("A read-only segment cannot be wrapped: a copy from the device writes to it through its address (map a file with MapMode.PRIVATE instead)");
+        }
+        if (segment.address() % elementSize != 0) {
+            throw new IllegalArgumentException(format("The segment address (0x%x) is not aligned to the element size (%d)", segment.address(), elementSize));
+        }
+        ensureMultipleOfElementSize(segment.byteSize(), elementSize);
+        return segment;
     }
 
     /**
@@ -113,28 +116,14 @@ public abstract sealed class TornadoNativeArray //
     public abstract long getSizeLong();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, without the Tornado Array header.
+     * Returns the underlying {@link MemorySegment} of the native array: its elements, element 0 at byte 0.
      *
      * @return The {@link MemorySegment} associated with the native array instance.
      */
     public abstract MemorySegment getSegment();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the native array instance.
-     */
-    public abstract MemorySegment getSegmentWithHeader();
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment} occupies, including the header bytes.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    public abstract long getNumBytesOfSegmentWithHeader();
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment}, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment}.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
@@ -168,7 +157,7 @@ public abstract sealed class TornadoNativeArray //
 
     /**
      * Whether this array is a device view: it has no host {@link MemorySegment}, its storage is a
-     * device allocation somebody else owns, and the device copy has no native-array header. The
+     * device allocation somebody else owns. The
      * default for every array built with a constructor or a {@code fromX} factory is {@code false},
      * and nothing about those arrays changes.
      */
@@ -185,7 +174,7 @@ public abstract sealed class TornadoNativeArray //
      */
     public final DeviceViewBinding deviceViewBinding() {
         if (deviceView == null) {
-            throw new IllegalStateException("This array is not a device view: it was allocated on the host and has a header on the device");
+            throw new IllegalStateException("This array is not a device view: it was allocated on the host");
         }
         return deviceView;
     }
@@ -212,7 +201,7 @@ public abstract sealed class TornadoNativeArray //
         if (deviceView != null) {
             throw new IllegalStateException("This device view was created by a deviceView factory: use deviceViewBinding()");
         }
-        throw new IllegalStateException("This array is not a device view: it was allocated on the host and has a header on the device");
+        throw new IllegalStateException("This array is not a device view: it was allocated on the host");
     }
 
     /** Fails when an operation that needs host storage is attempted on a device view. */

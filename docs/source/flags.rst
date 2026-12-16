@@ -40,7 +40,7 @@ The ``tornado`` wrapper maps these flags to JVM flags for ease of use. For examp
    ``--fullDebug``                 Enables full debug mode (maps to ``-Dtornado.debug.full=true``).
    ``--printKernel``               Prints the generated kernels.
    ``--threadInfo``                Displays the number of threads used.
-   ``--printBytecodes``            Prints the TornadoVM bytecodes.
+   ``--printBytecodes[=STYLE]``    Prints the TornadoVM bytecodes, as a table (``pretty``, the default) or in the ``legacy`` one-line-per-bytecode format.
    ``--dumpBC DIR``                Prints the TornadoVM bytecodes and writes them to a file in ``DIR``.
    ``--enableConcurrentDevices``   Runs the tasks of a task graph concurrently on their devices.
    ``--devices``                   Lists available hardware devices.
@@ -124,12 +124,6 @@ Runtime and device selection
    * - ``-Dtornado.deallocate.buffers``
      - ``true``
      - Free every device buffer of an execution plan when the plan is closed.
-   * - ``-Dtornado.virtual.device``
-     - ``false``
-     - Generate code for a virtual device described by ``tornado.device.desc`` instead of a real one.
-   * - ``-Dtornado.device.desc``
-     - ``etc/virtual-device-template.json``
-     - JSON description of the virtual device used by ``tornado.virtual.device``.
    * - ``-Dtornado.tvm.max.bytecode.size``
      - ``4096``
      - Size in bytes of the buffer that holds the TornadoVM bytecodes of a task graph. Formerly ``-Dtornado.tvm.maxbytecodesize`` (until 8.4.0).
@@ -171,6 +165,12 @@ Debugging and logging
    * - ``-Dtornado.print.bytecodes``
      - ``false``
      - Print the TornadoVM bytecodes of every task graph as it runs.
+   * - ``-Dtornado.print.bytecodes.style``
+     - ``pretty``
+     - How ``tornado.print.bytecodes`` and ``tornado.dump.bytecodes.dir`` show the bytecodes: ``pretty`` (a table) or ``legacy`` (one ``bc:`` line per bytecode). Another value is reported and the table is used.
+   * - ``-Dtornado.print.bytecodes.color``
+     - true unless NO_COLOR is set
+     - Colour the bytecode table. Off by default when the ``NO_COLOR`` environment variable is set.
    * - ``-Dtornado.dump.bytecodes.dir``
      - *empty*
      - File the TornadoVM bytecodes are written to; empty does not write them.
@@ -314,9 +314,6 @@ CUDA backend
    * - ``-Dtornado.cuda.host.pinning.all``
      - ``false``
      - Pin the host memory of every device buffer, not only of those transferred on every execution.
-   * - ``-Dtornado.cuda.payload.alignment``
-     - ``128``
-     - Byte boundary the first element of a native array is aligned to in device memory. 128 keeps the 64-byte row pieces that ``cp.async`` GEMMs stage within one cache line (32 is enough for warp-wide accesses of whole lines). Formerly ``-Dtornado.cuda.payloadAlignment`` (until 8.4.0).
    * - ``-Dtornado.cuda.nvcc``
      - found from the CUDA toolkit
      - Path of the ``nvcc`` used to compile CUDA Tile kernels.
@@ -367,9 +364,6 @@ HIP backend
    * - ``-Dtornado.hip.host.pinning.all``
      - ``false``
      - Pin the host memory of every device buffer, not only of those transferred on every execution.
-   * - ``-Dtornado.hip.payload.alignment``
-     - ``256``
-     - Byte boundary the first element of a native array is aligned to in device memory. 256 keeps hipBLAS GEMMs at full speed; generated kernels only need 32. Formerly ``-Dtornado.hip.payloadAlignment`` (until 8.4.0).
 
 Metal backend
 ~~~~~~~~~~~~~
@@ -461,6 +455,9 @@ TornadoVM compiler (TC)
    * - ``-Dtornado.fragment.portable``
      - ``false``
      - Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.
+   * - ``-Dtornado.cuda.tile.unroll.k.loop``
+     - ``false``
+     - Unroll the loops of CUDA Tile kernels that load or multiply tiles, which are kept rolled by default. Straight-line k-loops can be faster for 128x128x64 tiles on compute capability 8.x. Formerly ``-Dtornado.cuda.tile.unrollKLoop`` (until 8.4.0).
 
 Native libraries
 ~~~~~~~~~~~~~~~~
@@ -566,6 +563,9 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.tc.signed.overflow.undefined``
      - ``false``
      - Emit int and long arithmetic as plain C, where signed overflow is undefined: faster where the driver compiler exploits it, wrong where Java code relies on wrapping. Formerly ``-Dtornado.tc.signedOverflowUndefined`` (until 8.4.0).
+   * - ``-Dtornado.cuda.tile.range.loops``
+     - ``auto``
+     - Emit counted CUDA Tile loops as ``ct::irange`` loops: ``auto`` when they multiply 16-bit or narrower tiles, ``always`` or ``never``. Formerly ``-Dtornado.cuda.tile.rangeLoops`` (until 8.4.0).
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
      - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).
@@ -621,14 +621,20 @@ Setting one of these prints a warning and has no effect. The warning is printed 
    * - ``-Dtornado.cuda.batchGlobalLoads``
      - It had no effect. Its reader went with the Graal compiler.
      - 8.4.0
-   * - ``-Dtornado.cuda.tile.hints``
-     - It had no effect. Its reader went with the Graal compiler.
+   * - ``-Dtornado.cuda.payload.alignment``
+     - Native arrays have no header, and their device buffers start at the allocation.
      - 8.4.0
-   * - ``-Dtornado.cuda.tile.unrollKLoop``
+   * - ``-Dtornado.cuda.payloadAlignment``
+     - Native arrays have no header, and their device buffers start at the allocation.
+     - 8.4.0
+   * - ``-Dtornado.cuda.tile.hints``
      - It had no effect. Its reader went with the Graal compiler.
      - 8.4.0
    * - ``-Dtornado.debug.executionTime``
      - It had no effect. Use tornado.profiler.
+     - 8.4.0
+   * - ``-Dtornado.device.desc``
+     - The virtual device was removed: headless compilation replaces it.
      - 8.4.0
    * - ``-Dtornado.driver``
      - It had no effect. Use tornado.backend.
@@ -668,6 +674,12 @@ Setting one of these prints a warning and has no effect. The warning is printed 
      - 8.4.0
    * - ``-Dtornado.features.dump.dir``
      - Kernel feature extraction was removed.
+     - 8.4.0
+   * - ``-Dtornado.hip.payload.alignment``
+     - Native arrays have no header, and their device buffers start at the allocation.
+     - 8.4.0
+   * - ``-Dtornado.hip.payloadAlignment``
+     - Native arrays have no header, and their device buffers start at the allocation.
      - 8.4.0
    * - ``-Dtornado.kernels.parallelise``
      - It had no effect.
@@ -709,7 +721,7 @@ Setting one of these prints a warning and has no effect. The warning is printed 
      - TornadoVM always behaves as with its default (false).
      - 8.4.0
    * - ``-Dtornado.panama.objectHeader``
-     - The array header size is derived from the JVM's compressed-pointer setting.
+     - Native arrays have no header, and their device buffers start at the allocation.
      - 8.4.0
    * - ``-Dtornado.platform``
      - It had no effect. Use tornado.backend.
@@ -719,6 +731,9 @@ Setting one of these prints a warning and has no effect. The warning is printed 
      - 8.4.0
    * - ``-Dtornado.vectors.enable``
      - It had no effect.
+     - 8.4.0
+   * - ``-Dtornado.virtual.device``
+     - The virtual device was removed: headless compilation replaces it.
      - 8.4.0
    * - ``-Dtornado.vm.deps``
      - TornadoVM always behaves as with its default (false).

@@ -33,7 +33,6 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
@@ -46,7 +45,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * Checks what a library provider receives on the Metal backend. Metal buffers use shared
  * (CPU + GPU) storage, so a provider can read and write TornadoVM's buffers directly through
  * {@link LibraryInvocation#getDevicePointer(int)}. The test provider below does exactly that,
- * between two JIT kernels, so a wrong address, a missing header offset or a lost ordering shows
+ * between two JIT kernels, so a wrong address, a wrong offset or a lost ordering shows
  * up as wrong results. It also checks the native buffer, offset and queue handles.
  *
  * <p>
@@ -93,7 +92,7 @@ public class TestLibraryNativeBuffers extends TornadoTestBase {
             int n = (Integer) invocation.getArg(2);
             float factor = (Float) invocation.getArg(3);
             for (int i = 0; i < 2; i++) {
-                if (invocation.getNativeBuffer(i) == 0 || invocation.getNativeOffset(i) != TornadoNativeArray.ARRAY_HEADER) {
+                if (invocation.getNativeBuffer(i) == 0 || invocation.getNativeOffset(i) != 0) {
                     throw new IllegalStateException("argument " + i + ": native buffer " + invocation.getNativeBuffer(i) + ", offset " + invocation.getNativeOffset(i));
                 }
             }
