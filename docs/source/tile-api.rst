@@ -422,9 +422,9 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
      - Operations
    * - 1, 2, 3
      - ``view`` (except fp8), ``partition``, ``load``, ``loadMasked``, ``store``,
-       ``storeMasked``, ``reshape``
+       ``storeMasked``, ``reshape``, ``extract``, ``concat``
    * - 1, 2
-     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, ``extract``, fp8 ``view``
+     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, fp8 ``view``
    * - 2 only
      - ``mma``, ``sum``, ``max``, ``min``, ``prod``, ``transpose``
    * - any
@@ -434,9 +434,12 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
 Launch hints
 ************
 
-``-Dtornado.cuda.tile.hints=occupancy=2,num_cta_in_cga=1`` puts a
-``[[ using cutile : hint(0, ...) ]]`` attribute on every generated tile kernel. The keys are
-CUDA Tile's own; ``hint(0, ...)`` applies to all architectures.
+A kernel asks for hints with ``tc.hintWorkerWarps(n)`` (``num_worker_warps_per_cta``) and
+``tc.hintOccupancy(n)`` (``occupancy``), with constant arguments, anywhere in the kernel. In addition,
+``-Dtornado.cuda.tile.hints=occupancy=2,num_cta_in_cga=1`` applies hints to every generated tile kernel, for keys
+the kernel does not set itself. Both become one ``[[using cutile : hint(0, ...)]]`` attribute on the
+kernel (``extern "C" [[using cutile : hint(0, num_worker_warps_per_cta = 8)]] __tile_global__ ...``).
+The keys are CUDA Tile's own; ``hint(0, ...)`` applies to all architectures.
 
 The hint reaches the tile compiler and changes its resource decisions. Measured on sm_89 for the
 FP16 GEMM of ``demos/22`` at ``n = 1024``:
@@ -818,12 +821,12 @@ Verifying and profiling
 MathDx Tile: library routines inside a tile kernel
 ==================================================
 
-CUDA 13.5 lets a tile kernel call SIMT code from a library: ``tileiras`` selects a cuSolverDx or
-cuBLASDx implementation for the tile's shape, precision and CTA size and inlines it into the kernel,
+CUDA 13.5 lets a tile kernel call SIMT code from a library: ``tileiras`` selects a cuSolverDx,
+cuBLASDx or cuFFTDx implementation for the tile's shape, precision and CTA size and inlines it into the kernel,
 so a factorization can follow a tile ``matmul`` with no kernel boundary and no round trip through
-global memory. NVIDIA exposes this as **MathDx Tile** (``cusolverdx::tiles`` and
-``cublasdx::tiles`` in C++, ``nvmath.tile`` in Python). ``TileContext.solver()`` and
-``TileContext.blas()`` are the Java surface over the same routines:
+global memory. NVIDIA exposes this as **MathDx Tile** (``cusolverdx::tiles``, ``cublasdx::tiles``
+and ``cufftdx::tiles`` in C++, ``nvmath.tile`` in Python). ``TileContext.solver()``,
+``TileContext.blas()`` and ``TileContext.fft()`` are the Java surface over the same routines:
 
 .. code-block:: java
 
@@ -868,6 +871,24 @@ in the generated kernel (``--printKernel`` shows it).
      - ``x``
    * - ``blas().tril(a)``, ``blas().triu(a)``
      - the triangle
+   * - ``fft().fft(x, axis)``, ``fft().ifft(x, axis)``
+     - complex ``(..., 2)`` in, same shape out
+   * - ``fft().rfft(x, axis, FftLayout.FULL)``
+     - real ``(d0, ...)`` in, full complex spectrum ``(d0, ..., 2)`` out
+   * - ``fft().irfft(x, axis, FftLayout.FULL)``
+     - complex spectrum in, real out (reads bins ``0 .. N/2``, as cuFFT)
+   * - ``fft().complexMul(a, b)``
+     - elementwise complex product of two complex tiles
+
+**FFTs.** There is no complex element type: a complex tile has a trailing axis of extent 2 holding
+(real, imaginary), and ``tc.extract(t, d0, d1, 1, 0, 0, 0)`` / ``(..., 0, 0, 1)`` take its real and
+imaginary planes. A transform runs along one of one to three complex axes and over every line along
+the others, so ``fft(x, 1)`` on ``(B, N, 2)`` is ``B`` length-``N`` FFTs. Transforms are unnormalised.
+The CTA size matters: tileiras picks an implementation for the worker-warp count, and large transforms
+need more warps. On sm_89 a 16384-point ``rfft`` fails to compile ("failed to compile Tile IR
+program") with the default or 4 warps and compiles with ``tc.hintWorkerWarps(8)``. For small batched
+transforms, NVIDIA's ``cufftdx::tiles::suggested_tile_config`` gives the rows per block and warps
+(``TileFftConvolution1D`` uses its sm_89 choice: 16 rows, one warp).
 
 A routine with several results returns ``TileResults``; ``get(i)`` (constant ``i``) reads one, and the
 routine runs once however many are read. ``info`` is an S32 tile, scalar or one value per problem (0
@@ -890,6 +911,8 @@ directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx ke
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolver
     tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxFft
 
 Profiling
 =========

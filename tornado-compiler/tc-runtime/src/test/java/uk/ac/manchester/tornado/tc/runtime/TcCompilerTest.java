@@ -482,7 +482,7 @@ public class TcCompilerTest {
     /**
      * MathDx Tile routines become calls into cusolverdx::tiles / cublasdx::tiles: a marker line and the
      * headers for the runtime to link the tilelibs, an auto-declared value for several results read
-     * through .F0/.F1, mode tags, and a shape error from tile typing.
+     * through .F0/.F1, mode tags, cuFFTDx with a worker-warp hint attribute, and a shape error from tile typing.
      */
     @Test
     public void mathDxRoutinesAreLinked() throws Exception {
@@ -496,6 +496,14 @@ public class TcCompilerTest {
             assertTrue(s.contains("auto solved = cusolverdx::tiles::cholesky_solve(") && s.contains(", cusolverdx::tiles::lower);"), s);
             assertTrue(s.contains("= solved.F0;") && s.contains("= solved.F1;") && s.contains("ct::tile<int, ct::shape<>>"), s);
             assertTrue(s.contains("cublasdx::tiles::triangular_solve(") && s.contains("cublasdx::tiles::upper, cublasdx::tiles::unit, cublasdx::tiles::left, cublasdx::tiles::trans)"), s);
+            var fft = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "mathDxFft", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(fft.succeeded(), fft.diagnostics().toString());
+            var f = fft.source();
+            assertTrue(f.contains("// tornado-mathdx-tilelibs: cufftdx\n#include \"cufftdx_tile.hpp\""), f);
+            assertTrue(f.contains("extern \"C\" [[using cutile : hint(0, num_worker_warps_per_cta = 2)]] __tile_global__ void TileKernels_mathDxFft("), f);
+            assertTrue(f.contains("cufftdx::tiles::rfft(") && f.contains(", cufftdx::tiles::axis<1>, cufftdx::tiles::full)") && f.contains("cufftdx::tiles::irfft("), f);
+            assertTrue(f.contains("ct::tile<float, ct::shape<16, 16, 2>>") && f.contains("ct::cat(") && f.contains("ct::extract(") && f.contains(", 2_ic)"), f);
+            assertTrue(f.contains("ct::shape<16, 16, 1>{}, 0, 0, 0)"), f);
             var bad = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "mathDxNotSquare", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
             assertFalse(bad.succeeded());
             assertTrue(bad.diagnostics().toString().contains("TC-E3402") && bad.diagnostics().toString().contains("square"), bad.diagnostics().toString());
