@@ -59,13 +59,14 @@ public class ArrayAddIntPrebuilt {
 
     /**
      * The prebuilt kernel: the code above, written by hand for the device. Every TornadoVM kernel
-     * takes four runtime pointers first, then the task's parameters in order.
+     * takes four runtime pointers first, then the task's parameters in order. {@code %d} is the
+     * array length, filled in by {@link #kernelSource}.
      */
     private static final String CUDA_KERNEL = """
             extern "C" __global__ void add(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics,
                                            int *a, int *b, int *c)
             {
-              for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < 8; i += gridDim.x * blockDim.x) {
+              for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < %d; i += gridDim.x * blockDim.x) {
                 c[i] = a[i] + b[i];
               }
             }
@@ -75,11 +76,40 @@ public class ArrayAddIntPrebuilt {
             __kernel void add(__global long *_kernel_context, __constant uchar *_constant_region, __local uchar *_local_region, __global int *_atomics,
                               __global int *a, __global int *b, __global int *c)
             {
-              for (int i = get_global_id(0); i < 8; i += get_global_size(0)) {
+              for (int i = get_global_id(0); i < %d; i += get_global_size(0)) {
                 c[i] = a[i] + b[i];
               }
             }
             """;
+
+    /** Metal: the four runtime buffers, the task's parameters, then the thread positions and the global sizes buffer. */
+    private static final String METAL_KERNEL = """
+            #include <metal_stdlib>
+            using namespace metal;
+
+            kernel void add(device long *_kernel_context [[buffer(0)]], constant uchar *_constant_region [[buffer(1)]],
+                            threadgroup uchar *_local_region [[threadgroup(2)]], device int *_atomics [[buffer(3)]],
+                            device int *a [[buffer(4)]], device int *b [[buffer(5)]], device int *c [[buffer(6)]],
+                            uint3 _thread_position_in_grid [[thread_position_in_grid]], uint3 _thread_position_in_threadgroup [[thread_position_in_threadgroup]],
+                            uint3 _threadgroup_position_in_grid [[threadgroup_position_in_grid]], uint3 _local_size [[threads_per_threadgroup]],
+                            device uint *_global_sizes [[buffer(7)]])
+            {
+              for (int i = _thread_position_in_grid.x; i < %d; i += _global_sizes[0]) {
+                c[i] = a[i] + b[i];
+              }
+            }
+            """;
+
+    /** The kernel for {@code backend}, over {@code length} elements. */
+    private static String kernelSource(TornadoVMBackendType backend, int length) {
+        var kernel = switch (backend) {
+            case CUDA, HIP -> CUDA_KERNEL;
+            case OPENCL -> OPENCL_KERNEL;
+            case METAL -> METAL_KERNEL;
+            default -> throw new IllegalStateException("this example has no " + backend + " kernel");
+        };
+        return kernel.formatted(length);
+    }
 
     public static void main(String[] args) throws IOException {
 
@@ -98,11 +128,12 @@ public class ArrayAddIntPrebuilt {
             case CUDA -> ".cu";
             case HIP -> ".hip";
             case OPENCL -> ".cl";
+            case METAL -> ".metal";
             default -> throw new IllegalStateException("this example has no " + backend + " kernel");
         };
         var kernelFile = Files.createTempFile("add", extension);
         kernelFile.toFile().deleteOnExit();
-        Files.writeString(kernelFile, backend == TornadoVMBackendType.OPENCL ? OPENCL_KERNEL : CUDA_KERNEL);
+        Files.writeString(kernelFile, kernelSource(backend, numElements));
         String filePath = kernelFile.toString();
 
         AccessorParameters accessorParameters = new AccessorParameters(3);
@@ -125,5 +156,11 @@ public class ArrayAddIntPrebuilt {
         } catch (TornadoExecutionPlanException e) {
             e.printStackTrace();
         }
+
+        boolean correct = true;
+        for (int i = 0; i < numElements; i++) {
+            correct &= c.get(i) == a.get(i) + b.get(i);
+        }
+        System.out.println(correct ? "Result is correct" : "Result is wrong: " + c);
     }
 }
