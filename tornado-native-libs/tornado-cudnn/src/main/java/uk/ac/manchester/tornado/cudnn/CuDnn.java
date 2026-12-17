@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.cudnn;
 
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
+import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -47,7 +48,7 @@ public final class CuDnn {
      * Ampere and later GPUs. No effect on FP16 convolutions.
      */
     public static void setStrictFp32(boolean strict) {
-        System.setProperty("tornado.cudnn.fp32.math", strict ? "fma" : "default");
+        TornadoRuntimeProvider.setProperty(LibraryFlags.CUDNN_FP32_MATH, strict ? "fma" : "default");
     }
 
     /**

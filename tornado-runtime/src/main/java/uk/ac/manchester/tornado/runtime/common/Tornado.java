@@ -82,8 +82,8 @@ public final class Tornado implements TornadoSetting {
         OptionRegistry registry = OptionRegistry.catalog();
         for (String key : file.keys()) {
             List<String> names = registry.find(key).map(Tornado::names).orElse(List.of(key));
-            if (names.stream().allMatch(name -> System.getProperty(name) == null)) {
-                file.lookup(key).ifPresent(value -> System.setProperty(key, value));
+            if (names.stream().allMatch(name -> System.getProperty(name) == null)) { // check-flags: allow options-file plumbing
+                file.lookup(key).ifPresent(value -> System.setProperty(key, value)); // check-flags: allow options-file plumbing
             }
         }
     }
