@@ -95,10 +95,14 @@ public final class TileLibrary {
         DIAGONAL("DiagMode", "non_unit", "unit"), //
         PIVOT("PivotMode", "partial_pivot", "no_pivot"), //
         VECTORS("EigVectors", "no_vectors", "all_vectors"), //
+        /** Singular vectors to compute: none, thin ({@code some_vectors}) or all. */
+        SVD_VECTORS("SvdVectors", "no_vectors", "some_vectors", "all_vectors"), //
         /** The spectrum layout of a real transform (cuFFTDx {@code full}, the only one so far). */
         LAYOUT("FftLayout", "full"), //
         /** A transform axis, a Java int: {@code axis<N>} for an axis of up to three complex dimensions. */
-        AXIS(null, 3, n -> "axis<" + n + ">");
+        AXIS(null, 3, n -> "axis<" + n + ">"), //
+        /** A generalized eigenproblem type (LAPACK itype 1, 2 or 3), a Java int: {@code eig_type<K>}. */
+        EIG_TYPE(null, 4, k -> "eig_type<" + k + ">");
 
         private final String javaEnum;
         private final int count;
@@ -245,6 +249,90 @@ public final class TileLibrary {
             requireSquare(a);
             var w = vector(a, a.dtype(), rows(a));
             return m.get(1) == 1 ? List.of(w, same(a), info(a)) : List.of(w, info(a));
+        });
+        add("lq_factor", "lqFactor", true, solver, "lq_factor", 1, List.of(), (t, m) -> {
+            var a = t.get(0);
+            requireMatrix(a);
+            if (rows(a) > columns(a)) {
+                throw new IllegalArgumentException("lq_factor needs M <= N, got " + a.text());
+            }
+            return List.of(same(a), vector(a, a.dtype(), rows(a)));
+        });
+        add("lq_generate_q", "lqGenerateQ", false, solver, "lq_generate_q", 2, List.of(), (t, m) -> {
+            requireMatrix(t.get(0));
+            return List.of(same(t.get(0)));
+        });
+        add("lq_multiply_by_q", "lqMultiplyByQ", false, solver, "lq_multiply_by_q", 3, List.of(Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
+            requireMatrix(t.get(0));
+            return List.of(same(t.get(2)));
+        });
+        add("modified_lu_factor", "modifiedLuFactor", true, solver, "modified_lu_factor", 1, List.of(), (t, m) -> {
+            var a = t.get(0);
+            requireMatrix(a);
+            if (rows(a) < columns(a)) {
+                throw new IllegalArgumentException("modified_lu_factor needs M >= N, got " + a.text());
+            }
+            return List.of(same(a), vector(a, a.dtype(), columns(a)));
+        });
+        add("tridiagonal_solve", "tridiagonalSolve", true, solver, "tridiagonal_solve", 4, List.of(), (t, m) -> {
+            int n = requireDiagonals(t.subList(0, 3));
+            var b = t.get(3);
+            if (b.shape().isEmpty() || b.shape().size() > 2 || b.shape().get(0) != n) {
+                throw new IllegalArgumentException("tridiagonal_solve: B must be (" + n + ") or (" + n + ", K), got " + b.text());
+            }
+            return List.of(same(b), new Result("S32", List.of()));
+        });
+        add("eig_hermitian_tridiagonal", "eigHermitianTridiagonal", true, solver, "eig_hermitian_tridiagonal", 2, List.of(Mode.VECTORS), (t, m) -> {
+            int n = requireDiagonals(t);
+            var w = new Result(t.get(0).dtype(), List.of(n));
+            var status = new Result("S32", List.of());
+            return m.get(0) == 1 ? List.of(w, new Result(t.get(0).dtype(), List.of(n, n)), status) : List.of(w, status);
+        });
+        add("generalized_to_standard_eig_hermitian", "generalizedToStandardEigHermitian", false, solver, "generalized_to_standard_eig_hermitian", 2,
+                List.of(Mode.EIG_TYPE, Mode.FILL), (t, m) -> {
+                    requireEigType(m.get(0));
+                    requirePair(t.get(0), t.get(1));
+                    return List.of(same(t.get(0)));
+                });
+        add("generalized_eig_hermitian", "generalizedEigHermitian", true, solver, "generalized_eig_hermitian", 2, List.of(Mode.EIG_TYPE, Mode.FILL, Mode.VECTORS),
+                (t, m) -> {
+                    requireEigType(m.get(0));
+                    var a = t.get(0);
+                    requirePair(a, t.get(1));
+                    var w = vector(a, a.dtype(), rows(a));
+                    return m.get(2) == 1 ? List.of(w, same(a), info(a)) : List.of(w, info(a));
+                });
+        add("svd", "svd", true, solver, "svd", 1, List.of(Mode.SVD_VECTORS, Mode.SVD_VECTORS), (t, m) -> {
+            var a = t.get(0);
+            requireMatrix(a);
+            int r = Math.min(rows(a), columns(a));
+            var s = vector(a, a.dtype(), r);
+            boolean noU = m.get(0) == 0;
+            boolean noVt = m.get(1) == 0;
+            if (noU && noVt) {
+                return List.of(s, info(a));
+            }
+            if (noU || noVt) {
+                throw new IllegalArgumentException("svd: the jobs must both be NONE, or each THIN or ALL");
+            }
+            var u = matrix(a, a.dtype(), rows(a), m.get(0) == 2 ? rows(a) : r);
+            var vt = matrix(a, a.dtype(), m.get(1) == 2 ? columns(a) : r, columns(a));
+            return List.of(u, s, vt, info(a));
+        });
+        add("svd_bidiagonal", "svdBidiagonal", true, solver, "svd_bidiagonal", 2, List.of(Mode.SVD_VECTORS, Mode.SVD_VECTORS), (t, m) -> {
+            int n = requireDiagonals(t);
+            var s = new Result(t.get(0).dtype(), List.of(n));
+            var status = new Result("S32", List.of());
+            boolean noU = m.get(0) == 0;
+            boolean noVt = m.get(1) == 0;
+            if (noU && noVt) {
+                return List.of(s, status);
+            }
+            if (noU || noVt) {
+                throw new IllegalArgumentException("svd_bidiagonal: the jobs must both be NONE, or each THIN or ALL");
+            }
+            var square = new Result(t.get(0).dtype(), List.of(n, n));
+            return List.of(square, s, square, status);
         });
         // cuBLASDx: triangular solve and the triangle selectors (cublasdx_tile.hpp).
         add("triangular_solve", "triangularSolve", false, blas, "triangular_solve", 2, List.of(Mode.FILL, Mode.DIAGONAL, Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
@@ -400,6 +488,32 @@ public final class TileLibrary {
         }
         if (axis >= rank) {
             throw new IllegalArgumentException("axis " + axis + " is out of range for " + t.text());
+        }
+    }
+
+    /** Diagonals of one length {@code (N)}, padded to it where shorter; returns {@code N}. */
+    private static int requireDiagonals(List<Type.TileType> diagonals) {
+        int n = -1;
+        for (var d : diagonals) {
+            if (d.shape().size() != 1 || (n >= 0 && d.shape().get(0) != n)) {
+                throw new IllegalArgumentException("diagonals must be vectors (N) of one length, got " + d.text());
+            }
+            n = d.shape().get(0);
+        }
+        return n;
+    }
+
+    private static void requireEigType(int type) {
+        if (type < 1 || type > 3) {
+            throw new IllegalArgumentException("the generalized eigenproblem type must be 1, 2 or 3, got " + type);
+        }
+    }
+
+    /** Two square matrices of one shape and element type. */
+    private static void requirePair(Type.TileType a, Type.TileType b) {
+        requireSquare(a);
+        if (!a.shape().equals(b.shape()) || !a.dtype().equals(b.dtype())) {
+            throw new IllegalArgumentException("A and B must have one shape and element type, got " + a.text() + " and " + b.text());
         }
     }
 

@@ -399,6 +399,299 @@ final class MathDxReference {
         return w;
     }
 
+    // ------------------------------------------------------------------ modified LU, tridiagonal
+
+    /**
+     * LAPACK's modified no-pivot LU (dlaorhr_col_getrfnp): at each step {@code s_j = -sign(a_jj)} (+1 for zero) is
+     * subtracted from the diagonal before eliminating, so {@code A - diag(S) = L U}. Factors in place; returns S.
+     */
+    static double[] modifiedLu(double[][] a) {
+        int m = a.length;
+        int n = a[0].length;
+        var s = new double[n];
+        for (int j = 0; j < n; j++) {
+            s[j] = a[j][j] >= 0 ? -1.0 : 1.0;
+            a[j][j] -= s[j];
+            for (int i = j + 1; i < m; i++) {
+                a[i][j] /= a[j][j];
+                for (int k = j + 1; k < n; k++) {
+                    a[i][k] -= a[i][j] * a[j][k];
+                }
+            }
+        }
+        return s;
+    }
+
+    /**
+     * Solves a tridiagonal system without pivoting (Thomas algorithm). As in LAPACK, {@code dl[i]} is {@code A[i+1][i]}
+     * and {@code du[i]} is {@code A[i][i+1]}, the last entry of each padding. Overwrites {@code b}; returns info.
+     */
+    static int tridiagonalSolve(double[] dl, double[] d, double[] du, double[][] b) {
+        int n = d.length;
+        var c = new double[n];
+        var diag = d.clone();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                double w = dl[i - 1] / diag[i - 1];
+                diag[i] -= w * du[i - 1];
+                for (int k = 0; k < b[0].length; k++) {
+                    b[i][k] -= w * b[i - 1][k];
+                }
+            }
+            if (diag[i] == 0.0) {
+                return i + 1;
+            }
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            for (int k = 0; k < b[0].length; k++) {
+                double v = b[i][k] - (i + 1 < n ? du[i] * b[i + 1][k] : 0.0);
+                b[i][k] = v / diag[i];
+            }
+        }
+        return 0;
+    }
+
+    /** The symmetric tridiagonal matrix of diagonal {@code d} and off-diagonal {@code e} ({@code e[i] = T[i][i+1]}). */
+    static double[][] tridiagonal(double[] d, double[] e) {
+        int n = d.length;
+        var t = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            t[i][i] = d[i];
+            if (i + 1 < n) {
+                t[i][i + 1] = e[i];
+                t[i + 1][i] = e[i];
+            }
+        }
+        return t;
+    }
+
+    /** The upper bidiagonal matrix of diagonal {@code d} and superdiagonal {@code e} ({@code e[i] = B[i][i+1]}). */
+    static double[][] bidiagonal(double[] d, double[] e) {
+        int n = d.length;
+        var b = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            b[i][i] = d[i];
+            if (i + 1 < n) {
+                b[i][i + 1] = e[i];
+            }
+        }
+        return b;
+    }
+
+    // ------------------------------------------------------------------ generalized symmetric-definite eigenproblem
+
+    static double[][] multiply(double[][] a, double[][] b) {
+        var c = new double[a.length][b[0].length];
+        for (int i = 0; i < a.length; i++) {
+            for (int k = 0; k < b.length; k++) {
+                for (int j = 0; j < b[0].length; j++) {
+                    c[i][j] += a[i][k] * b[k][j];
+                }
+            }
+        }
+        return c;
+    }
+
+    /** The lower Cholesky factor L of a factor stored in the selected triangle (the upper U gives L = U^T); zero elsewhere. */
+    static double[][] lowerFactor(double[][] factor, boolean lower) {
+        int n = factor.length;
+        var l = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j <= i; j++) {
+                l[i][j] = lower ? factor[i][j] : factor[j][i];
+            }
+        }
+        return l;
+    }
+
+    /** {@code L^-1 M} for lower-triangular L. */
+    static double[][] lowerSolve(double[][] l, double[][] m) {
+        var x = new double[m.length][];
+        for (int i = 0; i < m.length; i++) {
+            x[i] = m[i].clone();
+        }
+        triangularSolveLeft(l, x, true, false, false);
+        return x;
+    }
+
+    /** {@code L^-T M} for lower-triangular L. */
+    static double[][] lowerTransposeSolve(double[][] l, double[][] m) {
+        var x = new double[m.length][];
+        for (int i = 0; i < m.length; i++) {
+            x[i] = m[i].clone();
+        }
+        triangularSolveLeft(l, x, true, false, true);
+        return x;
+    }
+
+    /** The symmetric matrix formed from the selected triangle of {@code a}. */
+    static double[][] symmetric(double[][] a, boolean lower) {
+        int n = a.length;
+        var s = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                boolean stored = lower ? i >= j : i <= j;
+                s[i][j] = stored ? a[i][j] : a[j][i];
+            }
+        }
+        return s;
+    }
+
+    /**
+     * The standard problem of a generalized one (LAPACK hegst) given B's Cholesky factor L: type 1,
+     * {@code L^-1 A L^-T}; types 2 and 3, {@code L^T A L}.
+     */
+    static double[][] generalizedToStandard(double[][] a, double[][] l, int type) {
+        if (type == 1) {
+            return transpose(lowerSolve(l, transpose(lowerSolve(l, a))));
+        }
+        return multiply(multiply(transpose(l), a), l);
+    }
+
+    // ------------------------------------------------------------------ SVD (one-sided Jacobi)
+
+    /**
+     * The SVD of {@code a} (M x N) by one-sided Jacobi. Returns S (descending), and fills {@code u} (M x M or M x R)
+     * and {@code vt} (N x N or R x N) when they are not null, completing the bases when they are square.
+     */
+    static double[] svd(double[][] a, double[][] u, double[][] vt) {
+        int m = a.length;
+        int n = a[0].length;
+        if (m < n) {
+            // A^T = V S U^T: swap the roles.
+            double[][] ut = vt == null ? null : new double[vt[0].length][vt.length];
+            double[][] v = u == null ? null : new double[u[0].length][u.length];
+            var s = svd(transpose(a), ut, v);
+            if (vt != null) {
+                copyInto(vt, transpose(ut));
+            }
+            if (u != null) {
+                copyInto(u, transpose(v));
+            }
+            return s;
+        }
+        var w = new double[m][];
+        for (int i = 0; i < m; i++) {
+            w[i] = a[i].clone();
+        }
+        var v = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            v[i][i] = 1.0;
+        }
+        for (int sweep = 0; sweep < 60; sweep++) {
+            double off = 0;
+            for (int p = 0; p < n; p++) {
+                for (int q = p + 1; q < n; q++) {
+                    double alpha = 0;
+                    double beta = 0;
+                    double gamma = 0;
+                    for (int i = 0; i < m; i++) {
+                        alpha += w[i][p] * w[i][p];
+                        beta += w[i][q] * w[i][q];
+                        gamma += w[i][p] * w[i][q];
+                    }
+                    if (gamma == 0.0) {
+                        continue;
+                    }
+                    off = Math.max(off, Math.abs(gamma) / Math.sqrt(alpha * beta));
+                    double zeta = (beta - alpha) / (2 * gamma);
+                    double t = Math.copySign(1.0, zeta) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+                    double c = 1 / Math.sqrt(1 + t * t);
+                    double sn = c * t;
+                    for (int i = 0; i < m; i++) {
+                        double wp = w[i][p];
+                        w[i][p] = c * wp - sn * w[i][q];
+                        w[i][q] = sn * wp + c * w[i][q];
+                    }
+                    for (int i = 0; i < n; i++) {
+                        double vp = v[i][p];
+                        v[i][p] = c * vp - sn * v[i][q];
+                        v[i][q] = sn * vp + c * v[i][q];
+                    }
+                }
+            }
+            if (off < 1e-15) {
+                break;
+            }
+        }
+        var norms = new double[n];
+        for (int j = 0; j < n; j++) {
+            double s = 0;
+            for (int i = 0; i < m; i++) {
+                s += w[i][j] * w[i][j];
+            }
+            norms[j] = Math.sqrt(s);
+        }
+        var order = new Integer[n];
+        for (int j = 0; j < n; j++) {
+            order[j] = j;
+        }
+        java.util.Arrays.sort(order, (x, y) -> Double.compare(norms[y], norms[x]));
+        var s = new double[n];
+        var uCols = new double[m][n];
+        for (int k = 0; k < n; k++) {
+            int j = order[k];
+            s[k] = norms[j];
+            for (int i = 0; i < m; i++) {
+                uCols[i][k] = norms[j] == 0 ? 0 : w[i][j] / norms[j];
+            }
+            if (vt != null) {
+                for (int i = 0; i < n; i++) {
+                    vt[k][i] = v[i][j];
+                }
+            }
+        }
+        if (u != null) {
+            var full = complete(uCols, u[0].length);
+            copyInto(u, full);
+        }
+        return s;
+    }
+
+    private static void copyInto(double[][] target, double[][] source) {
+        for (int i = 0; i < target.length; i++) {
+            System.arraycopy(source[i], 0, target[i], 0, target[i].length);
+        }
+    }
+
+    /** The first {@code columns} columns of an orthonormal basis that starts with the orthonormal columns of {@code q}. */
+    private static double[][] complete(double[][] q, int columns) {
+        int m = q.length;
+        int have = q[0].length;
+        var basis = new double[m][columns];
+        for (int i = 0; i < m; i++) {
+            System.arraycopy(q[i], 0, basis[i], 0, Math.min(have, columns));
+        }
+        int next = have;
+        for (int e = 0; e < m && next < columns; e++) {
+            var c = new double[m];
+            c[e] = 1.0;
+            for (int pass = 0; pass < 2; pass++) {
+                for (int k = 0; k < next; k++) {
+                    double dot = 0;
+                    for (int i = 0; i < m; i++) {
+                        dot += basis[i][k] * c[i];
+                    }
+                    for (int i = 0; i < m; i++) {
+                        c[i] -= dot * basis[i][k];
+                    }
+                }
+            }
+            double norm = 0;
+            for (double x : c) {
+                norm += x * x;
+            }
+            norm = Math.sqrt(norm);
+            if (norm > 1e-8) {
+                for (int i = 0; i < m; i++) {
+                    basis[i][next] = c[i] / norm;
+                }
+                next++;
+            }
+        }
+        return basis;
+    }
+
     // ------------------------------------------------------------------ rounding
 
     /** Rounds every element of {@code t} to its element type, as the device result would be. */

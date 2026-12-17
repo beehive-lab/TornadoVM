@@ -838,6 +838,18 @@ in the generated kernel (``--printKernel`` shows it).
      - ``(factors, tau, x)``
    * - ``solver().eigHermitian(a, fill, vectors)``
      - ``(w, info)`` or ``(w, v, info)``; ``w`` ascending
+   * - ``solver().lqFactor(a)``, ``lqGenerateQ(lq, tau)``, ``lqMultiplyByQ(lq, tau, c, side, trans)``
+     - ``(lq, tau)``, ``q`` with orthonormal rows, the product
+   * - ``solver().modifiedLuFactor(a)``
+     - ``(lu, s)`` with ``A - diag(S) = L U`` (Householder reconstruction)
+   * - ``solver().tridiagonalSolve(dl, d, du, b)``
+     - ``(x, info)``; ``dl[i] = A[i+1][i]`` and ``du[i] = A[i][i+1]``, padded to ``N`` as in LAPACK
+   * - ``solver().eigHermitianTridiagonal(d, e, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``
+   * - ``solver().generalizedEigHermitian(a, b, type, fill, vectors)``, ``generalizedToStandardEigHermitian(a, factor, type, fill)``
+     - ``(w, [v,] info)`` for ``A x = w B x`` (type 1), ``A B x = w x`` (2), ``B A x = w x`` (3); the reduced matrix
+   * - ``solver().svd(a, u, vt)``, ``solver().svdBidiagonal(d, e, u, vt)``
+     - ``(s, info)`` or ``(u, s, vt, info)``; ``SvdVectors.NONE``, ``THIN`` or ``ALL``
    * - ``blas().triangularSolve(a, b, fill, diag, side, trans)``
      - ``x``
    * - ``blas().tril(a)``, ``blas().triu(a)``
@@ -925,6 +937,8 @@ directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx ke
 
     tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolver
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolverMore
     tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
     tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
