@@ -52,6 +52,8 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         MATHDX_CUSOLVERDX,
         /** CUDA Tile C++ calling cuBLASDx through MathDx Tile ({@code cublasdx_tile.hpp}, the cublasdx tilelib). */
         MATHDX_CUBLASDX,
+        /** CUDA Tile C++ calling cuFFTDx through MathDx Tile ({@code cufftdx_tile.hpp}, the cufftdx tilelib). */
+        MATHDX_CUFFTDX,
         /** Reinterpreting half bits where the dialect has no built-in for it (OpenCL without full cl_khr_fp16). */
         HALF_BITS,
         /** Four-lane half vectors where the dialect has no built-in type (CUDA: a struct). */

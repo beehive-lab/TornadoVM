@@ -501,7 +501,15 @@ public final class CEmitter {
                 }
             }
         } else if (f.kind() == Function.Kind.KERNEL) {
-            header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
+            var prefix = dialect.kernelPrefix(tiles);
+            if (tiles) {
+                // Kernel-wide CUDA Tile hints go between the linkage and __tile_global__.
+                var hints = TileSpellings.kernelHints(f);
+                if (!hints.isEmpty()) {
+                    prefix = prefix.replace("extern \"C\" ", "extern \"C\" " + hints + " ");
+                }
+            }
+            header.append(prefix).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
             for (var p : k.params()) {
@@ -837,6 +845,9 @@ public final class CEmitter {
                 var condition = expr(op.operands().get(0)).text;
                 boolean always = condition.equals("true") || condition.equals("1");
                 line(depth, (always ? "" : "if (" + condition + ") ") + "return " + code + ";" + comment(loc));
+            }
+            case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint") -> {
+                // Emitted on the kernel itself (TileSpellings.kernelHints), not as a statement.
             }
             case S.Effect(var op, var loc) -> line(depth, effect(op) + ";" + comment(loc));
             case S.ZeroFill(var alloca, var loc) -> {
@@ -1948,6 +1959,7 @@ public final class CEmitter {
                 TileLibrary.routine(name).ifPresent(r -> features.add(switch (r.library()) {
                     case CUSOLVERDX -> CDialect.Feature.MATHDX_CUSOLVERDX;
                     case CUBLASDX -> CDialect.Feature.MATHDX_CUBLASDX;
+                    case CUFFTDX -> CDialect.Feature.MATHDX_CUFFTDX;
                 }));
             }
             if (i.type() instanceof Type.TileType t) {

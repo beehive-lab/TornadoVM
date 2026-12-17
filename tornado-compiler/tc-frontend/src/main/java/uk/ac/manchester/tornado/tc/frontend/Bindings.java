@@ -613,6 +613,7 @@ final class Bindings {
         }
         METHODS.put(ctx + "extract(" + tile + "II)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 1)));
         METHODS.put(ctx + "extract(" + tile + "IIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 2)));
+        METHODS.put(ctx + "extract(" + tile + "IIIIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 3)));
         var tt = "(" + tile + tile + ")" + tile;
         for (var op : List.of("add", "sub", "mul", "div", "bitwiseAnd", "bitwiseOr", "bitwiseXor", "shiftLeft", "shiftRight", "maximum", "minimum", "atan2", "pow", "remainder",
                 "floorDiv", "ceilDiv", "mulhi", "logicalAnd", "logicalOr", "matmul")) {
@@ -652,6 +653,9 @@ final class Bindings {
             METHODS.put(ctx + "scatter(" + view + indices + tile + ")V", new Intrinsic("tile.scatter", Type.VOID, r));
             METHODS.put(ctx + "scatterMasked(" + view + indices + tile + tile + ")V", new Intrinsic("tile.scatter_masked", Type.VOID, r));
         }
+        // Kernel-wide CUDA Tile hints: [[using cutile : hint(0, key = value)]] on the kernel.
+        METHODS.put(ctx + "hintWorkerWarps(I)V", new Intrinsic("tile.hint", Type.VOID, Immediates.of("key", "num_worker_warps_per_cta")));
+        METHODS.put(ctx + "hintOccupancy(I)V", new Intrinsic("tile.hint", Type.VOID, Immediates.of("key", "occupancy")));
         registerTileLibraries(ctx, tile);
         var pv = TILE_API + "PartitionView.";
         for (var dims : List.of("I", "II", "III")) {
@@ -680,6 +684,9 @@ final class Bindings {
         var results = "L" + TILE_API + "TileResults;";
         METHODS.put(ctx + "solver()L" + solver + ";", new Identity());
         METHODS.put(ctx + "blas()L" + blas + ";", new Identity());
+        var fftClass = TILE_API + "TileFft";
+        METHODS.put(ctx + "fft()L" + fftClass + ";", new Identity());
+        var layout = "L" + TILE_API + "FftLayout;";
         var fill = "L" + TILE_API + "FillMode;";
         var side = "L" + TILE_API + "SideMode;";
         var transpose = "L" + TILE_API + "TransposeMode;";
@@ -705,6 +712,11 @@ final class Bindings {
         routines.put(b + "triangularSolve(" + tile + tile + fill + diag + side + transpose + ")" + tile, "triangular_solve");
         routines.put(b + "tril(" + tile + ")" + tile, "tril");
         routines.put(b + "triu(" + tile + ")" + tile, "triu");
+        var f = fftClass + ".";
+        routines.put(f + "fft(" + tile + "I)" + tile, "fft");
+        routines.put(f + "ifft(" + tile + "I)" + tile, "ifft");
+        routines.put(f + "rfft(" + tile + "I" + layout + ")" + tile, "rfft");
+        routines.put(f + "irfft(" + tile + "I" + layout + ")" + tile, "irfft");
         routines.forEach((method, routine) -> {
             if (TileLibrary.routine(TileLibrary.PREFIX + routine).isEmpty()) {
                 throw new IllegalStateException("no MathDx routine " + routine);
@@ -713,6 +725,7 @@ final class Bindings {
             METHODS.put(method, new Intrinsic(TileLibrary.PREFIX + routine, type));
         });
         METHODS.put(TILE_API + "TileResults.get(I)" + tile, new ReceiverIntrinsic(TileLibrary.GET, ApiTypes.TILE));
+        METHODS.put(f + "complexMul(" + tile + tile + ")" + tile, new Intrinsic("tile.complex_mul", ApiTypes.TILE));
     }
 
     /** A vector collection ({@code VectorFloat2}, ...): its element type and the lanes per element. */

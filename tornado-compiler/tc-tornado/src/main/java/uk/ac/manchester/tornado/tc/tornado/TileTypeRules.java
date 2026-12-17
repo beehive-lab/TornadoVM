@@ -78,6 +78,13 @@ final class TileTypeRules {
         EXACT.put("tile.gather_masked", TileTypeRules::gather);
 
         EXACT.put(TileLibrary.GET, TileTypeRules::libraryResult);
+        EXACT.put("tile.complex_mul", in -> in.tiles(0, 1).map(t -> {
+            var shape = t.get(0).shape();
+            if (!shape.equals(t.get(1).shape()) || shape.isEmpty() || shape.get(shape.size() - 1) != 2 || !t.get(0).dtype().equals(t.get(1).dtype())) {
+                throw in.error(TileTypeError.MISMATCH, "complexMul takes two complex tiles of one shape, (..., 2), got " + t.get(0).text() + " and " + t.get(1).text());
+            }
+            return TileTypes.tile(t.get(0).dtype(), shape);
+        }));
 
         FAMILIES.put(TileLibrary.PREFIX, in -> libraryResults(in, in.inst()).map(r -> {
             if (r.size() != 1) {

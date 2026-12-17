@@ -80,9 +80,36 @@ public class TileContext {
 
     private static final TileBlas BLAS = new TileBlas();
 
+    private static final TileFft FFT = new TileFft();
+
     // -------------------------------------------------------------------------------------
-    // MathDx Tile: library routines (cuSolverDx, cuBLASDx) linked into the kernel by CUDA Tile.
+    // MathDx Tile: library routines (cuSolverDx, cuBLASDx, cuFFTDx) linked into the kernel by CUDA Tile.
     // -------------------------------------------------------------------------------------
+
+    /**
+     * Asks the tile compiler for {@code warps} worker warps per CTA ({@code num_worker_warps_per_cta}).
+     * A kernel-wide hint, placed anywhere in the kernel (conventionally first); the compiler may ignore
+     * it. MathDx Tile routines pick an implementation for the CTA size, and large FFTs only compile with
+     * enough warps. No effect on the JVM.
+     *
+     * @param warps
+     *     worker warps per CTA, a compile-time constant
+     */
+    public void hintWorkerWarps(int warps) {
+        // A compiler hint: nothing to do on the JVM.
+    }
+
+    /**
+     * Asks the tile compiler for {@code ctas} resident CTAs per SM ({@code occupancy}). A kernel-wide
+     * hint like {@link #hintWorkerWarps}; forcing occupancy up can be much slower (see the tile API
+     * documentation). No effect on the JVM.
+     *
+     * @param ctas
+     *     CTAs per SM, a compile-time constant
+     */
+    public void hintOccupancy(int ctas) {
+        // A compiler hint: nothing to do on the JVM.
+    }
 
     /**
      * @return the cuSolverDx routines: factorizations and solves on matrix tiles
@@ -96,6 +123,13 @@ public class TileContext {
      */
     public TileBlas blas() {
         return BLAS;
+    }
+
+    /**
+     * @return the cuFFTDx routines: complex and real FFTs along one axis of a tile
+     */
+    public TileFft fft() {
+        return FFT;
     }
 
     // -------------------------------------------------------------------------------------
@@ -1115,6 +1149,15 @@ public class TileContext {
         return extractFrom(a, new int[] { rows, columns }, new int[] { blockRow, blockColumn });
     }
 
+    /**
+     * Rank-3 form of {@link #extract(Tile, int, int, int, int)}: the sub-tile of shape
+     * {@code (extent0, extent1, extent2)} at block {@code (block0, block1, block2)}, in sub-tile units.
+     * For example, the real parts of a complex {@code (B, N, 2)} tile are {@code extract(t, B, N, 1, 0, 0, 0)}.
+     */
+    public Tile extract(Tile a, int extent0, int extent1, int extent2, int block0, int block1, int block2) {
+        return extractFrom(a, new int[] { extent0, extent1, extent2 }, new int[] { block0, block1, block2 });
+    }
+
     private Tile extractFrom(Tile a, int[] shape, int[] blockIndices) {
         if (a.getRank() != shape.length) {
             throw new IllegalArgumentException("[TileContext] extract cannot change rank: a rank-" + a.getRank()
@@ -1128,20 +1171,19 @@ public class TileContext {
             }
         }
         Tile result = Tile.allocate(a.getDType(), shape);
-        if (shape.length == 1) {
-            int base = blockIndices[0] * shape[0];
-            for (int i = 0; i < shape[0]; i++) {
-                result.getData()[i] = a.getData()[base + i];
+        int[] index = new int[shape.length];
+        for (int element = 0; element < result.getElementCount(); element++) {
+            // Row-major position in the sub-tile, then in the source.
+            int rest = element;
+            for (int axis = shape.length - 1; axis >= 0; axis--) {
+                index[axis] = rest % shape[axis];
+                rest /= shape[axis];
             }
-            return result;
-        }
-        int columns = a.getDimension(1);
-        for (int row = 0; row < shape[0]; row++) {
-            for (int column = 0; column < shape[1]; column++) {
-                int sourceRow = blockIndices[0] * shape[0] + row;
-                int sourceColumn = blockIndices[1] * shape[1] + column;
-                result.getData()[row * shape[1] + column] = a.getData()[sourceRow * columns + sourceColumn];
+            int source = 0;
+            for (int axis = 0; axis < shape.length; axis++) {
+                source = source * a.getDimension(axis) + blockIndices[axis] * shape[axis] + index[axis];
             }
+            result.getData()[element] = a.getData()[source];
         }
         return result;
     }
@@ -1482,26 +1524,33 @@ public class TileContext {
      * Joins two tiles along {@code axis}, {@code ct::cat}. Every other dimension has to match.
      */
     public Tile concat(Tile a, Tile b, int axis) {
-        if (a.getRank() != b.getRank() || a.getRank() != 2) {
-            throw new IllegalArgumentException("[TileContext] concat currently joins two rank-2 tiles.");
+        if (a.getRank() != b.getRank() || axis < 0 || axis >= a.getRank()) {
+            throw new IllegalArgumentException("[TileContext] concat joins two tiles of one rank along one of their axes.");
         }
-        int other = axis == 0 ? 1 : 0;
-        if (a.getDimension(other) != b.getDimension(other)) {
-            throw new IllegalArgumentException("[TileContext] concat needs the other dimension to match, but axis " + other
-                    + " is " + a.getDimension(other) + " and " + b.getDimension(other) + ".");
+        for (int other = 0; other < a.getRank(); other++) {
+            if (other != axis && a.getDimension(other) != b.getDimension(other)) {
+                throw new IllegalArgumentException("[TileContext] concat needs the other dimensions to match, but axis " + other
+                        + " is " + a.getDimension(other) + " and " + b.getDimension(other) + ".");
+            }
         }
         int[] shape = a.getShape().clone();
         shape[axis] = a.getDimension(axis) + b.getDimension(axis);
         Tile result = Tile.allocate(a.getDType(), shape);
-        int columns = shape[1];
-        for (int row = 0; row < shape[0]; row++) {
-            for (int column = 0; column < columns; column++) {
-                boolean fromA = axis == 0 ? row < a.getDimension(0) : column < a.getDimension(1);
-                Tile source = fromA ? a : b;
-                int sourceRow = axis == 0 && !fromA ? row - a.getDimension(0) : row;
-                int sourceColumn = axis == 1 && !fromA ? column - a.getDimension(1) : column;
-                result.getData()[row * columns + column] = source.getData()[sourceRow * source.getDimension(1) + sourceColumn];
+        int[] index = new int[shape.length];
+        for (int element = 0; element < result.getElementCount(); element++) {
+            int rest = element;
+            for (int d = shape.length - 1; d >= 0; d--) {
+                index[d] = rest % shape[d];
+                rest /= shape[d];
             }
+            boolean fromA = index[axis] < a.getDimension(axis);
+            Tile source = fromA ? a : b;
+            int offset = 0;
+            for (int d = 0; d < shape.length; d++) {
+                int i = d == axis && !fromA ? index[d] - a.getDimension(axis) : index[d];
+                offset = offset * source.getDimension(d) + i;
+            }
+            result.getData()[element] = source.getData()[offset];
         }
         return result;
     }

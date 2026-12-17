@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.TileLibrary;
@@ -240,14 +241,7 @@ final class TileSpellings {
      * runtime reads the marker ({@code CUDATileCompiler}) to add the tile-preview flags, the header
      * directory and each library's {@code .tilelib} to the nvcc command line.
      */
-    static List<String> libraryPrelude(boolean cusolverdx, boolean cublasdx) {
-        var libraries = new ArrayList<TileLibrary.Library>();
-        if (cusolverdx) {
-            libraries.add(TileLibrary.Library.CUSOLVERDX);
-        }
-        if (cublasdx) {
-            libraries.add(TileLibrary.Library.CUBLASDX);
-        }
+    static List<String> libraryPrelude(List<TileLibrary.Library> libraries) {
         if (libraries.isEmpty()) {
             return List.of();
         }
@@ -255,6 +249,40 @@ final class TileSpellings {
         lines.add(MATHDX_MARKER + libraries.stream().map(TileLibrary.Library::id).collect(Collectors.joining(" ")));
         libraries.forEach(l -> lines.add("#include \"" + l.header() + "\""));
         return lines;
+    }
+
+    /**
+     * The kernel's CUDA Tile hint attribute, {@code [[using cutile : hint(0, k = v, ...)]]}, or "" for none:
+     * the kernel's own {@code tile.hint} calls ({@code TileContext.hintWorkerWarps}, {@code hintOccupancy}),
+     * then {@code -Dtornado.cuda.tile.hints=k=v,...} for keys the kernel does not set. Hint keys are not
+     * validated by the tile compiler, so only the API's keys come from kernels.
+     */
+    static String kernelHints(Function f) {
+        var hints = new java.util.LinkedHashMap<String, String>();
+        f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint")) {
+                var key = i.immediates().requireString("key");
+                long value = Constants.integer(i.operand(0))
+                        .orElseThrow(() -> new CEmitter.EmitException("TC-E3401", "the value of a tile hint (" + key + ") must be a compile-time constant"));
+                var previous = hints.put(key, Long.toString(value));
+                if (previous != null && !previous.equals(Long.toString(value))) {
+                    throw new CEmitter.EmitException("TC-E3402", "conflicting values for tile hint " + key + ": " + previous + " and " + value);
+                }
+            }
+        });
+        var property = System.getProperty("tornado.cuda.tile.hints", "").strip();
+        if (!property.isEmpty()) {
+            for (var entry : property.split(",")) {
+                var kv = entry.split("=", 2);
+                if (kv.length == 2 && !kv[0].isBlank()) {
+                    hints.putIfAbsent(kv[0].strip(), kv[1].strip());
+                }
+            }
+        }
+        if (hints.isEmpty()) {
+            return "";
+        }
+        return "[[using cutile : hint(0, " + hints.entrySet().stream().map(e -> e.getKey() + " = " + e.getValue()).collect(Collectors.joining(", ")) + ")]]";
     }
 
     /** The marker line of a kernel that calls MathDx Tile routines; the library names follow it. */
@@ -270,12 +298,32 @@ final class TileSpellings {
         return namespace + r.cpp() + "(" + join(args) + ")";
     }
 
+    /**
+     * The complex product of two tiles whose trailing axis of extent 2 holds (real, imaginary), formed
+     * from the real and imaginary planes with {@code ct::extract} and joined with {@code ct::cat}.
+     */
+    private static String complexMultiply(List<Integer> shape, String a, String b) {
+        int last = shape.size() - 1;
+        var plane = new ArrayList<>(shape);
+        plane.set(last, 1);
+        var planeType = shapeType(plane) + "{}";
+        var zeros = "0, ".repeat(last);
+        String ar = "ct::extract(" + a + ", " + planeType + ", " + zeros + "0)";
+        String ai = "ct::extract(" + a + ", " + planeType + ", " + zeros + "1)";
+        String br = "ct::extract(" + b + ", " + planeType + ", " + zeros + "0)";
+        String bi = "ct::extract(" + b + ", " + planeType + ", " + zeros + "1)";
+        return "ct::cat(" + ar + " * " + br + " - " + ai + " * " + bi + ", " + ar + " * " + bi + " + " + ai + " * " + br + ", " + last + "_ic)";
+    }
+
     /** The C++ expression of tile intrinsic {@code name}; {@code ops} are the operand texts. */
     static String expression(String name, Inst inst, List<String> ops) {
         var values = inst.operands();
         var routine = TileLibrary.routine(name);
         if (routine.isPresent()) {
             return libraryCall(routine.get(), values, ops);
+        }
+        if (name.equals("tile.complex_mul")) {
+            return complexMultiply(((TileType) inst.type()).shape(), ops.get(0), ops.get(1));
         }
         if (name.equals(TileLibrary.GET)) {
             // MathDx returns several results as ct::experimental::multi_outputs, whose fields are F0, F1, ...

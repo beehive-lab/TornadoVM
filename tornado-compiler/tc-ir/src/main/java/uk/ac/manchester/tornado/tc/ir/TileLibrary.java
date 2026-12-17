@@ -46,7 +46,8 @@ public final class TileLibrary {
     /** A MathDx library: its header and its {@code .tilelib}. */
     public enum Library {
         CUSOLVERDX("cusolverdx", "cusolverdx_tile.hpp"), //
-        CUBLASDX("cublasdx", "cublasdx_tile.hpp");
+        CUBLASDX("cublasdx", "cublasdx_tile.hpp"), //
+        CUFFTDX("cufftdx", "cufftdx_tile.hpp");
 
         private final String id;
         private final String header;
@@ -76,7 +77,14 @@ public final class TileLibrary {
         TRANSPOSE("no_trans", "trans"), //
         DIAGONAL("non_unit", "unit"), //
         PIVOT("partial_pivot", "no_pivot"), //
-        VECTORS("no_vectors", "all_vectors");
+        VECTORS("no_vectors", "all_vectors"), //
+        /** A transform axis (an int, not an enum): {@code axis<N>}. */
+        AXIS, //
+        /** The spectrum layout of a real transform (cuFFTDx {@code full}, the only one so far). */
+        LAYOUT("full");
+
+        /** Axes a transform can name: the complex rank is at most three. */
+        private static final int MAX_AXES = 3;
 
         private final List<String> tags;
 
@@ -85,11 +93,11 @@ public final class TileLibrary {
         }
 
         public String tag(int ordinal) {
-            return tags.get(ordinal);
+            return this == AXIS ? "axis<" + ordinal + ">" : tags.get(ordinal);
         }
 
         public int count() {
-            return tags.size();
+            return this == AXIS ? MAX_AXES : tags.size();
         }
     }
 
@@ -218,6 +226,26 @@ public final class TileLibrary {
             requireMatrix(t.get(0));
             return List.of(same(t.get(0)));
         });
+        // cuFFTDx (cufftdx_tile.hpp): complex values are a trailing axis of extent 2 (real, imaginary).
+        var fft = Library.CUFFTDX;
+        for (var name : List.of("fft", "ifft")) {
+            add(name, fft, name, 1, List.of(Mode.AXIS), (t, m) -> {
+                requireComplex(t.get(0), m.get(0));
+                return List.of(same(t.get(0)));
+            });
+        }
+        add("rfft", fft, "rfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
+            var real = t.get(0);
+            requireAxis(real, real.shape().size(), m.get(0));
+            var shape = new ArrayList<>(real.shape());
+            shape.add(2);
+            return List.of(new Result(real.dtype(), shape));
+        });
+        add("irfft", fft, "irfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
+            var spectrum = t.get(0);
+            requireComplex(spectrum, m.get(0));
+            return List.of(new Result(spectrum.dtype(), spectrum.shape().subList(0, spectrum.shape().size() - 1)));
+        });
     }
 
     private TileLibrary() {
@@ -313,6 +341,24 @@ public final class TileLibrary {
         requireMatrix(t);
         if (rows(t) != columns(t)) {
             throw new IllegalArgumentException("expected a square matrix, got " + t.text());
+        }
+    }
+
+    /** A complex tile {@code (d0, ..., 2)} of complex rank 1 to 3, transformed along complex axis {@code axis}. */
+    private static void requireComplex(Type.TileType t, int axis) {
+        int rank = t.shape().size() - 1;
+        if (rank < 1 || t.shape().get(rank) != 2) {
+            throw new IllegalArgumentException("expected a complex tile with a trailing (real, imaginary) axis of extent 2, got " + t.text());
+        }
+        requireAxis(t, rank, axis);
+    }
+
+    private static void requireAxis(Type.TileType t, int rank, int axis) {
+        if (rank < 1 || rank > 3) {
+            throw new IllegalArgumentException("FFTs take one to three transform dimensions, got " + t.text());
+        }
+        if (axis >= rank) {
+            throw new IllegalArgumentException("axis " + axis + " is out of range for " + t.text());
         }
     }
 

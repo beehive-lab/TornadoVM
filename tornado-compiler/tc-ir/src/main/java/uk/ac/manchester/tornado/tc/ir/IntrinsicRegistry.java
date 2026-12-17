@@ -160,6 +160,7 @@ public final class IntrinsicRegistry {
         add("tile.gather_masked", EnumSet.of(Effect.READS), "masked tile load from element indices", "rank");
         add("tile.scatter", EnumSet.of(Effect.WRITES), "tile store to element indices of a tensor view", "rank");
         add("tile.scatter_masked", EnumSet.of(Effect.WRITES), "masked tile store to element indices", "rank");
+        add("tile.hint", EnumSet.of(Effect.SIDE_EFFECT), "a kernel-wide CUDA Tile compiler hint (emitted on the kernel, not as a statement)", "key");
         pure("tile.lib.", "a MathDx Tile library routine (cuSolverDx, cuBLASDx) linked into the kernel, or one of its results");
         pure("tile.", "tile values, views and arithmetic (CUDA Tile)");
         // Frontend markers that never reach code generation.
