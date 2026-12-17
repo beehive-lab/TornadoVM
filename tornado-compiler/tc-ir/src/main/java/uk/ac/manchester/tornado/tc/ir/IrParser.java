@@ -197,6 +197,14 @@ public final class IrParser {
                 operands.add(expect(Kind.VALUE, "index"));
                 expectPunct("]");
             }
+            case "ptr.index" -> {
+                var element = parseType();
+                opcode = new Opcode.PointerIndex(element);
+                operands.add(expect(Kind.VALUE, "pointer"));
+                expectPunct("[");
+                operands.add(expect(Kind.VALUE, "index"));
+                expectPunct("]");
+            }
             case "array.store" -> {
                 opcode = new Opcode.ArrayStore();
                 operands.add(expect(Kind.VALUE, "array"));

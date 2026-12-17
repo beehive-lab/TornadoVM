@@ -1387,15 +1387,13 @@ final class Translator {
         return Optional.empty();
     }
 
-    /** Local (shared or private) arrays are pointers: element i is at i * size. */
+    /** Local (shared or private) arrays are pointers: element i is {@code ptr.index T %p[%i]}. */
     private Value pointerLoad(Value pointer, Value index, Type element) {
         return builder.load(elementPointer(pointer, index, element), element);
     }
 
     private Value elementPointer(Value pointer, Value index, Type element) {
-        var wide = builder.convert(ConvertOp.SEXT, index, Type.I64);
-        var offset = builder.binary(BinaryOp.MUL, wide, builder.constInt(Type.I64, sizeOf(element)));
-        return builder.pointerOffset(pointer, offset);
+        return builder.pointerIndex(pointer, index, element);
     }
 
     private void arithmetic(int op) {
@@ -1811,18 +1809,6 @@ final class Translator {
             case 3 -> nanIsGreater ? FloatPredicate.UGE : FloatPredicate.OGE;
             case 4 -> nanIsGreater ? FloatPredicate.UGT : FloatPredicate.OGT;
             default -> nanIsGreater ? FloatPredicate.OLE : FloatPredicate.ULE;
-        };
-    }
-
-    private static int sizeOf(Type type) {
-        if (type instanceof Type.VectorType(var element, var length)) {
-            return sizeOf(element) * length;
-        }
-        return switch (type.text()) {
-            case "i8" -> 1;
-            case "i16", "f16", "bf16" -> 2;
-            case "i64", "f64" -> 8;
-            default -> 4;
         };
     }
 

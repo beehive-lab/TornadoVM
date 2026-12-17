@@ -19,6 +19,8 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.options.TcFlags;
+
 /**
  * How a device runs matrix fragments (the {@code KernelContext} fragment methods), for sizing work-groups and
  * choosing between kernels on the host. A work-group holds a whole number of fragment groups.
@@ -38,7 +40,7 @@ public record MatrixFragmentCaps(int groupSize, int elementsPerLane, boolean mat
      * a device's matrix units with it; {@link #matrixUnits()} is then false everywhere.
      */
     public static boolean portableForced() {
-        return Boolean.getBoolean("tornado.fragment.portable");
+        return TcFlags.FRAGMENT_PORTABLE.get();
     }
 
     /** The work-group size, in threads, that holds {@code groups} fragment groups. */

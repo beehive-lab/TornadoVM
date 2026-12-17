@@ -479,42 +479,14 @@ kernels compile identically (see the next section).
 K-loop unrolling
 ****************
 
-After task specialisation the k-loop of a tile GEMM has a constant trip count, so it can be either
-kept as a loop or fully unrolled into straight-line ``load/load/mma`` steps. Which form is faster
-depends on the architecture and the tile shape. Measured with FP16 GEMMs at ``n = 1024`` to
-``4096``:
-
-.. list-table::
-   :header-rows: 1
-
-   * - GPU
-     - 128x128x64 tiles
-     - Smaller tiles (32x32x32, 64x64x64, 128x128x32)
-   * - A10 (sm_86), RTX 4090 (sm_89)
-     - straight-line 1.5x to 2.4x faster
-     - rolled 1.7x to 6.5x faster
-   * - RTX 5070 Ti (sm_120)
-     - rolled 2.4x to 5.1x faster
-     - rolled 2.5x to 15x faster; some straight-line builds exceed the 120 s compile timeout
-
-By default the CUDA backend unrolls the k-loop only for 128x128x64 tiles on compute capability
-8.x, and keeps it rolled everywhere else. ``-Dtornado.cuda.tile.unrollKLoop`` overrides that
-choice:
-
-* ``auto`` (default): the per-architecture choice above.
-* ``true``: unroll every tile k-loop that fits the unroll budget.
-* ``false``: keep every tile k-loop rolled.
-
-The property is read when a task is compiled, so it can be set for one compilation only, the
-same way as ``tornado.cuda.tile.hints``.
-
 Tile kernels compiled by TornadoVM's TC compiler keep every loop that loads or
 multiplies tiles rolled by default, on every architecture and for every tile shape: not only
 GEMM k-loops, but any loop whose body contains a ``load`` or an ``mma``. Element loops (scalar
 ``get``/``set`` over a constant count) still unroll. A rolled 64-step k-loop of a 1024 GEMM with
 64x64x16 tiles ran in 191 µs where the unrolled one took 386 µs (RTX 4090), and the unrolled form
-took nvcc about 7 s to compile. ``-Dtornado.cuda.tile.unrollKLoop=true`` unrolls these loops
-again, for instance for the 128x128x64 tiles measured faster straight-line above.
+took nvcc about 7 s to compile. ``-Dtornado.cuda.tile.unroll.k.loop=true`` unrolls these loops
+again; straight-line k-loops can be faster for 128x128x64 tiles on compute capability 8.x. The
+flag is read at each compilation.
 
 Rank
 ****
@@ -744,7 +716,6 @@ Beyond the operation set:
   reflectively resolved tile kernel fails with an explanation instead of miscompiling.
 * TMA does not appear in the generated SASS on Ada (sm_89) because TMA is a Hopper unit; the
   alignment hint only pays off on sm_90 and newer.
-* Launch hints can be set but are not derived. See *Launch hints* above.
 
 Examples
 ********

@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
@@ -58,7 +59,7 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 final class ParquetPrefetcher {
 
     /** Prepared or running reads held at once. */
-    static final int MAX_READY = Integer.getInteger("tornado.parquet.prefetch", 4);
+    static final int MAX_READY = LibraryFlags.PARQUET_PREFETCH.get();
 
     /** Hints not yet consumed or dropped are forgotten past this many (a query that stopped early). */
     private static final int MAX_ENTRIES = 256;
@@ -86,11 +87,11 @@ final class ParquetPrefetcher {
 
     /**
      * Whether a prepared read is also uploaded ahead, into a device buffer of the prefetcher's, on
-     * its own stream ({@code -Dtornado.parquet.prefetchUpload=false}: the read uploads it). Read at
+     * its own stream ({@code -Dtornado.parquet.prefetch.upload=false}: the read uploads it). Read at
      * every hint.
      */
     static boolean uploadAhead() {
-        return !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.prefetchUpload", "true"));
+        return LibraryFlags.PARQUET_PREFETCH_UPLOAD.get();
     }
 
     /** A copy stream for each prefetch thread. */

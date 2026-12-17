@@ -20,11 +20,11 @@
  */
 package uk.ac.manchester.tornado.drivers.hip.scheduler;
 
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class HIPScheduler {
 
@@ -69,7 +69,7 @@ public class HIPScheduler {
                 }
             }
             case CL_DEVICE_TYPE_CPU -> {
-                return TornadoOptions.USE_BLOCK_SCHEDULER ? new HIPCPUScheduler(context) : getInstanceGPUScheduler(context);
+                return TaskFlags.BLOCK_SCHEDULER.get() ? new HIPCPUScheduler(context) : getInstanceGPUScheduler(context);
             }
             default -> new TornadoLogger().fatal("No scheduler available for device: %s", context);
         }

@@ -21,6 +21,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.Map;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
@@ -90,7 +91,7 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         String architecture = hostCallArchitecture();
         if (!runsOnArchitecture(architecture)) {
             throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuVS allNeighborsOnHost: hipVS has no code for " + architecture + " (it has "
-                    + GpuCodeObjects.targets("cuvs", "libcuvs.so") + ")");
+                    + GpuCodeObjects.targets(LibraryFlags.CUVS_GPU_TARGETS, "libcuvs.so") + ")");
         }
         CuVSNativeLib.allNeighborsOnHost(dataset, rows, dim, algo, metric, k, neighbors, distances, options);
     }
@@ -113,7 +114,7 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
      * another provider. Always true for NVIDIA cuVS and when the architecture is unknown.
      */
     public static boolean runsOnArchitecture(String architecture) {
-        return !CuVSNativeLib.isHipvs() || GpuCodeObjects.runsOn("cuvs", "libcuvs.so", architecture);
+        return !CuVSNativeLib.isHipvs() || GpuCodeObjects.runsOn(LibraryFlags.CUVS_GPU_TARGETS, "libcuvs.so", architecture);
     }
 
     /**

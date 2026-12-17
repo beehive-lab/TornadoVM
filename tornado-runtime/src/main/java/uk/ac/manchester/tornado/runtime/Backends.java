@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 
 /**
  * The backends TornadoVM can use: the installed providers that {@code -Dtornado.enabled.backends}
@@ -145,7 +145,7 @@ final class Backends {
         private TornadoAcceleratorBackend unavailable(String reason) {
             // Every TornadoBackends constant names a TornadoVMBackendType (OpenCL, Metal, CUDA, HIP).
             TornadoVMBackendType type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
-            if (TornadoOptions.FULL_DEBUG) {
+            if (DebugFlags.FULL_DEBUG.get()) {
                 System.out.println("[INFO] TornadoVM backend " + provider.getName() + " unavailable: " + reason);
             }
             return new UnavailableBackend(provider.getName(), type, reason);

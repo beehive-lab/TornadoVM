@@ -24,52 +24,59 @@ import java.util.Set;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 
 /**
- * Options of a TC compilation, read from {@code -Dtornado.tc.*} system properties.
+ * Options of a TC compilation. The compiler reads no system properties: the drivers build these options from the
+ * {@code tornado.tc.*} flags of {@code uk.ac.manchester.tornado.api.options.TcFlags}, where each is documented.
  *
- * <ul>
- * <li>{@code tornado.tc.dump}: {@code none} (default), {@code all}, or a comma-separated list of
- * stage names to write (for example {@code abi,emit}).</li>
- * <li>{@code tornado.tc.dumpDir}: directory for dumps and reports (default {@code tc-dumps}).</li>
- * <li>{@code tornado.tc.verify}: {@code end} (default) runs the verifier once, before structuring
- * and emission; {@code each} after every pass and stage, which names the pass that broke the IR
- * and costs about 15% of the compile time. {@link #DEFAULTS}, used by TC's own tests and tools,
- * verifies after each.</li>
- * <li>{@code tornado.tc.only}: compile-and-dump only functions whose name contains this text.</li>
- * <li>{@code tornado.tc.report}: {@code html} writes a self-contained HTML report per compilation.</li>
- * <li>{@code tornado.enable.fma} (the runtime's switch, default on): fused multiply-adds; a plan
- * with {@code withStrictFloatingPoint()} turns them off for its tasks.</li>
- * <li>{@code tornado.tc.javaMath} (default off): Java-exact math. {@code Math.sin}, {@code exp},
- * {@code pow} and the other functions {@code StrictMath} specifies are compiled from the JDK's own
- * FdLibm code instead of the device library, so their results are bit-identical to
- * {@code StrictMath}'s. Implies strict floating point (no fused multiply-adds). See
- * {@link #withJavaMath}.</li>
- * </ul>
- *
- * <p>
- * {@code deviceFunction} (no system property; {@link #withDeviceFunction}, {@code tc emit --device-fn}):
- * compile a scalar method as a CUDA {@code __device__} function in the shape {@code cudf::transform}
- * calls, {@code void f(R *out, A0 in0, ...)}, rather than as a kernel. A device function stands in for a
- * CPU UDF, so it is strict floating point unless asked otherwise: {@link #withDeviceFunction} turns
- * fused multiply-adds off, and {@link #withFusedMultiplyAdd} after it turns them back on.
+ * @param dump
+ *     stage names whose IR is written to {@code dumpDir}; {@code all} for every stage
+ * @param dumpDir
+ *     directory for dumps and reports
+ * @param verifyEach
+ *     run the verifier after every pass and stage, which names the pass that broke the IR and costs about 15% of
+ *     the compile time, instead of once before structuring; {@link #DEFAULTS}, used by TC's own tests and tools,
+ *     verifies after each
+ * @param only
+ *     compile-and-dump only functions whose name contains this text
+ * @param htmlReport
+ *     write a self-contained HTML report per compilation
+ * @param mathOptimizations
+ *     rewrite math calls into faster equivalents (rsqrt)
+ * @param task
+ *     the runtime's task id, printed by reports
+ * @param fuseMultiplyAdd
+ *     fused multiply-adds; a plan with {@code withStrictFloatingPoint()} turns them off for its tasks
+ * @param nativeHalf
+ *     half-precision arithmetic in half rather than through float
+ * @param signedOverflowUndefined
+ *     print int and long arithmetic as plain C, where signed overflow is undefined, instead of wrapping as Java does
+ * @param deviceFunction
+ *     compile a scalar method as a CUDA {@code __device__} function in the shape {@code cudf::transform} calls,
+ *     {@code void f(R *out, A0 in0, ...)}, rather than as a kernel (no flag; {@link #withDeviceFunction},
+ *     {@code tc emit --device-fn}). A device function stands in for a CPU UDF, so it is strict floating point
+ *     unless asked otherwise: {@link #withDeviceFunction} turns fused multiply-adds off, and
+ *     {@link #withFusedMultiplyAdd} after it turns them back on.
+ * @param deviceFunctionModes
+ *     null-aware and error-reporting modes of a device function
+ * @param javaMath
+ *     Java-exact math ({@code tornado.tc.java.math}): the functions {@code StrictMath} specifies are compiled from
+ *     the JDK's own FdLibm code instead of the device library, so their results are bit-identical to
+ *     {@code StrictMath}'s. Implies strict floating point. See {@link #withJavaMath}.
  */
 public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task,
-        boolean fuseMultiplyAdd, boolean deviceFunction, Frontend.DeviceFunctionModes deviceFunctionModes, boolean javaMath) {
+        boolean fuseMultiplyAdd, boolean nativeHalf, boolean signedOverflowUndefined, boolean deviceFunction, Frontend.DeviceFunctionModes deviceFunctionModes,
+        boolean javaMath) {
 
-    /** A kernel, not a device function. */
-    public TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task, boolean fuseMultiplyAdd) {
-        this(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, false);
+    /** A kernel, not a device function, and no Java-exact math. */
+    public TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task,
+            boolean fuseMultiplyAdd, boolean nativeHalf, boolean signedOverflowUndefined) {
+        this(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, false,
+                Frontend.DeviceFunctionModes.NONE, false);
     }
 
-    /** As compiled before null-aware and error modes existed: neither. */
-    public TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task, boolean fuseMultiplyAdd,
-            boolean deviceFunction) {
-        this(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, deviceFunction, Frontend.DeviceFunctionModes.NONE);
-    }
-
-    /** No Java-exact math. */
-    public TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task, boolean fuseMultiplyAdd,
-            boolean deviceFunction, Frontend.DeviceFunctionModes deviceFunctionModes) {
-        this(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, deviceFunction, deviceFunctionModes, false);
+    /** Native half arithmetic, int and long arithmetic that wraps as in Java, and a kernel. */
+    public TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Optional<String> only, boolean htmlReport, boolean mathOptimizations, String task,
+            boolean fuseMultiplyAdd) {
+        this(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, true, false);
     }
 
     /** Fused multiply-adds on. */
@@ -84,18 +91,17 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
 
     public static final TcOptions DEFAULTS = new TcOptions(Set.of(), Path.of("tc-dumps"), true, Optional.empty(), false);
 
-    public static TcOptions fromSystemProperties() {
-        var dump = System.getProperty("tornado.tc.dump", "none");
-        var stages = switch (dump) {
-            case "none", "" -> Set.<String>of();
+    /**
+     * @param stages
+     *     {@code none} (or blank), {@code all}, or a comma-separated list of stage names
+     * @return the stages to dump
+     */
+    public static Set<String> dumpStages(String stages) {
+        return switch (stages) {
+            case "none", "" -> Set.of();
             case "all" -> Set.of("all");
-            default -> Set.of(dump.split(","));
+            default -> Set.of(stages.split(","));
         };
-        return new TcOptions(stages, Path.of(System.getProperty("tornado.tc.dumpDir", "tc-dumps")), "each".equals(System.getProperty("tornado.tc.verify", "end")),
-                Optional.ofNullable(System.getProperty("tornado.tc.only")), "html".equals(System.getProperty("tornado.tc.report")),
-                // The runtime's own switch for math optimisations (default on), honoured by TC too.
-                Boolean.parseBoolean(System.getProperty("tornado.enable.mathOptimizations", "true")), "?",
-                Boolean.parseBoolean(System.getProperty("tornado.enable.fma", "true"))).withJavaMath(Boolean.getBoolean("tornado.tc.javaMath"));
     }
 
     public boolean dumps(String stage) {
@@ -107,17 +113,18 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
     }
 
     public TcOptions withReport(boolean html, Path dir) {
-        return new TcOptions(dump, dir, verifyEach, only, html, mathOptimizations, task, fuseMultiplyAdd, deviceFunction, deviceFunctionModes, javaMath);
+        return new TcOptions(dump, dir, verifyEach, only, html, mathOptimizations, task, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, javaMath);
     }
 
     /** The task being compiled, as the runtime names it (device-launch reports print it, as on the Graal path). */
     public TcOptions withTask(String id) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, id, fuseMultiplyAdd, deviceFunction, deviceFunctionModes, javaMath);
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, id, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, javaMath);
     }
 
     /** A plan with strict floating point: the multiply and the add round separately, as on the host. */
     public TcOptions withStrictFloatingPoint(boolean strict) {
-        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, deviceFunction, deviceFunctionModes, javaMath) : this;
+        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction,
+                deviceFunctionModes, javaMath) : this;
     }
 
     /**
@@ -127,7 +134,8 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * Call {@link #withFusedMultiplyAdd} afterwards to allow contraction anyway.
      */
     public TcOptions withDeviceFunction(boolean on) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on ? false : fuseMultiplyAdd, on, deviceFunctionModes, javaMath);
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on ? false : fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, on,
+                deviceFunctionModes, javaMath);
     }
 
     /**
@@ -141,12 +149,12 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * rounded as Java's is.
      */
     public TcOptions withJavaMath(boolean on) {
-        return on ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, deviceFunction, deviceFunctionModes, true) : this;
+        return on ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, true) : this;
     }
 
     /** Fused multiply-adds on or off, whatever was chosen before (the opposite of {@link #withStrictFloatingPoint}). */
     public TcOptions withFusedMultiplyAdd(boolean on) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on, deviceFunction, deviceFunctionModes, javaMath);
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, on, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, javaMath);
     }
 
     /**
@@ -157,7 +165,7 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * null without running the method (Spark's rule for a primitive UDF argument).
      */
     public TcOptions withNullAwareDeviceFunction(boolean on) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, deviceFunction,
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, deviceFunction,
                 new Frontend.DeviceFunctionModes(on, deviceFunctionModes.errors()), javaMath);
     }
 
@@ -168,7 +176,7 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * failure), instead of the compilation being refused.
      */
     public TcOptions withDeviceFunctionErrors(boolean on) {
-        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, deviceFunction,
+        return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, deviceFunction,
                 new Frontend.DeviceFunctionModes(deviceFunctionModes.nullAware(), on), javaMath);
     }
 }

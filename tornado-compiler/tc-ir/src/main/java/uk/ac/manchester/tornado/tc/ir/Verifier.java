@@ -343,6 +343,13 @@ public final class Verifier {
                     resultIs(inst, result.equals(ops.get(0).type()), "the pointer type " + ops.get(0).type().text());
                 }
             }
+            case Opcode.PointerIndex(var element) -> {
+                if (count(inst, 2)) {
+                    operandIs(inst, 0, ops.get(0).type() instanceof PointerType, "a pointer");
+                    operandIs(inst, 1, isIndex(ops.get(1).type()), "an i32 or i64 element index");
+                    resultIs(inst, result.equals(ops.get(0).type()), "the pointer type " + ops.get(0).type().text());
+                }
+            }
             case Opcode.Load _l -> {
                 if (count(inst, 1)) {
                     operandIs(inst, 0, ops.get(0).type() instanceof PointerType, "a pointer");

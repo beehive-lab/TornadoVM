@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.runtime.interpreter;
 
 import static uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus.COMPLETE;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VM_USE_DEPS;
 import static uk.ac.manchester.tornado.runtime.interpreter.EventLists.NO_EVENT;
 
 import java.util.ArrayList;
@@ -62,7 +61,9 @@ import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -106,6 +107,8 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
  */
 public class TornadoVMInterpreter {
     private static final Event EMPTY_EVENT = new EmptyEvent();
+    /** Events the interpreter keeps alive per device for a task graph, to wait on. */
+    private static final int MAX_EVENTS = 32768;
 
     private boolean useDependencies;
 
@@ -182,7 +185,7 @@ public class TornadoVMInterpreter {
 
         // NOTE: useDependencies is (re)computed at the start of execute() rather than latched here,
         // because plan-level withIntraPlanConcurrency() is applied after this interpreter is built.
-        useDependencies = VM_USE_DEPS || isIntraPlanConcurrencyActive();
+        useDependencies = isIntraPlanConcurrencyActive();
         totalTime = 0;
         invocations = 0;
 
@@ -191,7 +194,7 @@ public class TornadoVMInterpreter {
         this.bytecodeResult.getLong(); // Skips bytes not needed
 
         kernelStackFrame = graphExecutionContext.getKernelStackFrame();
-        eventLists = new EventLists(this.bytecodeResult.getInt(), TornadoOptions.MAX_EVENTS);
+        eventLists = new EventLists(this.bytecodeResult.getInt(), MAX_EVENTS);
 
         localTaskList = graphExecutionContext.getTasksForDevice(interpreterDevice.getDeviceContext());
 
@@ -283,7 +286,7 @@ public class TornadoVMInterpreter {
     }
 
     public void dumpEvents() {
-        if (!TornadoOptions.TORNADO_PROFILER) {
+        if (!ProfilerActivation.isEnabledFromApi()) {
             logger.info("profiling and/or event dumping is not enabled");
             return;
         }
@@ -356,7 +359,7 @@ public class TornadoVMInterpreter {
         // Recompute here (not just in the constructor): plan-level withIntraPlanConcurrency() is
         // applied after this interpreter is built, so latching it at construction misses it and the
         // dependency DAG (waitList -> cross-stream events) would never engage for concurrent plans.
-        useDependencies = VM_USE_DEPS || isIntraPlanConcurrencyActive();
+        useDependencies = isIntraPlanConcurrencyActive();
 
         // Batched plans: reset the per-object chunk counters so every execution behaves like the
         // first (per-chunk DEALLOCs stay no-ops until the last even chunk). Without this reset the
@@ -378,7 +381,7 @@ public class TornadoVMInterpreter {
         eventLists.clear();
 
         BytecodeTrace trace = null;
-        if (TornadoOptions.LOG_BYTECODES() && !isWarmup) {
+        if (InterpreterUtilities.logBytecodes() && !isWarmup) {
             trace = new BytecodeTrace(interpreterDevice, Thread.currentThread().getName(), planId(), objects, programTasks);
         }
 
@@ -427,7 +430,7 @@ public class TornadoVMInterpreter {
                 // The uploads are the whole point of this pass, so wait for them: the caller is
                 // entitled to assume the data is on the device once the call returns.
                 interpreterDevice.sync(planId());
-            } else if (TornadoOptions.USE_VM_FLUSH) {
+            } else {
                 interpreterDevice.flush(planId());
             }
         }
@@ -457,14 +460,14 @@ public class TornadoVMInterpreter {
      */
     private void printBytecodes(BytecodeTrace trace) {
         final BytecodeStyle style = BytecodeStyle.selected();
-        final TerminalText text = new TerminalText(TornadoOptions.PRINT_BYTECODES_COLOR);
+        final TerminalText text = new TerminalText(DebugFlags.PRINT_BYTECODES_COLOR.get());
         final int width = TerminalText.terminalWidth();
         final StringBuilder out = new StringBuilder();
         out.append(style == BytecodeStyle.LEGACY ? LegacyBytecodeRenderer.render(trace) : PrettyBytecodeRenderer.render(trace, text, width) + "\n");
-        if (TornadoOptions.PRINT_BYTECODES) {
+        if (DebugFlags.PRINT_BYTECODES.get()) {
             System.out.println(out);
         }
-        if (!TornadoOptions.DUMP_BYTECODES.isBlank()) {
+        if (!DebugFlags.DUMP_BYTECODES_DIR.get().isBlank()) {
             RuntimeUtilities.writeBytecodeToFile(out);
         }
     }
@@ -764,7 +767,7 @@ public class TornadoVMInterpreter {
         // ImmutableTaskGraph (the first plan's close() unlocked the shared object states) would
         // run with unlocked buffers: every per-execution DEALLOC frees for real, resetting the
         // buffer contents, and every TRANSFER_HOST_TO_DEVICE_ONCE re-uploads on each execution.
-        if (TornadoOptions.isReusedBuffersEnabled()) {
+        if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
             for (XPUDeviceBufferState objectState : objectStates) {
                 objectState.setLockBuffer(true);
             }
@@ -1205,7 +1208,7 @@ public class TornadoVMInterpreter {
                 return lastEvent;
 
             } catch (Exception e) {
-                if (TornadoOptions.DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     e.printStackTrace();
                 }
                 throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e);

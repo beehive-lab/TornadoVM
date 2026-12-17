@@ -27,7 +27,6 @@ import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PRO
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PROFILING_COMMAND_QUEUED;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PROFILING_COMMAND_START;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PROFILING_COMMAND_SUBMIT;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.ENABLE_OPENCL_PROFILING;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
@@ -35,6 +34,7 @@ import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPCommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
@@ -159,7 +159,7 @@ public class HIPEvent implements Event {
     }
 
     private long readEventTime(HIPProfilingInfo eventType) {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return -1;
         }
         long time = 0;
@@ -263,7 +263,7 @@ public class HIPEvent implements Event {
 
     @Override
     public long getElapsedTime() {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return 0;
         }
         // HIP has no absolute event timestamps; use hipEventElapsedTime between the
@@ -277,7 +277,7 @@ public class HIPEvent implements Event {
      */
     @Override
     public long getDriverDispatchTime() {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return 0;
         }
         HIPHandles.Event event = HIPHandles.resolve(oclEventID, HIPHandles.Event.class);

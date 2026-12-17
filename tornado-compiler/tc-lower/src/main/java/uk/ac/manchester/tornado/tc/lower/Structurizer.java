@@ -432,6 +432,10 @@ public final class Structurizer {
             // Widened byte offsets are ABI plumbing, not program values: print them inside the access.
             return true;
         }
+        if (opcode instanceof Opcode.PointerIndex) {
+            // An element address prints inside its access: `a_data[i]`.
+            return true;
+        }
         if (hasJavaName(inst) && !(opcode instanceof Opcode.PointerOffset)) {
             // A value the programmer named stays a variable, so the C reads like the Java.
             return false;
@@ -473,6 +477,7 @@ public final class Structurizer {
         for (var user : inst.users()) {
             boolean ok = switch (user.opcode()) {
                 case Opcode.PointerOffset p -> user.operand(1) == inst && user.operand(0) != inst;
+                case Opcode.PointerIndex p -> user.operand(1) == inst && user.operand(0) != inst;
                 case Opcode.Binary b -> user.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt && feedsOnlyAddresses(user, depth + 1);
                 case Opcode.Convert c -> feedsOnlyAddresses(user, depth + 1);
                 default -> false;
@@ -533,50 +538,36 @@ public final class Structurizer {
         }
         Type element = null;
         for (var user : data.users()) {
-            if (!(user.opcode() instanceof Opcode.PointerOffset) || user.operand(0) != data || stride(user.operand(1)) <= 0) {
-                return Optional.empty();
-            }
-            for (var access : user.users()) {
-                var type = switch (access.opcode()) {
-                    case Opcode.Load l -> access.type();
-                    case Opcode.Store s -> access.operand(0) == user ? access.operand(1).type() : null;
-                    default -> null;
-                };
-                if (type == null || (element != null && !element.equals(type)) || sizeOf(type) != stride(user.operand(1))) {
+            // ptr.index names its element type; element 0 (`ptr.index a[0]` folded away) is the pointer itself.
+            var indexed = switch (user.opcode()) {
+                case Opcode.PointerIndex(var e) when user.operand(0) == data && user.operand(1) != data -> e;
+                case Opcode.Load l when user.operand(0) == data -> user.type();
+                case Opcode.Store st when user.operand(0) == data && user.operand(1) != data -> user.operand(1).type();
+                default -> null;
+            };
+            if (indexed != null) {
+                if ((element != null && !element.equals(indexed)) || !packedLikeC(indexed)) {
                     return Optional.empty();
                 }
-                element = type;
+                element = indexed;
+                continue;
             }
+            return Optional.empty();
         }
         return Optional.ofNullable(element);
     }
 
+    /**
+     * True when C lays out an array of {@code type} with the stride the host packs it with. A 3-lane
+     * vector is not: OpenCL C and Metal size {@code float3} as 16 bytes, the host packs 12, so
+     * {@code a[i]} would read with the wrong stride. Such an array keeps its byte pointer.
+     */
+    public static boolean packedLikeC(Type type) {
+        return !(type instanceof Type.VectorType(var element, var length)) || Integer.bitCount(length) == 1;
+    }
+
     private boolean isArrayParameter(Value value) {
         return function.kind() == Function.Kind.KERNEL && value instanceof BlockArg && value.type() instanceof Type.PointerType && function.params().stream().anyMatch(p -> p == value);
-    }
-
-    /** {@code S} when {@code offset} is {@code sext(i) * S}, {@code i * S} or {@code sext(i)} (S = 1); else -1. */
-    static long stride(Value offset) {
-        if (offset instanceof Inst mul && mul.opcode() instanceof Opcode.Binary(var op) && op == Opcode.BinaryOp.MUL && mul.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var s)) {
-            return s;
-        }
-        if (offset instanceof Inst sext && sext.opcode() instanceof Opcode.Convert(var op) && op == Opcode.ConvertOp.SEXT) {
-            return 1;
-        }
-        return -1;
-    }
-
-    static int sizeOf(Type type) {
-        if (type instanceof Type.VectorType(var element, var length)) {
-            // A vector access is not an element access of its lane type: vec<4 x f32> is 16 bytes.
-            return sizeOf(element) * length;
-        }
-        return switch (type.text()) {
-            case "i8", "i1" -> 1;
-            case "i16", "f16", "bf16" -> 2;
-            case "i64", "f64" -> 8;
-            default -> 4;
-        };
     }
 
     private S.Expr expr(Value value) {
@@ -589,47 +580,14 @@ public final class Structurizer {
             }
             if (isInline(inst)) {
                 var op = new S.Op(inst, inst.operands().stream().map(this::expr).toList());
-                return inst.opcode() instanceof Opcode.PointerOffset ? elementAddress(inst, op) : op;
+                return switch (inst.opcode()) {
+                    case Opcode.PointerIndex(var element) -> op.operands().get(0) instanceof S.VarRef || op.operands().get(0) instanceof S.AllocaRef
+                            ? new S.ElementAddress(op, op.operands().get(0), op.operands().get(1), element) : op;
+                    default -> op;
+                };
             }
         }
         return new S.VarRef(variable(value));
-    }
-
-    /**
-     * {@code base + offset} as element {@code i} of {@code base}, when {@code base} is a typed data
-     * pointer or a local array of T and the offset is {@code sext(i) * sizeof(T)}, {@code i *
-     * sizeof(T)}, {@code sext(i)} for bytes, or a constant multiple of the size; else the plain address.
-     */
-    private S.Expr elementAddress(Inst address, S.Op op) {
-        var base = address.operand(0);
-        var element = base instanceof Inst b && b.opcode() instanceof Opcode.Alloca(var space, var e, var count) ? Optional.of(e) : elementTypeOf(base);
-        if (element.isEmpty() || !(op.operands().get(0) instanceof S.VarRef || op.operands().get(0) instanceof S.AllocaRef)) {
-            return op;
-        }
-        var index = elementIndex(address.operand(1), sizeOf(element.get()));
-        return index.<S.Expr> map(i -> new S.ElementAddress(op, op.operands().get(0), i, element.get())).orElse(op);
-    }
-
-    /** The element index a byte offset spells for elements of {@code size} bytes (the offset's arithmetic printed inline). */
-    private Optional<S.Expr> elementIndex(Value offset, int size) {
-        if (!(offset instanceof Inst o)) {
-            return Optional.empty();
-        }
-        if (o.opcode() instanceof Opcode.ConstInt(var bytes)) {
-            // A constant byte offset (an unrolled index): `r + 8` with 4-byte elements is r[2].
-            return bytes % size == 0 ? Optional.of(new S.Const(new Inst(new Opcode.ConstInt(bytes / size), Type.I32))) : Optional.empty();
-        }
-        if (!isInline(o)) {
-            return Optional.empty();
-        }
-        if (o.opcode() instanceof Opcode.Binary(var op) && op == Opcode.BinaryOp.MUL && o.operand(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var s) && s == size) {
-            var i = o.operand(0);
-            return Optional.of(i instanceof Inst x && isInline(x) && x.opcode() instanceof Opcode.Convert(var conv) && conv == Opcode.ConvertOp.SEXT ? expr(x.operand(0)) : expr(i));
-        }
-        if (size == 1 && o.opcode() instanceof Opcode.Convert(var conv) && conv == Opcode.ConvertOp.SEXT) {
-            return Optional.of(expr(o.operand(0)));
-        }
-        return Optional.empty();
     }
 
     private S.Var variable(Value value) {
@@ -742,7 +700,7 @@ public final class Structurizer {
                 }
                 case Opcode.Load l -> {
                     var base = inst.operand(0);
-                    while (base instanceof Inst b && b.opcode() instanceof Opcode.PointerOffset) {
+                    while (base instanceof Inst b && (b.opcode() instanceof Opcode.PointerOffset || b.opcode() instanceof Opcode.PointerIndex)) {
                         // A data pointer TC named (a_data) reads as its array: a_val.
                         if (!b.name().isEmpty() && !b.name().chars().allMatch(Character::isDigit) && !b.hasDerivedName()) {
                             return b.name() + "_val";

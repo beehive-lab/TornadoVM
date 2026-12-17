@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test;
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.profiler.EmptyProfiler;
 import uk.ac.manchester.tornado.runtime.profiler.TimeProfiler;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
@@ -80,8 +80,8 @@ public class TornadoTaskGraphProfilerTest {
 
     @BeforeAll
     public static void recordGlobalProfilerFlags() {
-        profilerAtStart = TornadoOptions.TORNADO_PROFILER;
-        profilerLogAtStart = TornadoOptions.TORNADO_PROFILER_LOG;
+        profilerAtStart = ProfilerActivation.isEnabledFromApi();
+        profilerLogAtStart = ProfilerActivation.keepsReportFromApi();
     }
 
     /**
@@ -91,21 +91,23 @@ public class TornadoTaskGraphProfilerTest {
      */
     @BeforeEach
     public void saveGlobalProfilerFlags() {
-        savedProfiler = TornadoOptions.TORNADO_PROFILER;
-        savedProfilerLog = TornadoOptions.TORNADO_PROFILER_LOG;
-        assumeFalse(TornadoOptions.isProfilerEnabled(), "profiling is on at start (-Dtornado.profiler=true): the probes need it off");
+        savedProfiler = ProfilerActivation.isEnabledFromApi();
+        savedProfilerLog = ProfilerActivation.keepsReportFromApi();
+        assumeFalse(ProfilerActivation.isEnabled(), "profiling is on at start (-Dtornado.profiler=true): the probes need it off");
     }
 
     @AfterEach
     public void restoreGlobalProfilerFlags() {
-        TornadoOptions.TORNADO_PROFILER = savedProfiler;
-        TornadoOptions.TORNADO_PROFILER_LOG = savedProfilerLog;
+        ProfilerActivation.disableFromApi();
+        if (savedProfiler) {
+            ProfilerActivation.enableFromApi(savedProfilerLog);
+        }
     }
 
     @AfterAll
     public static void globalProfilerFlagsAreUnchanged() {
-        assertEquals(profilerAtStart, TornadoOptions.TORNADO_PROFILER, "TornadoOptions.TORNADO_PROFILER should be restored");
-        assertEquals(profilerLogAtStart, TornadoOptions.TORNADO_PROFILER_LOG, "TornadoOptions.TORNADO_PROFILER_LOG should be restored");
+        assertEquals(profilerAtStart, ProfilerActivation.isEnabledFromApi(), "the API profiler switch should be restored");
+        assertEquals(profilerLogAtStart, ProfilerActivation.keepsReportFromApi(), "the API keep-report switch should be restored");
     }
 
     private static CountingTask addTask(TornadoTaskGraph graph) throws NoSuchMethodException {

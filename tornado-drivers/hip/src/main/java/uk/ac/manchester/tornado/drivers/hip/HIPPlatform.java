@@ -25,6 +25,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPPlatformInfo;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
@@ -140,7 +141,7 @@ public class HIPPlatform implements TornadoPlatformInterface {
      * until the device signals, which frees the host when many streams wait at once.
      */
     static int schedulingFlags() {
-        return switch (System.getProperty("tornado.hip.sched", "yield")) {
+        return switch (HipFlags.SCHEDULING.get()) {
             case "spin" -> HIPDriverAPI.HIP_DEVICE_SCHEDULE_SPIN;
             case "blocking" -> HIPDriverAPI.HIP_DEVICE_SCHEDULE_BLOCKING_SYNC;
             case "auto" -> HIPDriverAPI.HIP_DEVICE_SCHEDULE_AUTO;

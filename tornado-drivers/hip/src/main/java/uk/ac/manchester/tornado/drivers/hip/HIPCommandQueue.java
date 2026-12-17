@@ -32,6 +32,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import uk.ac.manchester.tornado.api.options.HipFlags;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
@@ -917,12 +918,12 @@ public class HIPCommandQueue extends CommandQueue {
     private boolean capturing = false;
 
     /**
-     * With {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing between the host and
+     * With {@code tornado.hip.graph.async.launch}, a graph that copies nothing between the host and
      * the device is launched without waiting for it, so the next launch on the stream overlaps its
      * execution. A captured copy reads or writes host memory when the graph runs, so a graph with
      * one is waited for.
      */
-    private static final boolean ASYNC_GRAPH_LAUNCH = Boolean.getBoolean("tornado.hip.graph.asyncLaunch");
+    private static final boolean ASYNC_GRAPH_LAUNCH = HipFlags.GRAPH_ASYNC_LAUNCH.get();
 
     /** Streams whose capture in progress has recorded a copy to or from the host. */
     private static final Set<Long> HOST_COPY_CAPTURES = ConcurrentHashMap.newKeySet();
@@ -995,7 +996,7 @@ public class HIPCommandQueue extends CommandQueue {
      * Launches a previously instantiated graph on this queue's stream and
      * blocks until completion so that captured device-to-host copies are
      * visible to the host once this call returns. With
-     * {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing to
+     * {@code tornado.hip.graph.async.launch}, a graph that copies nothing to
      * or from the host returns as soon as it is launched.
      */
     public void launchGraph(long graphExecHandle) {

@@ -33,6 +33,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsOptions;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -216,9 +217,9 @@ final class CuVSNativeLib {
     }
 
     private static boolean useHipvs() {
-        String library = System.getProperty("tornado.cuvs.library", "");
-        if (!library.isBlank()) {
-            return library.trim().equalsIgnoreCase("hipvs");
+        String library = LibraryFlags.CUVS_LIBRARY.get();
+        if (!library.equals("auto")) {
+            return library.equals("hipvs");
         }
         // the lookup also searches the libraries libcuvs_c depends on
         return LIBCUVS != null && FFMSupport.findSymbol(LIBCUVS, "hipGetDevice") != null;

@@ -32,6 +32,7 @@ import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
 import uk.ac.manchester.tornado.tc.ir.ApiTypes;
+import uk.ac.manchester.tornado.tc.ir.Attribute;
 import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
@@ -48,6 +49,7 @@ import uk.ac.manchester.tornado.tc.ir.Type.IntType;
 import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.lower.S;
+import uk.ac.manchester.tornado.tc.lower.Structurizer;
 
 /**
  * Prints TC-S (post-ABI) as C-family source for a target dialect (path A of the architecture).
@@ -117,6 +119,20 @@ public final class CEmitter {
     /** The TC function name of a kernel launched from the device ({@code Owner.method}): {@code Owner.method_dp}. */
     public static String deviceKernelName(String ownerDotMethod) {
         return ownerDotMethod + "_dp";
+    }
+
+    /** The attribute marking a kernel launched from the device, set where it is renamed ({@link #markDeviceLaunched}). */
+    public static final String DEVICE_LAUNCHED = "device_launched";
+
+    /** Marks {@code kernel} as launched from the device: renamed with {@link #deviceKernelName} and tagged. */
+    public static void markDeviceLaunched(Function kernel, String ownerDotMethod) {
+        kernel.rename(deviceKernelName(ownerDotMethod));
+        kernel.addAttribute(Attribute.of(DEVICE_LAUNCHED));
+    }
+
+    /** True for a kernel {@link #markDeviceLaunched} tagged, whatever its name (a host task may end in {@code _dp}). */
+    public static boolean isDeviceLaunched(Function f) {
+        return f.attributes().stream().anyMatch(a -> a.name().equals(DEVICE_LAUNCHED));
     }
 
     /** Its entry point, as {@link #entryName} spells that function name: {@code Owner_method_dp}. */
@@ -190,6 +206,11 @@ public final class CEmitter {
 
     private final TargetCaps target;
     private final boolean lineComments;
+    /**
+     * Print int and long arithmetic as plain C (as Graal did): faster where the driver compiler exploits it, wrong
+     * where Java code relies on wrapping.
+     */
+    private final boolean signedOverflowUndefined;
     private final StringBuilder out = new StringBuilder();
     /** The statement each line of {@code out} belongs to (see {@link Result#bodyOrigins}). */
     private final List<S.Stmt> origins = new ArrayList<>();
@@ -202,6 +223,8 @@ public final class CEmitter {
     /** Read-only tables of constants ({@code tc.table}), each declared once at the top of the function. */
     private final Map<Inst, String> tableNames = new IdentityHashMap<>();
     private Map<S.Var, Type> elementTypes = Map.of();
+    /** Kernel parameters declared with their element type in the signature ({@code float *a}): no alias. */
+    private final Set<S.Var> typedParameters = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final CDialect dialect;
     private final Set<CDialect.Feature> features = java.util.EnumSet.noneOf(CDialect.Feature.class);
     private final String task;
@@ -292,7 +315,7 @@ public final class CEmitter {
             } else if (value instanceof Inst inst) {
                 if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
                     wide.add(inst);
-                } else if (inst.opcode() instanceof Opcode.PointerOffset) {
+                } else if (inst.opcode() instanceof Opcode.PointerOffset || inst.opcode() instanceof Opcode.PointerIndex) {
                     pending.addLast(inst.operand(0));
                 } else if (inst.opcode() instanceof Opcode.Select) {
                     pending.addLast(inst.operand(1));
@@ -310,12 +333,13 @@ public final class CEmitter {
     private String zeroIndex;
     private int flagJumps;
 
-    private CEmitter(TargetCaps target, boolean lineComments, String task, Set<String> wrapped, DeviceFunction deviceFunction) {
+    private CEmitter(TargetCaps target, boolean lineComments, String task, Set<String> wrapped, boolean signedOverflowUndefined, DeviceFunction deviceFunction) {
         this.dialect = CDialect.of(target.dialect());
         this.target = target;
         this.lineComments = lineComments;
         this.task = task;
         this.wrapped = wrapped;
+        this.signedOverflowUndefined = signedOverflowUndefined;
         this.deviceFunction = deviceFunction;
     }
 
@@ -369,14 +393,28 @@ public final class CEmitter {
      * and OpenCL C lets the compiler contract unless the kernel says otherwise.
      */
     public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract) {
-        return emit(kernel, target, lineComments, task, contract, null);
+        return emit(kernel, target, lineComments, task, contract, false, null);
+    }
+
+    /**
+     * As above; {@code signedOverflowUndefined} prints int and long arithmetic as plain C instead of wrapping as
+     * Java does.
+     */
+    public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, boolean signedOverflowUndefined) {
+        return emit(kernel, target, lineComments, task, contract, signedOverflowUndefined, null);
     }
 
     /** As above; a non-null {@code deviceFunction} emits a device function instead of a kernel ({@link DeviceFunction}). */
     public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, DeviceFunction deviceFunction) {
+        return emit(kernel, target, lineComments, task, contract, false, deviceFunction);
+    }
+
+    /** As above, with both choices. */
+    public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, boolean signedOverflowUndefined,
+            DeviceFunction deviceFunction) {
         var wrapped = new HashSet<String>();
         while (true) {
-            var emitter = new CEmitter(target, lineComments, task, Set.copyOf(wrapped), deviceFunction);
+            var emitter = new CEmitter(target, lineComments, task, Set.copyOf(wrapped), signedOverflowUndefined, deviceFunction);
             if (!contract) {
                 emitter.features.add(CDialect.Feature.NO_CONTRACT);
             }
@@ -422,6 +460,7 @@ public final class CEmitter {
 
     private Result kernel(S.Kernel k) {
         elementTypes = k.elementTypes();
+        typedParameters.clear();
         if (deviceFunction != null && k.params().stream().anyMatch(elementTypes::containsKey)) {
             // A device function's parameters keep the types its descriptor gives them.
             elementTypes = new HashMap<>(elementTypes);
@@ -512,8 +551,17 @@ public final class CEmitter {
             header.append(prefix).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
+            // A kernel launched from the device keeps byte array parameters: its parent passes an array
+            // as bytes, because a launch argument is not an element access and leaves the parent's
+            // parameter untyped.
+            boolean launchedFromDevice = isDeviceLaunched(f);
             for (var p : k.params()) {
-                var declaration = declaration(p.type(), names.get(p));
+                // An array read as elements of one type is declared with that type: `float *a`.
+                var element = launchedFromDevice ? null : elementTypes.get(p);
+                var declaration = element != null ? dataPointer(p, element) + names.get(p) : declaration(p.type(), names.get(p));
+                if (element != null) {
+                    typedParameters.add(p);
+                }
                 if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
                     declaration = TileSpellings.restrict(declaration, names.get(p));
                 }
@@ -527,17 +575,17 @@ public final class CEmitter {
         header.append(")\n{\n");
 
         stringRowLines.forEach(l -> line(1, l));
-        // An array parameter is passed as bytes; one read as elements of a single type is declared
+        // Elsewhere an array parameter is declared as bytes; one read as elements of a single type is
         // typed once, as `float *a_data = (float *) a;`, and the body indexes that.
         for (var p : k.params()) {
             var element = elementTypes.get(p);
-            if (element != null) {
+            if (element != null && !typedParameters.contains(p)) {
                 var data = cIdentifier(names.get(p) + "_data", used);
                 line(1, dataPointer(p, element) + data + " = (" + dataPointer(p, element) + ") " + names.get(p) + ";");
                 names.put(p, data);
             }
         }
-        var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
+        var dynamicShared = f.kind() == Function.Kind.KERNEL && !isDeviceLaunched(f) ? dynamicSharedLayout(k) : null;
         if (dynamicShared != null) {
             line(1, dynamicShared.declaration());
             line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
@@ -1416,7 +1464,7 @@ public final class CEmitter {
             case Opcode.Binary(var op) -> wrapsLikeJava(op, inst) ? wrapping(op, inst.type(), ops.get(0), ops.get(1)) : binary(op, inst.type(), ops.get(0), ops.get(1));
             case Opcode.Unary(var op) -> switch (op) {
                 // -MIN_VALUE wraps to MIN_VALUE in Java; negate in the unsigned type (see wrapsLikeJava).
-                case NEG -> !SIGNED_OVERFLOW_UNDEFINED && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64))
+                case NEG -> !signedOverflowUndefined && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64))
                         ? new R("(" + typeName(inst.type()) + ") ((" + unsignedName(inst.type()) + ") 0 - (" + unsignedName(inst.type()) + ") " + wrap(expr(ops.get(0)), UNARY) + ")", UNARY)
                         : new R("-" + prefixOperand(expr(ops.get(0))), UNARY);
                 case FNEG -> new R("-" + prefixOperand(expr(ops.get(0))), UNARY);
@@ -1427,10 +1475,15 @@ public final class CEmitter {
             case Opcode.Select _s -> new R(wrap(expr(ops.get(0)), LOR) + " ? " + wrap(expr(ops.get(1)), COND) + " : " + wrap(expr(ops.get(2)), COND), COND);
             case Opcode.Convert(var op) -> convert(op, ops.get(0), inst.type());
             case Opcode.PointerOffset _p -> {
-                // Offsets are in bytes: a typed data pointer is converted back before adding.
-                var base = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) ? "(" + typeName(v.type()) + ") " + names.get(v) : wrap(expr(ops.get(0)), ADD);
+                // Offsets are in bytes: a typed data pointer or element address is converted back before adding.
+                var typed = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) || isElementPointer(ops.get(0));
+                var base = typed ? "(" + typeName(inst.type()) + ") " + wrap(address(ops.get(0)), UNARY) : wrap(expr(ops.get(0)), ADD);
                 yield new R(base + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
             }
+            // An element address used as a value (a variable, a select arm, a call argument) has the IR's
+            // byte pointer type, so it is converted back: `(unsigned char *) (a_data + i)`. Accesses and
+            // byte offsets take the typed form directly (address).
+            case Opcode.PointerIndex _p -> new R("(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(elementAddress(inst, ops), UNARY), UNARY);
             case Opcode.Load _l -> deref(ops.get(0), inst.type());
             case Opcode.Intrinsic(var name) -> intrinsic(name, inst, ops);
             case Opcode.ArrayLoad _a -> throw unsupported(inst, "Java-level arrays must be lowered by TornadoVM ABI lowering first");
@@ -1520,14 +1573,8 @@ public final class CEmitter {
      * target). Arithmetic TC generated and marked {@code nsw} (grid strides, address offsets) cannot
      * overflow and stays plain, which keeps the driver compilers' loop and address optimisations.
      */
-    /**
-     * {@code -Dtornado.tc.signedOverflowUndefined=true} prints int and long arithmetic as plain C (as
-     * Graal did): faster where the driver compiler exploits it, wrong where Java code relies on wrapping.
-     */
-    private static final boolean SIGNED_OVERFLOW_UNDEFINED = Boolean.getBoolean("tornado.tc.signedOverflowUndefined");
-
-    private static boolean wrapsLikeJava(BinaryOp op, Inst inst) {
-        return !SIGNED_OVERFLOW_UNDEFINED && (op == BinaryOp.ADD || op == BinaryOp.SUB || op == BinaryOp.MUL) && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64)) && !inst.hasAttribute("nsw");
+    private boolean wrapsLikeJava(BinaryOp op, Inst inst) {
+        return !signedOverflowUndefined && (op == BinaryOp.ADD || op == BinaryOp.SUB || op == BinaryOp.MUL) && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64)) && !inst.hasAttribute("nsw");
     }
 
     private R wrapping(BinaryOp op, Type type, S.Expr a, S.Expr b) {
@@ -1744,7 +1791,7 @@ public final class CEmitter {
      */
     private R deref(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")", UNARY);
+        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")", UNARY);
     }
 
     /**
@@ -1754,22 +1801,67 @@ public final class CEmitter {
      */
     private String storeTarget(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + expr(pointer).text + ")";
+        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + address(pointer).text + ")";
     }
 
     /** The address an atomic or helper takes: {@code &a_data[i]}, or a typed cast of the pointer. */
     private String addressOf(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")";
+        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")";
     }
 
-    /** {@code name[index]} when {@code pointer} addresses an element of {@code type} of a named array, else null. */
+    /**
+     * A pointer an access or a byte offset consumes: an element address as typed pointer arithmetic
+     * ({@code a_data + i}), which is only valid where the consumer casts it to the type it reads.
+     */
+    private R address(S.Expr pointer) {
+        var op = pointer instanceof S.ElementAddress a ? a.address() : pointer;
+        return op instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex ? elementAddress(inst, ops) : expr(pointer);
+    }
+
+    /** {@code ptr.index T %p[%i]} as typed pointer arithmetic: {@code a_data + i}, or {@code ((float *) p) + i}. */
+    private R elementAddress(Inst inst, List<S.Expr> ops) {
+        var element = ((Opcode.PointerIndex) inst.opcode()).element();
+        if (packedInBytes(ops.get(0), element)) {
+            // Host memory packs the lanes (12 bytes for 3 floats); C pads the type: index in bytes.
+            var bytes = "(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(expr(ops.get(0)), UNARY);
+            return new R("(" + bytes + ") + (long) " + wrap(expr(ops.get(1)), UNARY) + " * " + elementBytes(element), ADD);
+        }
+        var base = arrayName(ops.get(0), element);
+        var text = base != null ? base : "((" + pointerTo(ops.get(0), element) + ") " + wrap(expr(ops.get(0)), UNARY) + ")";
+        return new R(text + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
+    }
+
+    /** True when {@code pointer} prints as a typed pointer ({@code a_data + i}), not as bytes. */
+    private static boolean isElementPointer(S.Expr pointer) {
+        return pointer instanceof S.ElementAddress || pointer instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex;
+    }
+
+    /**
+     * {@code name[index]} when {@code pointer} addresses an element of {@code type}: of a named array,
+     * or of any other pointer viewed as an array of {@code type} ({@code ((float *) p)[i]}); else null.
+     */
     private String element(S.Expr pointer, Type type) {
-        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type)) {
-            return arrayName(base, type) + "[" + expr(index).text + "]";
+        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type) && !packedInBytes(base, element)) {
+            var name = arrayName(base, type);
+            if (name == null && deviceFunction != null) {
+                // A device function's pointers may be const string rows: keep the checked cast.
+                return null;
+            }
+            var array = name != null ? name : "((" + pointerTo(base, type) + ") " + wrap(expr(base), UNARY) + ")";
+            return array + "[" + expr(index).text + "]";
         }
         var array = arrayName(pointer, type);
         return array != null ? array + "[0]" : null;
+    }
+
+    /**
+     * True when element {@code element} of {@code base} lives in memory the host packed and C would
+     * lay out with another stride (a 3-lane vector): such an element is addressed in bytes. A local
+     * array is declared in C, so C's stride is the right one there.
+     */
+    private static boolean packedInBytes(S.Expr base, Type element) {
+        return !(base instanceof S.AllocaRef) && !Structurizer.packedLikeC(element);
     }
 
     private record DynamicShared(String declaration, Map<S.Alloca, Long> offsets, long bytes) {

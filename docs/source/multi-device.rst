@@ -203,7 +203,7 @@ The title of each table names the task graphs that ran, the device and the Java 
 This reveals details about the TornadoVM interpreter's operation. We observe that we have two separate instances of the TornadoVM interpreter, each running independently within distinct Java threads. One instance operates within pool-1-thread-1, while the other operates in pool-1-thread-2.
 In the sequential execution scenario showcased earlier in this tutorial (:ref:`sequential_execution`), we would expect all instances of the TornadoVM interpreter to run from the main Java thread.
 
-The objects are named by their index in the execution plan, their type and their length. When dependency tracking is on (``-Dtornado.vm.deps=true``), a ``waits on`` column lists the program counters (``pc``) of the bytecodes each one waits for.
+The objects are named by their index in the execution plan, their type and their length. When a bytecode waits for the events of earlier ones, a ``waits on`` column lists the program counters (``pc``) of the bytecodes it waits for.
 ``--printBytecodes=legacy`` prints the one-line-per-bytecode ``bc:`` format of earlier releases.
 
 By comprehending these details, developers gain valuable information on how TornadoVM efficiently harnesses multi-threading capabilities.

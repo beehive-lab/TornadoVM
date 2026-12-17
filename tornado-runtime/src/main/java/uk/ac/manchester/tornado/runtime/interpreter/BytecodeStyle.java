@@ -25,7 +25,7 @@ import java.util.Locale;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 
 /** How the bytecodes are shown: {@code -Dtornado.print.bytecodes.style=pretty|legacy}. */
 enum BytecodeStyle {
@@ -43,7 +43,7 @@ enum BytecodeStyle {
      */
     static BytecodeStyle selected() {
         try {
-            return parse(TornadoOptions.PRINT_BYTECODES_STYLE);
+            return parse(DebugFlags.PRINT_BYTECODES_STYLE.get());
         } catch (TornadoRuntimeException e) {
             if (!reported) {
                 reported = true;

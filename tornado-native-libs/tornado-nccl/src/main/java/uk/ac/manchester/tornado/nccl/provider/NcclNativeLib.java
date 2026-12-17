@@ -31,6 +31,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -176,8 +177,8 @@ public final class NcclNativeLib {
      * library {@code -Dtornado.nccl.library=rccl|nccl} names. Each is loaded on first use.
      */
     public static NcclNativeLib forBackend(TornadoVMBackendType backend) {
-        String library = System.getProperty("tornado.nccl.library", "").trim();
-        boolean rccl = library.isEmpty() ? backend == TornadoVMBackendType.HIP : library.equalsIgnoreCase("rccl");
+        String library = LibraryFlags.NCCL_LIBRARY.get();
+        boolean rccl = library.equals("auto") ? backend == TornadoVMBackendType.HIP : library.equals("rccl");
         return rccl ? Rccl.BINDINGS : Nccl.BINDINGS;
     }
 
@@ -187,7 +188,7 @@ public final class NcclNativeLib {
      * it can, else NCCL (whose {@link #load()} then reports it missing).
      */
     public static NcclNativeLib withoutDevice() {
-        if (!System.getProperty("tornado.nccl.library", "").isBlank()) {
+        if (!LibraryFlags.NCCL_LIBRARY.get().equals("auto")) {
             return forBackend(null);
         }
         if (!Nccl.BINDINGS.isAvailable() && Rccl.BINDINGS.isAvailable()) {

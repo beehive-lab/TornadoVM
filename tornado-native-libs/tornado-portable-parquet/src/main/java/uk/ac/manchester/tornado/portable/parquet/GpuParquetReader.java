@@ -47,6 +47,7 @@ import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.KernelContext;
@@ -92,10 +93,10 @@ final class GpuParquetReader {
      * parsed on the host). By default a read whose chunks have no nulls decompresses its pages in
      * parallel into one staging buffer and parses them on the device.
      */
-    static final boolean STAGE2 = !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.stage2", "true"));
+    static final boolean STAGE2 = LibraryFlags.PARQUET_STAGE2.get();
 
     /** {@code -Dtornado.parquet.gpu.verbose=true} prints why a read falls back to tier C. */
-    static final boolean VERBOSE = Boolean.getBoolean("tornado.parquet.gpu.verbose");
+    static final boolean VERBOSE = LibraryFlags.PARQUET_GPU_VERBOSE.get();
 
     private static final int[] WIDTH = { Integer.BYTES, Long.BYTES, Double.BYTES };
 
@@ -815,8 +816,8 @@ final class GpuParquetReader {
         }
     }
 
-    /** {@code -Dtornado.parquet.decodeAll=false} decodes a column a launch (the earlier path). */
-    private static final boolean DECODE_ALL = !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.decodeAll", "true"));
+    /** {@code -Dtornado.parquet.decode.all=false} decodes a column a launch (the earlier path). */
+    private static final boolean DECODE_ALL = LibraryFlags.PARQUET_DECODE_ALL.get();
 
     /** Bytes allocated past the staging buffer's capacity, for {@link GpuParquetKernels#decodeColumns}' word reads. */
     static final long WORD_SLACK = 16;

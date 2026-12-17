@@ -1,18 +1,16 @@
-; ABI lowering turns Java-level arrays into byte pointers to element 0: element i is at
-; base + index * size, with no header in front. A length that was not folded to a constant comes from
+; ABI lowering turns Java-level arrays into pointers to element 0: element i is `ptr.index T %a[%i]`,
+; kept in elements (no sext, no byte scaling), with no header in front. A length that was not folded to a constant comes from
 ; a hidden i64 parameter after the user parameters, not from memory.
 ; RUN: tc-tornado --abi %s | FileCheck %s
 
 ; CHECK-LABEL: kernel @VectorAdd.add(%a: ptr<global>, %b: ptr<global>, %c: ptr<global>, %c_len: i64) -> void {
 ; CHECK:         %n = trunc %c_len : i32
 ; CHECK:       ^body:
-; CHECK-NEXT:    %[[W:[0-9]+]] = sext %i : i64
-; CHECK-NEXT:    %[[SZ:[0-9]+]] = const 4 : i64
-; CHECK-NEXT:    %[[SC:[0-9]+]] = mul %[[W]], %[[SZ]] : i64
-; CHECK-NEXT:    %[[PA:[0-9]+]] = ptr.offset %a, %[[SC]] : ptr<global>
+; CHECK-NEXT:    %[[PA:[0-9]+]] = ptr.index f32 %a[%i] : ptr<global>
 ; CHECK-NEXT:    %x = load %[[PA]] : f32  loc("VectorAdd.java":21, bci=14)
 ; CHECK:         store %{{[0-9]+}}, %z
 ; CHECK-NOT:     array.
+; CHECK-NOT:     ptr.offset
 ; CHECK-NOT:     const 16 : i64
 kernel @VectorAdd.add(%a: array<f32>, %b: array<f32>, %c: array<f32>) -> void {
 ^entry:
