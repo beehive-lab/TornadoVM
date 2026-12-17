@@ -37,9 +37,9 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
-import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -51,7 +51,6 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * </code>
  */
 public class PrebuiltTests extends TornadoTestBase {
-    private static final String TORNADOVM_HOME = "TORNADOVM_HOME";
     private TornadoDevice defaultDevice;
     private TornadoVMBackendType backendType;
 
@@ -67,26 +66,7 @@ public class PrebuiltTests extends TornadoTestBase {
     }
 
     private String getPrebuiltKernelPath(String kernelName) {
-        String basePath = System.getenv(TORNADOVM_HOME) + "/examples/generated/";
-
-        String extension = switch (backendType) {
-            case OPENCL -> ".cl";
-            case METAL  -> ".metal";
-            case CUDA   -> ".cu";
-            case HIP    -> ".hip";
-            default     -> throw new TornadoRuntimeException("Backend not supported");
-        };
-
-        return basePath + kernelName + extension;
-    }
-
-    private String getPrebuiltKernelPath(String kernelName, String extension) {
-        String sdkPath = System.getenv(TORNADOVM_HOME);
-        String basePath = sdkPath + "/examples/generated/";
-        // Ensure the extension starts with a dot
-        String finalExtension = extension.startsWith(".") ? extension : "." + extension;
-
-        return basePath + kernelName + finalExtension;
+        return PrebuiltKernels.path(kernelName, backendType);
     }
 
     @Test

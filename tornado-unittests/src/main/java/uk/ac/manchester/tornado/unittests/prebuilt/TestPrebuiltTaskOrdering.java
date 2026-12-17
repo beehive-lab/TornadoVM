@@ -34,9 +34,9 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
-import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -66,15 +66,7 @@ public class TestPrebuiltTaskOrdering extends TornadoTestBase {
     }
 
     private static String addKernelPath() {
-        String basePath = System.getenv("TORNADOVM_HOME") + "/examples/generated/";
-        String extension = switch (backendType) {
-            case OPENCL -> ".cl";
-            case METAL -> ".metal";
-            case CUDA -> ".cu";
-            case HIP -> ".hip";
-            default -> throw new TornadoRuntimeException("Backend not supported");
-        };
-        return basePath + "add" + extension;
+        return PrebuiltKernels.path("add", backendType);
     }
 
     /** Writes into a buffer the prebuilt kernel does not read. */

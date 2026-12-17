@@ -51,6 +51,7 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoNotSupported;
+import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -329,9 +330,7 @@ public class TestAtomics extends TornadoTestBase {
         int deviceNumber = Integer.parseInt(deviceToRun);
 
         TornadoDevice defaultDevice = TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getDevice(deviceNumber);
-        String tornadoSDK = System.getenv("TORNADOVM_HOME");
-
-        String kernelPath = tornadoSDK + "/examples/generated/atomics.cl";
+        String kernelPath = PrebuiltKernels.path("atomics.cl");
 
         AccessorParameters accessorParameters = new AccessorParameters(2);
         accessorParameters.set(0, a, Access.WRITE_ONLY);

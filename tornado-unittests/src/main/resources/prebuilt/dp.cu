@@ -1,22 +1,20 @@
 // CUDA Dynamic Parallelism: one parent thread (n = 1024 elements) launches a child grid that doubles every element, then
 // a tail-launched grid that adds one once the parent grid (and so the child) has completed.
-extern "C" __global__ void dp_child(long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, unsigned char *a)
+extern "C" __global__ void dp_child(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, int *a)
 {
   const int n = 1024;
   int i = blockIdx.x * blockDim.x + threadIdx.x;
-  int *data = (int *) a;
-  if (i < n) data[i] = data[i] * 2;
+  if (i < n) a[i] = a[i] * 2;
 }
 
-extern "C" __global__ void dp_tail(long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, unsigned char *a)
+extern "C" __global__ void dp_tail(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, int *a)
 {
   const int n = 1024;
   int i = blockIdx.x * blockDim.x + threadIdx.x;
-  int *data = (int *) a;
-  if (i < n) data[i] = data[i] + 1;
+  if (i < n) a[i] = a[i] + 1;
 }
 
-extern "C" __global__ void dp(long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, unsigned char *a)
+extern "C" __global__ void dp(long long *_kernel_context, unsigned char *_constant_region, unsigned char *_local_region, int *_atomics, int *a)
 {
   const int n = 1024;
   if (blockIdx.x == 0 && threadIdx.x == 0) {

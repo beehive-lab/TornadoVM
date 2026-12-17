@@ -260,7 +260,7 @@ public class TcCompilerTest {
         var hipSource = schedulingKernel(hip("gfx1201"));
         int fences = hipSource.split(java.util.regex.Pattern.quote("__builtin_amdgcn_sched_barrier(0)"), -1).length - 1;
         assertEquals(1, fences, hipSource);
-        assertTrue(java.util.regex.Pattern.compile("= in_data\\[[^\\n]*\\n\\s*__builtin_amdgcn_sched_barrier\\(0\\);[^\\n]*\\n\\s*sum = sum \\+").matcher(hipSource).find(), hipSource);
+        assertTrue(java.util.regex.Pattern.compile("= in\\[[^\\n]*\\n\\s*__builtin_amdgcn_sched_barrier\\(0\\);[^\\n]*\\n\\s*sum = sum \\+").matcher(hipSource).find(), hipSource);
         var opencl = schedulingKernel(TargetCaps.OPENCL_GENERIC);
         assertTrue(opencl.contains("#if defined(__AMDGCN__)") && opencl.contains("__builtin_amdgcn_sched_barrier(0);") && opencl.contains("tc_sched_barrier()"), opencl);
         assertTrue(!schedulingKernel(TargetCaps.CUDA_SM89).contains("sched_barrier"));
@@ -381,8 +381,8 @@ public class TcCompilerTest {
         var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.ParallelKernels", "vectorValue", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
         assertTrue(c.succeeded(), c.diagnostics().toString());
         // With math optimisations (the default) the products fuse into fmaf on CUDA.
-        assertTrue(c.source().contains("fmaf(*((float *) (v + 12LL)), 2.0f, fmaf(*((float *) v), 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
-        assertTrue(c.source().contains("unsigned char *v"), c.source());
+        assertTrue(c.source().contains("fmaf(v[3], 2.0f, fmaf(v[0], 2.0f, 0.0f))") && !c.source().contains("float4"), c.source());
+        assertTrue(c.source().contains("float *v"), c.source());
     }
 
     @Test
@@ -672,7 +672,7 @@ public class TcCompilerTest {
                 new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.IndexOffset(1000)));
         assertTrue(c.succeeded(), c.diagnostics().toString());
         assertTrue(c.source().contains("i_global = i + 1000;") && c.source().contains("k = (int) ((unsigned int) i_global + (unsigned int) 1);")
-                && c.source().contains("out_data[(int) ((unsigned int) (int) ((unsigned int) k - (unsigned int) 1) - (unsigned int) 1000)] = k;"), c.source());
+                && c.source().contains("out[(int) ((unsigned int) (int) ((unsigned int) k - (unsigned int) 1) - (unsigned int) 1000)] = k;"), c.source());
     }
 
     /** Not reproduced as a failure: a vector setter after a branch that defined another reference compiles. */
