@@ -144,6 +144,20 @@ def strip_comments(file_path):
         return []
 
 
+def module_path_without_cwd(module_path):
+    """
+    Drop the current directory (".") from a module path.
+
+    The tornado launcher puts "." first on the module path so that ``tornado -m app/Main`` finds
+    an application's modular jars in the directory it is run from. An argfile is used by plain
+    ``java @tornado-argfile`` from any directory, so there "." would turn every jar in the caller's
+    working directory into a module, and two such jars that share a package stop the JVM at boot
+    (java.lang.module.ResolutionException). Applications add their own modules as a further
+    entry on the --module-path line instead.
+    """
+    return os.pathsep.join(entry for entry in module_path.split(os.pathsep) if entry not in (".", ""))
+
+
 def generate_argfile(backends, output_dir=None, name="tornado-argfile.template"):
     """
     Generate tornado-argfile.template as a FAITHFUL reproduction of the exact JVM flags the
@@ -216,6 +230,9 @@ def generate_argfile(backends, output_dir=None, name="tornado-argfile.template")
             output_lines.extend(strip_comments(include))
             output_lines.append("")
             i += 1
+        elif token in ("--module-path", "-p") and i + 1 < n:
+            output_lines.append(f"{token} {templatize(module_path_without_cwd(java_flags[i + 1]))}")
+            i += 2
         elif token in valued_options and i + 1 < n:
             output_lines.append(f"{token} {templatize(java_flags[i + 1])}")
             i += 2
