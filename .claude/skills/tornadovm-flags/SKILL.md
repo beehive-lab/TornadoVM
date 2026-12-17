@@ -80,6 +80,8 @@ Most flags are read once, the first time TornadoVM needs them. Setting one after
 
 ## Adding, renaming or removing a flag
 
+Follow the `tornadovm-new-flag` skill; its `scripts/check-flags.sh` must pass.
+
 1. Declare a constant in the right catalog class with key (`tornado.lower.dotted.words`), default, description (a sentence, single backquotes for code), category; `.internal()` if developer-only; `.dynamic()` only if it must change while the program runs. For a fixed set of words use `Option.choice(...)` / `choiceList(...)`, never `Option.string`.
 2. Read it with `XxxFlags.NAME.get()` (`find()` if it has no default). Never `System.getProperty("tornado.…")`.
 3. Add the key and default to `OptionDefaultsTest`.
