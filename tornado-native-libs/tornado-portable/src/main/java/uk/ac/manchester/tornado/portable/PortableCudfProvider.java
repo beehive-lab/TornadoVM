@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -218,8 +219,8 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         };
     }
 
-    /** {@code -Dtornado.portable.denseGroupBy=false} always sorts. */
-    private static final boolean DENSE_OFF = "false".equalsIgnoreCase(System.getProperty("tornado.portable.denseGroupBy"));
+    /** {@code -Dtornado.portable.dense.group.by=false} always sorts. */
+    private static final boolean DENSE_OFF = !LibraryFlags.PORTABLE_DENSE_GROUP_BY.get();
 
     /** Binds the views to the task's buffers, writes the live sizes, runs the nested plan, and waits for it. */
     private static void run(Nested nested, Call call, LibraryInvocation invocation, TornadoXPUDevice device, String functionName) {

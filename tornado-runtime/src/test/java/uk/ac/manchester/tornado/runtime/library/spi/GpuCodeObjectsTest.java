@@ -19,6 +19,8 @@
  */
 package uk.ac.manchester.tornado.runtime.library.spi;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -130,19 +132,24 @@ class GpuCodeObjectsTest {
 
     @Test
     void overrideAndOffSwitch() {
-        System.setProperty("tornado.lib.test.gpuTargets", "gfx942, gfx950");
-        assertEquals(Set.of("gfx942", "gfx950"), GpuCodeObjects.targets("test", "libnot-loaded.so"));
-        assertFalse(GpuCodeObjects.runsOn("test", "libnot-loaded.so", "gfx1201"));
-        assertTrue(GpuCodeObjects.runsOn("test", "libnot-loaded.so", "gfx942:sramecc+:xnack-"));
+        try {
+            System.setProperty("tornado.lib.cudf.gpu.targets", "gfx942, gfx950");
+            assertEquals(Set.of("gfx942", "gfx950"), GpuCodeObjects.targets(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so"));
+            assertFalse(GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so", "gfx1201"));
+            assertTrue(GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so", "gfx942:sramecc+:xnack-"));
 
-        System.setProperty("tornado.lib.gpuTargetCheck", "false");
-        assertTrue(GpuCodeObjects.runsOn("test", "libnot-loaded.so", "gfx1201"));
+            System.setProperty("tornado.lib.gpu.target.check", "false");
+            assertTrue(GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so", "gfx1201"));
+        } finally {
+            System.clearProperty("tornado.lib.cudf.gpu.targets");
+            System.clearProperty("tornado.lib.gpu.target.check");
+        }
     }
 
     @Test
     void unknownLibraryOrArchitectureRuns() {
-        assertTrue(GpuCodeObjects.runsOn("test", "libnot-loaded.so", "gfx1201"));
-        assertTrue(GpuCodeObjects.runsOn("test", "libnot-loaded.so", null));
+        assertTrue(GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so", "gfx1201"));
+        assertTrue(GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libnot-loaded.so", null));
     }
 
     /** One offload bundle: magic, entry count, then (offset, size, id length, id) per entry. */

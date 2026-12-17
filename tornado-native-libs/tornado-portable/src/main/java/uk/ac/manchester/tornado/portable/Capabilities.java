@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.portable;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
@@ -102,7 +103,7 @@ public final class Capabilities {
 
     /** Whether {@code -Dtornado.lib.tier=portable} asks for the portable tiers everywhere. */
     public static boolean forcedPortable() {
-        return "portable".equalsIgnoreCase(System.getProperty("tornado.lib.tier", ""));
+        return "portable".equals(LibraryFlags.TIER.get());
     }
 
     private static boolean nativeCudf(TornadoDevice device) {

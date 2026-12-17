@@ -180,7 +180,7 @@ the target:
 `Math.fma` is unaffected on every target: it is an exact fused operation in Java too, and is still
 printed as `fma`.
 
-`--java-math` (at run time `-Dtornado.tc.javaMath=true`) makes the double functions `StrictMath`
+`--java-math` (at run time `-Dtornado.tc.java.math=true`) makes the double functions `StrictMath`
 specifies (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log10`, `pow`,
 `cbrt`, `sinh`, `cosh` and `tanh`) bit-identical to `StrictMath`, whether called through `Math`,
 `StrictMath` or `TornadoMath`. They are compiled from the JDK's own FdLibm code instead of being
@@ -302,13 +302,13 @@ plug in as a `Backend` service.
 |---|---|
 | `tornado.tc.verbose=true` | one line per compiled kernel, with its time |
 | `tornado.tc.stats=true` | at exit: kernels compiled and refused, by diagnostic code |
-| `tornado.tc.dump=all\|<stage>,...` | write the IR after each stage to `tornado.tc.dumpDir` (default `tc-dumps/`) |
+| `tornado.tc.dump=all\|<stage>,...` | write the IR after each stage to `tornado.tc.dump.dir` (default `tc-dumps/`) |
 | `tornado.tc.only=<Class.method>` | restrict dumps and reports to one kernel |
 | `tornado.tc.report=html` | a self-contained HTML report per kernel: bytecode, every stage, the source |
 | `tornado.tc.verify=each` | verify the IR after every pass and stage instead of once at the end (the default); names the pass that broke it |
-| `tornado.tc.javaMath=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
+| `tornado.tc.java.math=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
 | `tornado.tc.memoize=false` | compile every task, even when an earlier one had the same method and facts |
-| `tornado.tc.varyingScalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
+| `tornado.tc.varying.scalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
 | `--printKernel` (launcher flag) | print the generated source |
 
 ## Further reading

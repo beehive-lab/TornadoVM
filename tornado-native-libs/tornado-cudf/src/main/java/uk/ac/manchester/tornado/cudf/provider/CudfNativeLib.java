@@ -25,6 +25,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -68,7 +69,7 @@ public final class CudfNativeLib {
     private static final boolean HIPDF;
 
     static {
-        String library = System.getProperty("tornado.cudf.library", "").trim();
+        String library = LibraryFlags.CUDF_LIBRARY.get();
         SymbolLookup rapids = library.equalsIgnoreCase("hipdf") ? null : FFMSupport.loadBundledLibrary("libtornado-cudf.so", "tornado-cudf.dll", "libtornado-cudf.dylib");
         SymbolLookup hipdf = rapids != null || library.equalsIgnoreCase("cudf") ? null : FFMSupport.loadBundledLibrary("libtornado-hipdf.so");
         HIPDF = hipdf != null || library.equalsIgnoreCase("hipdf");

@@ -46,6 +46,8 @@ import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.DeviceBufferState;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
 import uk.ac.manchester.tornado.drivers.opencl.OCLBackendImpl;
@@ -69,10 +71,10 @@ import uk.ac.manchester.tornado.drivers.opencl.mm.OCLShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoSchedulingStrategy;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -171,8 +173,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     private void disableProfilerOptions() {
-        TornadoOptions.TORNADO_PROFILER_LOG = false;
-        TornadoOptions.TORNADO_PROFILER = false;
+        ProfilerActivation.disableFromApi();
     }
 
     @Override
@@ -195,7 +196,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
                 return TornadoSchedulingStrategy.PER_ACCELERATOR_ITERATION;
             }
             case CL_DEVICE_TYPE_CPU -> {
-                if (TornadoOptions.USE_BLOCK_SCHEDULER) {
+                if (TaskFlags.BLOCK_SCHEDULER.get()) {
                     return TornadoSchedulingStrategy.PER_CPU_BLOCK;
                 } else {
                     return TornadoSchedulingStrategy.PER_ACCELERATOR_ITERATION;
@@ -508,7 +509,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         } catch (RuntimeException allocationFailure) {
             try {
                 buffer.markAsFreeBuffer();
-                if (TornadoOptions.isDeallocateBufferEnabled()) {
+                if (RuntimeFlags.DEALLOCATE_BUFFERS.get()) {
                     buffer.deallocate();
                 }
             } catch (RuntimeException cleanupFailure) {
@@ -549,7 +550,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
             return deallocatedSpace;
         }
         deviceBufferState.getXPUBuffer().markAsFreeBuffer();
-        if (TornadoOptions.isDeallocateBufferEnabled()) {
+        if (RuntimeFlags.DEALLOCATE_BUFFERS.get()) {
             deallocatedSpace = deviceBufferState.getXPUBuffer().deallocate();
         }
         deviceBufferState.setContents(false);
@@ -588,7 +589,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
      * non-null, so the profiler does not change the ordering of the read.
      */
     private static boolean returnCopyOutEvent(int[] events) {
-        return events != null || TornadoOptions.isProfilerEnabled();
+        return events != null || ProfilerActivation.isEnabled();
     }
 
     @Override

@@ -36,7 +36,7 @@ import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
  * {@code __host__ __device__} and not callable from a {@code __tile_global__} function, so FP8 only
  * ever converts through {@code ct::element_cast} on tiles.
  */
-final class TileSpellings {
+public final class TileSpellings {
 
     static final String PRELUDE = """
             #include "cuda_tile.h"
@@ -135,7 +135,15 @@ final class TileSpellings {
         return declaration.endsWith(name) ? declaration.substring(0, declaration.length() - name.length()) + "__restrict__ " + name : declaration;
     }
 
-    private static final String RANGE_LOOPS = System.getProperty("tornado.cuda.tile.rangeLoops", "auto");
+    private static volatile java.util.function.Supplier<String> rangeLoops = () -> "auto";
+
+    /**
+     * Where {@code tornado.cuda.tile.range.loops} ({@code auto}, {@code always} or {@code never}) is read from.
+     * The runtime installs its flag; without it, {@code auto} is used.
+     */
+    public static void rangeLoopsFrom(java.util.function.Supplier<String> flag) {
+        rangeLoops = java.util.Objects.requireNonNull(flag);
+    }
 
     /**
      * Whether a counted tile loop is emitted as a {@code ct::irange} loop. {@code auto} (the default): when it
@@ -145,7 +153,7 @@ final class TileSpellings {
      * while loop. {@code always} / {@code never} override.
      */
     static boolean rangeLoop(boolean narrowMultiply) {
-        return switch (RANGE_LOOPS) {
+        return switch (rangeLoops.get()) {
             case "always" -> true;
             case "never" -> false;
             default -> narrowMultiply;

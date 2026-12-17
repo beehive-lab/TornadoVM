@@ -30,6 +30,8 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.HostMemory;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.api.types.collections.TornadoCollectionInterface;
 import uk.ac.manchester.tornado.api.types.images.TornadoImagesInterface;
@@ -37,7 +39,6 @@ import uk.ac.manchester.tornado.api.types.matrix.TornadoMatrixInterface;
 import uk.ac.manchester.tornado.api.types.volumes.TornadoVolumesInterface;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.exceptions.TornadoUnsupportedError;
 
 public class CUDAMemorySegmentWrapper implements XPUBuffer {
@@ -87,7 +88,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
      * large enough that the per-chunk staging overhead is amortised.
      */
     private boolean useStagedTransfer() {
-        return deviceContext.isStagedTransfersEnabled() && batchSize <= 0 && bufferSize >= TornadoOptions.STAGED_TRANSFER_MIN_SIZE;
+        return deviceContext.isStagedTransfersEnabled() && batchSize <= 0 && bufferSize >= CudaFlags.STAGED_MIN_SIZE.get();
     }
 
     @Override
@@ -247,7 +248,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         }
         boolean pin = CUDAPinnedMemoryRegistry.PIN_ALL_BUFFERS || transferredEveryExecution;
         if (useStagedTransfer() && access == Access.READ_ONLY) {
-            if (TornadoOptions.FULL_DEBUG) {
+            if (DebugFlags.FULL_DEBUG.get()) {
                 new TornadoLogger().info("skipping host pinning (staged transfers): %s", toString());
             }
         } else if (segment != null && pin) {
@@ -260,7 +261,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + bufferSize);
         }
 
-        if (TornadoOptions.FULL_DEBUG) {
+        if (DebugFlags.FULL_DEBUG.get()) {
             new TornadoLogger().info("allocated: %s", toString());
         }
     }
@@ -283,7 +284,7 @@ public class CUDAMemorySegmentWrapper implements XPUBuffer {
         bufferId = INIT_VALUE;
         bufferSize = INIT_VALUE;
 
-        if (TornadoOptions.FULL_DEBUG) {
+        if (DebugFlags.FULL_DEBUG.get()) {
             new TornadoLogger().info("deallocated: %s", toString());
         }
     }

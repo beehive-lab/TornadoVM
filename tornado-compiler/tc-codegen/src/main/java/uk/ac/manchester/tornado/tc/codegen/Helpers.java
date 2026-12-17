@@ -1253,9 +1253,9 @@ final class Helpers {
         return GUARD_OPEN + fragmentPortable(fn, asFloat, g, l, gw, lw) + "#endif\n";
     }
 
-    /** {@code -Dtornado.fragment.portable=true}: the portable fragment lowering even where a native one exists (for comparison). */
+    /** The portable fragment lowering even where a native one exists, for comparison ({@link FragmentLowering}). */
     private static String forcePortable() {
-        return Boolean.getBoolean("tornado.fragment.portable") ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
+        return FragmentLowering.portableForced() ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
     }
     private static final String GUARD_OPEN = "#ifndef TC_FRAGMENT\n#define TC_FRAGMENT 1\n";
 

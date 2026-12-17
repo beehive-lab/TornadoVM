@@ -26,7 +26,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -62,7 +62,7 @@ final class InterpreterProfiler {
 
     /** Whether device work is timed: the profiler is on and no capture is open. */
     boolean isProfiling() {
-        return TornadoOptions.isProfilerEnabled() && !executionGraphs.isCapturing();
+        return ProfilerActivation.isEnabled() && !executionGraphs.isCapturing();
     }
 
     /** Resolves a device event and waits for it, so that its timestamps can be read. */
@@ -123,7 +123,7 @@ final class InterpreterProfiler {
      * not wait on anything.
      */
     void accountAllocations(XPUDeviceBufferState[] objectStates, long allocationSize) {
-        if (TornadoOptions.isProfilerEnabled() && allocationSize > 0) {
+        if (ProfilerActivation.isEnabled() && allocationSize > 0) {
             for (XPUDeviceBufferState objectState : objectStates) {
                 profiler.addValueToMetric(ProfilerType.ALLOCATION_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().getAllocatedSize());
             }

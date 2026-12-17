@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.runtime.ffm.ROCmLibraries;
@@ -417,7 +418,7 @@ final class MIOpenNativeLib {
             if (status == MIOPEN_STATUS_SUCCESS) {
                 status = (int) INIT_CONVOLUTION_DESCRIPTOR.invokeExact(convDesc, MIOPEN_CONVOLUTION, pad, pad, stride, stride, 1, 1);
             }
-            if (status == MIOPEN_STATUS_SUCCESS && Boolean.getBoolean("tornado.cudnn.deterministic")) {
+            if (status == MIOPEN_STATUS_SUCCESS && LibraryFlags.CUDNN_DETERMINISTIC.get()) {
                 status = (int) SET_CONVOLUTION_ATTRIBUTE.invokeExact(convDesc, MIOPEN_CONVOLUTION_ATTRIB_DETERMINISTIC, 1);
             }
             MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);

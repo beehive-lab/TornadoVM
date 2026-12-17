@@ -162,7 +162,7 @@ public class TestCuDnn extends DnnLibraryTestBase {
      */
     @Test
     public void testConv2dStrictFp32() throws TornadoExecutionPlanException {
-        String previous = System.getProperty("tornado.cudnn.fp32Math");
+        String previous = System.getProperty("tornado.cudnn.fp32.math");
         CuDnn.setStrictFp32(true);
         try {
             final int n = 2, c = 256, h = 14, w = 14, k = 64, r = 3, s = 3, pad = 1, stride = 1;
@@ -264,9 +264,9 @@ public class TestCuDnn extends DnnLibraryTestBase {
             assertEquals(0.0, filterError, fp32Tolerance(n * outH * outW), "backward-filter convolution is not FP32-accurate");
         } finally {
             if (previous == null) {
-                System.clearProperty("tornado.cudnn.fp32Math");
+                System.clearProperty("tornado.cudnn.fp32.math");
             } else {
-                System.setProperty("tornado.cudnn.fp32Math", previous);
+                System.setProperty("tornado.cudnn.fp32.math", previous);
             }
         }
     }

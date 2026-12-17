@@ -22,6 +22,7 @@ package uk.ac.manchester.tornado.drivers.metal.mm;
 
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -65,7 +66,7 @@ public class MetalExternalDeviceBuffer implements XPUBuffer {
     }
 
     /** -Dtornado.mlx.async=true: library calls only encode GPU work and never read buffers on the CPU. */
-    private static final boolean ASYNC_LIBRARY_DISPATCH = Boolean.getBoolean("tornado.mlx.async");
+    private static final boolean ASYNC_LIBRARY_DISPATCH = LibraryFlags.MLX_ASYNC.get();
 
     private final MetalDeviceContextInterface deviceContext;
     private final TornadoNativeArray view;

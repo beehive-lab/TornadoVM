@@ -30,7 +30,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class HIPAtomicsBuffer implements XPUBuffer {
 
@@ -140,12 +139,7 @@ public class HIPAtomicsBuffer implements XPUBuffer {
 
     @Override
     public long deallocate() {
-        // Do not deallocate the global area for atomics by default since all
-        // atomics go to the same area
-        if (TornadoOptions.cleanUpAtomicsSpace()) {
-            deviceContext.getMemoryManager().deallocateAtomicRegion();
-            return HIPMemoryManager.atomicRegionSize();
-        }
+        // The atomics region is shared by every kernel on the device, so it lives as long as the device.
         return 0;
     }
 

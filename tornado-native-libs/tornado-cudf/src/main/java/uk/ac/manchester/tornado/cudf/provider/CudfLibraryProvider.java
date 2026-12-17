@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.cudf.provider;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.cudf.Cudf;
@@ -68,7 +69,7 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
      * another provider. Always true for RAPIDS libcudf and when the architecture is unknown.
      */
     public static boolean runsOnArchitecture(String architecture) {
-        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn("cudf", "libcudf.so", architecture);
+        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libcudf.so", architecture);
     }
 
     /** Whether the shim is the hipDF build, whose tasks run on HIP devices rather than CUDA ones. */
@@ -82,7 +83,7 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         // TornadoNativeStreamSupport
         TornadoVMBackendType backend = CudfNativeLib.isHipdf() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
         // -Dtornado.lib.tier=portable hands the library to the portable tiers on every device
-        if ("portable".equalsIgnoreCase(System.getProperty("tornado.lib.tier", ""))) {
+        if ("portable".equals(LibraryFlags.TIER.get())) {
             return false;
         }
         return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && CudfNativeLib.isAvailable()

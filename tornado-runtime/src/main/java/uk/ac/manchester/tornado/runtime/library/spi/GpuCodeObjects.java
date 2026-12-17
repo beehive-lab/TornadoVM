@@ -19,6 +19,9 @@
  */
 package uk.ac.manchester.tornado.runtime.library.spi;
 
+import uk.ac.manchester.tornado.api.options.Option;
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -67,14 +70,14 @@ public final class GpuCodeObjects {
      * {@code libcudf.so}) has code for the AMD GPU architecture {@code architecture} (for example
      * {@code gfx1201} or {@code gfx942:sramecc+:xnack-}). True when either is unknown.
      *
-     * @param name
-     *     short name for the override property {@code tornado.lib.<name>.gpuTargets}
+     * @param override
+     *     the option that names the library's architectures instead, such as {@code tornado.lib.cudf.gpu.targets}
      */
-    public static boolean runsOn(String name, String libraryFileName, String architecture) {
-        if (architecture == null || architecture.isBlank() || !Boolean.parseBoolean(System.getProperty("tornado.lib.gpuTargetCheck", "true"))) {
+    public static boolean runsOn(Option<String> override, String libraryFileName, String architecture) {
+        if (architecture == null || architecture.isBlank() || !LibraryFlags.GPU_TARGET_CHECK.get()) {
             return true;
         }
-        Set<String> targets = targets(name, libraryFileName);
+        Set<String> targets = targets(override, libraryFileName);
         return targets.isEmpty() || covers(targets, architecture);
     }
 
@@ -82,11 +85,11 @@ public final class GpuCodeObjects {
      * The AMD GPU architectures of the loaded library {@code libraryFileName}, from the override
      * property or the library file; empty when unknown.
      */
-    public static Set<String> targets(String name, String libraryFileName) {
-        String override = System.getProperty("tornado.lib." + name + ".gpuTargets");
-        if (override != null && !override.isBlank()) {
+    public static Set<String> targets(Option<String> override, String libraryFileName) {
+        String stated = override.find().orElse("");
+        if (!stated.isBlank()) {
             Set<String> targets = new LinkedHashSet<>();
-            Arrays.stream(override.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(targets::add);
+            Arrays.stream(stated.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(targets::add);
             return Collections.unmodifiableSet(targets);
         }
         Path path = loadedLibrary(libraryFileName);

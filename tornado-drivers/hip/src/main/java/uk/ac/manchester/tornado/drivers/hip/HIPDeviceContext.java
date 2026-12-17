@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.drivers.hip;
 
 import static uk.ac.manchester.tornado.drivers.hip.HIPCommandQueue.EMPTY_EVENT;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.EVENT_WINDOW;
 
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -37,6 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
@@ -47,10 +48,13 @@ import uk.ac.manchester.tornado.drivers.hip.power.HIPAMDPowerMetricHandler;
 import uk.ac.manchester.tornado.drivers.hip.runtime.HIPBufferProvider;
 import uk.ac.manchester.tornado.drivers.hip.runtime.HIPTornadoDevice;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class HIPDeviceContext implements HIPDeviceContextInterface {
+
+    /** Events kept per command queue before the oldest are reused. */
+    private static final int EVENT_WINDOW = 1024;
 
     private final HIPTargetDevice device;
 
@@ -87,7 +91,7 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
      * API. Device-wide rather than per-plan: it also drives the host-pin decision in
      * {@code allocate()}, and pinning is a property of the buffer, not of the plan using it.
      */
-    private volatile boolean stagedTransfersEnabled = TornadoOptions.ENABLE_STAGED_TRANSFERS;
+    private volatile boolean stagedTransfersEnabled = CudaFlags.STAGED_TRANSFERS.get();
     /** Guards the one-time warning emitted when concurrency is requested on hardware that cannot overlap. */
     private boolean warnedUnsupportedConcurrency;
     /** Per-plan single-instance role queues (H2D / D2H) used when intra-plan concurrency is enabled. */
@@ -99,7 +103,7 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
      * COMPUTE queue would serialise every kernel, which is why kernel/kernel overlap needs a pool.
      * Configurable via {@code -Dtornado.hip.compute.streams}; defaults to 4.
      */
-    private static final int COMPUTE_POOL_SIZE = Math.max(1, Integer.getInteger("tornado.hip.compute.streams", 4));
+    private static final int COMPUTE_POOL_SIZE = Math.max(1, HipFlags.COMPUTE_STREAMS.get());
     /** Per-plan COMPUTE stream pool, grown lazily up to {@link #COMPUTE_POOL_SIZE}. */
     private final Map<Long, List<HIPCommandQueue>> computePool = new ConcurrentHashMap<>();
     /** Per-plan round-robin cursor for assigning kernels to COMPUTE-pool streams. */
@@ -189,9 +193,6 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
     @Override
     public void sync(long executionPlanId) {
         HIPCommandQueue commandQueue = getCommandQueue(executionPlanId);
-        if (TornadoOptions.USE_SYNC_FLUSH) {
-            commandQueue.flush();
-        }
         // Join the plan's secondary queues (role + COMPUTE pool) into the default queue via
         // events, then host-sync ONCE: a hipStreamSynchronize per queue would serialise the
         // host against up to 7 queues per execution.
@@ -342,7 +343,7 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
         // bytecode) to push the CURRENT profiler state to the native layer: the profiler can be
         // enabled dynamically per plan (withProfiler), and per-op timing events are only worth
         // creating while it is active.
-        HIPCommandQueue.nativeEnableTiming(TornadoOptions.isProfilerEnabled());
+        HIPCommandQueue.nativeEnableTiming(ProfilerActivation.isEnabled());
         if (enabled && deviceSupportsIntraPlanConcurrency()) {
             intraPlanConcurrencyPlans.add(executionPlanId);
         } else {
@@ -518,8 +519,8 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
 
     private void ensureStagedRing() {
         if (stagedRingPtr == 0L) {
-            stagedChunkSize = TornadoOptions.STAGED_TRANSFER_CHUNK_SIZE;
-            stagedRingDepth = Math.max(2, TornadoOptions.STAGED_TRANSFER_RING_DEPTH);
+            stagedChunkSize = CudaFlags.STAGED_CHUNK_SIZE.get();
+            stagedRingDepth = Math.max(2, CudaFlags.STAGED_RING_DEPTH.get());
             // Pinned host memory belongs to the context current at allocation time.
             context.makeCurrent(getDeviceIndex());
             stagedRingPtr = HIPCommandQueue.hipHostMalloc(stagedChunkSize * stagedRingDepth);
@@ -567,7 +568,7 @@ public class HIPDeviceContext implements HIPDeviceContextInterface {
      * threads lifts the fill above the DMA rate so the transfer stays DMA-bound.
      */
     private void fillSlot(long dstPtr, long srcPtr, long bytes) {
-        int threads = TornadoOptions.STAGED_TRANSFER_FILL_THREADS;
+        int threads = CudaFlags.STAGED_FILL_THREADS.get();
         long minPerThread = 1 << 21;
         if (threads <= 1 || bytes < threads * minPerThread) {
             HIPCommandQueue.memcpyHostToHost(dstPtr, srcPtr, bytes);

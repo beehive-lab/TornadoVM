@@ -29,6 +29,7 @@ import java.lang.invoke.MethodHandle;
 
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
@@ -65,7 +66,7 @@ final class GpuDecompress {
 
     private static GpuDecompress load() {
         try {
-            String configured = System.getProperty("tornado.hipcomp.library", "");
+            String configured = LibraryFlags.HIPCOMP_LIBRARY.find().orElse("");
             // through tornado.runtime, which has native access: this module may not
             SymbolLookup lib = !configured.isEmpty() ? FFMSupport.loadLibrary(configured) : FFMSupport.loadBundledLibrary("libhipcomp.so", "libhipcomp.so.0");
             if (lib == null) {
