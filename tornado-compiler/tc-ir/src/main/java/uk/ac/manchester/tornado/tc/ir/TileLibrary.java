@@ -43,18 +43,30 @@ public final class TileLibrary {
     /** A projection of one result of a several-result routine: {@code tile.lib.get(results, index)}. */
     public static final String GET = "tile.lib.get";
 
-    /** A MathDx library: its header and its {@code .tilelib}. */
+    /**
+     * The first line of a kernel that calls MathDx Tile routines, followed by the library ids
+     * ({@code cusolverdx cufftdx}). Code generation writes it; the CUDA runtime reads it to link the
+     * libraries' tilelibs.
+     */
+    public static final String MARKER = "// tornado-mathdx-tilelibs: ";
+
+    /** The Java package of the TileContext API. */
+    private static final String TILE_API = "uk/ac/manchester/tornado/api/tile/";
+
+    /** A MathDx library: its header, its {@code .tilelib} and the TileContext class exposing it. */
     public enum Library {
-        CUSOLVERDX("cusolverdx", "cusolverdx_tile.hpp"), //
-        CUBLASDX("cublasdx", "cublasdx_tile.hpp"), //
-        CUFFTDX("cufftdx", "cufftdx_tile.hpp");
+        CUSOLVERDX("cusolverdx", "cusolverdx_tile.hpp", "TileSolver"), //
+        CUBLASDX("cublasdx", "cublasdx_tile.hpp", "TileBlas"), //
+        CUFFTDX("cufftdx", "cufftdx_tile.hpp", "TileFft");
 
         private final String id;
         private final String header;
+        private final String javaClass;
 
-        Library(String id, String header) {
+        Library(String id, String header, String javaClass) {
             this.id = id;
             this.header = header;
+            this.javaClass = javaClass;
         }
 
         /** The namespace prefix, the tilelib base name and the marker word: {@code cusolverdx}. */
@@ -65,39 +77,56 @@ public final class TileLibrary {
         public String header() {
             return header;
         }
+
+        /** JVM internal name of the Java class whose methods are this library's routines. */
+        public String javaClass() {
+            return TILE_API + javaClass;
+        }
     }
 
     /**
-     * A mode argument: the Java enum (constants in ordinal order) and the C++ tag of each constant.
-     * Tags are qualified by the routine's library namespace.
+     * A mode argument after the tile operands: how it is written in Java (an enum class, or an int)
+     * and in C++ (a tag in the routine's library namespace, chosen by the enum ordinal or the int).
      */
     public enum Mode {
-        FILL("lower", "upper"), //
-        SIDE("left", "right"), //
-        TRANSPOSE("no_trans", "trans"), //
-        DIAGONAL("non_unit", "unit"), //
-        PIVOT("partial_pivot", "no_pivot"), //
-        VECTORS("no_vectors", "all_vectors"), //
-        /** A transform axis (an int, not an enum): {@code axis<N>}. */
-        AXIS, //
+        FILL("FillMode", "lower", "upper"), //
+        SIDE("SideMode", "left", "right"), //
+        TRANSPOSE("TransposeMode", "no_trans", "trans"), //
+        DIAGONAL("DiagMode", "non_unit", "unit"), //
+        PIVOT("PivotMode", "partial_pivot", "no_pivot"), //
+        VECTORS("EigVectors", "no_vectors", "all_vectors"), //
         /** The spectrum layout of a real transform (cuFFTDx {@code full}, the only one so far). */
-        LAYOUT("full");
+        LAYOUT("FftLayout", "full"), //
+        /** A transform axis, a Java int: {@code axis<N>} for an axis of up to three complex dimensions. */
+        AXIS(null, 3, n -> "axis<" + n + ">");
 
-        /** Axes a transform can name: the complex rank is at most three. */
-        private static final int MAX_AXES = 3;
+        private final String javaEnum;
+        private final int count;
+        private final java.util.function.IntFunction<String> tag;
 
-        private final List<String> tags;
-
-        Mode(String... tags) {
-            this.tags = List.of(tags);
+        Mode(String javaEnum, String... tags) {
+            this(javaEnum, tags.length, List.of(tags)::get);
         }
 
-        public String tag(int ordinal) {
-            return this == AXIS ? "axis<" + ordinal + ">" : tags.get(ordinal);
+        Mode(String javaEnum, int count, java.util.function.IntFunction<String> tag) {
+            this.javaEnum = javaEnum;
+            this.count = count;
+            this.tag = tag;
         }
 
+        /** The C++ tag (unqualified) for enum ordinal or int {@code value}. */
+        public String tag(int value) {
+            return tag.apply(value);
+        }
+
+        /** How many values are valid, from 0. */
         public int count() {
-            return this == AXIS ? MAX_AXES : tags.size();
+            return count;
+        }
+
+        /** The parameter's JVM descriptor: the Java enum, or {@code I}. */
+        public String descriptor() {
+            return javaEnum == null ? "I" : "L" + TILE_API + javaEnum + ";";
         }
     }
 
@@ -115,10 +144,14 @@ public final class TileLibrary {
     }
 
     /**
-     * A routine: its intrinsic name, library, C++ function, tile operand count, modes and results.
+     * A routine: its intrinsic name, Java method, library, C++ function, operands and results.
      *
      * @param name
      *     intrinsic suffix (unique, also distinguishes overloads)
+     * @param java
+     *     the method of the library's Java class
+     * @param several
+     *     whether the Java method returns {@code TileResults} (several results) rather than a {@code Tile}
      * @param cpp
      *     the C++ function in {@code <library>::tiles}
      * @param tiles
@@ -128,9 +161,17 @@ public final class TileLibrary {
      * @param results
      *     the result rule
      */
-    public record Routine(String name, Library library, String cpp, int tiles, List<Mode> modes, Results results) {
+    public record Routine(String name, String java, boolean several, Library library, String cpp, int tiles, List<Mode> modes, Results results) {
         public String intrinsic() {
             return PREFIX + name;
+        }
+
+        /** The Java method this routine binds, as {@code owner.name(descriptor)return}: the frontend's method key. */
+        public String javaMethod() {
+            var tile = "L" + TILE_API + "Tile;";
+            var parameters = new StringBuilder(tile.repeat(tiles));
+            modes.forEach(m -> parameters.append(m.descriptor()));
+            return library.javaClass() + "." + java + "(" + parameters + ")" + (several ? "L" + TILE_API + "TileResults;" : tile);
         }
     }
 
@@ -140,16 +181,16 @@ public final class TileLibrary {
         var solver = Library.CUSOLVERDX;
         var blas = Library.CUBLASDX;
         // cuSolverDx: dense factorizations and solves (cusolverdx_tile.hpp).
-        add("cholesky_factor", solver, "cholesky_factor", 1, List.of(Mode.FILL), (t, m) -> List.of(same(t.get(0)), info(t.get(0))));
-        add("cholesky_solve", solver, "cholesky_solve", 2, List.of(Mode.FILL), (t, m) -> {
+        add("cholesky_factor", "choleskyFactor", true, solver, "cholesky_factor", 1, List.of(Mode.FILL), (t, m) -> List.of(same(t.get(0)), info(t.get(0))));
+        add("cholesky_solve", "choleskySolve", true, solver, "cholesky_solve", 2, List.of(Mode.FILL), (t, m) -> {
             requireSystem(t.get(0), t.get(1));
             return List.of(same(t.get(1)), info(t.get(0)));
         });
-        add("cholesky_solve_using_factor", solver, "cholesky_solve_using_factor", 2, List.of(Mode.FILL), (t, m) -> {
+        add("cholesky_solve_using_factor", "choleskySolveUsingFactor", false, solver, "cholesky_solve_using_factor", 2, List.of(Mode.FILL), (t, m) -> {
             requireSystem(t.get(0), t.get(1));
             return List.of(same(t.get(1)));
         });
-        add("lu_factor", solver, "lu_factor", 1, List.of(Mode.PIVOT), (t, m) -> {
+        add("lu_factor", "luFactor", true, solver, "lu_factor", 1, List.of(Mode.PIVOT), (t, m) -> {
             var a = t.get(0);
             requireMatrix(a);
             if (m.get(0) == 0) {
@@ -157,19 +198,19 @@ public final class TileLibrary {
             }
             return List.of(same(a), info(a));
         });
-        add("lu_solve", solver, "lu_solve", 2, List.of(Mode.PIVOT), (t, m) -> {
+        add("lu_solve", "luSolve", true, solver, "lu_solve", 2, List.of(Mode.PIVOT), (t, m) -> {
             requireSystem(t.get(0), t.get(1));
             return List.of(same(t.get(1)), info(t.get(0)));
         });
-        add("lu_solve_using_factor", solver, "lu_solve_using_factor", 3, List.of(), (t, m) -> {
+        add("lu_solve_using_factor", "luSolveUsingFactor", false, solver, "lu_solve_using_factor", 3, List.of(), (t, m) -> {
             requireSystem(t.get(0), t.get(2));
             return List.of(same(t.get(2)));
         });
-        add("lu_solve_using_factor_no_pivot", solver, "lu_solve_using_factor", 2, List.of(), (t, m) -> {
+        add("lu_solve_using_factor_no_pivot", "luSolveUsingFactor", false, solver, "lu_solve_using_factor", 2, List.of(), (t, m) -> {
             requireSystem(t.get(0), t.get(1));
             return List.of(same(t.get(1)));
         });
-        add("qr_factor", solver, "qr_factor", 1, List.of(), (t, m) -> {
+        add("qr_factor", "qrFactor", true, solver, "qr_factor", 1, List.of(), (t, m) -> {
             var a = t.get(0);
             requireMatrix(a);
             if (rows(a) < columns(a)) {
@@ -177,15 +218,15 @@ public final class TileLibrary {
             }
             return List.of(same(a), vector(a, a.dtype(), columns(a)));
         });
-        add("qr_generate_q", solver, "qr_generate_q", 2, List.of(), (t, m) -> {
+        add("qr_generate_q", "qrGenerateQ", false, solver, "qr_generate_q", 2, List.of(), (t, m) -> {
             requireMatrix(t.get(0));
             return List.of(same(t.get(0)));
         });
-        add("qr_multiply_by_q", solver, "qr_multiply_by_q", 3, List.of(Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
+        add("qr_multiply_by_q", "qrMultiplyByQ", false, solver, "qr_multiply_by_q", 3, List.of(Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
             requireMatrix(t.get(0));
             return List.of(same(t.get(2)));
         });
-        add("least_squares_solve", solver, "least_squares_solve", 2, List.of(Mode.TRANSPOSE), (t, m) -> {
+        add("least_squares_solve", "leastSquaresSolve", true, solver, "least_squares_solve", 2, List.of(Mode.TRANSPOSE), (t, m) -> {
             var a = t.get(0);
             var b = t.get(1);
             requireMatrix(a);
@@ -199,14 +240,14 @@ public final class TileLibrary {
             }
             return List.of(same(a), vector(a, a.dtype(), Math.min(m0, n0)), matrix(a, a.dtype(), transposed ? m0 : n0, k));
         });
-        add("eig_hermitian", solver, "eig_hermitian", 1, List.of(Mode.FILL, Mode.VECTORS), (t, m) -> {
+        add("eig_hermitian", "eigHermitian", true, solver, "eig_hermitian", 1, List.of(Mode.FILL, Mode.VECTORS), (t, m) -> {
             var a = t.get(0);
             requireSquare(a);
             var w = vector(a, a.dtype(), rows(a));
             return m.get(1) == 1 ? List.of(w, same(a), info(a)) : List.of(w, info(a));
         });
         // cuBLASDx: triangular solve and the triangle selectors (cublasdx_tile.hpp).
-        add("triangular_solve", blas, "triangular_solve", 2, List.of(Mode.FILL, Mode.DIAGONAL, Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
+        add("triangular_solve", "triangularSolve", false, blas, "triangular_solve", 2, List.of(Mode.FILL, Mode.DIAGONAL, Mode.SIDE, Mode.TRANSPOSE), (t, m) -> {
             var a = t.get(0);
             var b = t.get(1);
             requireSquare(a);
@@ -218,30 +259,30 @@ public final class TileLibrary {
             }
             return List.of(same(b));
         });
-        add("tril", blas, "tril", 1, List.of(), (t, m) -> {
+        add("tril", "tril", false, blas, "tril", 1, List.of(), (t, m) -> {
             requireMatrix(t.get(0));
             return List.of(same(t.get(0)));
         });
-        add("triu", blas, "triu", 1, List.of(), (t, m) -> {
+        add("triu", "triu", false, blas, "triu", 1, List.of(), (t, m) -> {
             requireMatrix(t.get(0));
             return List.of(same(t.get(0)));
         });
         // cuFFTDx (cufftdx_tile.hpp): complex values are a trailing axis of extent 2 (real, imaginary).
         var fft = Library.CUFFTDX;
         for (var name : List.of("fft", "ifft")) {
-            add(name, fft, name, 1, List.of(Mode.AXIS), (t, m) -> {
+            add(name, name, false, fft, name, 1, List.of(Mode.AXIS), (t, m) -> {
                 requireComplex(t.get(0), m.get(0));
                 return List.of(same(t.get(0)));
             });
         }
-        add("rfft", fft, "rfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
+        add("rfft", "rfft", false, fft, "rfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
             var real = t.get(0);
             requireAxis(real, real.shape().size(), m.get(0));
             var shape = new ArrayList<>(real.shape());
             shape.add(2);
             return List.of(new Result(real.dtype(), shape));
         });
-        add("irfft", fft, "irfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
+        add("irfft", "irfft", false, fft, "irfft", 1, List.of(Mode.AXIS, Mode.LAYOUT), (t, m) -> {
             var spectrum = t.get(0);
             requireComplex(spectrum, m.get(0));
             return List.of(new Result(spectrum.dtype(), spectrum.shape().subList(0, spectrum.shape().size() - 1)));
@@ -251,8 +292,8 @@ public final class TileLibrary {
     private TileLibrary() {
     }
 
-    private static void add(String name, Library library, String cpp, int tiles, List<Mode> modes, Results results) {
-        ROUTINES.put(name, new Routine(name, library, cpp, tiles, modes, results));
+    private static void add(String name, String java, boolean several, Library library, String cpp, int tiles, List<Mode> modes, Results results) {
+        ROUTINES.put(name, new Routine(name, java, several, library, cpp, tiles, modes, results));
     }
 
     /** The routine of intrinsic {@code intrinsic} ({@code tile.lib.<name>}), if it is one. */

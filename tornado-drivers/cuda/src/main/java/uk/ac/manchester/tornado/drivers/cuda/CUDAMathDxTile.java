@@ -32,6 +32,7 @@ import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 
 /**
  * The MathDx Tile package for tile kernels that call cuSolverDx or cuBLASDx routines
@@ -48,8 +49,8 @@ import uk.ac.manchester.tornado.api.options.CudaFlags;
  */
 public final class CUDAMathDxTile {
 
-    /** Must match the TC code generator's marker ({@code TileSpellings.MATHDX_MARKER}). */
-    static final String MARKER = "// tornado-mathdx-tilelibs: ";
+    /** The marker line the TC code generator writes ({@link TileLibrary#MARKER}). */
+    static final String MARKER = TileLibrary.MARKER;
 
     /**
      * The CUDA release each MathDx Tile release is built for (MathDx Tile 0.5.0 requires CUDA 13.5

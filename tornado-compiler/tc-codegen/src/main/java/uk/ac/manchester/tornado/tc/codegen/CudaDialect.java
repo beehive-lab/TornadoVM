@@ -25,7 +25,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
-import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect;
 
@@ -239,17 +238,7 @@ final class CudaDialect implements CDialect {
         var lines = new ArrayList<String>();
         if (features.contains(Feature.TILES)) {
             lines.add(TileSpellings.PRELUDE.strip());
-            var libraries = new ArrayList<TileLibrary.Library>();
-            if (features.contains(Feature.MATHDX_CUSOLVERDX)) {
-                libraries.add(TileLibrary.Library.CUSOLVERDX);
-            }
-            if (features.contains(Feature.MATHDX_CUBLASDX)) {
-                libraries.add(TileLibrary.Library.CUBLASDX);
-            }
-            if (features.contains(Feature.MATHDX_CUFFTDX)) {
-                libraries.add(TileLibrary.Library.CUFFTDX);
-            }
-            lines.addAll(TileSpellings.libraryPrelude(libraries));
+            lines.addAll(MathDxSpellings.prelude(features));
         }
         // cuda_fp8.h builds on cuda_fp16.h.
         if (features.contains(Feature.HALF) || features.contains(Feature.FP8)) {

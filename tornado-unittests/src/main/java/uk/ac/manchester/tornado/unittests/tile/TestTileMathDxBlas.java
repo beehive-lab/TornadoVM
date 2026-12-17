@@ -17,6 +17,9 @@
  */
 package uk.ac.manchester.tornado.unittests.tile;
 
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.copy;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.floats;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.plan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Random;
@@ -24,10 +27,8 @@ import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.common.TornadoFunctions;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
@@ -102,33 +103,21 @@ public class TestTileMathDxBlas extends TornadoTestBase {
         return a;
     }
 
-    private static FloatArray random(int count, Random random) {
-        var b = new FloatArray(count);
-        for (int i = 0; i < count; i++) {
-            b.set(i, random.nextFloat() - 0.5f);
-        }
-        return b;
-    }
 
     /** Runs {@code kernel} on the device and on the JVM and compares the two. */
     private void check(String name, TornadoFunctions.Task3<TileContext, FloatArray, FloatArray> kernel, int rows, int columns, long seed) throws TornadoExecutionPlanException {
         var random = new Random(seed);
         FloatArray a = triangular(random);
-        FloatArray b = random(rows * columns, random);
-        FloatArray jvm = new FloatArray(rows * columns);
-        for (int i = 0; i < rows * columns; i++) {
-            jvm.set(i, b.get(i));
-        }
+        FloatArray b = floats(MathDxTestSupport.random(rows * columns, random));
+        FloatArray jvm = copy(b);
         kernel.apply(new TileContext(), a, jvm);
 
-        WorkerGrid1D worker = new WorkerGrid1D(1);
-        worker.setLocalWork(1, 1, 1);
         TaskGraph graph = new TaskGraph(name) //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
                 .task("k", kernel, new TileContext(), a, b) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, b);
-        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-            plan.withGridScheduler(new GridScheduler(name + ".k", worker)).execute();
+        try (TornadoExecutionPlan plan = plan(graph, name + ".k", 1)) {
+            plan.execute();
         }
         for (int i = 0; i < rows * columns; i++) {
             assertEquals(jvm.get(i), b.get(i), 1e-4f, name + " x[" + i + "]");
@@ -158,17 +147,15 @@ public class TestTileMathDxBlas extends TornadoTestBase {
     @Test
     public void testTriangles() throws TornadoExecutionPlanException {
         var random = new Random(4305);
-        FloatArray a = random(N * K, random);
+        FloatArray a = floats(MathDxTestSupport.random(N * K, random));
         FloatArray lower = new FloatArray(N * K);
         FloatArray upper = new FloatArray(N * K);
-        WorkerGrid1D worker = new WorkerGrid1D(1);
-        worker.setLocalWork(1, 1, 1);
         TaskGraph graph = new TaskGraph("mdxTri") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, a) //
                 .task("k", TestTileMathDxBlas::triangles, new TileContext(), a, lower, upper) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, lower, upper);
-        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-            plan.withGridScheduler(new GridScheduler("mdxTri.k", worker)).execute();
+        try (TornadoExecutionPlan plan = plan(graph, "mdxTri.k", 1)) {
+            plan.execute();
         }
         for (int i = 0; i < N; i++) {
             for (int j = 0; j < K; j++) {

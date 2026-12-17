@@ -17,6 +17,10 @@
  */
 package uk.ac.manchester.tornado.unittests.tile;
 
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.floats;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.plan;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.random;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.relativeError;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,10 +29,8 @@ import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.tile.DType;
@@ -203,13 +205,6 @@ public class TestTileMathDxSolver extends TornadoTestBase {
         return a;
     }
 
-    private static double[] random(int count, Random random) {
-        var v = new double[count];
-        for (int i = 0; i < count; i++) {
-            v[i] = random.nextDouble() - 0.5;
-        }
-        return v;
-    }
 
     /** {@code (rows x inner) * (inner x columns)}, row-major. */
     private static double[] multiply(double[] a, double[] b, int rows, int inner, int columns) {
@@ -226,13 +221,6 @@ public class TestTileMathDxSolver extends TornadoTestBase {
         return c;
     }
 
-    private static FloatArray floats(double[] values) {
-        var array = new FloatArray(values.length);
-        for (int i = 0; i < values.length; i++) {
-            array.set(i, (float) values[i]);
-        }
-        return array;
-    }
 
     private static DoubleArray doubles(double[] values) {
         var array = new DoubleArray(values.length);
@@ -242,21 +230,7 @@ public class TestTileMathDxSolver extends TornadoTestBase {
         return array;
     }
 
-    private static double relativeError(FloatArray actual, double[] expected) {
-        double error = 0;
-        double norm = 0;
-        for (int i = 0; i < expected.length; i++) {
-            error += (actual.get(i) - expected[i]) * (actual.get(i) - expected[i]);
-            norm += expected[i] * expected[i];
-        }
-        return Math.sqrt(error / norm);
-    }
 
-    private static TornadoExecutionPlan plan(TaskGraph graph, String task, int blocks) {
-        WorkerGrid1D worker = new WorkerGrid1D(blocks);
-        worker.setLocalWork(1, 1, 1);
-        return new TornadoExecutionPlan(graph.snapshot()).withGridScheduler(new GridScheduler(task, worker));
-    }
 
     // -------------------------------------------------------------------------------------
     // Tests

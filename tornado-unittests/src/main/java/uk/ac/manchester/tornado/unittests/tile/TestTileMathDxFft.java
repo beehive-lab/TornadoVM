@@ -17,6 +17,9 @@
  */
 package uk.ac.manchester.tornado.unittests.tile;
 
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.plan;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.randomFloats;
+import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.relativeMaxError;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Random;
@@ -24,10 +27,8 @@ import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.tile.FftLayout;
@@ -125,31 +126,7 @@ public class TestTileMathDxFft extends TornadoTestBase {
     // Helpers
     // -------------------------------------------------------------------------------------
 
-    private static FloatArray random(int count, long seed) {
-        var random = new Random(seed);
-        var a = new FloatArray(count);
-        for (int i = 0; i < count; i++) {
-            a.set(i, random.nextFloat() - 0.5f);
-        }
-        return a;
-    }
 
-    private static TornadoExecutionPlan plan(TaskGraph graph, String task, int blocks) {
-        WorkerGrid1D worker = new WorkerGrid1D(blocks);
-        worker.setLocalWork(1, 1, 1);
-        return new TornadoExecutionPlan(graph.snapshot()).withGridScheduler(new GridScheduler(task, worker));
-    }
-
-    /** Largest |expected - actual| relative to the largest |expected|. */
-    private static double relativeMaxError(FloatArray expected, FloatArray actual) {
-        double scale = 0;
-        double error = 0;
-        for (int i = 0; i < expected.getSize(); i++) {
-            scale = Math.max(scale, Math.abs(expected.get(i)));
-            error = Math.max(error, Math.abs(expected.get(i) - actual.get(i)));
-        }
-        return error / scale;
-    }
 
     // -------------------------------------------------------------------------------------
     // Tests
@@ -194,7 +171,7 @@ public class TestTileMathDxFft extends TornadoTestBase {
 
     @Test
     public void testComplexRoundTrip() throws TornadoExecutionPlanException {
-        FloatArray data = random(LINES * LINE * 2, 4401);
+        FloatArray data = randomFloats(LINES * LINE * 2, 4401);
         FloatArray spectrum = new FloatArray(LINES * LINE * 2);
         FloatArray back = new FloatArray(LINES * LINE * 2);
         TaskGraph graph = new TaskGraph("mdxFft") //
@@ -234,7 +211,7 @@ public class TestTileMathDxFft extends TornadoTestBase {
 
     @Test
     public void testRealAndImaginaryPlanes() throws TornadoExecutionPlanException {
-        FloatArray data = random(LINES * LINE * 2, 4403);
+        FloatArray data = randomFloats(LINES * LINE * 2, 4403);
         FloatArray real = new FloatArray(LINES * LINE);
         FloatArray imaginary = new FloatArray(LINES * LINE);
         TaskGraph graph = new TaskGraph("mdxPlanes") //
@@ -253,7 +230,7 @@ public class TestTileMathDxFft extends TornadoTestBase {
 
     @Test
     public void testLargeRealFftWithWorkerWarpHint() throws TornadoExecutionPlanException {
-        FloatArray data = random(LARGE, 4404);
+        FloatArray data = randomFloats(LARGE, 4404);
         FloatArray spectrum = new FloatArray(LARGE * 2);
         TaskGraph graph = new TaskGraph("mdxFftLarge") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, data) //

@@ -674,58 +674,26 @@ final class Bindings {
     }
 
     /**
-     * MathDx Tile routines ({@link TileLibrary}): {@code tc.solver()} and {@code tc.blas()} are the
-     * context itself, their methods {@code tile.lib.*} intrinsics with tile operands then mode ordinals.
-     * A routine with several results is a {@code TileResults} value read by {@code tile.lib.get}.
+     * MathDx Tile routines, all from the {@link TileLibrary} table: {@code tc.solver()}, {@code tc.blas()}
+     * and {@code tc.fft()} are the context itself, and their methods are {@code tile.lib.*} intrinsics with
+     * tile operands then modes. A routine with several results is a {@code TileResults} value read by
+     * {@code tile.lib.get}.
      */
     private static void registerTileLibraries(String ctx, String tile) {
-        var solver = TILE_API + "TileSolver";
-        var blas = TILE_API + "TileBlas";
-        var results = "L" + TILE_API + "TileResults;";
-        METHODS.put(ctx + "solver()L" + solver + ";", new Identity());
-        METHODS.put(ctx + "blas()L" + blas + ";", new Identity());
-        var fftClass = TILE_API + "TileFft";
-        METHODS.put(ctx + "fft()L" + fftClass + ";", new Identity());
-        var layout = "L" + TILE_API + "FftLayout;";
-        var fill = "L" + TILE_API + "FillMode;";
-        var side = "L" + TILE_API + "SideMode;";
-        var transpose = "L" + TILE_API + "TransposeMode;";
-        var diag = "L" + TILE_API + "DiagMode;";
-        var pivot = "L" + TILE_API + "PivotMode;";
-        var vectors = "L" + TILE_API + "EigVectors;";
-        var s = solver + ".";
-        var b = blas + ".";
-        // Java method descriptor -> routine name in TileLibrary.
-        var routines = new java.util.LinkedHashMap<String, String>();
-        routines.put(s + "choleskyFactor(" + tile + fill + ")" + results, "cholesky_factor");
-        routines.put(s + "choleskySolve(" + tile + tile + fill + ")" + results, "cholesky_solve");
-        routines.put(s + "choleskySolveUsingFactor(" + tile + tile + fill + ")" + tile, "cholesky_solve_using_factor");
-        routines.put(s + "luFactor(" + tile + pivot + ")" + results, "lu_factor");
-        routines.put(s + "luSolve(" + tile + tile + pivot + ")" + results, "lu_solve");
-        routines.put(s + "luSolveUsingFactor(" + tile + tile + tile + ")" + tile, "lu_solve_using_factor");
-        routines.put(s + "luSolveUsingFactor(" + tile + tile + ")" + tile, "lu_solve_using_factor_no_pivot");
-        routines.put(s + "qrFactor(" + tile + ")" + results, "qr_factor");
-        routines.put(s + "qrGenerateQ(" + tile + tile + ")" + tile, "qr_generate_q");
-        routines.put(s + "qrMultiplyByQ(" + tile + tile + tile + side + transpose + ")" + tile, "qr_multiply_by_q");
-        routines.put(s + "leastSquaresSolve(" + tile + tile + transpose + ")" + results, "least_squares_solve");
-        routines.put(s + "eigHermitian(" + tile + fill + vectors + ")" + results, "eig_hermitian");
-        routines.put(b + "triangularSolve(" + tile + tile + fill + diag + side + transpose + ")" + tile, "triangular_solve");
-        routines.put(b + "tril(" + tile + ")" + tile, "tril");
-        routines.put(b + "triu(" + tile + ")" + tile, "triu");
-        var f = fftClass + ".";
-        routines.put(f + "fft(" + tile + "I)" + tile, "fft");
-        routines.put(f + "ifft(" + tile + "I)" + tile, "ifft");
-        routines.put(f + "rfft(" + tile + "I" + layout + ")" + tile, "rfft");
-        routines.put(f + "irfft(" + tile + "I" + layout + ")" + tile, "irfft");
-        routines.forEach((method, routine) -> {
-            if (TileLibrary.routine(TileLibrary.PREFIX + routine).isEmpty()) {
-                throw new IllegalStateException("no MathDx routine " + routine);
-            }
-            var type = method.endsWith(results) ? ApiTypes.TILE_RESULTS : ApiTypes.TILE;
-            METHODS.put(method, new Intrinsic(TileLibrary.PREFIX + routine, type));
-        });
+        for (var library : TileLibrary.Library.values()) {
+            // tc.solver(), tc.blas(), tc.fft(): the context itself, so their methods' receiver is dropped.
+            var accessor = switch (library) {
+                case CUSOLVERDX -> "solver";
+                case CUBLASDX -> "blas";
+                case CUFFTDX -> "fft";
+            };
+            METHODS.put(ctx + accessor + "()L" + library.javaClass() + ";", new Identity());
+        }
+        for (var routine : TileLibrary.routines()) {
+            METHODS.put(routine.javaMethod(), new Intrinsic(routine.intrinsic(), routine.several() ? ApiTypes.TILE_RESULTS : ApiTypes.TILE));
+        }
         METHODS.put(TILE_API + "TileResults.get(I)" + tile, new ReceiverIntrinsic(TileLibrary.GET, ApiTypes.TILE));
-        METHODS.put(f + "complexMul(" + tile + tile + ")" + tile, new Intrinsic("tile.complex_mul", ApiTypes.TILE));
+        METHODS.put(TileLibrary.Library.CUFFTDX.javaClass() + ".complexMul(" + tile + tile + ")" + tile, new Intrinsic("tile.complex_mul", ApiTypes.TILE));
     }
 
     /** A vector collection ({@code VectorFloat2}, ...): its element type and the lanes per element. */

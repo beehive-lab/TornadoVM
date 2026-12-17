@@ -2048,11 +2048,7 @@ public final class CEmitter {
         features.add(CDialect.Feature.TILES);
         f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
             if (i.opcode() instanceof Opcode.Intrinsic(var name)) {
-                TileLibrary.routine(name).ifPresent(r -> features.add(switch (r.library()) {
-                    case CUSOLVERDX -> CDialect.Feature.MATHDX_CUSOLVERDX;
-                    case CUBLASDX -> CDialect.Feature.MATHDX_CUBLASDX;
-                    case CUFFTDX -> CDialect.Feature.MATHDX_CUFFTDX;
-                }));
+                TileLibrary.routine(name).ifPresent(r -> features.add(MathDxSpellings.feature(r.library())));
             }
             if (i.type() instanceof Type.TileType t) {
                 switch (t.dtype()) {
