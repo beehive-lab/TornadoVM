@@ -42,8 +42,8 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
  * cuFFTDx transforms called from tile kernels through MathDx Tile ({@code TileContext.fft()}). The
- * convolution and the mixed-precision transform follow NVIDIA's fft_convolution_1d and mixed_precision_fft_1d
- * samples (CUDALibrarySamples MathDx/Tile); the other
+ * convolutions and the mixed-precision transform follow NVIDIA's fft_convolution_1d, fft_convolution_3d,
+ * fft_convolution_3d_real and mixed_precision_fft_1d samples (CUDALibrarySamples MathDx/Tile); the other
  * tests check the transforms against the JVM execution of the same kernel (a direct DFT).
  *
  * <pre>
@@ -110,6 +110,36 @@ public class TestTileMathDxFft extends TornadoTestBase {
         Tile spectrum = tc.fft().fft(dv.load(0, 0, 0), 1);
         rv.store(tc.extract(spectrum, LINES, LINE, 1, 0, 0, 0), 0, 0, 0);
         iv.store(tc.extract(spectrum, LINES, LINE, 1, 0, 0, 1), 0, 0, 0);
+    }
+
+    private static final int CUBE = 8;
+    private static final int CUBE_SIGNAL = 4;
+    private static final int CUBE_FILTER = 5;
+
+    /**
+     * The fft_convolution_3d sample: an 8 x 8 x 8 complex convolution in one kernel, on one rank-4 tile
+     * {@code (8, 8, 8, 2)}. The axis is a compile-time constant (a tile type depends on it), so the three axes
+     * are written out.
+     */
+    public static void convolution3D(TileContext tc, FloatArray signal, FloatArray filter, FloatArray output) {
+        PartitionView sv = tc.partition(tc.view(signal, CUBE, CUBE, CUBE, 2), CUBE, CUBE, CUBE, 2);
+        PartitionView fv = tc.partition(tc.view(filter, CUBE, CUBE, CUBE, 2), CUBE, CUBE, CUBE, 2);
+        PartitionView ov = tc.partition(tc.view(output, CUBE, CUBE, CUBE, 2), CUBE, CUBE, CUBE, 2);
+        Tile s = tc.fft().fft(tc.fft().fft(tc.fft().fft(sv.load(0, 0, 0, 0), 0), 1), 2);
+        Tile f = tc.fft().fft(tc.fft().fft(tc.fft().fft(fv.load(0, 0, 0, 0), 0), 1), 2);
+        Tile result = tc.fft().ifft(tc.fft().ifft(tc.fft().ifft(tc.fft().complexMul(s, f), 0), 1), 2);
+        ov.store(tc.mul(result, 1.0 / (CUBE * CUBE * CUBE)), 0, 0, 0, 0);
+    }
+
+    /** The fft_convolution_3d_real sample: real 8^3 volumes, rfft along axis 0, then complex FFTs along the others. */
+    public static void convolution3DReal(TileContext tc, FloatArray signal, FloatArray filter, FloatArray output) {
+        PartitionView sv = tc.partition(tc.view(signal, CUBE, CUBE, CUBE), CUBE, CUBE, CUBE);
+        PartitionView fv = tc.partition(tc.view(filter, CUBE, CUBE, CUBE), CUBE, CUBE, CUBE);
+        PartitionView ov = tc.partition(tc.view(output, CUBE, CUBE, CUBE), CUBE, CUBE, CUBE);
+        Tile s = tc.fft().fft(tc.fft().fft(tc.fft().rfft(sv.load(0, 0, 0), 0, FftLayout.FULL), 1), 2);
+        Tile f = tc.fft().fft(tc.fft().fft(tc.fft().rfft(fv.load(0, 0, 0), 0, FftLayout.FULL), 1), 2);
+        Tile result = tc.fft().ifft(tc.fft().ifft(tc.fft().complexMul(s, f), 2), 1);
+        ov.store(tc.mul(tc.fft().irfft(result, 0, FftLayout.FULL), 1.0 / (CUBE * CUBE * CUBE)), 0, 0, 0);
     }
 
     /** The mixed_precision_fft_1d sample: float data in and out, the transform in double. */
@@ -236,6 +266,97 @@ public class TestTileMathDxFft extends TornadoTestBase {
         planes(new TileContext(), data, realJvm, imaginaryJvm);
         assertEquals(0.0, relativeMaxError(realJvm, real), 1e-5, "real plane");
         assertEquals(0.0, relativeMaxError(imaginaryJvm, imaginary), 1e-5, "imaginary plane");
+    }
+
+    /** A 3-D signal (4^3) and filter (5^3) zero-padded into 8^3 volumes, real or complex (interleaved, imaginary zero). */
+    private record Volumes(double[] signal, double[] filter, FloatArray paddedSignal, FloatArray paddedFilter) {
+
+        static Volumes random(long seed, boolean complex) {
+            var random = new Random(seed);
+            int width = complex ? 2 : 1;
+            var signalValues = new double[CUBE_SIGNAL * CUBE_SIGNAL * CUBE_SIGNAL];
+            var filterValues = new double[CUBE_FILTER * CUBE_FILTER * CUBE_FILTER];
+            FloatArray s = new FloatArray(CUBE * CUBE * CUBE * width);
+            FloatArray f = new FloatArray(CUBE * CUBE * CUBE * width);
+            fill(random, signalValues, s, CUBE_SIGNAL, width);
+            fill(random, filterValues, f, CUBE_FILTER, width);
+            return new Volumes(signalValues, filterValues, s, f);
+        }
+
+        private static void fill(Random random, double[] values, FloatArray padded, int extent, int width) {
+            for (int i = 0; i < extent; i++) {
+                for (int j = 0; j < extent; j++) {
+                    for (int k = 0; k < extent; k++) {
+                        double v = random.nextDouble() - 0.5;
+                        values[(i * extent + j) * extent + k] = v;
+                        padded.set(width * ((i * CUBE + j) * CUBE + k), (float) v);
+                    }
+                }
+            }
+        }
+
+        /** The direct linear convolution at (i, j, k): 4 + 5 - 1 = 8 per axis, so it fits the cube without wrapping. */
+        double convolution(int i, int j, int k) {
+            double sum = 0;
+            for (int a = 0; a < CUBE_FILTER; a++) {
+                for (int b = 0; b < CUBE_FILTER; b++) {
+                    for (int c = 0; c < CUBE_FILTER; c++) {
+                        int si = i - a;
+                        int sj = j - b;
+                        int sk = k - c;
+                        if (si >= 0 && si < CUBE_SIGNAL && sj >= 0 && sj < CUBE_SIGNAL && sk >= 0 && sk < CUBE_SIGNAL) {
+                            sum += signal[(si * CUBE_SIGNAL + sj) * CUBE_SIGNAL + sk] * filter[(a * CUBE_FILTER + b) * CUBE_FILTER + c];
+                        }
+                    }
+                }
+            }
+            return sum;
+        }
+
+        /** Worst |result - convolution| relative to the largest convolution value; a complex result's imaginary part must be zero. */
+        double relativeError(FloatArray result, boolean complex) {
+            int width = complex ? 2 : 1;
+            double worst = 0;
+            double scale = 0;
+            for (int i = 0; i < CUBE; i++) {
+                for (int j = 0; j < CUBE; j++) {
+                    for (int k = 0; k < CUBE; k++) {
+                        double expected = convolution(i, j, k);
+                        int at = width * ((i * CUBE + j) * CUBE + k);
+                        scale = Math.max(scale, Math.abs(expected));
+                        worst = Math.max(worst, Math.abs(expected - result.get(at)));
+                        if (complex) {
+                            worst = Math.max(worst, Math.abs(result.get(at + 1)));
+                        }
+                    }
+                }
+            }
+            return worst / scale;
+        }
+    }
+
+    private static double convolve3D(boolean complex, long seed) throws TornadoExecutionPlanException {
+        var volumes = Volumes.random(seed, complex);
+        FloatArray output = new FloatArray(CUBE * CUBE * CUBE * (complex ? 2 : 1));
+        String name = complex ? "mdxConv3" : "mdxConv3r";
+        var graph = new TaskGraph(name).transferToDevice(DataTransferMode.EVERY_EXECUTION, volumes.paddedSignal(), volumes.paddedFilter());
+        graph = complex ? graph.task("k", TestTileMathDxFft::convolution3D, new TileContext(), volumes.paddedSignal(), volumes.paddedFilter(), output)
+                : graph.task("k", TestTileMathDxFft::convolution3DReal, new TileContext(), volumes.paddedSignal(), volumes.paddedFilter(), output);
+        graph.transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan plan = plan(graph, name + ".k", 1)) {
+            plan.execute();
+        }
+        return volumes.relativeError(output, complex);
+    }
+
+    @Test
+    public void testConvolution3D() throws TornadoExecutionPlanException {
+        assertEquals(0.0, convolve3D(true, 4406), 1e-5, "complex 3-D convolution vs direct linear convolution");
+    }
+
+    @Test
+    public void testConvolution3DReal() throws TornadoExecutionPlanException {
+        assertEquals(0.0, convolve3D(false, 4407), 1e-5, "real 3-D convolution vs direct linear convolution");
     }
 
     @Test

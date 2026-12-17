@@ -152,6 +152,55 @@ public final class PartitionView {
         store3D(tile, blockX, blockY, blockZ, true);
     }
 
+    /** Loads one tile from a rank-4 view, for example a 3-D complex volume. */
+    public Tile load(int block0, int block1, int block2, int block3) {
+        return loadAny(new int[] { block0, block1, block2, block3 }, false);
+    }
+
+    public Tile loadMasked(int block0, int block1, int block2, int block3) {
+        return loadAny(new int[] { block0, block1, block2, block3 }, true);
+    }
+
+    public void store(Tile tile, int block0, int block1, int block2, int block3) {
+        storeAny(tile, new int[] { block0, block1, block2, block3 }, false);
+    }
+
+    public void storeMasked(Tile tile, int block0, int block1, int block2, int block3) {
+        storeAny(tile, new int[] { block0, block1, block2, block3 }, true);
+    }
+
+    /** Row-major position {@code element} of the tile, as per-axis indices. */
+    private int[] within(int element) {
+        int[] index = new int[tileShape.length];
+        for (int axis = tileShape.length - 1; axis >= 0; axis--) {
+            index[axis] = element % tileShape[axis];
+            element /= tileShape[axis];
+        }
+        return index;
+    }
+
+    private Tile loadAny(int[] blocks, boolean masked) {
+        checkRank(blocks.length);
+        Tile tile = Tile.allocate(view.getDType(), tileShape);
+        for (int element = 0; element < tile.getElementCount(); element++) {
+            int linear = linearIndex(blocks, within(element), masked);
+            if (linear >= 0) {
+                tile.getData()[element] = view.readLinear(linear);
+            }
+        }
+        return tile;
+    }
+
+    private void storeAny(Tile tile, int[] blocks, boolean masked) {
+        checkRank(blocks.length);
+        for (int element = 0; element < tile.getElementCount(); element++) {
+            int linear = linearIndex(blocks, within(element), masked);
+            if (linear >= 0) {
+                view.writeLinear(linear, tile.getData()[element]);
+            }
+        }
+    }
+
     private Tile load3D(int blockX, int blockY, int blockZ, boolean masked) {
         checkRank(3);
         Tile tile = Tile.allocate(view.getDType(), tileShape);

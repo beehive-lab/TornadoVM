@@ -326,6 +326,34 @@ public class TileContext {
     }
 
     /**
+     * A rank-4 view, for example a 3-D complex volume {@code (d0, d1, d2, 2)} whose trailing axis holds
+     * (real, imaginary), as the MathDx Tile 3-D FFTs take it.
+     */
+    public TensorView view(FloatArray array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.F32, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    public TensorView view(HalfFloatArray array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.F16, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    public TensorView view(BFloat16Array array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.BF16, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    public TensorView view(IntArray array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.S32, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    public TensorView view(Int8Array array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.S8, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    public TensorView view(DoubleArray array, int extent0, int extent1, int extent2, int extent3) {
+        return new TensorView(array, DType.F64, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
+    /**
      * A rank-2 view with a row pitch and a starting offset, rather than a contiguous one.
      *
      * <p>
@@ -432,6 +460,14 @@ public class TileContext {
         checkShape(tile1);
         checkShape(tile2);
         return new PartitionView(view, new int[] { tile0, tile1, tile2 });
+    }
+
+    public PartitionView partition(TensorView view, int tile0, int tile1, int tile2, int tile3) {
+        checkShape(tile0);
+        checkShape(tile1);
+        checkShape(tile2);
+        checkShape(tile3);
+        return new PartitionView(view, new int[] { tile0, tile1, tile2, tile3 });
     }
 
     // -------------------------------------------------------------------------------------
@@ -1114,6 +1150,10 @@ public class TileContext {
         return reshapeTo(a, new int[] { extent0, extent1, extent2 });
     }
 
+    public Tile reshape(Tile a, int extent0, int extent1, int extent2, int extent3) {
+        return reshapeTo(a, new int[] { extent0, extent1, extent2, extent3 });
+    }
+
     private Tile reshapeTo(Tile a, int[] target) {
         int size = 1;
         for (int dimension : target) {
@@ -1156,6 +1196,11 @@ public class TileContext {
      */
     public Tile extract(Tile a, int extent0, int extent1, int extent2, int block0, int block1, int block2) {
         return extractFrom(a, new int[] { extent0, extent1, extent2 }, new int[] { block0, block1, block2 });
+    }
+
+    /** Rank-4 form of {@link #extract(Tile, int, int, int, int, int, int)}. */
+    public Tile extract(Tile a, int extent0, int extent1, int extent2, int extent3, int block0, int block1, int block2, int block3) {
+        return extractFrom(a, new int[] { extent0, extent1, extent2, extent3 }, new int[] { block0, block1, block2, block3 });
     }
 
     private Tile extractFrom(Tile a, int[] shape, int[] blockIndices) {

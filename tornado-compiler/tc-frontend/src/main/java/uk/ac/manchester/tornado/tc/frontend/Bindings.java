@@ -590,7 +590,7 @@ final class Bindings {
         views.forEach((array, element) -> {
             var a = "L" + ARRAYS + array + ";";
             // One to three extents; ByteArray views have no three-extent form.
-            for (var dims : array.equals("ByteArray") ? List.of("I", "II") : List.of("I", "II", "III")) {
+            for (var dims : array.equals("ByteArray") ? List.of("I", "II") : List.of("I", "II", "III", "IIII")) {
                 METHODS.put(ctx + "view(" + a + dims + ")" + view, new Intrinsic("tile.view", viewType, Immediates.of("elem", element)));
             }
             METHODS.put(ctx + "viewStrided(" + a + "IIII)" + view, new Intrinsic("tile.view_strided", viewType, Immediates.of("elem", element)));
@@ -598,7 +598,7 @@ final class Bindings {
         METHODS.put(ctx + "viewStrided(L" + ARRAYS + "ByteArray;" + dtype + "IIII)" + view, new Intrinsic("tile.view_strided", viewType));
         METHODS.put(ctx + "view(L" + ARRAYS + "FP8Array;" + dtype + "I)" + view, new Intrinsic("tile.view", viewType));
         METHODS.put(ctx + "view(L" + ARRAYS + "FP8Array;" + dtype + "II)" + view, new Intrinsic("tile.view", viewType));
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(ctx + "partition(" + view + dims + ")" + partition, new Intrinsic("tile.partition", partitionType));
         }
         for (var dims : List.of("I", "II")) {
@@ -608,12 +608,13 @@ final class Bindings {
             METHODS.put(ctx + "iota(" + dtype + dims + ")" + tile, new Intrinsic("tile.iota", tileType));
             METHODS.put(ctx + "broadcast(" + tile + dims + ")" + tile, new Intrinsic("tile.broadcast", tileType));
         }
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(ctx + "reshape(" + tile + dims + ")" + tile, new Intrinsic("tile.reshape", tileType));
         }
         METHODS.put(ctx + "extract(" + tile + "II)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 1)));
         METHODS.put(ctx + "extract(" + tile + "IIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 2)));
         METHODS.put(ctx + "extract(" + tile + "IIIIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 3)));
+        METHODS.put(ctx + "extract(" + tile + "IIIIIIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 4)));
         var tt = "(" + tile + tile + ")" + tile;
         for (var op : List.of("add", "sub", "mul", "div", "bitwiseAnd", "bitwiseOr", "bitwiseXor", "shiftLeft", "shiftRight", "maximum", "minimum", "atan2", "pow", "remainder",
                 "floorDiv", "ceilDiv", "mulhi", "logicalAnd", "logicalOr", "matmul")) {
@@ -658,7 +659,7 @@ final class Bindings {
         METHODS.put(ctx + "hintOccupancy(I)V", new Intrinsic("tile.hint", Type.VOID, Immediates.of("key", "occupancy")));
         registerTileLibraries(ctx, tile);
         var pv = TILE_API + "PartitionView.";
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(pv + "load(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load", tileType));
             METHODS.put(pv + "loadMasked(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load_masked", tileType));
             METHODS.put(pv + "store(" + tile + dims + ")V", new ReceiverIntrinsic("tile.store", Type.VOID));

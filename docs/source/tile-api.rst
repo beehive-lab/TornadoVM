@@ -412,7 +412,8 @@ and ``getElementOffset``/``getRowStride`` for a strided view;
 Rank support at a glance
 ========================
 
-Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithmetic stays rank 2.
+Rank coverage is deliberately uneven: ranks 3 and 4 exist for *addressing* (a batch or head dimension, or a
+3-D complex volume ``(d0, d1, d2, 2)`` for the MathDx FFTs), and arithmetic stays rank 2.
 
 .. list-table::
    :widths: 50 50
@@ -420,8 +421,8 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
 
    * - Ranks
      - Operations
-   * - 1, 2, 3
-     - ``view`` (except fp8), ``partition``, ``load``, ``loadMasked``, ``store``,
+   * - 1, 2, 3, 4
+     - ``view`` (except fp8 and ``ByteArray``), ``partition``, ``load``, ``loadMasked``, ``store``,
        ``storeMasked``, ``reshape``, ``extract``, ``concat``
    * - 1, 2
      - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, fp8 ``view``
@@ -867,6 +868,9 @@ in the generated kernel (``--printKernel`` shows it).
 (real, imaginary), and ``tc.extract(t, d0, d1, 1, 0, 0, 0)`` / ``(..., 0, 0, 1)`` take its real and
 imaginary planes. A transform runs along one of one to three complex axes and over every line along
 the others, so ``fft(x, 1)`` on ``(B, N, 2)`` is ``B`` length-``N`` FFTs. Transforms are unnormalised.
+The axis (like every mode argument) must be a compile-time constant: a loop over the axes is rejected
+with ``TC-E3401``, so write the calls out, as ``fft(fft(fft(x, 0), 1), 2)`` for a 3-D transform of a
+rank-4 ``(d0, d1, d2, 2)`` tile.
 The CTA size matters: tileiras picks an implementation for the worker-warp count, and large transforms
 need more warps. On sm_89 a 16384-point ``rfft`` fails to compile ("failed to compile Tile IR
 program") with the default or 4 warps and compiles with ``tc.hintWorkerWarps(8)``. For small batched
