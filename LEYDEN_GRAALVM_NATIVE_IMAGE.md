@@ -110,7 +110,7 @@ The argfile has 4 flag lines and is the same on every JDK the SDK supports. For 
 
 ```
 -server
---module-path .:$TORNADOVM_HOME/share/java/tornado
+--module-path $TORNADOVM_HOME/share/java/tornado
 --enable-native-access=tornado.runtime
 --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...
 ```

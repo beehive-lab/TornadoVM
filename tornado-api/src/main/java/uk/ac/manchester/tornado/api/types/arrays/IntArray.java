@@ -145,8 +145,8 @@ public final class IntArray extends TornadoNativeArray {
      * segment's size in elements. The segment must outlive the array.
      *
      * @throws IllegalArgumentException
-     *         if the segment is not native, is read-only, is not aligned to the element size, or is not a whole
-     *         number of elements
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements
      */
     public static IntArray wrap(MemorySegment segment) {
         return new IntArray(checkWrappable(segment, INT_BYTES));

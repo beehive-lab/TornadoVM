@@ -57,6 +57,7 @@ import uk.ac.manchester.tornado.api.options.MetalFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.ProfilerFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.memory.HostMemory;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -1612,6 +1613,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (isANumber(functionParameter) && !isAtomic(functionParameter)) {
                 throw new TornadoRuntimeException("[ERROR] Scalar value used as output. Use an array or a vector-type instead");
             }
+            HostMemory.checkWritable(functionParameter);
 
             if (mode != DataTransferMode.UNDER_DEMAND) {
                 streamOutObjects.add(functionParameter);

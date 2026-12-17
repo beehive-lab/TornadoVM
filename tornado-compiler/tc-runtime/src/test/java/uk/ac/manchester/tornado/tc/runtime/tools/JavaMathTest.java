@@ -140,9 +140,9 @@ public class JavaMathTest {
             "#include <cstdlib>", //
             "#include <vector>", //
             "#include <cuda_runtime.h>", //
-            "static unsigned char *up(const std::vector<double> &v) {", //
+            "static double *up(const std::vector<double> &v) {", //
             "  size_t bytes = v.size() * 8;", //
-            "  unsigned char *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, v.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
+            "  double *d; if (cudaMalloc(&d, bytes) != cudaSuccess) exit(2); cudaMemcpy(d, v.data(), bytes, cudaMemcpyHostToDevice); return d; }", //
             "static std::vector<double> rd(const char *p, size_t n) {", //
             "  std::vector<double> v(n); FILE *f = fopen(p, \"rb\"); if (!f || fread(v.data(), 8, n, f) != n) exit(3); fclose(f); return v; }", //
             "int main(int argc, char **argv) {", //

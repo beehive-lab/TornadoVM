@@ -99,8 +99,9 @@ CHECK block; review the diff by hand. The layout and directives are described in
 The emitted source of the CUDA, OpenCL and Metal file tests is also compiled by the device's own
 compiler when it is installed: `nvcc` (PTX), `utils/clbuild` (the OpenCL driver), `utils/metalc`
 (Apple's Metal compiler, on a Mac: `clang -fobjc-arc -O2 -o metalc metalc.m -framework Metal
--framework Foundation`) and `utils/mslcheck` (MSL against a mock `metal_stdlib`, anywhere). A `RUN:`
-line whose tool is missing is skipped.
+-framework Foundation`). A `RUN:` line whose tool is missing is skipped. `utils/mslcheck` (MSL against
+a mock `metal_stdlib`, anywhere) is not run by the Maven build: set `TC_MSLCHECK=1` to type-check the
+Metal tests with it (needs a `clang++` that supports `_Float16` on the host).
 
 The GPU suites (`tornado-test`) cover TC through the runtime. For a quick check of one machine,
 `tornado-selftest` ([below](#checking-tc-on-a-machine-tornado-selftest)) runs a small set of kernels

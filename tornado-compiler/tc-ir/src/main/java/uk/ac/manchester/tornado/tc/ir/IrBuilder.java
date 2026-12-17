@@ -152,6 +152,10 @@ public final class IrBuilder {
         return insert(new Inst(new Opcode.PointerOffset(), pointer.type()), List.of(pointer, bytes));
     }
 
+    public Inst pointerIndex(Value pointer, Value index, Type element) {
+        return insert(new Inst(new Opcode.PointerIndex(element), pointer.type()), List.of(pointer, index));
+    }
+
     public Inst load(Value pointer, Type type) {
         return insert(new Inst(new Opcode.Load(), type), List.of(pointer));
     }
