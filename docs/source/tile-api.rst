@@ -815,6 +815,82 @@ Verifying and profiling
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileAttention
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileMasking
 
+MathDx Tile: library routines inside a tile kernel
+==================================================
+
+CUDA 13.5 lets a tile kernel call SIMT code from a library: ``tileiras`` selects a cuSolverDx or
+cuBLASDx implementation for the tile's shape, precision and CTA size and inlines it into the kernel,
+so a factorization can follow a tile ``matmul`` with no kernel boundary and no round trip through
+global memory. NVIDIA exposes this as **MathDx Tile** (``cusolverdx::tiles`` and
+``cublasdx::tiles`` in C++, ``nvmath.tile`` in Python). ``TileContext.solver()`` and
+``TileContext.blas()`` are the Java surface over the same routines:
+
+.. code-block:: java
+
+    // The fused half of NVIDIA's reg_least_squares sample: (A^T A + lambda I) x = A^T b, one block per problem.
+    static void rls(TileContext tc, FloatArray a, FloatArray b, FloatArray x) {
+        int p = tc.bidX();
+        Tile at = tc.transpose(tc.reshape(tc.partition(tc.view(a, BATCH, 16, 8), 1, 16, 8).load(p, 0, 0), 16, 8));
+        Tile rhs = tc.reshape(tc.partition(tc.view(b, BATCH, 16, 1), 1, 16, 1).load(p, 0, 0), 16, 1);
+        Tile normal = tc.add(tc.matmul(at, tc.transpose(at)), lambdaIdentity(tc));
+        TileResults solved = tc.solver().choleskySolve(normal, tc.matmul(at, rhs), FillMode.LOWER);
+        tc.partition(tc.view(x, BATCH, 8, 1), 1, 8, 1).store(tc.reshape(solved.get(0), 1, 8, 1), p, 0, 0);
+    }
+
+``choleskySolve`` compiles to ``cusolverdx::tiles::cholesky_solve(normal, ..., cusolverdx::tiles::lower)``
+in the generated kernel (``--printKernel`` shows it).
+
+.. list-table::
+   :widths: 35 65
+   :header-rows: 1
+
+   * - Java
+     - Results
+   * - ``solver().choleskyFactor(a, fill)``
+     - ``(factor, info)``
+   * - ``solver().choleskySolve(a, b, fill)``
+     - ``(x, info)``
+   * - ``solver().choleskySolveUsingFactor(l, b, fill)``
+     - ``x``
+   * - ``solver().luFactor(a, pivot)``
+     - ``(lu, pivots, info)`` with ``PivotMode.PARTIAL`` (1-based pivots, as LAPACK); ``(lu, info)`` with ``NONE``
+   * - ``solver().luSolve(a, b, pivot)``
+     - ``(x, info)``
+   * - ``solver().luSolveUsingFactor(lu, [pivots,] b)``
+     - ``x``
+   * - ``solver().qrFactor(a)``, ``qrGenerateQ(qr, tau)``, ``qrMultiplyByQ(qr, tau, c, side, trans)``
+     - ``(qr, tau)``, thin ``q``, the product
+   * - ``solver().leastSquaresSolve(a, b, trans)``
+     - ``(factors, tau, x)``
+   * - ``solver().eigHermitian(a, fill, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``; ``w`` ascending
+   * - ``blas().triangularSolve(a, b, fill, diag, side, trans)``
+     - ``x``
+   * - ``blas().tril(a)``, ``blas().triu(a)``
+     - the triangle
+
+A routine with several results returns ``TileResults``; ``get(i)`` (constant ``i``) reads one, and the
+routine runs once however many are read. ``info`` is an S32 tile, scalar or one value per problem (0
+on success). Rules shared by every routine: F32 or F64 operands, **power-of-two tile extents** (the
+tensor a tile is loaded from may have any size), and an optional leading batch extent
+``(Batch, M, N)`` that solves ``Batch`` problems in one call. Shapes are checked when the kernel is
+compiled (``TC-E3402``). On the JVM the routines run plain-Java reference implementations.
+
+**Requirements.** MathDx Tile 0.5.0 needs **CUDA 13.5 exactly** (the ``nvcc``, ``tileiras`` and
+NVRTC wheels: ``pip install --user "cuda-toolkit[nvcc,nvrtc]==13.5.*" nvidia-cuda-tileiras==13.5.*``)
+and the MathDx Tile package from https://developer.nvidia.com/mathdx-tile-downloads, unpacked and
+named with ``-Dtornado.cuda.mathdx.home=<dir>`` (or ``MATHDX_TILE``). The runtime reads which
+libraries a kernel calls from its source and adds ``--enable-tile --tile-preview=simt``, the header
+directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx kernel fails with
+``TornadoDeviceTileNotSupported`` saying what is missing; other tile kernels are unaffected.
+
+.. code-block:: bash
+
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolver
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
+
 Profiling
 =========
 
