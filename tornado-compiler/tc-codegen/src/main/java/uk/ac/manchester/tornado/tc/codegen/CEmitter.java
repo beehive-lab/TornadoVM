@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
+import uk.ac.manchester.tornado.tc.ir.Attribute;
 import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
@@ -46,6 +47,7 @@ import uk.ac.manchester.tornado.tc.ir.Type.IntType;
 import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.lower.S;
+import uk.ac.manchester.tornado.tc.lower.Structurizer;
 
 /**
  * Prints TC-S (post-ABI) as C-family source for a target dialect (path A of the architecture).
@@ -115,6 +117,20 @@ public final class CEmitter {
     /** The TC function name of a kernel launched from the device ({@code Owner.method}): {@code Owner.method_dp}. */
     public static String deviceKernelName(String ownerDotMethod) {
         return ownerDotMethod + "_dp";
+    }
+
+    /** The attribute marking a kernel launched from the device, set where it is renamed ({@link #markDeviceLaunched}). */
+    public static final String DEVICE_LAUNCHED = "device_launched";
+
+    /** Marks {@code kernel} as launched from the device: renamed with {@link #deviceKernelName} and tagged. */
+    public static void markDeviceLaunched(Function kernel, String ownerDotMethod) {
+        kernel.rename(deviceKernelName(ownerDotMethod));
+        kernel.addAttribute(Attribute.of(DEVICE_LAUNCHED));
+    }
+
+    /** True for a kernel {@link #markDeviceLaunched} tagged, whatever its name (a host task may end in {@code _dp}). */
+    public static boolean isDeviceLaunched(Function f) {
+        return f.attributes().stream().anyMatch(a -> a.name().equals(DEVICE_LAUNCHED));
     }
 
     /** Its entry point, as {@link #entryName} spells that function name: {@code Owner_method_dp}. */
@@ -508,7 +524,7 @@ public final class CEmitter {
             // A kernel launched from the device keeps byte array parameters: its parent passes an array
             // as bytes, because a launch argument is not an element access and leaves the parent's
             // parameter untyped.
-            boolean launchedFromDevice = f.name().endsWith("_dp");
+            boolean launchedFromDevice = isDeviceLaunched(f);
             for (var p : k.params()) {
                 // An array read as elements of one type is declared with that type: `float *a`.
                 var element = launchedFromDevice ? null : elementTypes.get(p);
@@ -539,7 +555,7 @@ public final class CEmitter {
                 names.put(p, data);
             }
         }
-        var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
+        var dynamicShared = f.kind() == Function.Kind.KERNEL && !isDeviceLaunched(f) ? dynamicSharedLayout(k) : null;
         if (dynamicShared != null) {
             line(1, dynamicShared.declaration());
             line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
@@ -1428,15 +1444,13 @@ public final class CEmitter {
             case Opcode.PointerOffset _p -> {
                 // Offsets are in bytes: a typed data pointer or element address is converted back before adding.
                 var typed = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) || isElementPointer(ops.get(0));
-                var base = typed ? "(" + typeName(inst.type()) + ") " + wrap(expr(ops.get(0)), UNARY) : wrap(expr(ops.get(0)), ADD);
+                var base = typed ? "(" + typeName(inst.type()) + ") " + wrap(address(ops.get(0)), UNARY) : wrap(expr(ops.get(0)), ADD);
                 yield new R(base + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
             }
-            case Opcode.PointerIndex(var element) -> {
-                // An element address not read as a whole element: typed pointer arithmetic, `a_data + i`.
-                var base = arrayName(ops.get(0), element);
-                var text = base != null ? base : "((" + pointerTo(ops.get(0), element) + ") " + wrap(expr(ops.get(0)), UNARY) + ")";
-                yield new R(text + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
-            }
+            // An element address used as a value (a variable, a select arm, a call argument) has the IR's
+            // byte pointer type, so it is converted back: `(unsigned char *) (a_data + i)`. Accesses and
+            // byte offsets take the typed form directly (address).
+            case Opcode.PointerIndex _p -> new R("(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(elementAddress(inst, ops), UNARY), UNARY);
             case Opcode.Load _l -> deref(ops.get(0), inst.type());
             case Opcode.Intrinsic(var name) -> intrinsic(name, inst, ops);
             case Opcode.ArrayLoad _a -> throw unsupported(inst, "Java-level arrays must be lowered by TornadoVM ABI lowering first");
@@ -1750,7 +1764,7 @@ public final class CEmitter {
      */
     private R deref(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")", UNARY);
+        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")", UNARY);
     }
 
     /**
@@ -1760,13 +1774,35 @@ public final class CEmitter {
      */
     private String storeTarget(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + expr(pointer).text + ")";
+        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + address(pointer).text + ")";
     }
 
     /** The address an atomic or helper takes: {@code &a_data[i]}, or a typed cast of the pointer. */
     private String addressOf(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")";
+        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")";
+    }
+
+    /**
+     * A pointer an access or a byte offset consumes: an element address as typed pointer arithmetic
+     * ({@code a_data + i}), which is only valid where the consumer casts it to the type it reads.
+     */
+    private R address(S.Expr pointer) {
+        var op = pointer instanceof S.ElementAddress a ? a.address() : pointer;
+        return op instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex ? elementAddress(inst, ops) : expr(pointer);
+    }
+
+    /** {@code ptr.index T %p[%i]} as typed pointer arithmetic: {@code a_data + i}, or {@code ((float *) p) + i}. */
+    private R elementAddress(Inst inst, List<S.Expr> ops) {
+        var element = ((Opcode.PointerIndex) inst.opcode()).element();
+        if (packedInBytes(ops.get(0), element)) {
+            // Host memory packs the lanes (12 bytes for 3 floats); C pads the type: index in bytes.
+            var bytes = "(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(expr(ops.get(0)), UNARY);
+            return new R("(" + bytes + ") + (long) " + wrap(expr(ops.get(1)), UNARY) + " * " + elementBytes(element), ADD);
+        }
+        var base = arrayName(ops.get(0), element);
+        var text = base != null ? base : "((" + pointerTo(ops.get(0), element) + ") " + wrap(expr(ops.get(0)), UNARY) + ")";
+        return new R(text + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
     }
 
     /** True when {@code pointer} prints as a typed pointer ({@code a_data + i}), not as bytes. */
@@ -1779,7 +1815,7 @@ public final class CEmitter {
      * or of any other pointer viewed as an array of {@code type} ({@code ((float *) p)[i]}); else null.
      */
     private String element(S.Expr pointer, Type type) {
-        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type)) {
+        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type) && !packedInBytes(base, element)) {
             var name = arrayName(base, type);
             if (name == null && deviceFunction != null) {
                 // A device function's pointers may be const string rows: keep the checked cast.
@@ -1790,6 +1826,15 @@ public final class CEmitter {
         }
         var array = arrayName(pointer, type);
         return array != null ? array + "[0]" : null;
+    }
+
+    /**
+     * True when element {@code element} of {@code base} lives in memory the host packed and C would
+     * lay out with another stride (a 3-lane vector): such an element is addressed in bytes. A local
+     * array is declared in C, so C's stride is the right one there.
+     */
+    private static boolean packedInBytes(S.Expr base, Type element) {
+        return !(base instanceof S.AllocaRef) && !Structurizer.packedLikeC(element);
     }
 
     private record DynamicShared(String declaration, Map<S.Alloca, Long> offsets, long bytes) {

@@ -293,7 +293,7 @@ public final class TcCompiler {
                 continue;
             }
             int dot = child.lastIndexOf('.');
-            var compiled = compileJava(source, child.substring(0, dot), child.substring(dot + 1), launch.descriptor(), target, options, List.of(), CEmitter.deviceKernelName(child));
+            var compiled = compileJava(source, child.substring(0, dot), child.substring(dot + 1), launch.descriptor(), target, options, List.of(), child);
             var c = compiled.compilation();
             nanos += c.nanos();
             if (!c.succeeded() || compiled.function() == null) {
@@ -331,9 +331,9 @@ public final class TcCompiler {
         return names;
     }
 
-    /** {@code rename}: the function name to compile under (a device-launched kernel), {@code null} to keep it. */
+    /** {@code launchedAs}: {@code Owner.method} of a kernel launched from the device ({@link CEmitter#markDeviceLaunched}), {@code null} for any other. */
     private static Compiled compileJava(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
-            List<ValueSpecialisation.Fact> facts, String rename) {
+            List<ValueSpecialisation.Fact> facts, String launchedAs) {
         long start = System.nanoTime();
         // With Java-exact math, StrictMath's functions are inlined from FdLibm rather than bound
         // (TcOptions.withJavaMath). A new final local, not a reassigned parameter: the translation
@@ -361,8 +361,8 @@ public final class TcCompiler {
         var modes = options.deviceFunction() ? options.deviceFunctionModes() : Frontend.DeviceFunctionModes.NONE;
         var translated = Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor));
         java.util.Optional<Function> kernel = translated.module().map(m -> m.functions().get(0));
-        if (rename != null) {
-            kernel.ifPresent(k -> k.rename(rename));
+        if (launchedAs != null) {
+            kernel.ifPresent(k -> CEmitter.markDeviceLaunched(k, launchedAs));
         }
         List<Diagnostic> frontendDiagnostics = new ArrayList<>(translated.diagnostics());
         long frontendNanos = System.nanoTime() - start;
@@ -373,7 +373,7 @@ public final class TcCompiler {
         }
         var compiler = new TcCompiler(kernel.get(), target, options);
         compiler.deviceFunctionDescriptor = deviceDescriptor;
-        compiler.deviceLaunched = rename != null;
+        compiler.deviceLaunched = launchedAs != null;
         compiler.facts = deviceDescriptor == null ? List.copyOf(facts) : deviceFacts;
         compiler.module = translated.module().get();
         compiler.stages.add(bytecode);

@@ -546,7 +546,7 @@ public final class Structurizer {
                 default -> null;
             };
             if (indexed != null) {
-                if (element != null && !element.equals(indexed)) {
+                if ((element != null && !element.equals(indexed)) || !packedLikeC(indexed)) {
                     return Optional.empty();
                 }
                 element = indexed;
@@ -555,6 +555,15 @@ public final class Structurizer {
             return Optional.empty();
         }
         return Optional.ofNullable(element);
+    }
+
+    /**
+     * True when C lays out an array of {@code type} with the stride the host packs it with. A 3-lane
+     * vector is not: OpenCL C and Metal size {@code float3} as 16 bytes, the host packs 12, so
+     * {@code a[i]} would read with the wrong stride. Such an array keeps its byte pointer.
+     */
+    public static boolean packedLikeC(Type type) {
+        return !(type instanceof Type.VectorType(var element, var length)) || Integer.bitCount(length) == 1;
     }
 
     private boolean isArrayParameter(Value value) {
