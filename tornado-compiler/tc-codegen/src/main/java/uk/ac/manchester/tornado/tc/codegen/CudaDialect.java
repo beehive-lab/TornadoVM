@@ -238,6 +238,7 @@ final class CudaDialect implements CDialect {
         var lines = new ArrayList<String>();
         if (features.contains(Feature.TILES)) {
             lines.add(TileSpellings.PRELUDE.strip());
+            lines.addAll(TileSpellings.libraryPrelude(features.contains(Feature.MATHDX_CUSOLVERDX), features.contains(Feature.MATHDX_CUBLASDX)));
         }
         // cuda_fp8.h builds on cuda_fp16.h.
         if (features.contains(Feature.HALF) || features.contains(Feature.FP8)) {

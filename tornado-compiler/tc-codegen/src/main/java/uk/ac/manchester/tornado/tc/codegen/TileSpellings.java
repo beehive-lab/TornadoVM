@@ -17,12 +17,14 @@
  */
 package uk.ac.manchester.tornado.tc.codegen;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type.TileType;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
@@ -233,9 +235,52 @@ final class TileSpellings {
         return String.join(", ", texts);
     }
 
+    /**
+     * The MathDx Tile headers of the libraries a kernel calls, after a marker line naming them. The
+     * runtime reads the marker ({@code CUDATileCompiler}) to add the tile-preview flags, the header
+     * directory and each library's {@code .tilelib} to the nvcc command line.
+     */
+    static List<String> libraryPrelude(boolean cusolverdx, boolean cublasdx) {
+        var libraries = new ArrayList<TileLibrary.Library>();
+        if (cusolverdx) {
+            libraries.add(TileLibrary.Library.CUSOLVERDX);
+        }
+        if (cublasdx) {
+            libraries.add(TileLibrary.Library.CUBLASDX);
+        }
+        if (libraries.isEmpty()) {
+            return List.of();
+        }
+        var lines = new ArrayList<String>();
+        lines.add(MATHDX_MARKER + libraries.stream().map(TileLibrary.Library::id).collect(Collectors.joining(" ")));
+        libraries.forEach(l -> lines.add("#include \"" + l.header() + "\""));
+        return lines;
+    }
+
+    /** The marker line of a kernel that calls MathDx Tile routines; the library names follow it. */
+    static final String MATHDX_MARKER = "// tornado-mathdx-tilelibs: ";
+
+    /** A call of MathDx routine {@code r}: tile operands, then the C++ tag of each mode. */
+    private static String libraryCall(TileLibrary.Routine r, List<Value> values, List<String> ops) {
+        var namespace = r.library().id() + "::tiles::";
+        var args = new ArrayList<>(ops.subList(0, r.tiles()));
+        for (int i = 0; i < r.modes().size(); i++) {
+            args.add(namespace + r.modes().get(i).tag((int) intConstant(values.get(r.tiles() + i))));
+        }
+        return namespace + r.cpp() + "(" + join(args) + ")";
+    }
+
     /** The C++ expression of tile intrinsic {@code name}; {@code ops} are the operand texts. */
     static String expression(String name, Inst inst, List<String> ops) {
         var values = inst.operands();
+        var routine = TileLibrary.routine(name);
+        if (routine.isPresent()) {
+            return libraryCall(routine.get(), values, ops);
+        }
+        if (name.equals(TileLibrary.GET)) {
+            // MathDx returns several results as ct::experimental::multi_outputs, whose fields are F0, F1, ...
+            return ops.get(0) + ".F" + intConstant(values.get(1));
+        }
         var type = inst.type() instanceof TileType t ? t : null;
         // A view's element type is an immediate, or else a DType operand after the array.
         int first = inst.immediates().has("elem") ? 1 : 2;

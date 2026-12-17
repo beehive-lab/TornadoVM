@@ -146,6 +146,10 @@ public final class CUDATileCompiler {
             // -tilecubin emits a cubin containing the tile code; --tile-only skips SIMT
             // code generation, which the generated translation unit has none of anyway.
             var command = new ArrayList<>(List.of(nvcc, "-tilecubin", "--tile-only", "-std=c++20", "-arch=sm_" + computeMajor + computeMinor));
+            List<String> libraries = CUDAMathDxTile.libraries(source);
+            if (!libraries.isEmpty()) {
+                command.addAll(CUDAMathDxTile.flags(libraries, versionOf(nvcc)));
+            }
             if (extraFlags != null && !extraFlags.isBlank()) {
                 command.addAll(List.of(extraFlags.strip().split("\\s+")));
             }

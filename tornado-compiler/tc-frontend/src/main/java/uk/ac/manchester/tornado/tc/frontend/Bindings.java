@@ -26,6 +26,7 @@ import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 import uk.ac.manchester.tornado.tc.ir.Immediates;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.ConvertOp;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
 
 /**
@@ -651,6 +652,7 @@ final class Bindings {
             METHODS.put(ctx + "scatter(" + view + indices + tile + ")V", new Intrinsic("tile.scatter", Type.VOID, r));
             METHODS.put(ctx + "scatterMasked(" + view + indices + tile + tile + ")V", new Intrinsic("tile.scatter_masked", Type.VOID, r));
         }
+        registerTileLibraries(ctx, tile);
         var pv = TILE_API + "PartitionView.";
         for (var dims : List.of("I", "II", "III")) {
             METHODS.put(pv + "load(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load", tileType));
@@ -665,6 +667,52 @@ final class Bindings {
                 METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(), Type.VOID));
             }
         }
+    }
+
+    /**
+     * MathDx Tile routines ({@link TileLibrary}): {@code tc.solver()} and {@code tc.blas()} are the
+     * context itself, their methods {@code tile.lib.*} intrinsics with tile operands then mode ordinals.
+     * A routine with several results is a {@code TileResults} value read by {@code tile.lib.get}.
+     */
+    private static void registerTileLibraries(String ctx, String tile) {
+        var solver = TILE_API + "TileSolver";
+        var blas = TILE_API + "TileBlas";
+        var results = "L" + TILE_API + "TileResults;";
+        METHODS.put(ctx + "solver()L" + solver + ";", new Identity());
+        METHODS.put(ctx + "blas()L" + blas + ";", new Identity());
+        var fill = "L" + TILE_API + "FillMode;";
+        var side = "L" + TILE_API + "SideMode;";
+        var transpose = "L" + TILE_API + "TransposeMode;";
+        var diag = "L" + TILE_API + "DiagMode;";
+        var pivot = "L" + TILE_API + "PivotMode;";
+        var vectors = "L" + TILE_API + "EigVectors;";
+        var s = solver + ".";
+        var b = blas + ".";
+        // Java method descriptor -> routine name in TileLibrary.
+        var routines = new java.util.LinkedHashMap<String, String>();
+        routines.put(s + "choleskyFactor(" + tile + fill + ")" + results, "cholesky_factor");
+        routines.put(s + "choleskySolve(" + tile + tile + fill + ")" + results, "cholesky_solve");
+        routines.put(s + "choleskySolveUsingFactor(" + tile + tile + fill + ")" + tile, "cholesky_solve_using_factor");
+        routines.put(s + "luFactor(" + tile + pivot + ")" + results, "lu_factor");
+        routines.put(s + "luSolve(" + tile + tile + pivot + ")" + results, "lu_solve");
+        routines.put(s + "luSolveUsingFactor(" + tile + tile + tile + ")" + tile, "lu_solve_using_factor");
+        routines.put(s + "luSolveUsingFactor(" + tile + tile + ")" + tile, "lu_solve_using_factor_no_pivot");
+        routines.put(s + "qrFactor(" + tile + ")" + results, "qr_factor");
+        routines.put(s + "qrGenerateQ(" + tile + tile + ")" + tile, "qr_generate_q");
+        routines.put(s + "qrMultiplyByQ(" + tile + tile + tile + side + transpose + ")" + tile, "qr_multiply_by_q");
+        routines.put(s + "leastSquaresSolve(" + tile + tile + transpose + ")" + results, "least_squares_solve");
+        routines.put(s + "eigHermitian(" + tile + fill + vectors + ")" + results, "eig_hermitian");
+        routines.put(b + "triangularSolve(" + tile + tile + fill + diag + side + transpose + ")" + tile, "triangular_solve");
+        routines.put(b + "tril(" + tile + ")" + tile, "tril");
+        routines.put(b + "triu(" + tile + ")" + tile, "triu");
+        routines.forEach((method, routine) -> {
+            if (TileLibrary.routine(TileLibrary.PREFIX + routine).isEmpty()) {
+                throw new IllegalStateException("no MathDx routine " + routine);
+            }
+            var type = method.endsWith(results) ? ApiTypes.TILE_RESULTS : ApiTypes.TILE;
+            METHODS.put(method, new Intrinsic(TileLibrary.PREFIX + routine, type));
+        });
+        METHODS.put(TILE_API + "TileResults.get(I)" + tile, new ReceiverIntrinsic(TileLibrary.GET, ApiTypes.TILE));
     }
 
     /** A vector collection ({@code VectorFloat2}, ...): its element type and the lanes per element. */

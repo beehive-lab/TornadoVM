@@ -76,6 +76,28 @@ public class TileContext {
 
     private int blocksZ = 1;
 
+    private static final TileSolver SOLVER = new TileSolver();
+
+    private static final TileBlas BLAS = new TileBlas();
+
+    // -------------------------------------------------------------------------------------
+    // MathDx Tile: library routines (cuSolverDx, cuBLASDx) linked into the kernel by CUDA Tile.
+    // -------------------------------------------------------------------------------------
+
+    /**
+     * @return the cuSolverDx routines: factorizations and solves on matrix tiles
+     */
+    public TileSolver solver() {
+        return SOLVER;
+    }
+
+    /**
+     * @return the cuBLASDx routines: triangular solve and triangle selection on matrix tiles
+     */
+    public TileBlas blas() {
+        return BLAS;
+    }
+
     // -------------------------------------------------------------------------------------
     // Grid, counted in tile blocks. These are methods rather than public fields, unlike
     // KernelContext's thread identifiers: a method call is intrinsified by an invocation

@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
@@ -39,6 +40,7 @@ import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.BinaryOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.FloatPredicate;
 import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.Type.FloatType;
@@ -561,8 +563,8 @@ public final class CEmitter {
         // Locals of one type share a declaration (`float x, v;`, `float *a_data, *b_data;`), in first-use order.
         var groups = new java.util.LinkedHashMap<String, List<String>>();
         for (var v : k.locals()) {
-            if (v.type() instanceof Type.TileType t && t.view()) {
-                continue; // a view's C++ type cannot be named: `auto` at its definition
+            if (v.type() instanceof Type.TileType t && t.view() || v.type().equals(ApiTypes.TILE_RESULTS)) {
+                continue; // a view's (or routine results') C++ type cannot be named: `auto` at its definition
             }
             var d = declarator(v);
             // Pointers and scalars of one base type get separate lines: `float x, v;` and `float *a_data, *b_data;`.
@@ -811,7 +813,7 @@ public final class CEmitter {
             case S.Assign(var target, var value, var loc) -> {
                 var element = elementTypes.get(target);
                 var text = element != null ? "(" + dataPointer(target, element) + ") (" + expr(value).text + ")" : expr(value).text;
-                var declare = target.type() instanceof Type.TileType t && t.view() ? "auto " : "";
+                var declare = target.type() instanceof Type.TileType t && t.view() || target.type().equals(ApiTypes.TILE_RESULTS) ? "auto " : "";
                 line(depth, declare + names.get(target) + " = " + text + ";" + comment(loc));
             }
             case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals(DEVICE_LAUNCH) -> deviceLaunch(op.inst(), op.operands(), loc, depth);
@@ -1942,6 +1944,12 @@ public final class CEmitter {
     private void tileFeatures(Function f) {
         features.add(CDialect.Feature.TILES);
         f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name)) {
+                TileLibrary.routine(name).ifPresent(r -> features.add(switch (r.library()) {
+                    case CUSOLVERDX -> CDialect.Feature.MATHDX_CUSOLVERDX;
+                    case CUBLASDX -> CDialect.Feature.MATHDX_CUBLASDX;
+                }));
+            }
             if (i.type() instanceof Type.TileType t) {
                 switch (t.dtype()) {
                     case "F16" -> features.add(CDialect.Feature.HALF);
