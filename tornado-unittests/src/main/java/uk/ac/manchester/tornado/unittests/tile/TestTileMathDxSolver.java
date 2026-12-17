@@ -17,12 +17,12 @@
  */
 package uk.ac.manchester.tornado.unittests.tile;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.floats;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.plan;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.random;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.relativeError;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Random;
 

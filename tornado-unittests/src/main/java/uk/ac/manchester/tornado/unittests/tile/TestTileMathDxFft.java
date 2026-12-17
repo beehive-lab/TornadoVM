@@ -17,10 +17,10 @@
  */
 package uk.ac.manchester.tornado.unittests.tile;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.plan;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.randomFloats;
 import static uk.ac.manchester.tornado.unittests.tile.MathDxTestSupport.relativeMaxError;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Random;
 
@@ -31,6 +31,7 @@ import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.tile.DType;
 import uk.ac.manchester.tornado.api.tile.FftLayout;
 import uk.ac.manchester.tornado.api.tile.PartitionView;
 import uk.ac.manchester.tornado.api.tile.Tile;
@@ -41,7 +42,8 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
  * cuFFTDx transforms called from tile kernels through MathDx Tile ({@code TileContext.fft()}). The
- * convolution follows NVIDIA's fft_convolution_1d sample (CUDALibrarySamples MathDx/Tile); the other
+ * convolution and the mixed-precision transform follow NVIDIA's fft_convolution_1d and mixed_precision_fft_1d
+ * samples (CUDALibrarySamples MathDx/Tile); the other
  * tests check the transforms against the JVM execution of the same kernel (a direct DFT).
  *
  * <pre>
@@ -108,6 +110,14 @@ public class TestTileMathDxFft extends TornadoTestBase {
         Tile spectrum = tc.fft().fft(dv.load(0, 0, 0), 1);
         rv.store(tc.extract(spectrum, LINES, LINE, 1, 0, 0, 0), 0, 0, 0);
         iv.store(tc.extract(spectrum, LINES, LINE, 1, 0, 0, 1), 0, 0, 0);
+    }
+
+    /** The mixed_precision_fft_1d sample: float data in and out, the transform in double. */
+    public static void mixedPrecision(TileContext tc, FloatArray input, FloatArray output) {
+        PartitionView iv = tc.partition(tc.view(input, LINE, 2), LINE, 2);
+        PartitionView ov = tc.partition(tc.view(output, LINE, 2), LINE, 2);
+        Tile wide = tc.cast(iv.load(0, 0), DType.F64);
+        ov.store(tc.cast(tc.fft().fft(wide, 0), DType.F32), 0, 0);
     }
 
     /**
@@ -226,6 +236,23 @@ public class TestTileMathDxFft extends TornadoTestBase {
         planes(new TileContext(), data, realJvm, imaginaryJvm);
         assertEquals(0.0, relativeMaxError(realJvm, real), 1e-5, "real plane");
         assertEquals(0.0, relativeMaxError(imaginaryJvm, imaginary), 1e-5, "imaginary plane");
+    }
+
+    @Test
+    public void testMixedPrecision() throws TornadoExecutionPlanException {
+        FloatArray input = randomFloats(LINE * 2, 4405);
+        FloatArray output = new FloatArray(LINE * 2);
+        TaskGraph graph = new TaskGraph("mdxFftMixed") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("k", TestTileMathDxFft::mixedPrecision, new TileContext(), input, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan plan = plan(graph, "mdxFftMixed.k", 1)) {
+            plan.execute();
+        }
+        FloatArray expected = new FloatArray(LINE * 2);
+        mixedPrecision(new TileContext(), input, expected);
+        // Computed in double and rounded once: the error is the float rounding of the result.
+        assertEquals(0.0, relativeMaxError(expected, output), 1e-6, "mixed-precision fft vs JVM DFT");
     }
 
     @Test

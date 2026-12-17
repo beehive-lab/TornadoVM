@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.tile.PartitionView;
 import uk.ac.manchester.tornado.api.tile.Tile;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.tile.TileResults;
+import uk.ac.manchester.tornado.api.tile.TransposeMode;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
@@ -43,7 +44,8 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
  * MathDx/Tile/cpp/cusolverdx/advanced/reg_least_squares.cu, with the same sizes: 10000 problems of
  * 100 x 8, each loaded as a zero-padded 128 x 8 tile. Per problem, one tile block forms
  * {@code G = A^T A + lambda I} and {@code v = A^T b} with tile matmuls and solves {@code G x = v} in
- * registers, all in one kernel.
+ * registers, all in one kernel. The sample's second kernel solves the same problem by Householder QR
+ * ({@code least_squares_solve}) on the augmented system; both run here and are checked against a host reference.
  *
  * <pre>
  * tornado --jvm="-Dtornado.cuda.mathdx.home=/path/to/mathdx-tile" -m tornado.examples/uk.ac.manchester.tornado.examples.tile.TileRegLeastSquares
@@ -75,6 +77,25 @@ public class TileRegLeastSquares {
         TileResults solved = tc.solver().choleskySolve(g, v, FillMode.LOWER);
         xv.store(solved.get(0), batch, 0);
         iv.store(tc.reshape(solved.get(1), 1), batch);
+    }
+
+    /**
+     * The same problem as a plain least-squares solve of the augmented system {@code [A; sqrt(lambda) I] x = [b; 0]},
+     * whose normal equations are the ones above (the sample's {@code householder_kernel}). Rows {@code M} to
+     * {@code M + N} of each zero-padded tile become the regulariser, so the system is assembled in registers.
+     */
+    public static void householder(TileContext tc, FloatArray a, FloatArray b, FloatArray x, float scale) {
+        int batch = tc.bidX();
+        PartitionView av = tc.partition(tc.view(a, BATCHES * M_TILE, N), M_TILE, N);
+        PartitionView bv = tc.partition(tc.view(b, BATCHES * M_TILE, 1), M_TILE, 1);
+        PartitionView xv = tc.partition(tc.view(x, BATCHES * N, 1), N, 1);
+        Tile index = tc.iota(DType.S32, M_TILE, N);
+        Tile row = tc.sub(tc.div(index, tc.full(DType.S32, N, M_TILE, N)), tc.full(DType.S32, M, M_TILE, N));
+        Tile column = tc.remainder(index, tc.full(DType.S32, N, M_TILE, N));
+        Tile regulariser = tc.select(tc.equalTo(row, column), tc.full(DType.F32, scale, M_TILE, N), tc.zeros(DType.F32, M_TILE, N));
+        Tile augmented = tc.add(av.load(batch, 0), regulariser);
+        TileResults solved = tc.solver().leastSquaresSolve(augmented, bv.load(batch, 0), TransposeMode.NO_TRANS);
+        xv.store(solved.get(2), batch, 0);
     }
 
     /** The same normal equations in double on the host, for checking. */
@@ -114,11 +135,47 @@ public class TileRegLeastSquares {
         return x;
     }
 
+    /** Runs one solver kernel RUNS times; returns the median TornadoVM kernel time in ms and copies {@code outputs} to the host. */
+    private static double run(TaskGraph graph, String task, Object... outputs) throws TornadoExecutionPlanException {
+        WorkerGrid1D worker = new WorkerGrid1D(BATCHES);
+        worker.setLocalWork(1, 1, 1);
+        var kernelMs = new double[RUNS];
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(new GridScheduler(task, worker)).withProfiler(ProfilerMode.SILENT);
+            TornadoExecutionResult result = null;
+            plan.execute(); // compile and warm up
+            for (int i = 0; i < RUNS; i++) {
+                result = plan.execute();
+                kernelMs[i] = result.getProfilerResult().getDeviceKernelTime() / 1e6;
+            }
+            result.transferToHost(outputs);
+        }
+        Arrays.sort(kernelMs);
+        return kernelMs[RUNS / 2];
+    }
+
+    /** Worst relative error of x against the host reference over all problems. */
+    private static double worstError(FloatArray a, FloatArray b, FloatArray x) {
+        double worst = 0;
+        for (int batch = 0; batch < BATCHES; batch++) {
+            var expected = reference(a, b, batch);
+            double error = 0;
+            double norm = 0;
+            for (int i = 0; i < N; i++) {
+                error += (x.get(batch * N + i) - expected[i]) * (x.get(batch * N + i) - expected[i]);
+                norm += expected[i] * expected[i];
+            }
+            worst = Math.max(worst, Math.sqrt(error / norm));
+        }
+        return worst;
+    }
+
     public static void main(String[] args) throws TornadoExecutionPlanException {
         var random = new Random(2026);
         FloatArray a = new FloatArray(BATCHES * M_TILE * N);
         FloatArray b = new FloatArray(BATCHES * M_TILE);
         FloatArray x = new FloatArray(BATCHES * N);
+        FloatArray xQr = new FloatArray(BATCHES * N);
         IntArray info = new IntArray(BATCHES);
         info.init(-1);
         for (int batch = 0; batch < BATCHES; batch++) {
@@ -130,43 +187,28 @@ public class TileRegLeastSquares {
             }
         }
 
-        WorkerGrid1D worker = new WorkerGrid1D(BATCHES);
-        worker.setLocalWork(1, 1, 1);
-        TaskGraph graph = new TaskGraph("rls") //
+        TaskGraph normal = new TaskGraph("rls") //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
                 .task("normal", TileRegLeastSquares::normalEquations, new TileContext(), a, b, x, info, LAMBDA) //
                 .transferToHost(DataTransferMode.UNDER_DEMAND, x, info);
+        TaskGraph qr = new TaskGraph("rlsQr") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("householder", TileRegLeastSquares::householder, new TileContext(), a, b, xQr, (float) Math.sqrt(LAMBDA)) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, xQr);
+        double normalMs = run(normal, "rls.normal", x, info);
+        double qrMs = run(qr, "rlsQr.householder", xQr);
 
-        var kernelMs = new double[RUNS];
-        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
-            plan.withGridScheduler(new GridScheduler("rls.normal", worker)).withProfiler(ProfilerMode.SILENT);
-            TornadoExecutionResult result = null;
-            plan.execute(); // compile and warm up
-            for (int i = 0; i < RUNS; i++) {
-                result = plan.execute();
-                kernelMs[i] = result.getProfilerResult().getDeviceKernelTime() / 1e6;
-            }
-            result.transferToHost(x, info);
-        }
-
-        double worst = 0;
         int failed = 0;
         for (int batch = 0; batch < BATCHES; batch++) {
             failed += info.get(batch) == 0 ? 0 : 1;
-            var expected = reference(a, b, batch);
-            double error = 0;
-            double norm = 0;
-            for (int i = 0; i < N; i++) {
-                error += (x.get(batch * N + i) - expected[i]) * (x.get(batch * N + i) - expected[i]);
-                norm += expected[i] * expected[i];
-            }
-            worst = Math.max(worst, Math.sqrt(error / norm));
         }
-        Arrays.sort(kernelMs);
-        double median = kernelMs[RUNS / 2];
-        System.out.printf("reg_least_squares (normal equations): %d problems of %d x %d, info != 0: %d, worst relative error %.3g%n", BATCHES, M, N, failed, worst);
-        System.out.printf("kernel time median %.4f ms (min %.4f, max %.4f) over %d runs%n", median, kernelMs[0], kernelMs[RUNS - 1], RUNS);
-        if (failed != 0 || worst > 1e-4) {
+        double normalError = worstError(a, b, x);
+        double qrError = worstError(a, b, xQr);
+        System.out.printf("reg_least_squares: %d problems of %d x %d, lambda %.2f%n", BATCHES, M, N, LAMBDA);
+        System.out.printf("  normal equations (cholesky_solve):  median %.4f ms, worst relative error %.3g, info != 0: %d%n", normalMs, normalError, failed);
+        System.out.printf("  Householder (least_squares_solve):  median %.4f ms, worst relative error %.3g%n", qrMs, qrError);
+        System.out.println("  (TornadoVM profiler kernel time over " + RUNS + " runs; use nsys for kernel-only time)");
+        if (failed != 0 || normalError > 1e-4 || qrError > 1e-4) {
             throw new IllegalStateException("wrong result");
         }
     }

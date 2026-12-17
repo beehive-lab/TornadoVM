@@ -868,6 +868,51 @@ tensor a tile is loaded from may have any size), and an optional leading batch e
 ``(Batch, M, N)`` that solves ``Batch`` problems in one call. Shapes are checked when the kernel is
 compiled (``TC-E3402``). On the JVM the routines run plain-Java reference implementations.
 
+**Chains.** A MathDx tile task is an ordinary task: it shares the stream and device buffers with
+KernelContext kernels and native library tasks, so a whole pipeline is one ``TaskGraph`` with no host
+round trip. ``TestTileMathDxChains`` has three:
+
+* Gaussian-process regression: KernelContext builds batched RBF kernel matrices, a tile kernel
+  ``choleskySolve`` s each system, cuBLAS ``SgemmStridedBatched`` forms the predictive means, and a
+  KernelContext kernel de-standardises them.
+* Levenberg-Marquardt fitting of 256 nonlinear models, iterated: KernelContext computes residuals and
+  Jacobians, cuBLAS forms ``J^T J`` and ``J^T r`` for every problem, a tile kernel solves the damped
+  normal equations, and KernelContext updates the parameters, which stay on the device between
+  ``execute()`` calls.
+* Spectral features: cuFFT transforms the filters, KernelContext windows the signals, a tile kernel
+  convolves them with cuFFTDx (``rfft``, ``complexMul`` with the cuFFT spectra, ``irfft``), cuBLAS
+  projects onto a feature basis, and KernelContext applies a ReLU.
+
+**Examples** (ports of NVIDIA's MathDx Tile samples, RTX 4090, kernel time with nsys):
+
+.. list-table::
+   :widths: 40 20 20 20
+   :header-rows: 1
+
+   * - Example
+     - NVIDIA C++ sample
+     - TornadoVM
+     - Notes
+   * - ``TileRegLeastSquares`` (normal equations)
+     - 97.2 us
+     - 92.9 us
+     - 10000 x (100 x 8)
+   * - ``TileRegLeastSquares`` (Householder)
+     - 89.0 us
+     - 80.6 us
+     - ``leastSquaresSolve``
+   * - ``TileBlockedPotrf``
+     - 27.25 ms
+     - 26.40 ms
+     - 400 x (512 x 512) F64, 32 x 32 tiles
+   * - ``TileFftConvolution1D``
+     - 0.218 ms
+     - 0.218 ms
+     - 1M rows of N = 16
+
+The TornadoVM kernels are faster where the views are aligned: TornadoVM emits
+``ct::assume_aligned(..., 16)`` on tensor views, and the sample kernels without it run at the same speed.
+
 **Requirements.** MathDx Tile 0.5.0 needs **CUDA 13.5 exactly** (the ``nvcc``, ``tileiras`` and
 NVRTC wheels: ``pip install --user "cuda-toolkit[nvcc,nvrtc]==13.5.*" nvidia-cuda-tileiras==13.5.*``)
 and the MathDx Tile package from https://developer.nvidia.com/mathdx-tile-downloads, unpacked and
@@ -884,6 +929,8 @@ directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx ke
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
     tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
         uk.ac.manchester.tornado.unittests.tile.TestTileMathDxFft
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxChains
 
 Profiling
 =========
