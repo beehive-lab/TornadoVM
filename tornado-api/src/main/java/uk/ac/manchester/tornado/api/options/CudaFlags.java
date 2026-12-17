@@ -81,6 +81,12 @@ public final class CudaFlags {
             .description("Path of the `nvcc` used to compile CUDA Tile kernels.") //
             .category(CATEGORY).build();
 
+    public static final Option<String> MATHDX_HOME = Option.string("tornado.cuda.mathdx.home") //
+            .noDefault("none") //
+            .description("Directory of the unpacked MathDx Tile package, with its headers in `include/` and its tilelibs in `lib/`. Tile "
+                    + "kernels that call MathDx Tile routines (the solver, BLAS and FFT of `TileContext`) need it to compile.") //
+            .category(CATEGORY).build();
+
     public static final Option<String> DEVICE_RUNTIME_PATH = Option.string("tornado.cuda.devrt.path") //
             .noDefault("searched under $CUDA_PATH, $CUDA_HOME, $CUDA_ROOT and /usr/local/cuda*") //
             .description("Path of the CUDA device runtime (`libcudadevrt.a`), linked into kernels that launch kernels (`KernelContext.launch`).") //

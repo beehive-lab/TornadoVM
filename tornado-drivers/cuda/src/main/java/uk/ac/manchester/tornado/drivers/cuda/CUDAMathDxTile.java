@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
 
 /**
  * The MathDx Tile package for tile kernels that call cuSolverDx or cuBLASDx routines
@@ -41,7 +42,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
  * code generator). Compiling it needs the CUDA Tile preview that links SIMT code into a tile kernel
  * ({@code --enable-tile --tile-preview=simt}), the MathDx Tile headers, and each library's
  * {@code .tilelib}, which {@code tileiras} loads with {@code -l}. The package is located from
- * {@code -Dtornado.cuda.mathdx.home} or the {@code MATHDX_TILE} environment variable: the unpacked
+ * {@code -Dtornado.cuda.mathdx.home} ({@code CudaFlags.MATHDX_HOME}): the unpacked
  * {@code mathdx-tile} archive, with {@code include/} and {@code lib/}.
  * </p>
  */
@@ -131,14 +132,7 @@ public final class CUDAMathDxTile {
             return resolvedHome;
         }
         var candidates = new ArrayList<String>();
-        String configured = System.getProperty("tornado.cuda.mathdx.home");
-        if (configured != null && !configured.isBlank()) {
-            candidates.add(configured);
-        }
-        String environment = System.getenv("MATHDX_TILE");
-        if (environment != null && !environment.isBlank()) {
-            candidates.add(environment);
-        }
+        CudaFlags.MATHDX_HOME.find().filter(home -> !home.isBlank()).ifPresent(candidates::add);
         for (String candidate : candidates) {
             Path home = Paths.get(candidate);
             if (Files.isRegularFile(home.resolve("include").resolve("cusolverdx_tile.hpp")) && Files.isDirectory(home.resolve("lib"))) {
@@ -147,7 +141,7 @@ public final class CUDAMathDxTile {
             }
         }
         throw new TornadoDeviceTileNotSupported("This tile kernel calls MathDx Tile routines (TileContext.solver() or blas()), which need the MathDx Tile package. "
-                + "Download the mathdx-tile archive from " + DOWNLOAD + ", unpack it, and point -Dtornado.cuda.mathdx.home (or MATHDX_TILE) at it. Searched: "
+                + "Download the mathdx-tile archive from " + DOWNLOAD + ", unpack it, and point -Dtornado.cuda.mathdx.home at it. Searched: "
                 + candidates);
     }
 

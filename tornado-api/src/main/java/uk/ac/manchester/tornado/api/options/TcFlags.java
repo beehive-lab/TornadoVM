@@ -135,6 +135,13 @@ public final class TcFlags {
                     + "`never`.") //
             .category(CATEGORY).internal().dynamic().deprecatedKey("tornado.cuda.tile.rangeLoops", NEXT_RELEASE).build();
 
+    public static final Option<String> TILE_HINTS = Option.string("tornado.cuda.tile.hints") //
+            .defaultValue("") //
+            .description("CUDA Tile compiler hints for every tile kernel, as `key=value` pairs separated by commas (for example "
+                    + "`occupancy=2,num_worker_warps_per_cta=4`), for the keys a kernel does not set with `TileContext.hintWorkerWarps` or "
+                    + "`hintOccupancy`. Emitted as one `[[using cutile : hint(0, ...)]]` attribute; the tile compiler does not validate the keys.") //
+            .category(CATEGORY).internal().dynamic().build();
+
     private TcFlags() {
     }
 }

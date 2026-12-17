@@ -871,7 +871,7 @@ compiled (``TC-E3402``). On the JVM the routines run plain-Java reference implem
 **Requirements.** MathDx Tile 0.5.0 needs **CUDA 13.5 exactly** (the ``nvcc``, ``tileiras`` and
 NVRTC wheels: ``pip install --user "cuda-toolkit[nvcc,nvrtc]==13.5.*" nvidia-cuda-tileiras==13.5.*``)
 and the MathDx Tile package from https://developer.nvidia.com/mathdx-tile-downloads, unpacked and
-named with ``-Dtornado.cuda.mathdx.home=<dir>`` (or ``MATHDX_TILE``). The runtime reads which
+named with ``-Dtornado.cuda.mathdx.home=<dir>``. The runtime reads which
 libraries a kernel calls from its source and adds ``--enable-tile --tile-preview=simt``, the header
 directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx kernel fails with
 ``TornadoDeviceTileNotSupported`` saying what is missing; other tile kernels are unaffected.

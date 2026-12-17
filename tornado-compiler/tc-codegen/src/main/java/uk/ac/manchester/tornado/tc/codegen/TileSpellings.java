@@ -140,6 +140,16 @@ public final class TileSpellings {
 
     private static volatile java.util.function.Supplier<String> rangeLoops = () -> "auto";
 
+    private static volatile java.util.function.Supplier<String> globalHints = () -> "";
+
+    /**
+     * Where {@code tornado.cuda.tile.hints} ({@code key=value,...} for every tile kernel) is read from. The
+     * runtime installs its flag; without it there are none.
+     */
+    public static void hintsFrom(java.util.function.Supplier<String> flag) {
+        globalHints = java.util.Objects.requireNonNull(flag);
+    }
+
     /**
      * Where {@code tornado.cuda.tile.range.loops} ({@code auto}, {@code always} or {@code never}) is read from.
      * The runtime installs its flag; without it, {@code auto} is used.
@@ -278,7 +288,7 @@ public final class TileSpellings {
                 }
             }
         });
-        var property = System.getProperty("tornado.cuda.tile.hints", "").strip();
+        var property = globalHints.get().strip();
         if (!property.isEmpty()) {
             for (var entry : property.split(",")) {
                 var kv = entry.split("=", 2);
