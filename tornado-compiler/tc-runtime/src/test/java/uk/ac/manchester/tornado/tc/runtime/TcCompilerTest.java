@@ -479,6 +479,29 @@ public class TcCompilerTest {
         }
     }
 
+    /**
+     * MathDx Tile routines become calls into cusolverdx::tiles / cublasdx::tiles: a marker line and the
+     * headers for the runtime to link the tilelibs, an auto-declared value for several results read
+     * through .F0/.F1, mode tags, and a shape error from tile typing.
+     */
+    @Test
+    public void mathDxRoutinesAreLinked() throws Exception {
+        var urls = new java.net.URL[] { java.nio.file.Path.of("../tc-frontend/target/test-classes").toUri().toURL(), java.nio.file.Path.of("../../tornado-api/target/classes").toUri().toURL() };
+        try (var loader = new java.net.URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
+            var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classLoader(loader);
+            var solve = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "mathDxSolve", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertTrue(solve.succeeded(), solve.diagnostics().toString());
+            var s = solve.source();
+            assertTrue(s.contains("// tornado-mathdx-tilelibs: cusolverdx cublasdx\n#include \"cusolverdx_tile.hpp\"\n#include \"cublasdx_tile.hpp\""), s);
+            assertTrue(s.contains("auto solved = cusolverdx::tiles::cholesky_solve(") && s.contains(", cusolverdx::tiles::lower);"), s);
+            assertTrue(s.contains("= solved.F0;") && s.contains("= solved.F1;") && s.contains("ct::tile<int, ct::shape<>>"), s);
+            assertTrue(s.contains("cublasdx::tiles::triangular_solve(") && s.contains("cublasdx::tiles::upper, cublasdx::tiles::unit, cublasdx::tiles::left, cublasdx::tiles::trans)"), s);
+            var bad = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.TileKernels", "mathDxNotSquare", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+            assertFalse(bad.succeeded());
+            assertTrue(bad.diagnostics().toString().contains("TC-E3402") && bad.diagnostics().toString().contains("square"), bad.diagnostics().toString());
+        }
+    }
+
     /** TileContext kernels become CUDA Tile C++: typed tiles, auto views, a loop-carried mma accumulator. */
     @Test
     public void tileKernelsAreCudaTile() throws Exception {
