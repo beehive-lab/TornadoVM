@@ -20,8 +20,13 @@ package uk.ac.manchester.tornado.tc.runtime;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -37,13 +42,11 @@ public class ErrorCodesTest {
         var code = Pattern.compile("\"(TC-E\\d{4})\"");
         var missing = new TreeSet<String>();
         for (var root : new Path[] { Path.of(".."), Path.of("../../tornado-drivers/drivers-common/src/main/java") }) {
-            try (var files = Files.walk(root)) {
-                for (var file : files.filter(f -> f.toString().endsWith(".java") && f.toString().contains("src/main/java")).toList()) {
-                    var m = code.matcher(Files.readString(file));
-                    while (m.find()) {
-                        if (ErrorCodes.lookup(m.group(1)).isEmpty()) {
-                            missing.add(m.group(1) + " (" + file.getFileName() + ")");
-                        }
+            for (var file : sources(root)) {
+                var m = code.matcher(Files.readString(file));
+                while (m.find()) {
+                    if (ErrorCodes.lookup(m.group(1)).isEmpty()) {
+                        missing.add(m.group(1) + " (" + file.getFileName() + ")");
                     }
                 }
             }
@@ -58,5 +61,36 @@ public class ErrorCodesTest {
                 assertTrue(!ErrorCodes.hint(c).isBlank(), c + " has no hint");
             }
         }
+    }
+
+    /**
+     * The main Java sources under {@code root}. Build output is skipped and a file that vanishes during the walk is
+     * ignored: CI builds modules in parallel, and a plain walk into a {@code target/} being rewritten threw
+     * {@code NoSuchFileException}.
+     */
+    private static List<Path> sources(Path root) throws IOException {
+        var files = new ArrayList<Path>();
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                var name = directory.getFileName();
+                return name != null && (name.toString().equals("target") || name.toString().equals(".git")) ? FileVisitResult.SKIP_SUBTREE
+                        : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (file.toString().endsWith(".java") && file.toString().contains("src/main/java")) {
+                    files.add(file);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return files;
     }
 }

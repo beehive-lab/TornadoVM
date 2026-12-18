@@ -30,7 +30,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -93,9 +92,7 @@ public class FlagMentionsTest {
     }
 
     private static List<Path> documents() throws IOException {
-        try (Stream<Path> files = Files.walk(REPOSITORY)) {
-            return files.filter(Files::isRegularFile).filter(FlagMentionsTest::isDocument).toList();
-        }
+        return RepositoryFiles.list(REPOSITORY).stream().filter(FlagMentionsTest::isDocument).toList();
     }
 
     private static boolean isDocument(Path file) {
