@@ -28,7 +28,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -50,17 +49,13 @@ public class NoRawOptionReadsTest {
     @Test
     public void optionsAreOnlyReadThroughTheCatalog() throws IOException {
         List<String> rawReads = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(REPOSITORY)) {
-            files.filter(this::isProductionSource).forEach(file -> collectRawReads(file, rawReads));
-        }
+        RepositoryFiles.list(REPOSITORY).stream().filter(this::isProductionSource).forEach(file -> collectRawReads(file, rawReads));
         assertEquals(List.of(), rawReads, "Read these options with their constant in uk.ac.manchester.tornado.api.options instead");
     }
 
     @Test
     public void scansTheWholeRepository() throws IOException {
-        try (Stream<Path> files = Files.walk(REPOSITORY)) {
-            assertTrue(files.filter(this::isProductionSource).count() > 500, "the repository root was not found");
-        }
+        assertTrue(RepositoryFiles.list(REPOSITORY).stream().filter(this::isProductionSource).count() > 500, "the repository root was not found");
     }
 
     private boolean isProductionSource(Path file) {
