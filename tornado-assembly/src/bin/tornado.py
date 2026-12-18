@@ -66,6 +66,7 @@ __FFM_MODULE__ = "tornado.runtime"
 __CUBLAS_MODULE__ = "tornado.cublas"
 __CLBLAST_MODULE__ = "tornado.clblast"
 __CURAND_MODULE__ = "tornado.curand"
+__NVCOMP_MODULE__ = "tornado.nvcomp"
 __CUFFT_MODULE__ = "tornado.cufft"
 __CUDNN_MODULE__ = "tornado.cudnn"
 __CUSPARSE_MODULE__ = "tornado.cusparse"
@@ -1280,7 +1281,7 @@ class TornadoVMRunnerTool():
             tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__
         if ("cuda-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + cuda + " "
-            tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
+            tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __NVCOMP_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
         if ("hip-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + hip + " "
             hipModules = [__HIP_MODULE__, __CUBLAS_MODULE__, __CUFFT_MODULE__, __CURAND_MODULE__, __CUSPARSE_MODULE__, __NCCL_MODULE__, __CUDNN_MODULE__, __CUTLASS_MODULE__, __CUDF_MODULE__, __CUVS_MODULE__]
