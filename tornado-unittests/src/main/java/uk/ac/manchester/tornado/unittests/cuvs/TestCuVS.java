@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.cuvs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.foreign.Arena;
@@ -264,6 +265,38 @@ public class TestCuVS extends TornadoTestBase {
         assertTrue(overlap(exact, neighbors, k) >= 0.9, "NN-Descent k-NN graph overlap with the exact CPU result");
     }
 
+    private static void invalidHostGraph(MemorySegment input, long rows, int dim, int k, MemorySegment ids, MemorySegment distances) {
+        assertThrows(IllegalArgumentException.class, () -> CuVS.allNeighborsOnHost(input, rows, dim, k, CuVSAllNeighborsAlgo.BRUTE_FORCE, CuVSDistance.L2_EXPANDED, ids, distances, null));
+    }
+
+    @Test
+    public void testAllNeighborsOnHostChecksBuffers() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment data = arena.allocate(16 * Float.BYTES, 8);
+            MemorySegment ids = arena.allocate(8 * Long.BYTES, 8);
+            MemorySegment dists = arena.allocate(8 * Float.BYTES, 8);
+            invalidHostGraph(data, 0, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, -1, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 0, ids, dists);
+            invalidHostGraph(data, 4, 4, 5, ids, dists);
+            invalidHostGraph(data, 1L << 62, 4, 2, ids, dists);
+            invalidHostGraph(data.asSlice(4), 4, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 2, ids.asSlice(8), dists);
+            invalidHostGraph(data, 4, 4, 2, ids, dists.asSlice(4));
+            invalidHostGraph(MemorySegment.ofArray(new float[16]), 4, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 2, ids.asReadOnly(), dists);
+            invalidHostGraph(data, 4, 4, 2, ids, dists.asReadOnly());
+            invalidHostGraph(data, 4, 4, 2, ids, ids.asSlice(8));
+            invalidHostGraph(data, 4, 4, 2, ids, data.asSlice(8));
+            invalidHostGraph(arena.allocate(80, 8).asSlice(1), 4, 4, 2, ids, dists);
+            MemorySegment closed;
+            try (Arena temporary = Arena.ofConfined()) {
+                closed = temporary.allocate(16 * Float.BYTES, 8);
+            }
+            invalidHostGraph(closed, 4, 4, 2, ids, dists);
+        }
+    }
+
     @Test
     public void testAllNeighborsOnHostBatched() {
         final int nRows = 4096;
@@ -277,7 +310,7 @@ public class TestCuVS extends TornadoTestBase {
             MemorySegment ids = arena.allocate((long) nRows * k * Long.BYTES, 64);
             MemorySegment dists = arena.allocate((long) nRows * k * Float.BYTES, 64);
             CuVSAllNeighborsOptions options = new CuVSAllNeighborsOptions().withClusters(4, 2);
-            CuVS.allNeighborsOnHost(data, nRows, dim, k, CuVSAllNeighborsAlgo.NN_DESCENT, CuVSDistance.L2_EXPANDED, ids, dists, options);
+            CuVS.allNeighborsOnHost(data.asReadOnly(), nRows, dim, k, CuVSAllNeighborsAlgo.NN_DESCENT, CuVSDistance.L2_EXPANDED, ids, dists, options);
 
             LongArray neighbors = new LongArray(nRows * k);
             MemorySegment.copy(ids, 0, neighbors.getSegment(), 0, ids.byteSize());

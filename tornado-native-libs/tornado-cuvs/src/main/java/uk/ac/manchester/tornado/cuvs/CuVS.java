@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.cuvs;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.ref.Reference;
 import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Access;
@@ -123,7 +124,8 @@ public final class CuVS {
      * <p>
      * Unlike the other operations this is a direct, synchronous call, not a task: the dataset is a
      * {@link MemorySegment} (e.g. a memory-mapped file), as it may hold more than {@code Integer.MAX_VALUE} floats.
-     * It runs on the current CUDA device with its own cuVS resources.
+     * It runs on the current CUDA device with its own cuVS resources. Supply distinct native buffers
+     * (a read-only mapping is fine for the input) and keep their arenas open until the call returns.
      *
      * @param dataset   {@code nRows x dim} row-major float32 vectors in host memory
      * @param nRows     number of rows
@@ -134,13 +136,42 @@ public final class CuVS {
      * @param neighbors output, {@code nRows x k} int64 row ids in host memory, nearest first
      * @param distances output, {@code nRows x k} float32 distances in host memory
      * @param options   NN-Descent parameters and batching, or null
+     * @throws IllegalArgumentException if the dimensions or host buffers are invalid
      */
     public static void allNeighborsOnHost(MemorySegment dataset, long nRows, int dim, int k, CuVSAllNeighborsAlgo algo, CuVSDistance metric, MemorySegment neighbors,
             MemorySegment distances, CuVSAllNeighborsOptions options) {
-        if (dataset.byteSize() < nRows * dim * Float.BYTES || neighbors.byteSize() < nRows * k * Long.BYTES || distances.byteSize() < nRows * k * Float.BYTES) {
-            throw new IllegalArgumentException("segment smaller than nRows x dim (dataset) or nRows x k (outputs)");
+        if (nRows <= 0 || dim <= 0 || k <= 0 || k > nRows) {
+            throw new IllegalArgumentException("Expected positive nRows, dim and k, with k <= nRows");
         }
-        CuVSLibraryProvider.allNeighborsOnHost(dataset, nRows, dim, k, algo.value(), metric.value(), neighbors, distances, options);
+        MemorySegment input = hostMatrix(dataset, nRows, dim, Float.BYTES, "dataset");
+        MemorySegment ids = hostMatrix(neighbors, nRows, k, Long.BYTES, "neighbors");
+        MemorySegment scores = hostMatrix(distances, nRows, k, Float.BYTES, "distances");
+        if (ids.isReadOnly() || scores.isReadOnly()) {
+            throw new IllegalArgumentException("cuVS needs writable neighbors and distances");
+        }
+        if (input.asOverlappingSlice(ids).isPresent() || input.asOverlappingSlice(scores).isPresent() || ids.asOverlappingSlice(scores).isPresent()) {
+            throw new IllegalArgumentException("cuVS input and output matrices must not overlap");
+        }
+        try {
+            CuVSLibraryProvider.allNeighborsOnHost(input, nRows, dim, k, algo.value(), metric.value(), ids, scores, options);
+        } finally {
+            // DLPack retains the raw addresses only. Keep automatic arenas reachable during the native call.
+            Reference.reachabilityFence(input);
+            Reference.reachabilityFence(ids);
+            Reference.reachabilityFence(scores);
+        }
+    }
+
+    private static MemorySegment hostMatrix(MemorySegment segment, long rows, int columns, int elementBytes, String name) {
+        if (!segment.isNative() || !segment.scope().isAlive() || !segment.isAccessibleBy(Thread.currentThread()) || segment.address() == 0 || segment.address() % elementBytes != 0) {
+            throw new IllegalArgumentException(name + " must be accessible, aligned native memory");
+        }
+        // Divide before multiplying so even a shape that overflows long is rejected.
+        long stride = (long) columns * elementBytes;
+        if (rows > segment.byteSize() / stride) {
+            throw new IllegalArgumentException(name + " is too small for " + rows + " x " + columns);
+        }
+        return segment.asSlice(0, rows * stride);
     }
 
     /**
