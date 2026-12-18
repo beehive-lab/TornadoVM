@@ -43,7 +43,8 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 /**
  * cuFFTDx transforms called from tile kernels through MathDx Tile ({@code TileContext.fft()}). The
  * convolutions and the mixed-precision transform follow NVIDIA's fft_convolution_1d, fft_convolution_3d,
- * fft_convolution_3d_real and mixed_precision_fft_1d samples (CUDALibrarySamples MathDx/Tile); the other
+ * fft_convolution_3d_real, fft_convolution_3d_split (three kernels staged through device memory) and
+ * mixed_precision_fft_1d samples (CUDALibrarySamples MathDx/Tile); the other
  * tests check the transforms against the JVM execution of the same kernel (a direct DFT).
  *
  * <pre>
@@ -140,6 +141,48 @@ public class TestTileMathDxFft extends TornadoTestBase {
         Tile f = tc.fft().fft(tc.fft().fft(tc.fft().rfft(fv.load(0, 0, 0), 0, FftLayout.FULL), 1), 2);
         Tile result = tc.fft().ifft(tc.fft().ifft(tc.fft().complexMul(s, f), 2), 1);
         ov.store(tc.mul(tc.fft().irfft(result, 0, FftLayout.FULL), 1.0 / (CUBE * CUBE * CUBE)), 0, 0, 0);
+    }
+
+    private static final int SPLIT = 128;
+    private static final int SPLIT_SIGNAL = 64;
+    private static final int SPLIT_FILTER = 65;
+
+    /**
+     * Stage 1 of fft_convolution_3d_split: plane {@code k} of each 128^3 complex volume, transformed along axes 0
+     * and 1. The plane is the {@code (0, 0, k, 0)} block of a rank-4 partition with {@code (N, N, 1, 2)} tiles, so
+     * the view does the striding that the C++ sample spells as a {@code layout_strided_mapping}.
+     */
+    public static void splitForward(TileContext tc, FloatArray signal, FloatArray filter, FloatArray signalStage, FloatArray filterStage) {
+        int k = tc.bidX();
+        PartitionView sv = tc.partition(tc.view(signal, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        PartitionView fv = tc.partition(tc.view(filter, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        PartitionView ssv = tc.partition(tc.view(signalStage, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        PartitionView fsv = tc.partition(tc.view(filterStage, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        Tile s = tc.fft().fft(tc.fft().fft(tc.reshape(sv.load(0, 0, k, 0), SPLIT, SPLIT, 2), 0), 1);
+        Tile f = tc.fft().fft(tc.fft().fft(tc.reshape(fv.load(0, 0, k, 0), SPLIT, SPLIT, 2), 0), 1);
+        ssv.store(tc.reshape(s, SPLIT, SPLIT, 1, 2), 0, 0, k, 0);
+        fsv.store(tc.reshape(f, SPLIT, SPLIT, 1, 2), 0, 0, k, 0);
+    }
+
+    /** Stage 2: each line along axis 2 (contiguous), transformed, multiplied and transformed back. */
+    public static void splitConvolveAxis2(TileContext tc, FloatArray signalStage, FloatArray filterStage, FloatArray resultStage) {
+        int i = tc.bidX();
+        int j = tc.bidY();
+        PartitionView sv = tc.partition(tc.view(signalStage, SPLIT, SPLIT, SPLIT, 2), 1, 1, SPLIT, 2);
+        PartitionView fv = tc.partition(tc.view(filterStage, SPLIT, SPLIT, SPLIT, 2), 1, 1, SPLIT, 2);
+        PartitionView rv = tc.partition(tc.view(resultStage, SPLIT, SPLIT, SPLIT, 2), 1, 1, SPLIT, 2);
+        Tile s = tc.fft().fft(tc.reshape(sv.load(i, j, 0, 0), SPLIT, 2), 0);
+        Tile f = tc.fft().fft(tc.reshape(fv.load(i, j, 0, 0), SPLIT, 2), 0);
+        rv.store(tc.reshape(tc.fft().ifft(tc.fft().complexMul(s, f), 0), 1, 1, SPLIT, 2), i, j, 0, 0);
+    }
+
+    /** Stage 3: plane {@code k} transformed back along axes 1 and 0, normalised. */
+    public static void splitInverse(TileContext tc, FloatArray resultStage, FloatArray output) {
+        int k = tc.bidX();
+        PartitionView rv = tc.partition(tc.view(resultStage, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        PartitionView ov = tc.partition(tc.view(output, SPLIT, SPLIT, SPLIT, 2), SPLIT, SPLIT, 1, 2);
+        Tile r = tc.fft().ifft(tc.fft().ifft(tc.reshape(rv.load(0, 0, k, 0), SPLIT, SPLIT, 2), 1), 0);
+        ov.store(tc.reshape(tc.mul(r, 1.0 / ((double) SPLIT * SPLIT * SPLIT)), SPLIT, SPLIT, 1, 2), 0, 0, k, 0);
     }
 
     /** The mixed_precision_fft_1d sample: float data in and out, the transform in double. */
@@ -357,6 +400,80 @@ public class TestTileMathDxFft extends TornadoTestBase {
     @Test
     public void testConvolution3DReal() throws TornadoExecutionPlanException {
         assertEquals(0.0, convolve3D(false, 4407), 1e-5, "real 3-D convolution vs direct linear convolution");
+    }
+
+    /** The sample's inputs: smooth signal and filter values in the leading corner of each volume. */
+    private static double splitSignal(int i, int j, int k) {
+        return 0.03125 * (i + 1) * (j + 2) - 0.015625 * k;
+    }
+
+    private static double splitFilter(int i, int j, int k) {
+        return 0.0078125 * (i + 1) - 0.00390625 * j + 0.001953125 * k;
+    }
+
+    @Test
+    public void testConvolution3DSplit() throws TornadoExecutionPlanException {
+        int volume = SPLIT * SPLIT * SPLIT;
+        FloatArray signal = new FloatArray(2 * volume);
+        FloatArray filter = new FloatArray(2 * volume);
+        for (int i = 0; i < SPLIT_FILTER; i++) {
+            for (int j = 0; j < SPLIT_FILTER; j++) {
+                for (int k = 0; k < SPLIT_FILTER; k++) {
+                    int at = 2 * ((i * SPLIT + j) * SPLIT + k);
+                    if (i < SPLIT_SIGNAL && j < SPLIT_SIGNAL && k < SPLIT_SIGNAL) {
+                        signal.set(at, (float) splitSignal(i, j, k));
+                    }
+                    filter.set(at, (float) splitFilter(i, j, k));
+                }
+            }
+        }
+        FloatArray signalStage = new FloatArray(2 * volume);
+        FloatArray filterStage = new FloatArray(2 * volume);
+        FloatArray resultStage = new FloatArray(2 * volume);
+        FloatArray output = new FloatArray(2 * volume);
+
+        var planes = new uk.ac.manchester.tornado.api.WorkerGrid1D(SPLIT);
+        planes.setLocalWork(1, 1, 1);
+        var lines = new uk.ac.manchester.tornado.api.WorkerGrid2D(SPLIT, SPLIT);
+        lines.setLocalWork(1, 1, 1);
+        var inverse = new uk.ac.manchester.tornado.api.WorkerGrid1D(SPLIT);
+        inverse.setLocalWork(1, 1, 1);
+        var grid = new uk.ac.manchester.tornado.api.GridScheduler();
+        grid.addWorkerGrid("mdxSplit.forward", planes);
+        grid.addWorkerGrid("mdxSplit.axis2", lines);
+        grid.addWorkerGrid("mdxSplit.inverse", inverse);
+        // Three tile kernels staged through device memory, as in the sample: no host round trip between them.
+        TaskGraph graph = new TaskGraph("mdxSplit") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, signal, filter) //
+                .task("forward", TestTileMathDxFft::splitForward, new TileContext(), signal, filter, signalStage, filterStage) //
+                .task("axis2", TestTileMathDxFft::splitConvolveAxis2, new TileContext(), signalStage, filterStage, resultStage) //
+                .task("inverse", TestTileMathDxFft::splitInverse, new TileContext(), resultStage, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).execute();
+        }
+
+        // The full direct convolution is 64^3 x 65^3 operations: check 256 random output points against it.
+        var random = new Random(4408);
+        double worst = 0;
+        double scale = 0;
+        for (int sample = 0; sample < 256; sample++) {
+            int i = random.nextInt(SPLIT - 1);
+            int j = random.nextInt(SPLIT - 1);
+            int k = random.nextInt(SPLIT - 1);
+            double expected = 0;
+            for (int a = Math.max(0, i - SPLIT_SIGNAL + 1); a <= Math.min(i, SPLIT_FILTER - 1); a++) {
+                for (int b = Math.max(0, j - SPLIT_SIGNAL + 1); b <= Math.min(j, SPLIT_FILTER - 1); b++) {
+                    for (int c = Math.max(0, k - SPLIT_SIGNAL + 1); c <= Math.min(k, SPLIT_FILTER - 1); c++) {
+                        expected += splitSignal(i - a, j - b, k - c) * splitFilter(a, b, c);
+                    }
+                }
+            }
+            int at = 2 * ((i * SPLIT + j) * SPLIT + k);
+            scale = Math.max(scale, Math.abs(expected));
+            worst = Math.max(worst, Math.max(Math.abs(expected - output.get(at)), Math.abs(output.get(at + 1))));
+        }
+        assertEquals(0.0, worst / scale, 1e-4, "128^3 split convolution vs direct convolution at 256 points");
     }
 
     @Test

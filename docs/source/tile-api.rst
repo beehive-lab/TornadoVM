@@ -870,7 +870,10 @@ imaginary planes. A transform runs along one of one to three complex axes and ov
 the others, so ``fft(x, 1)`` on ``(B, N, 2)`` is ``B`` length-``N`` FFTs. Transforms are unnormalised.
 The axis (like every mode argument) must be a compile-time constant: a loop over the axes is rejected
 with ``TC-E3401``, so write the calls out, as ``fft(fft(fft(x, 0), 1), 2)`` for a 3-D transform of a
-rank-4 ``(d0, d1, d2, 2)`` tile.
+rank-4 ``(d0, d1, d2, 2)`` tile. A volume too large for one tile is transformed in stages, as
+``fft_convolution_3d_split`` does (``TestTileMathDxFft#testConvolution3DSplit``): plane ``k`` of a
+``(N, N, N, 2)`` volume is block ``(0, 0, k, 0)`` of a rank-4 partition with ``(N, N, 1, 2)`` tiles, so the
+partition provides the strided access, and the stages pass the volume through device buffers.
 The CTA size matters: tileiras picks an implementation for the worker-warp count, and large transforms
 need more warps. On sm_89 a 16384-point ``rfft`` fails to compile ("failed to compile Tile IR
 program") with the default or 4 warps and compiles with ``tc.hintWorkerWarps(8)``. For small batched
