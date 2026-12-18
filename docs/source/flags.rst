@@ -317,6 +317,9 @@ CUDA backend
    * - ``-Dtornado.cuda.nvcc``
      - found from the CUDA toolkit
      - Path of the ``nvcc`` used to compile CUDA Tile kernels.
+   * - ``-Dtornado.cuda.mathdx.home``
+     - none
+     - Directory of the unpacked MathDx Tile package, with its headers in ``include/`` and its tilelibs in ``lib/``. Tile kernels that call MathDx Tile routines (the solver, BLAS and FFT of ``TileContext``) need it to compile.
    * - ``-Dtornado.cuda.devrt.path``
      - searched under $CUDA_PATH, $CUDA_HOME, $CUDA_ROOT and /usr/local/cuda*
      - Path of the CUDA device runtime (``libcudadevrt.a``), linked into kernels that launch kernels (``KernelContext.launch``).
@@ -566,6 +569,9 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.cuda.tile.range.loops``
      - ``auto``
      - Emit counted CUDA Tile loops as ``ct::irange`` loops: ``auto`` when they multiply 16-bit or narrower tiles, ``always`` or ``never``. Formerly ``-Dtornado.cuda.tile.rangeLoops`` (until 8.4.0).
+   * - ``-Dtornado.cuda.tile.hints``
+     - *empty*
+     - CUDA Tile compiler hints for every tile kernel, as ``key=value`` pairs separated by commas (for example ``occupancy=2,num_worker_warps_per_cta=4``), for the keys a kernel does not set with ``TileContext.hintWorkerWarps`` or ``hintOccupancy``. Emitted as one ``[[using cutile : hint(0, ...)]]`` attribute; the tile compiler does not validate the keys.
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
      - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).
@@ -626,9 +632,6 @@ Setting one of these prints a warning and has no effect. The warning is printed 
      - 8.4.0
    * - ``-Dtornado.cuda.payloadAlignment``
      - Native arrays have no header, and their device buffers start at the allocation.
-     - 8.4.0
-   * - ``-Dtornado.cuda.tile.hints``
-     - It had no effect. Its reader went with the Graal compiler.
      - 8.4.0
    * - ``-Dtornado.debug.executionTime``
      - It had no effect. Use tornado.profiler.

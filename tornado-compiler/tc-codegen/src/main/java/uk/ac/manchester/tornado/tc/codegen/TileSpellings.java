@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Type.TileType;
@@ -85,7 +86,7 @@ public final class TileSpellings {
         return "ct::tile<" + cpp(t.dtype()) + ", " + shapeType(t.shape()) + ">";
     }
 
-    private static String shapeType(List<Integer> shape) {
+    static String shapeType(List<Integer> shape) {
         return "ct::shape<" + shape.stream().map(String::valueOf).collect(Collectors.joining(", ")) + ">";
     }
 
@@ -110,7 +111,7 @@ public final class TileSpellings {
     }
 
     /** A constant operand (an axis, a fill value): TileTyping guarantees it; anything else is an error, never 0. */
-    private static long intConstant(Value v) {
+    static long intConstant(Value v) {
         return Constants.integer(v).orElseThrow(() -> new CEmitter.EmitException("TC-E3401", "a tile axis must be a compile-time constant"));
     }
 
@@ -136,6 +137,16 @@ public final class TileSpellings {
     }
 
     private static volatile java.util.function.Supplier<String> rangeLoops = () -> "auto";
+
+    private static volatile java.util.function.Supplier<String> globalHints = () -> "";
+
+    /**
+     * Where {@code tornado.cuda.tile.hints} ({@code key=value,...} for every tile kernel) is read from. The
+     * runtime installs its flag; without it there are none.
+     */
+    public static void hintsFrom(java.util.function.Supplier<String> flag) {
+        globalHints = java.util.Objects.requireNonNull(flag);
+    }
 
     /**
      * Where {@code tornado.cuda.tile.range.loops} ({@code auto}, {@code always} or {@code never}) is read from.
@@ -241,9 +252,47 @@ public final class TileSpellings {
         return String.join(", ", texts);
     }
 
+    /**
+     * The kernel's CUDA Tile hint attribute, {@code [[using cutile : hint(0, k = v, ...)]]}, or "" for none:
+     * the kernel's own {@code tile.hint} calls ({@code TileContext.hintWorkerWarps}, {@code hintOccupancy}),
+     * then {@code -Dtornado.cuda.tile.hints=k=v,...} for keys the kernel does not set. Hint keys are not
+     * validated by the tile compiler, so only the API's keys come from kernels.
+     */
+    static String kernelHints(Function f) {
+        var hints = new java.util.LinkedHashMap<String, String>();
+        f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint")) {
+                var key = i.immediates().requireString("key");
+                long value = Constants.integer(i.operand(0))
+                        .orElseThrow(() -> new CEmitter.EmitException("TC-E3401", "the value of a tile hint (" + key + ") must be a compile-time constant"));
+                var previous = hints.put(key, Long.toString(value));
+                if (previous != null && !previous.equals(Long.toString(value))) {
+                    throw new CEmitter.EmitException("TC-E3402", "conflicting values for tile hint " + key + ": " + previous + " and " + value);
+                }
+            }
+        });
+        var property = globalHints.get().strip();
+        if (!property.isEmpty()) {
+            for (var entry : property.split(",")) {
+                var kv = entry.split("=", 2);
+                if (kv.length == 2 && !kv[0].isBlank()) {
+                    hints.putIfAbsent(kv[0].strip(), kv[1].strip());
+                }
+            }
+        }
+        if (hints.isEmpty()) {
+            return "";
+        }
+        return "[[using cutile : hint(0, " + hints.entrySet().stream().map(e -> e.getKey() + " = " + e.getValue()).collect(Collectors.joining(", ")) + ")]]";
+    }
+
     /** The C++ expression of tile intrinsic {@code name}; {@code ops} are the operand texts. */
     static String expression(String name, Inst inst, List<String> ops) {
         var values = inst.operands();
+        var mathDx = MathDxSpellings.expression(name, inst, ops);
+        if (mathDx.isPresent()) {
+            return mathDx.get();
+        }
         var type = inst.type() instanceof TileType t ? t : null;
         // A view's element type is an immediate, or else a DType operand after the array.
         int first = inst.immediates().has("elem") ? 1 : 2;

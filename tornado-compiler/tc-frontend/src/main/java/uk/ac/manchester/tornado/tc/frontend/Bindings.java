@@ -26,6 +26,7 @@ import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 import uk.ac.manchester.tornado.tc.ir.Immediates;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.ConvertOp;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
 
 /**
@@ -589,7 +590,7 @@ final class Bindings {
         views.forEach((array, element) -> {
             var a = "L" + ARRAYS + array + ";";
             // One to three extents; ByteArray views have no three-extent form.
-            for (var dims : array.equals("ByteArray") ? List.of("I", "II") : List.of("I", "II", "III")) {
+            for (var dims : array.equals("ByteArray") ? List.of("I", "II") : List.of("I", "II", "III", "IIII")) {
                 METHODS.put(ctx + "view(" + a + dims + ")" + view, new Intrinsic("tile.view", viewType, Immediates.of("elem", element)));
             }
             METHODS.put(ctx + "viewStrided(" + a + "IIII)" + view, new Intrinsic("tile.view_strided", viewType, Immediates.of("elem", element)));
@@ -597,7 +598,7 @@ final class Bindings {
         METHODS.put(ctx + "viewStrided(L" + ARRAYS + "ByteArray;" + dtype + "IIII)" + view, new Intrinsic("tile.view_strided", viewType));
         METHODS.put(ctx + "view(L" + ARRAYS + "FP8Array;" + dtype + "I)" + view, new Intrinsic("tile.view", viewType));
         METHODS.put(ctx + "view(L" + ARRAYS + "FP8Array;" + dtype + "II)" + view, new Intrinsic("tile.view", viewType));
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(ctx + "partition(" + view + dims + ")" + partition, new Intrinsic("tile.partition", partitionType));
         }
         for (var dims : List.of("I", "II")) {
@@ -607,11 +608,13 @@ final class Bindings {
             METHODS.put(ctx + "iota(" + dtype + dims + ")" + tile, new Intrinsic("tile.iota", tileType));
             METHODS.put(ctx + "broadcast(" + tile + dims + ")" + tile, new Intrinsic("tile.broadcast", tileType));
         }
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(ctx + "reshape(" + tile + dims + ")" + tile, new Intrinsic("tile.reshape", tileType));
         }
         METHODS.put(ctx + "extract(" + tile + "II)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 1)));
         METHODS.put(ctx + "extract(" + tile + "IIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 2)));
+        METHODS.put(ctx + "extract(" + tile + "IIIIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 3)));
+        METHODS.put(ctx + "extract(" + tile + "IIIIIIII)" + tile, new Intrinsic("tile.extract", tileType, Immediates.of("rank", 4)));
         var tt = "(" + tile + tile + ")" + tile;
         for (var op : List.of("add", "sub", "mul", "div", "bitwiseAnd", "bitwiseOr", "bitwiseXor", "shiftLeft", "shiftRight", "maximum", "minimum", "atan2", "pow", "remainder",
                 "floorDiv", "ceilDiv", "mulhi", "logicalAnd", "logicalOr", "matmul")) {
@@ -651,8 +654,12 @@ final class Bindings {
             METHODS.put(ctx + "scatter(" + view + indices + tile + ")V", new Intrinsic("tile.scatter", Type.VOID, r));
             METHODS.put(ctx + "scatterMasked(" + view + indices + tile + tile + ")V", new Intrinsic("tile.scatter_masked", Type.VOID, r));
         }
+        // Kernel-wide CUDA Tile hints: [[using cutile : hint(0, key = value)]] on the kernel.
+        METHODS.put(ctx + "hintWorkerWarps(I)V", new Intrinsic("tile.hint", Type.VOID, Immediates.of("key", "num_worker_warps_per_cta")));
+        METHODS.put(ctx + "hintOccupancy(I)V", new Intrinsic("tile.hint", Type.VOID, Immediates.of("key", "occupancy")));
+        registerTileLibraries(ctx, tile);
         var pv = TILE_API + "PartitionView.";
-        for (var dims : List.of("I", "II", "III")) {
+        for (var dims : List.of("I", "II", "III", "IIII")) {
             METHODS.put(pv + "load(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load", tileType));
             METHODS.put(pv + "loadMasked(" + dims + ")" + tile, new ReceiverIntrinsic("tile.load_masked", tileType));
             METHODS.put(pv + "store(" + tile + dims + ")V", new ReceiverIntrinsic("tile.store", Type.VOID));
@@ -665,6 +672,29 @@ final class Bindings {
                 METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(), Type.VOID));
             }
         }
+    }
+
+    /**
+     * MathDx Tile routines, all from the {@link TileLibrary} table: {@code tc.solver()}, {@code tc.blas()}
+     * and {@code tc.fft()} are the context itself, and their methods are {@code tile.lib.*} intrinsics with
+     * tile operands then modes. A routine with several results is a {@code TileResults} value read by
+     * {@code tile.lib.get}.
+     */
+    private static void registerTileLibraries(String ctx, String tile) {
+        for (var library : TileLibrary.Library.values()) {
+            // tc.solver(), tc.blas(), tc.fft(): the context itself, so their methods' receiver is dropped.
+            var accessor = switch (library) {
+                case CUSOLVERDX -> "solver";
+                case CUBLASDX -> "blas";
+                case CUFFTDX -> "fft";
+            };
+            METHODS.put(ctx + accessor + "()L" + library.javaClass() + ";", new Identity());
+        }
+        for (var routine : TileLibrary.routines()) {
+            METHODS.put(routine.javaMethod(), new Intrinsic(routine.intrinsic(), routine.several() ? ApiTypes.TILE_RESULTS : ApiTypes.TILE));
+        }
+        METHODS.put(TILE_API + "TileResults.get(I)" + tile, new ReceiverIntrinsic(TileLibrary.GET, ApiTypes.TILE));
+        METHODS.put(TileLibrary.Library.CUFFTDX.javaClass() + ".complexMul(" + tile + tile + ")" + tile, new Intrinsic("tile.complex_mul", ApiTypes.TILE));
     }
 
     /** A vector collection ({@code VectorFloat2}, ...): its element type and the lanes per element. */

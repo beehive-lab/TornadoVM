@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 import uk.ac.manchester.tornado.tc.ir.Attribute;
 import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -40,6 +41,7 @@ import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.BinaryOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.FloatPredicate;
 import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.Type.FloatType;
@@ -538,7 +540,15 @@ public final class CEmitter {
                 }
             }
         } else if (f.kind() == Function.Kind.KERNEL) {
-            header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
+            var prefix = dialect.kernelPrefix(tiles);
+            if (tiles) {
+                // Kernel-wide CUDA Tile hints go between the linkage and __tile_global__.
+                var hints = TileSpellings.kernelHints(f);
+                if (!hints.isEmpty()) {
+                    prefix = prefix.replace("extern \"C\" ", "extern \"C\" " + hints + " ");
+                }
+            }
+            header.append(prefix).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
             // A kernel launched from the device keeps byte array parameters: its parent passes an array
@@ -609,8 +619,8 @@ public final class CEmitter {
         // Locals of one type share a declaration (`float x, v;`, `float *a_data, *b_data;`), in first-use order.
         var groups = new java.util.LinkedHashMap<String, List<String>>();
         for (var v : k.locals()) {
-            if (v.type() instanceof Type.TileType t && t.view()) {
-                continue; // a view's C++ type cannot be named: `auto` at its definition
+            if (v.type() instanceof Type.TileType t && t.view() || v.type().equals(ApiTypes.TILE_RESULTS)) {
+                continue; // a view's (or routine results') C++ type cannot be named: `auto` at its definition
             }
             var d = declarator(v);
             // Pointers and scalars of one base type get separate lines: `float x, v;` and `float *a_data, *b_data;`.
@@ -859,7 +869,7 @@ public final class CEmitter {
             case S.Assign(var target, var value, var loc) -> {
                 var element = elementTypes.get(target);
                 var text = element != null ? "(" + dataPointer(target, element) + ") (" + expr(value).text + ")" : expr(value).text;
-                var declare = target.type() instanceof Type.TileType t && t.view() ? "auto " : "";
+                var declare = target.type() instanceof Type.TileType t && t.view() || target.type().equals(ApiTypes.TILE_RESULTS) ? "auto " : "";
                 line(depth, declare + names.get(target) + " = " + text + ";" + comment(loc));
             }
             case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals(DEVICE_LAUNCH) -> deviceLaunch(op.inst(), op.operands(), loc, depth);
@@ -883,6 +893,9 @@ public final class CEmitter {
                 var condition = expr(op.operands().get(0)).text;
                 boolean always = condition.equals("true") || condition.equals("1");
                 line(depth, (always ? "" : "if (" + condition + ") ") + "return " + code + ";" + comment(loc));
+            }
+            case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint") -> {
+                // Emitted on the kernel itself (TileSpellings.kernelHints), not as a statement.
             }
             case S.Effect(var op, var loc) -> line(depth, effect(op) + ";" + comment(loc));
             case S.ZeroFill(var alloca, var loc) -> {
@@ -2034,6 +2047,9 @@ public final class CEmitter {
     private void tileFeatures(Function f) {
         features.add(CDialect.Feature.TILES);
         f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name)) {
+                TileLibrary.routine(name).ifPresent(r -> features.add(MathDxSpellings.feature(r.library())));
+            }
             if (i.type() instanceof Type.TileType t) {
                 switch (t.dtype()) {
                     case "F16" -> features.add(CDialect.Feature.HALF);

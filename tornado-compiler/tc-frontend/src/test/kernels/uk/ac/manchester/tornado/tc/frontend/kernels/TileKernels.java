@@ -18,11 +18,18 @@
 package uk.ac.manchester.tornado.tc.frontend.kernels;
 
 import uk.ac.manchester.tornado.api.tile.DType;
+import uk.ac.manchester.tornado.api.tile.DiagMode;
+import uk.ac.manchester.tornado.api.tile.FftLayout;
+import uk.ac.manchester.tornado.api.tile.FillMode;
 import uk.ac.manchester.tornado.api.tile.PartitionView;
+import uk.ac.manchester.tornado.api.tile.SideMode;
 import uk.ac.manchester.tornado.api.tile.Tile;
 import uk.ac.manchester.tornado.api.tile.TileContext;
+import uk.ac.manchester.tornado.api.tile.TileResults;
+import uk.ac.manchester.tornado.api.tile.TransposeMode;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
 /** CUDA Tile kernels: a GEMM with a loop-carried accumulator, a masked row reduction, and element gather/scatter. */
 public final class TileKernels {
@@ -87,5 +94,36 @@ public final class TileKernels {
         Tile v = tc.gatherMasked(iv, rows, cols, inside, 0.0);
         tc.scatterMasked(ov, cols, rows, tc.permute(tc.add(v, 1.0), 0, 1), inside);
         tc.scatter(ov, rows, cols, tc.full(DType.F32, tc.bidX() * 2.0, 32, 64));
+    }
+
+    /** MathDx Tile: a tile matmul feeding a cuSolverDx solve (two results), then a cuBLASDx triangular solve. */
+    public static void mathDxSolve(TileContext tc, FloatArray a, FloatArray b, IntArray info) {
+        PartitionView av = tc.partition(tc.view(a, 32, 32), 32, 32);
+        PartitionView bv = tc.partition(tc.view(b, 32, 4), 32, 4);
+        PartitionView iv = tc.partition(tc.view(info, 1), 1);
+        Tile m = av.load(0, 0);
+        TileResults solved = tc.solver().choleskySolve(tc.matmul(m, tc.transpose(m)), bv.load(0, 0), FillMode.LOWER);
+        Tile x = tc.blas().triangularSolve(m, solved.get(0), FillMode.UPPER, DiagMode.UNIT, SideMode.LEFT, TransposeMode.TRANS);
+        bv.store(x, 0, 0);
+        iv.store(tc.reshape(solved.get(1), 1), 0);
+    }
+
+    /** A cuSolverDx call on a non-square matrix: rejected by tile typing. */
+    public static void mathDxNotSquare(TileContext tc, FloatArray a, FloatArray b) {
+        PartitionView av = tc.partition(tc.view(a, 32, 16), 32, 16);
+        PartitionView bv = tc.partition(tc.view(b, 32, 4), 32, 4);
+        bv.store(tc.solver().choleskySolve(av.load(0, 0), bv.load(0, 0), FillMode.LOWER).get(0), 0, 0);
+    }
+
+    /** MathDx Tile cuFFTDx: an FFT convolution of 16 rows with a worker-warp hint, and the rank-3 extract of a plane. */
+    public static void mathDxFft(TileContext tc, FloatArray signals, FloatArray filters, FloatArray outputs, FloatArray real) {
+        tc.hintWorkerWarps(2);
+        PartitionView sv = tc.partition(tc.view(signals, 64, 16), 16, 16);
+        PartitionView fv = tc.partition(tc.view(filters, 64, 16), 16, 16);
+        PartitionView ov = tc.partition(tc.view(outputs, 64, 16), 16, 16);
+        PartitionView rv = tc.partition(tc.view(real, 64, 16, 1), 16, 16, 1);
+        Tile product = tc.fft().complexMul(tc.fft().rfft(sv.load(tc.bidX(), 0), 1, FftLayout.FULL), tc.fft().rfft(fv.load(tc.bidX(), 0), 1, FftLayout.FULL));
+        rv.store(tc.extract(product, 16, 16, 1, 0, 0, 0), tc.bidX(), 0, 0);
+        ov.store(tc.fft().irfft(product, 1, FftLayout.FULL), tc.bidX(), 0);
     }
 }

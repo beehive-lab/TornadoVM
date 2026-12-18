@@ -151,6 +151,8 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.cuda.payloadAlignment", "128");
         DEFAULTS.put("tornado.cuda.tile.unroll.k.loop", "false");
         DEFAULTS.put("tornado.cuda.tile.range.loops", "auto");
+        DEFAULTS.put("tornado.cuda.tile.hints", "");
+        DEFAULTS.put("tornado.cuda.mathdx.home", null);
         DEFAULTS.put("tornado.cuda.host.pinning", "True");
         DEFAULTS.put("tornado.cuda.host.pinning.all", "False");
         // OpenCL (also read by the CUDA code cache on develop)

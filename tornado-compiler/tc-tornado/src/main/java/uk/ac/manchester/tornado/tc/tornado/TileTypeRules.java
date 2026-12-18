@@ -26,6 +26,7 @@ import java.util.Optional;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type.TileType;
 import uk.ac.manchester.tornado.tc.ir.Value;
 
@@ -76,6 +77,21 @@ final class TileTypeRules {
         EXACT.put("tile.gather", TileTypeRules::gather);
         EXACT.put("tile.gather_masked", TileTypeRules::gather);
 
+        EXACT.put(TileLibrary.GET, TileTypeRules::libraryResult);
+        EXACT.put("tile.complex_mul", in -> in.tiles(0, 1).map(t -> {
+            var shape = t.get(0).shape();
+            if (!shape.equals(t.get(1).shape()) || shape.isEmpty() || shape.get(shape.size() - 1) != 2 || !t.get(0).dtype().equals(t.get(1).dtype())) {
+                throw in.error(TileTypeError.MISMATCH, "complexMul takes two complex tiles of one shape, (..., 2), got " + t.get(0).text() + " and " + t.get(1).text());
+            }
+            return TileTypes.tile(t.get(0).dtype(), shape);
+        }));
+
+        FAMILIES.put(TileLibrary.PREFIX, in -> libraryResults(in, in.inst()).map(r -> {
+            if (r.size() != 1) {
+                throw in.error(TileTypeError.MISMATCH, in.name() + " has " + r.size() + " results: read them from its TileResults");
+            }
+            return r.get(0);
+        }));
         FAMILIES.put("tile.binary_scalar.", TileTypeRules::sameAsFirst);
         FAMILIES.put("tile.binary.", TileTypeRules::binary);
         FAMILIES.put("tile.compare_scalar.", in -> in.tile(0).map(t -> TileTypes.tile("PRED", t.shape())));
@@ -146,6 +162,48 @@ final class TileTypeRules {
             in.checkIndex(index);
         }
         return Optional.of(TileTypes.tile(view.get().dtype(), in.shapes(() -> TileShapes.broadcast(tiles.get().stream().map(TileType::shape).toList()))));
+    }
+
+    /** {@code tile.lib.get(results, index)}: result {@code index} of the routine call that produced {@code results}. */
+    private static Optional<TileType> libraryResult(Operands in) {
+        if (!(in.operand(0) instanceof Inst call) || TileLibrary.routine(TileTypes.tileIntrinsic(call).orElse("")).isEmpty()) {
+            throw in.error(TileTypeError.UNSUPPORTED, "TileResults.get must read the results of a MathDx tile routine called in this kernel");
+        }
+        int index = (int) in.constant(1, "result index");
+        return libraryResults(in, call).map(results -> {
+            if (index < 0 || index >= results.size()) {
+                throw in.error(TileTypeError.MISMATCH, "result " + index + " of a routine with " + results.size() + " results");
+            }
+            return results.get(index);
+        });
+    }
+
+    /** The result types of MathDx routine call {@code call}; empty while a tile operand is not typed yet. */
+    private static Optional<List<TileType>> libraryResults(Operands in, Inst call) {
+        var routine = TileLibrary.routine(TileTypes.tileIntrinsic(call).orElseThrow()).orElseThrow();
+        if (call.operandCount() != routine.tiles() + routine.modes().size()) {
+            throw in.error(TileTypeError.MISMATCH, routine.cpp() + " takes " + routine.tiles() + " tiles and " + routine.modes().size() + " modes");
+        }
+        var tiles = new ArrayList<TileType>();
+        for (int i = 0; i < routine.tiles(); i++) {
+            var t = TileTypes.of(call.operand(i));
+            if (t.isEmpty()) {
+                return Optional.empty();
+            }
+            tiles.add(t.get());
+        }
+        var modes = new ArrayList<Integer>();
+        for (int i = routine.tiles(); i < call.operandCount(); i++) {
+            if (!(call.operand(i) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var value))) {
+                throw in.error(TileTypeError.NOT_CONSTANT, "the mode arguments of " + routine.cpp() + " must be compile-time constants");
+            }
+            modes.add((int) value);
+        }
+        try {
+            return Optional.of(TileLibrary.results(routine, tiles, modes).stream().map(r -> TileTypes.tile(r.dtype(), r.shape())).toList());
+        } catch (IllegalArgumentException e) {
+            throw in.error(TileTypeError.MISMATCH, e.getMessage());
+        }
     }
 
     private static Optional<TileType> binary(Operands in) {

@@ -412,7 +412,8 @@ and ``getElementOffset``/``getRowStride`` for a strided view;
 Rank support at a glance
 ========================
 
-Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithmetic stays rank 2.
+Rank coverage is deliberately uneven: ranks 3 and 4 exist for *addressing* (a batch or head dimension, or a
+3-D complex volume ``(d0, d1, d2, 2)`` for the MathDx FFTs), and arithmetic stays rank 2.
 
 .. list-table::
    :widths: 50 50
@@ -420,16 +421,61 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
 
    * - Ranks
      - Operations
-   * - 1, 2, 3
-     - ``view`` (except fp8), ``partition``, ``load``, ``loadMasked``, ``store``,
-       ``storeMasked``, ``reshape``
+   * - 1, 2, 3, 4
+     - ``view`` (except fp8 and ``ByteArray``), ``partition``, ``load``, ``loadMasked``, ``store``,
+       ``storeMasked``, ``reshape``, ``extract``, ``concat``
    * - 1, 2
-     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, ``extract``, fp8 ``view``
+     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, fp8 ``view``
    * - 2 only
      - ``mma``, ``sum``, ``max``, ``min``, ``prod``, ``transpose``
    * - any
      - the elementwise operations, the comparisons, ``select``, ``scale``, ``cast``, the math
        functions
+
+Launch hints
+************
+
+A kernel asks for hints with ``tc.hintWorkerWarps(n)`` (``num_worker_warps_per_cta``) and
+``tc.hintOccupancy(n)`` (``occupancy``), with constant arguments, anywhere in the kernel. In addition,
+``-Dtornado.cuda.tile.hints=occupancy=2,num_cta_in_cga=1`` applies hints to every generated tile kernel, for keys
+the kernel does not set itself. Both become one ``[[using cutile : hint(0, ...)]]`` attribute on the
+kernel (``extern "C" [[using cutile : hint(0, num_worker_warps_per_cta = 8)]] __tile_global__ ...``).
+The keys are CUDA Tile's own; ``hint(0, ...)`` applies to all architectures.
+
+The hint reaches the tile compiler and changes its resource decisions. Measured on sm_89 for the
+FP16 GEMM of ``demos/22`` at ``n = 1024``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Hint
+     - Registers / shared
+     - Kernel time
+   * - none (compiler's choice)
+     - 110 / 36 KB
+     - 65.3 us
+   * - ``occupancy=2``
+     - 110 / 36 KB
+     - 63.2 us (-2.9%, reproducible over three runs)
+   * - ``occupancy=4``
+     - 125 / 20 KB
+     - 132.5 us (2.0x slower)
+   * - ``occupancy=8``
+     - 64 / 8 KB
+     - 459.5 us (7.0x slower)
+
+**Nothing derives hints automatically, and this is why.** The compiler's default is already
+close to the best of these, and forcing occupancy up costs 2x to 7x: a heuristic that maximised
+occupancy would be actively harmful at this shape. Deriving hints from the shapes a JIT knows is
+still the most promising thing this integration could do that a hand-written kernel cannot, but
+it needs a model of the tradeoff rather than a rule of thumb.
+
+One caveat, verified against 13.3.73: **hint keys are not validated**. An invented key and an
+absurd value both compile silently and do nothing, so a hint that appears to have no effect may
+simply not exist.
+
+The ``occupancy`` hint only acts on a straight-line k-loop; on a rolled loop the hinted and plain
+kernels compile identically (see the next section).
 
 K-loop unrolling
 ****************
@@ -743,6 +789,169 @@ Verifying and profiling
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileMatmul
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileAttention
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileMasking
+
+MathDx Tile: library routines inside a tile kernel
+==================================================
+
+CUDA 13.5 lets a tile kernel call SIMT code from a library: ``tileiras`` selects a cuSolverDx,
+cuBLASDx or cuFFTDx implementation for the tile's shape, precision and CTA size and inlines it into the kernel,
+so a factorization can follow a tile ``matmul`` with no kernel boundary and no round trip through
+global memory. NVIDIA exposes this as **MathDx Tile** (``cusolverdx::tiles``, ``cublasdx::tiles``
+and ``cufftdx::tiles`` in C++, ``nvmath.tile`` in Python). ``TileContext.solver()``,
+``TileContext.blas()`` and ``TileContext.fft()`` are the Java surface over the same routines:
+
+.. code-block:: java
+
+    // The fused half of NVIDIA's reg_least_squares sample: (A^T A + lambda I) x = A^T b, one block per problem.
+    static void rls(TileContext tc, FloatArray a, FloatArray b, FloatArray x) {
+        int p = tc.bidX();
+        Tile at = tc.transpose(tc.reshape(tc.partition(tc.view(a, BATCH, 16, 8), 1, 16, 8).load(p, 0, 0), 16, 8));
+        Tile rhs = tc.reshape(tc.partition(tc.view(b, BATCH, 16, 1), 1, 16, 1).load(p, 0, 0), 16, 1);
+        Tile normal = tc.add(tc.matmul(at, tc.transpose(at)), lambdaIdentity(tc));
+        TileResults solved = tc.solver().choleskySolve(normal, tc.matmul(at, rhs), FillMode.LOWER);
+        tc.partition(tc.view(x, BATCH, 8, 1), 1, 8, 1).store(tc.reshape(solved.get(0), 1, 8, 1), p, 0, 0);
+    }
+
+``choleskySolve`` compiles to ``cusolverdx::tiles::cholesky_solve(normal, ..., cusolverdx::tiles::lower)``
+in the generated kernel (``--printKernel`` shows it).
+
+.. list-table::
+   :widths: 35 65
+   :header-rows: 1
+
+   * - Java
+     - Results
+   * - ``solver().choleskyFactor(a, fill)``
+     - ``(factor, info)``
+   * - ``solver().choleskySolve(a, b, fill)``
+     - ``(x, info)``
+   * - ``solver().choleskySolveUsingFactor(l, b, fill)``
+     - ``x``
+   * - ``solver().luFactor(a, pivot)``
+     - ``(lu, pivots, info)`` with ``PivotMode.PARTIAL`` (1-based pivots, as LAPACK); ``(lu, info)`` with ``NONE``
+   * - ``solver().luSolve(a, b, pivot)``
+     - ``(x, info)``
+   * - ``solver().luSolveUsingFactor(lu, [pivots,] b)``
+     - ``x``
+   * - ``solver().qrFactor(a)``, ``qrGenerateQ(qr, tau)``, ``qrMultiplyByQ(qr, tau, c, side, trans)``
+     - ``(qr, tau)``, thin ``q``, the product
+   * - ``solver().leastSquaresSolve(a, b, trans)``
+     - ``(factors, tau, x)``
+   * - ``solver().eigHermitian(a, fill, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``; ``w`` ascending
+   * - ``solver().lqFactor(a)``, ``lqGenerateQ(lq, tau)``, ``lqMultiplyByQ(lq, tau, c, side, trans)``
+     - ``(lq, tau)``, ``q`` with orthonormal rows, the product
+   * - ``solver().modifiedLuFactor(a)``
+     - ``(lu, s)`` with ``A - diag(S) = L U`` (Householder reconstruction)
+   * - ``solver().tridiagonalSolve(dl, d, du, b)``
+     - ``(x, info)``; ``dl[i] = A[i+1][i]`` and ``du[i] = A[i][i+1]``, padded to ``N`` as in LAPACK
+   * - ``solver().eigHermitianTridiagonal(d, e, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``
+   * - ``solver().generalizedEigHermitian(a, b, type, fill, vectors)``, ``generalizedToStandardEigHermitian(a, factor, type, fill)``
+     - ``(w, [v,] info)`` for ``A x = w B x`` (type 1), ``A B x = w x`` (2), ``B A x = w x`` (3); the reduced matrix
+   * - ``solver().svd(a, u, vt)``, ``solver().svdBidiagonal(d, e, u, vt)``
+     - ``(s, info)`` or ``(u, s, vt, info)``; ``SvdVectors.NONE``, ``THIN`` or ``ALL``
+   * - ``blas().triangularSolve(a, b, fill, diag, side, trans)``
+     - ``x``
+   * - ``blas().tril(a)``, ``blas().triu(a)``
+     - the triangle
+   * - ``fft().fft(x, axis)``, ``fft().ifft(x, axis)``
+     - complex ``(..., 2)`` in, same shape out
+   * - ``fft().rfft(x, axis, FftLayout.FULL)``
+     - real ``(d0, ...)`` in, full complex spectrum ``(d0, ..., 2)`` out
+   * - ``fft().irfft(x, axis, FftLayout.FULL)``
+     - complex spectrum in, real out (reads bins ``0 .. N/2``, as cuFFT)
+   * - ``fft().complexMul(a, b)``
+     - elementwise complex product of two complex tiles
+
+**FFTs.** There is no complex element type: a complex tile has a trailing axis of extent 2 holding
+(real, imaginary), and ``tc.extract(t, d0, d1, 1, 0, 0, 0)`` / ``(..., 0, 0, 1)`` take its real and
+imaginary planes. A transform runs along one of one to three complex axes and over every line along
+the others, so ``fft(x, 1)`` on ``(B, N, 2)`` is ``B`` length-``N`` FFTs. Transforms are unnormalised.
+The axis (like every mode argument) must be a compile-time constant: a loop over the axes is rejected
+with ``TC-E3401``, so write the calls out, as ``fft(fft(fft(x, 0), 1), 2)`` for a 3-D transform of a
+rank-4 ``(d0, d1, d2, 2)`` tile. A volume too large for one tile is transformed in stages, as
+``fft_convolution_3d_split`` does (``TestTileMathDxFft#testConvolution3DSplit``): plane ``k`` of a
+``(N, N, N, 2)`` volume is block ``(0, 0, k, 0)`` of a rank-4 partition with ``(N, N, 1, 2)`` tiles, so the
+partition provides the strided access, and the stages pass the volume through device buffers.
+The CTA size matters: tileiras picks an implementation for the worker-warp count, and large transforms
+need more warps. On sm_89 a 16384-point ``rfft`` fails to compile ("failed to compile Tile IR
+program") with the default or 4 warps and compiles with ``tc.hintWorkerWarps(8)``. For small batched
+transforms, NVIDIA's ``cufftdx::tiles::suggested_tile_config`` gives the rows per block and warps
+(``TileFftConvolution1D`` uses its sm_89 choice: 16 rows, one warp).
+
+A routine with several results returns ``TileResults``; ``get(i)`` (constant ``i``) reads one, and the
+routine runs once however many are read. ``info`` is an S32 tile, scalar or one value per problem (0
+on success). Rules shared by every routine: F32 or F64 operands, **power-of-two tile extents** (the
+tensor a tile is loaded from may have any size), and an optional leading batch extent
+``(Batch, M, N)`` that solves ``Batch`` problems in one call. Shapes are checked when the kernel is
+compiled (``TC-E3402``). On the JVM the routines run plain-Java reference implementations.
+
+**Chains.** A MathDx tile task is an ordinary task: it shares the stream and device buffers with
+KernelContext kernels and native library tasks, so a whole pipeline is one ``TaskGraph`` with no host
+round trip. ``TestTileMathDxChains`` has three:
+
+* Gaussian-process regression: KernelContext builds batched RBF kernel matrices, a tile kernel
+  ``choleskySolve`` s each system, cuBLAS ``SgemmStridedBatched`` forms the predictive means, and a
+  KernelContext kernel de-standardises them.
+* Levenberg-Marquardt fitting of 256 nonlinear models, iterated: KernelContext computes residuals and
+  Jacobians, cuBLAS forms ``J^T J`` and ``J^T r`` for every problem, a tile kernel solves the damped
+  normal equations, and KernelContext updates the parameters, which stay on the device between
+  ``execute()`` calls.
+* Spectral features: cuFFT transforms the filters, KernelContext windows the signals, a tile kernel
+  convolves them with cuFFTDx (``rfft``, ``complexMul`` with the cuFFT spectra, ``irfft``), cuBLAS
+  projects onto a feature basis, and KernelContext applies a ReLU.
+
+**Examples** (ports of NVIDIA's MathDx Tile samples, RTX 4090, kernel time with nsys):
+
+.. list-table::
+   :widths: 40 20 20 20
+   :header-rows: 1
+
+   * - Example
+     - NVIDIA C++ sample
+     - TornadoVM
+     - Notes
+   * - ``TileRegLeastSquares`` (normal equations)
+     - 97.2 us
+     - 92.9 us
+     - 10000 x (100 x 8)
+   * - ``TileRegLeastSquares`` (Householder)
+     - 89.0 us
+     - 80.6 us
+     - ``leastSquaresSolve``
+   * - ``TileBlockedPotrf``
+     - 27.25 ms
+     - 26.40 ms
+     - 400 x (512 x 512) F64, 32 x 32 tiles
+   * - ``TileFftConvolution1D``
+     - 0.218 ms
+     - 0.218 ms
+     - 1M rows of N = 16
+
+The TornadoVM kernels are faster where the views are aligned: TornadoVM emits
+``ct::assume_aligned(..., 16)`` on tensor views, and the sample kernels without it run at the same speed.
+
+**Requirements.** MathDx Tile 0.5.0 needs **CUDA 13.5 exactly** (the ``nvcc``, ``tileiras`` and
+NVRTC wheels: ``pip install --user "cuda-toolkit[nvcc,nvrtc]==13.5.*" nvidia-cuda-tileiras==13.5.*``)
+and the MathDx Tile package from https://developer.nvidia.com/mathdx-tile-downloads, unpacked and
+named with ``-Dtornado.cuda.mathdx.home=<dir>``. The runtime reads which
+libraries a kernel calls from its source and adds ``--enable-tile --tile-preview=simt``, the header
+directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx kernel fails with
+``TornadoDeviceTileNotSupported`` saying what is missing; other tile kernels are unaffected.
+
+.. code-block:: bash
+
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolver
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolverMore
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxFft
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxChains
 
 Profiling
 =========

@@ -128,6 +128,7 @@ public class CUDACodeCache {
                     .append(device.getDriverVersion()).append('|') //
                     .append(CUDAProgram.getNvrtcVersion()).append('|') //
                     .append(isTileSource ? "tile:" + CUDATileCompiler.toolchainIdentity() : "simt").append('|') //
+                    .append(isTileSource && !CUDAMathDxTile.libraries(source).isEmpty() ? "mathdx:" + CUDAMathDxTile.identity() : "").append('|') //
                     .append(compilerFlags == null ? "" : compilerFlags);
             digest.update(identity.toString().getBytes(StandardCharsets.UTF_8));
             final byte[] hash = digest.digest();

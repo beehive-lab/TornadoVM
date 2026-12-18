@@ -82,6 +82,7 @@ public final class TcHook {
     static {
         FullLoopUnroll.unrollTileLoopsFrom(TcFlags.TILE_UNROLL_K_LOOP::get);
         TileSpellings.rangeLoopsFrom(TcFlags.TILE_RANGE_LOOPS::get);
+        TileSpellings.hintsFrom(TcFlags.TILE_HINTS::get);
     }
 
     /**
