@@ -374,6 +374,10 @@ public final class Intrinsics {
             metalTyped("math." + fn, "f32", fn + "($0)");
             metalTyped("math." + fn, "f16", fn + "($0)");
         }
+        // Metal compiles with fast math, and fast tanh is computed through exp(2x): on Apple GPUs (M3 Pro) it
+        // returned 0 at x = 44 and NaN from x = 89 up, where Java's tanh saturates to 1. precise::tanh keeps the
+        // full range at any math mode. Half is not affected: its range ends before exp(2x) can overflow a float.
+        metalTyped("math.tanh", "f32", "precise::tanh($0)");
         metalTyped("math.toRadians", "f32", "($0 * 0.017453292519943295f)");
         metalTyped("math.abs", "f32", "fabs($0)");
         metalTyped("math.atan2", "f32", "atan2($0, $1)");
