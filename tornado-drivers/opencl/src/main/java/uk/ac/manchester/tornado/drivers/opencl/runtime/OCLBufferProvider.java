@@ -33,29 +33,22 @@ public class OCLBufferProvider extends TornadoBufferProvider {
         super(deviceContext);
     }
 
+    /**
+     * Every buffer is {@code CL_MEM_READ_WRITE}. {@code CL_MEM_READ_ONLY} and {@code CL_MEM_WRITE_ONLY} promise
+     * that no kernel ever writes, or reads, the buffer, and a task graph cannot always keep that promise: the
+     * access recorded for an object is merged across its tasks, so in {@code task(t0 writes c).task(t1 reads c)}
+     * the buffer of {@code c} was created write-only and read by the second kernel. GPUs do not enforce the
+     * flags, but the OpenCL specification makes such an access undefined (Oclgrind reports each one as an
+     * invalid read from a write-only buffer). The access itself still decides the copies and the zeroing.
+     */
     @Override
     public long allocateBuffer(long size, Access access) {
-        long oclMemFlags = getOCLMemFlagForAccess(access);
-        return ((OCLDeviceContext) deviceContext).getMemoryManager().createBuffer(size, oclMemFlags).getBuffer();
+        return ((OCLDeviceContext) deviceContext).getMemoryManager().createBuffer(size, OCLMemFlags.CL_MEM_READ_WRITE).getBuffer();
     }
 
     @Override
     protected void releaseBuffer(long buffer) {
         ((OCLDeviceContext) deviceContext).getMemoryManager().releaseBuffer(buffer);
-    }
-
-    private static long getOCLMemFlagForAccess(Access access) {
-        switch (access) {
-            case READ_ONLY:
-                return OCLMemFlags.CL_MEM_READ_ONLY;
-            case WRITE_ONLY:
-                return OCLMemFlags.CL_MEM_WRITE_ONLY;
-            case READ_WRITE:
-                return OCLMemFlags.CL_MEM_READ_WRITE;
-            default:
-                // if access has not been deducted by sketcher set it as RW
-                return OCLMemFlags.CL_MEM_READ_WRITE;
-        }
     }
 
 }
