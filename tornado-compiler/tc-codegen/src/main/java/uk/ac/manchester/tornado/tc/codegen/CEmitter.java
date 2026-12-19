@@ -1681,7 +1681,10 @@ public final class CEmitter {
                 // Java converts NaN to 0. The CUDA and OpenCL saturating conversions give MIN_VALUE for
                 // NaN except from float to int (measured: __float2ll_rz, __double2int_rz and NVIDIA's
                 // convert_long_sat_rtz), so NaN is tested first; the Metal and HIP helpers already do.
-                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP || from.equals(Type.F32) && to.equals(Type.I32)) {
+                // On OpenCL float to int is tested too: the specification makes convert_int_sat_rtz(NaN)
+                // 0, but not every implementation does (Oclgrind 21.10 gives MIN_VALUE).
+                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP
+                        || from.equals(Type.F32) && to.equals(Type.I32) && target.dialect() != TargetCaps.Dialect.OPENCL) {
                     yield new R(converted, ATOM);
                 }
                 var x = wrap(v, UNARY);
