@@ -166,6 +166,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.dump", "none");
         DEFAULTS.put("tornado.tc.dumpDir", "tc-dumps");
         DEFAULTS.put("tornado.tc.verify", "end");
+        DEFAULTS.put("tornado.tc.divergence", "warn");
         DEFAULTS.put("tornado.tc.only", "");
         // Blank on develop, which meant no report: the closed set names it `none`.
         DEFAULTS.put("tornado.tc.report", "none");

@@ -45,6 +45,7 @@ import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.ErrorCodes;
 import uk.ac.manchester.tornado.tc.ir.Loc;
+import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.opt.FullLoopUnroll;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
@@ -70,6 +71,8 @@ public final class TcHook {
 
     private static final boolean VERBOSE = TcFlags.VERBOSE.get();
     private static final boolean STATS = TcFlags.STATS.get();
+    /** What a barrier or warp operation only some threads reach does: {@code warn}, {@code error} or {@code off}. */
+    private static final String DIVERGENCE = TcFlags.DIVERGENCE.get();
 
     private static final boolean MEMOIZE = TcFlags.MEMOIZE.get();
 
@@ -81,6 +84,7 @@ public final class TcHook {
 
     static {
         FullLoopUnroll.unrollTileLoopsFrom(TcFlags.TILE_UNROLL_K_LOOP::get);
+        DivergenceCheck.enabledFrom(() -> !"off".equals(DIVERGENCE));
         TileSpellings.rangeLoopsFrom(TcFlags.TILE_RANGE_LOOPS::get);
         TileSpellings.hintsFrom(TcFlags.TILE_HINTS::get);
     }
@@ -559,6 +563,15 @@ public final class TcHook {
         if (!c.succeeded()) {
             var d = c.diagnostics().isEmpty() ? new Diagnostic("TC-E9003", "compilation failed without a diagnostic", "", Loc.UNKNOWN) : c.diagnostics().get(0);
             return reject(name, d, target);
+        }
+        for (var w : c.diagnostics()) {
+            if (!w.isWarning()) {
+                continue;
+            }
+            if ("error".equals(DIVERGENCE) && w.code().equals(DivergenceCheck.WARNING)) {
+                return reject(name, new Diagnostic(DivergenceCheck.ERROR, w.message(), w.where(), w.loc(), w.line()), target);
+            }
+            System.err.println("[TC] " + name + ": " + w.render().replace("\n", "\n[TC]   "));
         }
         COMPILED.incrementAndGet();
         if (VERBOSE) {
