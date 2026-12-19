@@ -41,11 +41,19 @@ public class PassEquivalenceTest {
 
     /** Every IR file of the compiler's file tests and the selftest kernels. */
     private static List<Path> corpus() throws IOException {
-        var root = Path.of("..");
+        // Only the source directories that hold IR: walking whole modules races with their builds, which
+        // create and delete target/ directories (surefire's) while this test runs.
         var files = new ArrayList<Path>();
-        try (Stream<Path> walk = Files.walk(root)) {
-            walk.filter(p -> p.toString().endsWith(".tcir") && !p.toString().contains("/target/")
-                    && (p.toString().contains("/src/test/lit/") || p.toString().contains("/resources/selftest/"))).sorted().forEach(files::add);
+        try (Stream<Path> modules = Files.list(Path.of(".."))) {
+            for (var module : modules.sorted().toList()) {
+                for (var dir : List.of(module.resolve("src/test/lit"), module.resolve("src/main/resources/selftest"))) {
+                    if (Files.isDirectory(dir)) {
+                        try (Stream<Path> walk = Files.walk(dir)) {
+                            walk.filter(p -> p.toString().endsWith(".tcir")).sorted().forEach(files::add);
+                        }
+                    }
+                }
+            }
         }
         return files;
     }
