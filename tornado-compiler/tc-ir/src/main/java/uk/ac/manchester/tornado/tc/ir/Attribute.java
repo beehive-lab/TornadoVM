@@ -47,7 +47,8 @@ public record Attribute(String name, Immediates values) {
             def("atomic_param", Scope.FUNCTION, "an AtomicInteger parameter and the slot it uses", "param", "slot"),
             def("device_launched", Scope.FUNCTION, "a kernel launched from the device (KernelContext.launch): its parent passes arrays as bytes"),
             def("noalias", Scope.FUNCTION, "kernel parameters (comma-separated names) whose memory no other parameter overlaps", "params"),
-            def("contract", Scope.INST, "a floating-point op that may be contracted (FMA)"),
+            // Informative only: the emitters decide contraction per compilation (tornado.enable.fma, strict plans).
+            def("contract", Scope.INST, "a floating-point op that may be contracted (FMA); not read by the emitters"),
             def("nsw", Scope.INST, "integer arithmetic TC generated that cannot overflow (printed as plain signed C)"));
 
     private static Map.Entry<String, Def> def(String name, Scope scope, String description, String... values) {
