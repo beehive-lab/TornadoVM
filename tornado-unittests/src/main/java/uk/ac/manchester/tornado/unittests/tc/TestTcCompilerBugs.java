@@ -564,4 +564,43 @@ public class TestTcCompilerBugs extends TornadoTestBase {
             }
         }
     }
+
+    public static void strictMath(DoubleArray a, DoubleArray out) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            double x = a.get(i);
+            out.set(4 * i, StrictMath.sin(x));
+            out.set(4 * i + 1, StrictMath.exp(x));
+            out.set(4 * i + 2, StrictMath.pow(x, 1.37));
+            out.set(4 * i + 3, StrictMath.atan2(x, 0.3));
+        }
+    }
+
+    /**
+     * StrictMath called directly gives the JVM's bits under the default plan too: TC compiles its FdLibm
+     * body with strict floating point. Before, fused multiply-adds changed the last bits (RTX 4090,
+     * 65536 inputs: sin differed on 355 under CUDA and 12927 under OpenCL).
+     */
+    @Test
+    public void testStrictMathIsExactWithoutStrictPlan() throws TornadoExecutionPlanException {
+        final int n = 8192;
+        DoubleArray a = new DoubleArray(n);
+        java.util.Random random = new java.util.Random(42);
+        for (int i = 0; i < n; i++) {
+            a.set(i, (random.nextDouble() - 0.3) * 40);
+        }
+        DoubleArray out = new DoubleArray(4 * n);
+        TaskGraph graph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a) //
+                .task("t0", TestTcCompilerBugs::strictMath, a, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+        }
+        DoubleArray expected = new DoubleArray(4 * n);
+        strictMath(a, expected);
+        String[] names = { "sin", "exp", "pow", "atan2" };
+        for (int i = 0; i < 4 * n; i++) {
+            assertEquals(Double.doubleToRawLongBits(expected.get(i)), Double.doubleToRawLongBits(out.get(i)), names[i % 4] + "(" + a.get(i / 4) + ")");
+        }
+    }
 }
