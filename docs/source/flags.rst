@@ -437,6 +437,9 @@ TornadoVM compiler (TC)
    * - ``-Dtornado.tc.verify``
      - ``end``
      - When the compiler verifies its IR: ``end`` of the pipeline or after ``each`` stage.
+   * - ``-Dtornado.tc.divergence``
+     - ``warn``
+     - A barrier or warp operation that only some threads reach (TC-W4020): ``warn`` prints it, ``error`` refuses the kernel, ``off`` ignores it.
    * - ``-Dtornado.tc.only``
      - *empty*
      - Dump and report only the functions whose name contains this text; empty selects every function.

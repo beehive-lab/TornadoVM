@@ -1,0 +1,87 @@
+; Integer semantics (Java's): wrap-around at the width, division truncating toward zero with
+; MIN / -1 == MIN, shift counts masked to 31 (63 for i64), i8 and i16 wrapping after an int operation.
+; RUN: tc-ir --run --fn=wrap --arg=2147483647 %s | FileCheck --check-prefix=WRAP %s
+; RUN: tc-ir --run --fn=divmin --arg=-2147483648 --arg=-1 %s | FileCheck --check-prefix=DIVMIN %s
+; RUN: tc-ir --run --fn=remneg --arg=-7 --arg=2 %s | FileCheck --check-prefix=REM %s
+; RUN: tc-ir --run --fn=shiftmask --arg=1 --arg=33 %s | FileCheck --check-prefix=SHIFT %s
+; RUN: tc-ir --run --fn=shiftmask64 --arg=1 --arg=65 %s | FileCheck --check-prefix=SHIFT64 %s
+; RUN: tc-ir --run --fn=ushr --arg=-1 %s | FileCheck --check-prefix=USHR %s
+; RUN: tc-ir --run --fn=byteadd --arg=127 %s | FileCheck --check-prefix=BYTE %s
+; RUN: tc-ir --run --fn=unsigned --arg=-1 --arg=1 %s | FileCheck --check-prefix=ULT %s
+; RUN: tc-ir --run --fn=divzero --arg=1 --arg=0 %s | FileCheck --check-prefix=DIVZERO %s
+; RUN: tc-ir --run --fn=zext --arg=-1 %s | FileCheck --check-prefix=ZEXT %s
+
+; WRAP: returned -2147483648
+device @wrap(%x: i32) -> i32 {
+^entry:
+  %one = const 1 : i32
+  %r = add %x, %one : i32
+  ret %r
+}
+
+; DIVMIN: returned -2147483648
+device @divmin(%x: i32, %y: i32) -> i32 {
+^entry:
+  %r = div %x, %y : i32
+  ret %r
+}
+
+; REM: returned -1
+device @remneg(%x: i32, %y: i32) -> i32 {
+^entry:
+  %r = rem %x, %y : i32
+  ret %r
+}
+
+; SHIFT: returned 2
+device @shiftmask(%x: i32, %s: i32) -> i32 {
+^entry:
+  %r = shl %x, %s : i32
+  ret %r
+}
+
+; SHIFT64: returned 2
+device @shiftmask64(%x: i64, %s: i64) -> i64 {
+^entry:
+  %r = shl %x, %s : i64
+  ret %r
+}
+
+; USHR: returned 2147483647
+device @ushr(%x: i32) -> i32 {
+^entry:
+  %one = const 1 : i32
+  %r = ushr %x, %one : i32
+  ret %r
+}
+
+; BYTE: returned -128
+device @byteadd(%x: i8) -> i8 {
+^entry:
+  %one = const 1 : i8
+  %r = add %x, %one : i8
+  ret %r
+}
+
+; -1 is the largest unsigned value: not below 1.
+; ULT: returned 0
+device @unsigned(%x: i32, %y: i32) -> i1 {
+^entry:
+  %r = icmp.ult %x, %y : i1
+  ret %r
+}
+
+; Java throws; a kernel cannot: the IR leaves the result undefined and the interpreter stops.
+; DIVZERO: trapped: integer division by zero
+device @divzero(%x: i32, %y: i32) -> i32 {
+^entry:
+  %r = div %x, %y : i32
+  ret %r
+}
+
+; ZEXT: returned 4294967295
+device @zext(%x: i32) -> i64 {
+^entry:
+  %r = zext %x : i64
+  ret %r
+}

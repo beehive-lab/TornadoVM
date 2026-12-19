@@ -42,6 +42,7 @@ public final class PassManager {
     private int passLimit = Integer.MAX_VALUE;
     private BiConsumer<Run, Function> observer = (run, function) -> {
     };
+    private PassEquivalence equivalence;
 
     public PassManager(Verifier.Stage stage) {
         this.stage = stage;
@@ -63,6 +64,15 @@ public final class PassManager {
         return this;
     }
 
+    /**
+     * Interprets the function before and after every pass that changes it and fails on a difference
+     * ({@link PassEquivalence}, TC-E9004). For tests and debugging: it costs many runs of the function.
+     */
+    public PassManager checkSemantics(PassEquivalence checker) {
+        this.equivalence = checker;
+        return this;
+    }
+
     public PassManager observe(BiConsumer<Run, Function> observer) {
         this.observer = observer;
         return this;
@@ -74,6 +84,7 @@ public final class PassManager {
             if (runs.size() >= passLimit) {
                 break;
             }
+            var before = equivalence == null ? null : function.copy();
             long start = System.nanoTime();
             boolean changed = pass.run(function);
             var run = new Run(pass.name(), changed, System.nanoTime() - start);
@@ -84,6 +95,12 @@ public final class PassManager {
                     var sb = new StringBuilder("pass '" + pass.name() + "' produced invalid IR in @" + function.name() + " (TC-E9001):");
                     problems.forEach(d -> sb.append('\n').append(d.render()));
                     throw new IllegalStateException(sb.toString());
+                }
+            }
+            if (before != null && changed) {
+                var difference = equivalence.compare(pass.name(), before, function);
+                if (difference.isPresent()) {
+                    throw new IllegalStateException(difference.get());
                 }
             }
             observer.accept(run, function);

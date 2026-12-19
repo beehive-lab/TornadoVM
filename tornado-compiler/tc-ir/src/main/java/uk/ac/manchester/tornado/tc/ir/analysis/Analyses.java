@@ -33,6 +33,10 @@ public final class Analyses {
         return function.cfgAnalysis(DominatorTree.class, DominatorTree::new);
     }
 
+    public static PostDominatorTree postDominators(Function function) {
+        return function.cfgAnalysis(PostDominatorTree.class, PostDominatorTree::new);
+    }
+
     public static LoopForest loops(Function function) {
         return function.cfgAnalysis(LoopForest.class, f -> new LoopForest(f, dominators(f)));
     }
