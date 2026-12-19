@@ -58,6 +58,11 @@ public final class TcFlags {
             .description("When the compiler verifies its IR: `end` of the pipeline or after `each` stage.") //
             .category(CATEGORY).build();
 
+    public static final Option<String> DIVERGENCE = Option.choice("tornado.tc.divergence", "warn", "error", "off") //
+            .defaultValue("warn") //
+            .description("A barrier or warp operation that only some threads reach (TC-W4020): `warn` prints it, `error` refuses the kernel, `off` ignores it.") //
+            .category(CATEGORY).build();
+
     public static final Option<String> ONLY = Option.string("tornado.tc.only") //
             .defaultValue("") //
             .description("Dump and report only the functions whose name contains this text; empty selects every function.") //
