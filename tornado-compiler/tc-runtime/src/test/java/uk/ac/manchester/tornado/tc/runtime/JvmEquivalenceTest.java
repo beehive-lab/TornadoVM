@@ -139,31 +139,38 @@ public class JvmEquivalenceTest {
                     }
                     methods++;
                     var optimised = optimised(module);
+                    int threads = usesContext(m) ? THREADS : 1;
+                    if (threads > 1 && sharedOrCollective(module)) {
+                        skipped.merge("KernelContext with local memory, barriers or atomics", 1, Integer::sum);
+                        methods--;
+                        continue;
+                    }
                     for (int input = 0; input < INPUTS; input++) {
                         var random = new Random(31L * input + m.getName().hashCode());
                         var javaArgs = javaArguments(m, random, input);
                         var irArgsFrontend = irArguments(m, javaArgs, kernel);
                         var irArgsOptimised = irArguments(m, javaArgs, kernel);
                         // The interpreter first: its fuel bounds a loop that runs ~2^31 times on an edge value.
-                        var frontendOutcome = new Interpreter(module).run(kernel, irArgsFrontend, Interpreter.Thread.single(), 5_000_000);
+                        var frontendOutcome = runAll(new Interpreter(module), kernel, irArgsFrontend, threads);
                         if (frontendOutcome instanceof Interpreter.Outcome.OutOfFuel || frontendOutcome instanceof Interpreter.Outcome.Unsupported) {
                             continue;
                         }
-                        Object expected;
+                        Object expected = null;
                         try {
-                            expected = invoke(m, javaArgs);
+                            for (int t = 0; t < threads; t++) {
+                                setThread(javaArgs, t, threads);
+                                expected = invoke(m, javaArgs);
+                            }
                         } catch (InvocationTargetException e) {
                             continue; // Java throws: TC leaves this input undefined
                         } catch (java.util.concurrent.TimeoutException e) {
                             continue;
                         }
                         runs++;
-                        var where = cls.getSimpleName() + "." + m.getName() + " (input " + input + ")";
-                        compare("frontend", where, m, kernel, frontendOutcome, expected, javaArgs,
-                                irArgsFrontend, mismatches);
+                        var where = cls.getSimpleName() + "." + m.getName() + " (input " + input + (threads > 1 ? ", " + threads + " threads" : "") + ")";
+                        compare("frontend", where, m, kernel, frontendOutcome, expected, javaArgs, irArgsFrontend, mismatches);
                         if (optimised != null) {
-                            compare("optimised", where, m, optimised, new Interpreter().run(optimised, irArgsOptimised, Interpreter.Thread.single(), 5_000_000), expected, javaArgs,
-                                    irArgsOptimised, mismatches);
+                            compare("optimised", where, m, optimised, runAll(new Interpreter(), optimised, irArgsOptimised, threads), expected, javaArgs, irArgsOptimised, mismatches);
                         }
                     }
                 }
@@ -172,6 +179,79 @@ public class JvmEquivalenceTest {
         System.out.println("[JvmEquivalenceTest] " + classes + ": " + methods + " kernels, " + runs + " runs compared with the JVM, " + mismatches.size() + " mismatches; skipped " + skipped);
         return new Report(methods, mismatches);
     }
+
+    private static final int THREADS = 16;
+
+    /** Threads 0 to n-1 of one work-group of n, one after another: the first that does not return, else the last. */
+    private static Interpreter.Outcome runAll(Interpreter interpreter, Function fn, List<Object> args, int n) {
+        Interpreter.Outcome last = null;
+        for (int t = 0; t < n; t++) {
+            last = interpreter.run(fn, args, Interpreter.Thread.of(new long[] { t, 0, 0 }, new long[] { n, 1, 1 }, new long[] { n, 1, 1 }), 5_000_000);
+            if (!(last instanceof Interpreter.Outcome.Returned)) {
+                return last;
+            }
+        }
+        return last;
+    }
+
+    private static boolean usesContext(Method m) {
+        for (var p : m.getParameterTypes()) {
+            if (p.getName().equals(KERNEL_CONTEXT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Shared memory, barriers, warp or tensor-core operations and atomics need the threads to run together. */
+    private static boolean sharedOrCollective(IrModule module) {
+        for (var fn : module.functions()) {
+            for (var b : fn.blocks()) {
+                for (Inst inst : b.insts()) {
+                    if (inst.opcode() instanceof Opcode.Alloca(var space, var e, var c) && space == AddressSpace.SHARED) {
+                        return true;
+                    }
+                    if (inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.barrier") || name.startsWith("tornado.atomic") || name.startsWith("tornado.local_array")
+                            || name.startsWith("tornado.simd") || name.startsWith("tornado.mma") || name.startsWith("tornado.fragment") || name.startsWith("tornado.simdgroup"))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Sets a KernelContext argument's indices to thread {@code t} of one work-group of {@code n} (x only). */
+    private static void setThread(List<Object> javaArgs, int t, int n) throws Exception {
+        for (var a : javaArgs) {
+            if (a != null && a.getClass().getName().equals(KERNEL_CONTEXT)) {
+                set(a, "globalIdx", t);
+                set(a, "localIdx", t);
+                set(a, "groupIdx", 0);
+                set(a, "globalGroupSizeX", n);
+                set(a, "localGroupSizeX", n);
+                for (var f : new String[] { "globalIdy", "globalIdz", "localIdy", "localIdz", "groupIdy", "groupIdz" }) {
+                    set(a, f, 0);
+                }
+                for (var f : new String[] { "globalGroupSizeY", "globalGroupSizeZ", "localGroupSizeY", "localGroupSizeZ" }) {
+                    set(a, f, 1);
+                }
+            }
+        }
+    }
+
+    private static void set(Object o, String field, int value) throws Exception {
+        java.lang.reflect.Field f;
+        try {
+            f = o.getClass().getField(field);
+        } catch (NoSuchFieldException e) {
+            return;
+        }
+        f.setAccessible(true);
+        f.set(o, value);
+    }
+
+    private static final String KERNEL_CONTEXT = "uk.ac.manchester.tornado.api.KernelContext";
 
     /** Calls the kernel on the JVM, giving up after a few seconds (the thread is a daemon and is abandoned). */
     private static Object invoke(Method m, List<Object> args) throws Exception {
@@ -247,7 +327,7 @@ public class JvmEquivalenceTest {
 
     private static String unsupported(Method m) {
         for (var p : m.getParameterTypes()) {
-            if (!(p.isPrimitive() || p.isArray() && p.getComponentType().isPrimitive() || nativeArray(p) != null)) {
+            if (!(p.isPrimitive() || p.isArray() && p.getComponentType().isPrimitive() || nativeArray(p) != null || p.getName().equals(KERNEL_CONTEXT))) {
                 return "parameter " + p.getSimpleName();
             }
         }
@@ -302,6 +382,9 @@ public class JvmEquivalenceTest {
         if (p == double.class) {
             return edgeDouble(random);
         }
+        if (p.getName().equals(KERNEL_CONTEXT)) {
+            return p.getConstructor().newInstance();
+        }
         if (p.isArray()) {
             var c = p.getComponentType();
             var array = java.lang.reflect.Array.newInstance(c, LENGTH);
@@ -346,7 +429,9 @@ public class JvmEquivalenceTest {
         var params = kernel.params();
         for (int i = 0; i < javaArgs.size(); i++) {
             var type = params.get(i).type();
-            if (type instanceof Type.ArrayType(var element)) {
+            if (type instanceof Type.ObjectType) {
+                out.add(null); // the KernelContext: its fields become intrinsics
+            } else if (type instanceof Type.ArrayType(var element)) {
                 out.add(new Memory.Ref(toBlock(javaArgs.get(i), element, "%" + params.get(i).name()), 0));
             } else {
                 out.add(fromJava(javaArgs.get(i), m.getParameterTypes()[i], type));
