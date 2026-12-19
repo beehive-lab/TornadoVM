@@ -455,6 +455,9 @@ TornadoVM compiler (TC)
    * - ``-Dtornado.tc.java.math``
      - ``false``
      - Java-exact math: ``Math.sin``, ``exp``, ``pow`` and the other functions ``StrictMath`` specifies are compiled from the JDK's FdLibm code instead of the device library, so their results are bit-identical to ``StrictMath``'s. Implies strict floating point (no fused multiply-adds). Formerly ``-Dtornado.tc.javaMath`` (until 8.4.0).
+   * - ``-Dtornado.tc.bounds.check``
+     - ``false``
+     - Java's array bounds checks in kernels: an index outside an array makes the task throw ``ArrayIndexOutOfBoundsException`` with Java's message after the launch, instead of reading or writing out of bounds. Indices proven in range (loop bounds, explicit guards) are not checked.
    * - ``-Dtornado.fragment.portable``
      - ``false``
      - Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.
