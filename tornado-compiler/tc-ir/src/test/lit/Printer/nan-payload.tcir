@@ -1,0 +1,16 @@
+; NaN constants keep their sign and payload through text: a NaN other than the canonical one prints as
+; nan(0x<bits of the double that carries it>). The f32 constant is 0x7fc00001 widened to double.
+; RUN: tc-ir --no-loc %s | tc-ir --no-loc - | FileCheck %s
+; CHECK-LABEL: device @nans() -> f64 {
+; CHECK:         %canonical = const nan : f64
+; CHECK-NEXT:    %payload = const nan(0x7ff8000000000001) : f64
+; CHECK-NEXT:    %negative = const nan(0xfff8000000000000) : f64
+; CHECK-NEXT:    %single = const nan(0x7ff8000020000000) : f32
+device @nans() -> f64 {
+^entry:
+  %canonical = const nan : f64
+  %payload = const nan(0x7ff8000000000001) : f64
+  %negative = const nan(0xfff8000000000000) : f64
+  %single = const nan(0x7ff8000020000000) : f32
+  ret %payload
+}

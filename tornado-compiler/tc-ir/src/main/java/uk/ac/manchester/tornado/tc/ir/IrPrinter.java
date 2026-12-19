@@ -164,10 +164,17 @@ public final class IrPrinter {
         }
     }
 
-    /** The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). */
+    /**
+     * The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). A NaN
+     * other than the canonical one prints with its bits, {@code nan(0x...)} (those of the double that
+     * carries the constant), so that its sign and payload survive a round trip through text.
+     */
+    private static final long CANONICAL_NAN = Double.doubleToRawLongBits(Double.NaN);
+
     public static String floatText(double value, Type type) {
         if (Double.isNaN(value)) {
-            return "nan";
+            long bits = Double.doubleToRawLongBits(value);
+            return bits == CANONICAL_NAN ? "nan" : String.format("nan(0x%016x)", bits);
         }
         if (Double.isInfinite(value)) {
             return value > 0 ? "inf" : "-inf";
