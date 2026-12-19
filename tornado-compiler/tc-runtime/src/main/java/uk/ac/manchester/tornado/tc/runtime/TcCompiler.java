@@ -333,6 +333,11 @@ public final class TcCompiler {
         return names;
     }
 
+    /** Whether the module holds a function translated from {@code StrictMath} or its FdLibm bodies. */
+    static boolean callsStrictMath(IrModule module) {
+        return module.functions().stream().anyMatch(f -> f.name().startsWith("java.lang.StrictMath.") || f.name().startsWith("java.lang.FdLibm"));
+    }
+
     /** {@code launchedAs}: {@code Owner.method} of a kernel launched from the device ({@link CEmitter#markDeviceLaunched}), {@code null} for any other. */
     private static Compiled compileJava(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
             List<ValueSpecialisation.Fact> facts, String launchedAs) {
@@ -372,7 +377,11 @@ public final class TcCompiler {
             var name = className.substring(className.lastIndexOf('.') + 1) + "." + methodName;
             return new Compiled(new Compilation(name, target, false, "", "", List.of(bytecode), frontendDiagnostics, frontendNanos, List.of(), new AtomicSlots.Info(List.of(), java.util.Map.of())), null, null);
         }
-        var compiler = new TcCompiler(kernel.get(), target, options);
+        // A StrictMath function is specified bit for bit: its body (FdLibm's, inlined from the JDK) is
+        // exact only when every multiply and add rounds separately, as withJavaMath makes it. Calling
+        // StrictMath directly asks for the same, whatever the plan's floating-point mode.
+        var effective = !options.javaMath() && callsStrictMath(translated.module().get()) ? options.withStrictFloatingPoint(true) : options;
+        var compiler = new TcCompiler(kernel.get(), target, effective);
         compiler.deviceFunctionDescriptor = deviceDescriptor;
         compiler.deviceLaunched = launchedAs != null;
         compiler.facts = deviceDescriptor == null ? List.copyOf(facts) : deviceFacts;
