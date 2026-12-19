@@ -75,6 +75,23 @@ final class Helpers {
                     """;
 
     private static final Map<String, String> CUDA = Map.ofEntries(
+            // Negation in inline PTX, for Java's integer abs as max(x, -x): NVRTC 13 for sm_120 turns a -x it
+            // can see into abs.s32/abs.s64, which ptxas then treats as non-negative (abs(MIN_VALUE) is
+            // MIN_VALUE in Java and in PTX), dropping the sign test of Math.floorMod(Math.abs(MIN_VALUE), 3).
+            Map.entry("tc_neg32", """
+                    __device__ static inline int tc_neg32(int x) {
+                      int r;
+                      asm("neg.s32 %0, %1;" : "=r"(r) : "r"(x));
+                      return r;
+                    }
+                    """),
+            Map.entry("tc_neg64", """
+                    __device__ static inline long long tc_neg64(long long x) {
+                      long long r;
+                      asm("neg.s64 %0, %1;" : "=l"(r) : "l"(x));
+                      return r;
+                    }
+                    """),
             Map.entry("tc_fragment", fragmentCuda()),
             // Java integer division (JLS 15.17.2): MIN_VALUE / -1 is MIN_VALUE and MIN_VALUE % -1 is 0;
             // C leaves both undefined, and some devices trap or return another value.
