@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 import uk.ac.manchester.tornado.tc.runtime.TcOptions;
+import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
 /**
  * Backend checks: kernels written in TC's IR ({@code /selftest/*.tcir}) are compiled for the device's
@@ -59,8 +60,19 @@ final class BackendChecks {
     private record Compiled(String entry, Path file) {
     }
 
-    private static Compiled compile(String name, TargetCaps caps) throws IOException {
-        var c = TcCompiler.compile(IrParser.parseFunction(resource("/selftest/" + name + ".tcir")), caps, TcOptions.DEFAULTS);
+    /**
+     * {@code lengths}: the number of elements of each array parameter, in order. A prebuilt task passes only
+     * its own arguments, so the lengths are compiled in, as the runtime does for a Java task; without them
+     * TC appends a hidden length parameter per array, which the launch leaves unset (CL_INVALID_KERNEL_ARGS).
+     */
+    private static Compiled compile(String name, TargetCaps caps, long... lengths) throws IOException {
+        var function = IrParser.parseFunction(resource("/selftest/" + name + ".tcir"));
+        var facts = new java.util.ArrayList<ValueSpecialisation.Fact>();
+        for (long length : lengths) {
+            facts.add(new ValueSpecialisation.Fact.Length(length));
+        }
+        ValueSpecialisation.run(function, facts);
+        var c = TcCompiler.compile(function, caps, TcOptions.DEFAULTS);
         if (!c.succeeded()) {
             throw new AssertionError("TC refused the kernel: " + c.diagnostics());
         }
@@ -90,7 +102,7 @@ final class BackendChecks {
     }
 
     private static String vectorAdd(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("vector-add", caps);
+        var kernel = compile("vector-add", caps, N, N, N);
         var a = new FloatArray(N);
         var b = new FloatArray(N);
         var c = new FloatArray(N);
@@ -107,7 +119,7 @@ final class BackendChecks {
     }
 
     private static String branches(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("branches", caps);
+        var kernel = compile("branches", caps, N, N);
         var in = new FloatArray(N);
         var out = new FloatArray(N);
         for (int i = 0; i < N; i++) {
@@ -122,7 +134,7 @@ final class BackendChecks {
     }
 
     private static String blockSum(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("local-memory", caps);
+        var kernel = compile("local-memory", caps, N, N / BLOCK);
         var in = new FloatArray(N);
         var out = new FloatArray(N / BLOCK);
         for (int i = 0; i < N; i++) {
