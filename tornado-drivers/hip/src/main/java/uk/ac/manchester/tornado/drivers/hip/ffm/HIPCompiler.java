@@ -38,6 +38,13 @@ public final class HIPCompiler {
     private static final String LOG_PREFIX = "[TornadoVM-HIP] ";
 
     /**
+     * LLVM's switch for loop strength reduction. The pass rewrites the address arithmetic of some
+     * generated inner loops into a form that runs up to 1.5x slower on RDNA 4, so it is off unless the
+     * user options name the switch themselves ({@code -mllvm -disable-lsr=false} turns the pass on).
+     */
+    private static final String DISABLE_LSR = "-disable-lsr";
+
+    /**
      * In-process code-object cache. A task graph emits the <em>same</em> kernel source once per
      * transformer layer, so identical HIP C++ is otherwise compiled dozens of times during warm-up. The
      * key embeds the architecture, the options and the full source rather than a hash, so there is no
@@ -75,7 +82,7 @@ public final class HIPCompiler {
             if (!arch.isEmpty()) {
                 options.add("--offload-arch=" + arch);
             }
-            options.addAll(splitOptions(userOptions));
+            options.addAll(compileOptions(userOptions));
             String cacheKey = String.join(" ", options) + "\n" + program.source;
             byte[] cached = IMAGE_CACHE.get(cacheKey);
             if (cached != null) {
@@ -215,6 +222,22 @@ public final class HIPCompiler {
             }
             return major.get(FFMSupport.C_INT, 0) * 1000 + minor.get(FFMSupport.C_INT, 0);
         }
+    }
+
+    /**
+     * The options a kernel is compiled with, apart from the target architecture: the backend's defaults
+     * followed by {@code userOptions}.
+     */
+    public static List<String> compileOptions(String userOptions) {
+        List<String> requested = splitOptions(userOptions);
+        List<String> options = new ArrayList<>();
+        // LLVM rejects a switch given twice, so the default steps aside for the user's
+        if (requested.stream().noneMatch(option -> option.contains(DISABLE_LSR))) {
+            options.add("-mllvm");
+            options.add(DISABLE_LSR);
+        }
+        options.addAll(requested);
+        return options;
     }
 
     /** Splits a whitespace-separated hipRTC option string into individual arguments. */
