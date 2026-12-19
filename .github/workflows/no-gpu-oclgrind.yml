@@ -55,6 +55,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ocl-icd-opencl-dev opencl-headers python3-venv oclgrind clinfo
           # Register Oclgrind with the ICD loader; the runner has no other OpenCL platform.
+          sudo mkdir -p /etc/OpenCL/vendors
           echo /usr/lib/oclgrind/liboclgrind-rt-icd.so | sudo tee /etc/OpenCL/vendors/oclgrind.icd
           clinfo -l
 
