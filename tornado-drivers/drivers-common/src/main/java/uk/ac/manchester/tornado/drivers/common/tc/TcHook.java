@@ -83,6 +83,7 @@ public final class TcHook {
         FullLoopUnroll.unrollTileLoopsFrom(TcFlags.TILE_UNROLL_K_LOOP::get);
         TileSpellings.rangeLoopsFrom(TcFlags.TILE_RANGE_LOOPS::get);
         TileSpellings.hintsFrom(TcFlags.TILE_HINTS::get);
+        uk.ac.manchester.tornado.tc.tornado.BoundsChecks.enabledFrom(TcFlags.BOUNDS_CHECK::get);
     }
 
     /**

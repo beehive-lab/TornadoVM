@@ -55,6 +55,7 @@ import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
+import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.BatchOffset;
 import uk.ac.manchester.tornado.tc.tornado.DeviceFunctionCheck;
 import uk.ac.manchester.tornado.tc.tornado.Legality;
@@ -531,6 +532,13 @@ public final class TcCompiler {
             }, Verifier.Stage.PRE_ABI),
             new Step("parallel", c -> true, TcCompiler::parallel, Verifier.Stage.PRE_ABI),
             new Step("optimize", c -> true, TcCompiler::optimize, Verifier.Stage.PRE_ABI),
+            // Java's array bounds checks (-Dtornado.tc.bounds.check=true): after optimisation, which folds
+            // lengths and leaves the loop bounds that prove most indices in range, and before local arrays
+            // become pointers. Not for batches, whose indices the runtime offsets.
+            new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && BoundsChecks.appliesTo(c.function), c -> {
+                BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
@@ -558,6 +566,17 @@ public final class TcCompiler {
                 new NativeHalfArithmetic().run(c.function);
                 return List.of();
             }, Verifier.Stage.POST_ABI));
+
+    /** Array parameters whose index the runtime offsets (device views, index offsets): not bounds-checked. */
+    private static java.util.Set<Integer> offsetParameters(List<ValueSpecialisation.Fact> facts) {
+        var offset = new java.util.HashSet<Integer>();
+        for (int i = 0; i < facts.size(); i++) {
+            if (facts.get(i) instanceof ValueSpecialisation.Fact.IndexOffset || facts.get(i) instanceof ValueSpecialisation.Fact.DeviceView) {
+                offset.add(i);
+            }
+        }
+        return offset;
+    }
 
     /**
      * CUDA, or HIP: C++ compiled by a clang-like device compiler that contracts a * b + c by default

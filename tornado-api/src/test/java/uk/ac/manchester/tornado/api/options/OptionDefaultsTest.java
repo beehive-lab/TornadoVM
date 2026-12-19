@@ -127,6 +127,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.stats", "false");
         DEFAULTS.put("tornado.tc.memoize", "true");
         DEFAULTS.put("tornado.tc.varyingScalars", "3");
+        DEFAULTS.put("tornado.tc.bounds.check", "false");
         DEFAULTS.put("tornado.tc.dynamicShapes", "false");
         // Metal
         DEFAULTS.put("tornado.metal.codecache.enable", "False");

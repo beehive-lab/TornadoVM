@@ -118,6 +118,13 @@ public final class TcFlags {
                     + "strict floating point (no fused multiply-adds).") //
             .category(CATEGORY).deprecatedKey("tornado.tc.javaMath", NEXT_RELEASE).build();
 
+    public static final Option<Boolean> BOUNDS_CHECK = Option.bool("tornado.tc.bounds.check") //
+            .defaultValue(false) //
+            .description("Java's array bounds checks in kernels: an index outside an array makes the task throw "
+                    + "`ArrayIndexOutOfBoundsException` with Java's message after the launch, instead of reading or writing out of bounds. "
+                    + "Indices proven in range (loop bounds, explicit guards) are not checked.") //
+            .category(CATEGORY).build();
+
     public static final Option<Boolean> FRAGMENT_PORTABLE = Option.bool("tornado.fragment.portable") //
             .defaultValue(false) //
             .description("Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.") //
