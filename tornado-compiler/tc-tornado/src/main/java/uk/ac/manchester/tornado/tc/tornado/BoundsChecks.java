@@ -55,8 +55,11 @@ import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
  * values, a 64-bit sum of two widened non-negative ints, the clamp of the grid-stride step, and block
  * arguments whose incoming values all are.</p>
  *
- * <p>Arrays whose index the runtime offsets (device views, batches) are not checked: the length the kernel
- * sees is not the length of the indexed range.</p>
+ * <p>Only arrays passed to the kernel are checked: the runtime passes their lengths, and arrays the kernel
+ * creates (private arrays, reduction partials, fragments) have none on the device. Arrays whose index the
+ * runtime offsets (device views, batches) are not checked either: the length the kernel sees is not the
+ * length of the indexed range. Kernels that launch kernels, or are launched from the device, are not
+ * checked.</p>
  */
 public final class BoundsChecks {
 
@@ -142,7 +145,9 @@ public final class BoundsChecks {
         if (access.opcode() instanceof Opcode.ArrayLoad && !(access.type() instanceof Type.IntType || access.type() instanceof Type.FloatType)) {
             return false;
         }
-        return !(access.operand(0) instanceof BlockArg arg && arg.block() == function.entry() && unchecked.contains(arg.index()));
+        // Only arrays passed to the kernel: the runtime passes their lengths. Arrays the kernel creates (private
+        // arrays, reduction partials, fragments) have no length on the device.
+        return access.operand(0) instanceof BlockArg arg && arg.block() == function.entry() && arg.type() instanceof Type.ArrayType && !unchecked.contains(arg.index());
     }
 
     /**

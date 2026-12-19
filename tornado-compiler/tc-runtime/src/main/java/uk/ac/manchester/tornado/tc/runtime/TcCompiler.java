@@ -535,7 +535,8 @@ public final class TcCompiler {
             // Java's array bounds checks (-Dtornado.tc.bounds.check=true): after optimisation, which folds
             // lengths and leaves the loop bounds that prove most indices in range, and before local arrays
             // become pointers. Not for batches, whose indices the runtime offsets.
-            new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && BoundsChecks.appliesTo(c.function), c -> {
+            new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && !c.deviceLaunched
+                    && !c.usesIntrinsic("tornado.device_launch") && BoundsChecks.appliesTo(c.function), c -> {
                 BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts));
                 return List.of();
             }, Verifier.Stage.PRE_ABI),

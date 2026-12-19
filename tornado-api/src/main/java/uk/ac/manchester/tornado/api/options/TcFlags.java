@@ -122,7 +122,8 @@ public final class TcFlags {
             .defaultValue(false) //
             .description("Java's array bounds checks in kernels: an index outside an array makes the task throw "
                     + "`ArrayIndexOutOfBoundsException` with Java's message after the launch, instead of reading or writing out of bounds. "
-                    + "Indices proven in range (loop bounds, explicit guards) are not checked.") //
+                    + "Indices proven in range (loop bounds, explicit guards) are not checked; only arrays passed to the kernel are. "
+                    + "Under CUDA graphs an out-of-bounds access is skipped but not reported.") //
             .category(CATEGORY).build();
 
     public static final Option<Boolean> FRAGMENT_PORTABLE = Option.bool("tornado.fragment.portable") //

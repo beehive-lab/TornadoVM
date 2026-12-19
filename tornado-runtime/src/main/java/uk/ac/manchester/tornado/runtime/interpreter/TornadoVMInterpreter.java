@@ -1224,11 +1224,13 @@ public class TornadoVMInterpreter {
 
     /**
      * A kernel compiled with bounds checks ({@code tornado.tc.bounds.check}): reads its atomics region back
-     * once the launch has finished and throws Java's exception for the first out-of-bounds access.
+     * once the launch has finished and throws Java's exception for the first out-of-bounds access. Not while a
+     * CUDA graph is captured or replayed: nothing may synchronise then, so the kernel still skips the
+     * out-of-bounds access but the failure is not reported.
      */
     private void checkBounds(SchedulableTask task, XPUBuffer bufferAtomics) {
         var sites = uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks.of(task.meta().getCompiledResolvedJavaMethod());
-        if (sites == null || bufferAtomics == null) {
+        if (sites == null || bufferAtomics == null || executionGraphs.isCapturing() || executionGraphs.hasGraphs()) {
             return;
         }
         interpreterDevice.sync(planId());
