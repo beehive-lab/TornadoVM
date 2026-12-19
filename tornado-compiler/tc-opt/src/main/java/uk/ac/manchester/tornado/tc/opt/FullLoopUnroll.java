@@ -142,15 +142,21 @@ public final class FullLoopUnroll implements Pass {
         boolean privateArray = touchesPrivateArray(header) || touchesPrivateArray(body);
         int maxTrips = privateArray ? MAX_TRIPS_PRIVATE : MAX_TRIPS;
         // (64 either way today; kept separate so the two budgets can be tuned independently.)
-        // The induction variable wraps at its own width, as in Java (an int i += 1500000000 turns negative).
-        boolean narrow = counted.iv().type().equals(uk.ac.manchester.tornado.tc.ir.Type.I32);
+        // The induction variable wraps at its own width, as in Java (an int i += 1500000000 turns negative;
+        // so do i8 and i16 ones, which narrowing can produce).
+        int width = counted.iv().type() instanceof uk.ac.manchester.tornado.tc.ir.Type.IntType(var bits) && bits >= 8 ? bits : 64;
         int trips = 0;
-        for (long i = init; holds(predicate, i, bound) == (stay == 0); i = narrow ? (int) (i + step) : i + step) {
+        for (long i = init; holds(predicate, i, bound) == (stay == 0); i = wrap(i + step, width)) {
             if (++trips > maxTrips) {
                 return Optional.empty();
             }
         }
         return Optional.of(new Candidate(header, body, headerExit, latch, stay, counted, trips, privateArray));
+    }
+
+    /** {@code v} truncated to {@code bits} and sign-extended. */
+    static long wrap(long v, int bits) {
+        return bits >= 64 ? v : (v << (64 - bits)) >> (64 - bits);
     }
 
     private static boolean tryUnroll(Function function, LoopForest.Loop loop) {
