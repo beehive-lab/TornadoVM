@@ -430,7 +430,8 @@ public class TornadoVMInterpreter {
                 // The uploads are the whole point of this pass, so wait for them: the caller is
                 // entitled to assume the data is on the device once the call returns.
                 interpreterDevice.sync(planId());
-            } else {
+            } else if (!graphExecutionContext.isDeviceWaitDeferred()) {
+                // A deferred wait leaves the device running; the plan waits for it once at the end.
                 interpreterDevice.flush(planId());
             }
         }
