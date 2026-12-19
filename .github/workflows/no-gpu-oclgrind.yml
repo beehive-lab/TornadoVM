@@ -37,9 +37,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      # Oclgrind as the only OpenCL platform.
-      OCL_ICD_FILENAMES: /usr/lib/oclgrind/liboclgrind-rt-icd.so
-      OCL_ICD_VENDORS: ${{ github.workspace }}/no-icds
       OCLGRIND_BUILD_OPTIONS: -cl-opt-disable
       OCLGRIND_DATA_RACES: '1'
       OCLGRIND_UNINITIALIZED: '1'
@@ -56,8 +53,10 @@ jobs:
       - name: Install native build dependencies and Oclgrind
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ocl-icd-opencl-dev opencl-headers python3-venv oclgrind
-          mkdir -p no-icds
+          sudo apt-get install -y cmake ocl-icd-opencl-dev opencl-headers python3-venv oclgrind clinfo
+          # Register Oclgrind with the ICD loader; the runner has no other OpenCL platform.
+          echo /usr/lib/oclgrind/liboclgrind-rt-icd.so | sudo tee /etc/OpenCL/vendors/oclgrind.icd
+          clinfo -l
 
       - name: Build TornadoVM (opencl, jdk21)
         run: |
