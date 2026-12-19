@@ -68,8 +68,9 @@ import uk.ac.manchester.tornado.tc.lower.Structurizer;
  *
  * <p>Java semantics: shift counts are masked, {@code >>>} shifts an unsigned value, float-to-integer
  * conversions saturate (the dialect names the conversion), and {@code Math.min/max} on floating
- * point use preamble helpers. Integer {@code + - *} are printed as C operators, as on the Graal path
- * (see {@code compatibility-contract.md} §3).</p>
+ * point use preamble helpers. Integer {@code + - *} wrap as in Java: they are computed in the unsigned
+ * type and converted back ({@link #wrapsLikeJava}), except arithmetic TC marked {@code nsw} and, under
+ * {@code tornado.tc.signed.overflow.undefined}, all of it, which print as plain C operators.</p>
  *
  * <p>Error codes: {@code TC-E4001} construct not supported by the target, {@code TC-E4002} unknown
  * intrinsic.</p>
