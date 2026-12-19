@@ -1625,7 +1625,7 @@ public final class CEmitter {
         var x = wrap(expr(a), REL + 1);
         var y = wrap(expr(b), REL + 1);
         if (dialect.fastMath()) {
-            var fast = fastMathFcmp(p, x, y, expr(a).text, expr(b).text);
+            var fast = fastMathFcmp(p, x, y, dialect.isNaN(expr(a).text, a.type()), dialect.isNaN(expr(b).text, b.type()), expr(a).text.equals(expr(b).text));
             if (fast != null) {
                 return fast;
             }
@@ -1649,17 +1649,17 @@ public final class CEmitter {
     }
 
     /**
-     * The NaN-sensitive predicates under fast math, with {@code isnan} (which fast math keeps): a
-     * value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
+     * The NaN-sensitive predicates under fast math, with the dialect's NaN test (which fast math keeps):
+     * a value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
      */
-    private static R fastMathFcmp(FloatPredicate p, String x, String y, String a, String b) {
-        var nanX = "isnan(" + a + ")";
-        var nanEither = a.equals(b) ? nanX : nanX + " || isnan(" + b + ")";
+    private static R fastMathFcmp(FloatPredicate p, String x, String y, String nanA, String nanB, boolean same) {
+        var nanX = nanA;
+        var nanEither = same ? nanX : nanX + " || " + nanB;
         return switch (p) {
-            case OEQ, OLE, OGE -> a.equals(b) ? new R("!" + nanX, UNARY) : null;
-            case UNE, ULT, UGT -> a.equals(b) ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
+            case OEQ, OLE, OGE -> same ? new R("!" + nanX, UNARY) : null;
+            case UNE, ULT, UGT -> same ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
             case ORD -> new R("!(" + nanEither + ")", UNARY);
-            case UNO -> new R(nanEither, a.equals(b) ? ATOM : LOR);
+            case UNO -> new R(nanEither, same ? ATOM : LOR);
             case ULE -> new R(nanEither + " || " + x + " <= " + y, LOR);
             case UGE -> new R(nanEither + " || " + x + " >= " + y, LOR);
             case UEQ -> new R(nanEither + " || " + x + " == " + y, LOR);
