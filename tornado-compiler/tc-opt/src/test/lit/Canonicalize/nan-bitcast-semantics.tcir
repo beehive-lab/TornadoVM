@@ -1,0 +1,13 @@
+; TC-9 as a semantic check: folding int -> float -> int bit casts of a signalling NaN must keep its
+; bits. --check-semantics interprets the function before and after each pass and fails (TC-E9004) if
+; the returned integer changes (0x7f800001 became 0x7fc00001 when the fold went through a double).
+; RUN: tc-opt --passes=canonicalize,dce --check-semantics --no-loc %s | FileCheck %s
+; CHECK-LABEL: device @roundtrip() -> i32 {
+; CHECK:         ret
+device @roundtrip() -> i32 {
+^entry:
+  %s = const 2139095041 : i32
+  %f = bitcast %s : f32
+  %i = bitcast %f : i32
+  ret %i
+}
