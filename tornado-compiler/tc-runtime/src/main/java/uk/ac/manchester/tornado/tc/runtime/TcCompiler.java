@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.tc.ir.IrPrinter;
 import uk.ac.manchester.tornado.tc.ir.Loc;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
+import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.opt.Canonicalizer;
 import uk.ac.manchester.tornado.tc.opt.CfgSimplify;
@@ -132,6 +133,8 @@ public final class TcCompiler {
     /** The kernel's module with its callees, from Java; null when compiling one function of IR text. */
     private IrModule module;
     private final List<Stage> stages = new ArrayList<>();
+    /** Findings that do not fail the compilation ({@code TC-W} codes), reported with its result. */
+    private final List<Diagnostic> warnings = new ArrayList<>();
     private CEmitter.Result emitted;
     /** File-name stem of this compilation's dumps, chosen at its first dump. */
     private String dumpStem;
@@ -532,6 +535,13 @@ public final class TcCompiler {
             new Step("parallel", c -> true, TcCompiler::parallel, Verifier.Stage.PRE_ABI),
             new Step("optimize", c -> true, TcCompiler::optimize, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
+            // Barriers and warp operations every thread must reach together: once @Parallel loops,
+            // reductions and local arrays are lowered (their barriers included), before ABI lowering
+            // drops the Java locations. Warnings only; the runtime decides whether they refuse the kernel.
+            new Step("divergence", c -> DivergenceCheck.enabled() && DivergenceCheck.appliesTo(c.function), c -> {
+                c.warnings.addAll(DivergenceCheck.run(c.function));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
             new Step("optimize.post-abi", c -> true, c -> {
@@ -700,9 +710,12 @@ public final class TcCompiler {
             source = emitted[0].source();
             entry = emitted[0].entryName();
             this.emitted = emitted[0];
+            diagnostics = List.copyOf(warnings);
         } catch (Failed f) {
             ok = false;
-            diagnostics = List.copyOf(f.diagnostics);
+            var all = new ArrayList<>(f.diagnostics);
+            all.addAll(warnings);
+            diagnostics = List.copyOf(all);
         }
         long nanos = System.nanoTime() - start;
         event.end();

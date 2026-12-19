@@ -30,7 +30,10 @@ import uk.ac.manchester.tornado.tc.ir.IrParseException;
 import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.IrPrinter;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
+import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
+import uk.ac.manchester.tornado.tc.ir.analysis.PostDominatorTree;
+import uk.ac.manchester.tornado.tc.ir.analysis.Uniformity;
 
 /**
  * The {@code tc-ir} tool: reads TC-SSA text and prints it back (a round-trip), verifies it, or prints
@@ -42,6 +45,9 @@ import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
  *   --verify-diagnostics     compare parse/verifier errors with "expected-error" annotations
  *   --stage=pre-abi|post-abi verifier stage (default pre-abi)
  *   --dom                    print the dominator tree of every function
+ *   --postdom                print the post-dominator tree of every function
+ *   --uniformity             print which values and blocks can differ between threads
+ *   --divergence             print convergent operations only some threads reach (TC-W4020)
  *   --no-loc                 do not print source locations
  * </pre>
  *
@@ -75,6 +81,9 @@ public final class IrTool {
         boolean verify = false;
         boolean verifyDiagnostics = false;
         boolean dom = false;
+        boolean postdom = false;
+        boolean uniformity = false;
+        boolean divergence = false;
         boolean locations = true;
         var stage = Verifier.Stage.PRE_ABI;
         String file = null;
@@ -83,6 +92,9 @@ public final class IrTool {
                 case "--verify" -> verify = true;
                 case "--verify-diagnostics" -> verifyDiagnostics = true;
                 case "--dom" -> dom = true;
+                case "--postdom" -> postdom = true;
+                case "--uniformity" -> uniformity = true;
+                case "--divergence" -> divergence = true;
                 case "--no-loc" -> locations = false;
                 case "--stage=pre-abi" -> stage = Verifier.Stage.PRE_ABI;
                 case "--stage=post-abi" -> stage = Verifier.Stage.POST_ABI;
@@ -120,6 +132,19 @@ public final class IrTool {
         if (dom) {
             return new Result(0, dominatorTrees(module), "");
         }
+        if (postdom) {
+            return new Result(0, postDominatorTrees(module), "");
+        }
+        if (uniformity) {
+            return new Result(0, uniformity(module), "");
+        }
+        if (divergence) {
+            var sb = new StringBuilder();
+            for (var function : module.functions()) {
+                DivergenceCheck.run(function).forEach(d -> sb.append(d.render()).append('\n'));
+            }
+            return new Result(0, sb.toString(), "");
+        }
         return new Result(0, new IrPrinter(locations).printModule(module), "");
     }
 
@@ -138,6 +163,54 @@ public final class IrTool {
                     sb.append("idom ").append(tree.immediateDominator(block).map(b -> "^" + printer.blockName(b)).orElse("-"));
                 }
                 sb.append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String postDominatorTrees(IrModule module) {
+        var sb = new StringBuilder();
+        for (var function : module.functions()) {
+            var printer = new IrPrinter(false);
+            printer.printFunction(function);
+            var tree = new PostDominatorTree(function);
+            sb.append("post-dominators @").append(function.name()).append('\n');
+            for (var block : function.blocks()) {
+                sb.append("  ^").append(printer.blockName(block)).append(": ");
+                if (!tree.reachesExit(block)) {
+                    sb.append("no exit");
+                } else {
+                    sb.append("ipdom ").append(tree.immediatePostDominator(block).map(b -> "^" + printer.blockName(b)).orElse("-"));
+                }
+                sb.append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** One line per block (the branch that limits which threads run it) and per value that is not uniform. */
+    private static String uniformity(IrModule module) {
+        var sb = new StringBuilder();
+        for (var function : module.functions()) {
+            var printer = new IrPrinter(false);
+            printer.printFunction(function);
+            var analysis = new Uniformity(function);
+            sb.append("uniformity @").append(function.name()).append('\n');
+            for (var block : function.blocks()) {
+                sb.append("  ^").append(printer.blockName(block)).append(':');
+                analysis.control(block).ifPresent(c -> sb.append(" control ").append(c.level().text()).append(" from ^")
+                        .append(c.branch().block().map(printer::blockName).orElse("?")));
+                sb.append('\n');
+                for (var arg : block.args()) {
+                    if (analysis.level(arg) != Uniformity.Level.UNIFORM) {
+                        sb.append("    %").append(printer.name(arg)).append(": ").append(analysis.level(arg).text()).append('\n');
+                    }
+                }
+                for (var inst : block.insts()) {
+                    if (inst.producesValue() && analysis.level(inst) != Uniformity.Level.UNIFORM) {
+                        sb.append("    %").append(printer.name(inst)).append(": ").append(analysis.level(inst).text()).append('\n');
+                    }
+                }
             }
         }
         return sb.toString();
