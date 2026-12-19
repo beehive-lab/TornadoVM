@@ -56,6 +56,7 @@ import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import uk.ac.manchester.tornado.drivers.hip.HIPDevice;
 import uk.ac.manchester.tornado.drivers.hip.HIPProgram;
 import uk.ac.manchester.tornado.drivers.hip.HIPCommandQueue;
@@ -244,6 +245,17 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     @Override
     public String getNativeArchitecture() {
         return getDeviceContext().getDevice() instanceof HIPDevice d ? d.getArchitecture() : null;
+    }
+
+    /**
+     * {@inheritDoc} Matrix fragments run on the WMMA units of RDNA3 and RDNA4 (one v_wmma_f32_16x16x16_f16 per
+     * multiply), and portably on other AMD GPUs or with {@code -Dtornado.fragment.portable=true}.
+     */
+    @Override
+    public MatrixFragmentCaps getMatrixFragmentCaps() {
+        var cores = tcTarget().matrixCores();
+        boolean wmma = cores == TargetCaps.MatrixCores.WMMA_GFX11 || cores == TargetCaps.MatrixCores.WMMA_GFX12;
+        return new MatrixFragmentCaps(32, 8, wmma && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
