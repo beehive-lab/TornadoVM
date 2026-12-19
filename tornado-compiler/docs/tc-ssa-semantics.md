@@ -47,7 +47,7 @@ There is no poison and no undef value. Every instruction that does not trap prod
 
 ## Memory
 
-- Address spaces: `global` (task arguments), `shared` (one per work-group), `constant` (read only), `private` (one per thread). **Kernel parameters do not alias each other** (TornadoVM's contract, and the `noalias` attribute). Allocations alias nothing.
+- Address spaces: `global` (task arguments), `shared` (one per work-group), `constant` (read only), `private` (one per thread). Kernel parameters may refer to the same memory, as Java arrays may; only the parameters a function's `noalias` attribute names are assumed not to overlap, and the runtime sets it only after checking at launch that their memory is disjoint. The interpreter gives every argument its own allocation, so it does not model aliasing parameters (a known gap). Allocations alias nothing.
 - `alloca.private T[n]` makes a new array each time it executes, **zero-filled** (Java's `new T[n]`). A pass that hoists it out of a loop must keep that behaviour (TC-1). `alloca.shared` starts undefined on a device (KernelContext local arrays); the interpreter fills it with zeros.
 - `array.load`, `array.store`: an index outside `[0, length)` is **undefined** (trap). Java would throw.
 - `ptr.offset` adds bytes, and `ptr.index T` adds `index * sizeof(T)`. Neither checks anything. A `load` or `store` outside its allocation is **undefined** (trap), and so is a `store` to `constant` memory.
