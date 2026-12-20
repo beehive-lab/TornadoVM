@@ -28,7 +28,7 @@ You can be running a TornadoVM example on a GPU in three commands:
    $ tornado --devices
 
    # 3. Run an example (SDKs up to 8.3.0 ship the jar in share/java/tornado)
-   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.0.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.1.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 
 See :ref:`installation` for all install options (SDKMAN!, the official downloads page, Maven Central, or Docker images), or :ref:`build-from-source` if you want to build TornadoVM yourself.
 
