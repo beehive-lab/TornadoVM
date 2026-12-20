@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.tc.ir.IrPrinter;
 import uk.ac.manchester.tornado.tc.ir.Loc;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
+import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.opt.Canonicalizer;
 import uk.ac.manchester.tornado.tc.opt.CfgSimplify;
@@ -55,6 +56,7 @@ import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
+import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.BatchOffset;
 import uk.ac.manchester.tornado.tc.tornado.DeviceFunctionCheck;
 import uk.ac.manchester.tornado.tc.tornado.Legality;
@@ -132,6 +134,8 @@ public final class TcCompiler {
     /** The kernel's module with its callees, from Java; null when compiling one function of IR text. */
     private IrModule module;
     private final List<Stage> stages = new ArrayList<>();
+    /** Findings that do not fail the compilation ({@code TC-W} codes), reported with its result. */
+    private final List<Diagnostic> warnings = new ArrayList<>();
     private CEmitter.Result emitted;
     /** File-name stem of this compilation's dumps, chosen at its first dump. */
     private String dumpStem;
@@ -330,6 +334,11 @@ public final class TcCompiler {
         return names;
     }
 
+    /** Whether the module holds a function translated from {@code StrictMath} or its FdLibm bodies. */
+    static boolean callsStrictMath(IrModule module) {
+        return module.functions().stream().anyMatch(f -> f.name().startsWith("java.lang.StrictMath.") || f.name().startsWith("java.lang.FdLibm"));
+    }
+
     /** {@code launchedAs}: {@code Owner.method} of a kernel launched from the device ({@link CEmitter#markDeviceLaunched}), {@code null} for any other. */
     private static Compiled compileJava(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
             List<ValueSpecialisation.Fact> facts, String launchedAs) {
@@ -369,7 +378,11 @@ public final class TcCompiler {
             var name = className.substring(className.lastIndexOf('.') + 1) + "." + methodName;
             return new Compiled(new Compilation(name, target, false, "", "", List.of(bytecode), frontendDiagnostics, frontendNanos, List.of(), new AtomicSlots.Info(List.of(), java.util.Map.of())), null, null);
         }
-        var compiler = new TcCompiler(kernel.get(), target, options);
+        // A StrictMath function is specified bit for bit: its body (FdLibm's, inlined from the JDK) is
+        // exact only when every multiply and add rounds separately, as withJavaMath makes it. Calling
+        // StrictMath directly asks for the same, whatever the plan's floating-point mode.
+        var effective = !options.javaMath() && callsStrictMath(translated.module().get()) ? options.withStrictFloatingPoint(true) : options;
+        var compiler = new TcCompiler(kernel.get(), target, effective);
         compiler.deviceFunctionDescriptor = deviceDescriptor;
         compiler.deviceLaunched = launchedAs != null;
         compiler.facts = deviceDescriptor == null ? List.copyOf(facts) : deviceFacts;
@@ -531,7 +544,22 @@ public final class TcCompiler {
             }, Verifier.Stage.PRE_ABI),
             new Step("parallel", c -> true, TcCompiler::parallel, Verifier.Stage.PRE_ABI),
             new Step("optimize", c -> true, TcCompiler::optimize, Verifier.Stage.PRE_ABI),
+            // Java's array bounds checks (-Dtornado.tc.bounds.check=true): after optimisation, which folds
+            // lengths and leaves the loop bounds that prove most indices in range, and before local arrays
+            // become pointers. Not for batches, whose indices the runtime offsets.
+            new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && !c.deviceLaunched
+                    && !c.usesIntrinsic("tornado.device_launch") && BoundsChecks.appliesTo(c.function), c -> {
+                BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
+            // Barriers and warp operations every thread must reach together: once @Parallel loops,
+            // reductions and local arrays are lowered (their barriers included), before ABI lowering
+            // drops the Java locations. Warnings only; the runtime decides whether they refuse the kernel.
+            new Step("divergence", c -> DivergenceCheck.enabled() && DivergenceCheck.appliesTo(c.function), c -> {
+                c.warnings.addAll(DivergenceCheck.run(c.function));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
             new Step("optimize.post-abi", c -> true, c -> {
@@ -558,6 +586,17 @@ public final class TcCompiler {
                 new NativeHalfArithmetic().run(c.function);
                 return List.of();
             }, Verifier.Stage.POST_ABI));
+
+    /** Array parameters whose index the runtime offsets (device views, index offsets): not bounds-checked. */
+    private static java.util.Set<Integer> offsetParameters(List<ValueSpecialisation.Fact> facts) {
+        var offset = new java.util.HashSet<Integer>();
+        for (int i = 0; i < facts.size(); i++) {
+            if (facts.get(i) instanceof ValueSpecialisation.Fact.IndexOffset || facts.get(i) instanceof ValueSpecialisation.Fact.DeviceView) {
+                offset.add(i);
+            }
+        }
+        return offset;
+    }
 
     /**
      * CUDA, or HIP: C++ compiled by a clang-like device compiler that contracts a * b + c by default
@@ -700,9 +739,12 @@ public final class TcCompiler {
             source = emitted[0].source();
             entry = emitted[0].entryName();
             this.emitted = emitted[0];
+            diagnostics = List.copyOf(warnings);
         } catch (Failed f) {
             ok = false;
-            diagnostics = List.copyOf(f.diagnostics);
+            var all = new ArrayList<>(f.diagnostics);
+            all.addAll(warnings);
+            diagnostics = List.copyOf(all);
         }
         long nanos = System.nanoTime() - start;
         event.end();

@@ -127,6 +127,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.stats", "false");
         DEFAULTS.put("tornado.tc.memoize", "true");
         DEFAULTS.put("tornado.tc.varyingScalars", "3");
+        DEFAULTS.put("tornado.tc.bounds.check", "false");
         DEFAULTS.put("tornado.tc.dynamicShapes", "false");
         // Metal
         DEFAULTS.put("tornado.metal.codecache.enable", "False");
@@ -166,6 +167,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.dump", "none");
         DEFAULTS.put("tornado.tc.dumpDir", "tc-dumps");
         DEFAULTS.put("tornado.tc.verify", "end");
+        DEFAULTS.put("tornado.tc.divergence", "warn");
         DEFAULTS.put("tornado.tc.only", "");
         // Blank on develop, which meant no report: the closed set names it `none`.
         DEFAULTS.put("tornado.tc.report", "none");

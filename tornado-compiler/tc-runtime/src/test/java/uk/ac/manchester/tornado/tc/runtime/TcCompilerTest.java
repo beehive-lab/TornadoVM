@@ -91,6 +91,21 @@ public class TcCompilerTest {
         assertEquals("input,verify.pre-abi,parallel,optimize,legality,abi,optimize.post-abi,verify.end,structure,emit", String.join(",", c.stages().stream().map(TcCompiler.Stage::name).toList()));
     }
 
+    /**
+     * A kernel that calls StrictMath directly compiles with strict floating point under any plan: the
+     * FdLibm body is exact only when each multiply and add rounds separately (CUDA: __dmul_rn, no fma).
+     * Measured before on an RTX 4090 under the default plan: StrictMath.sin differed from the JVM's on
+     * 355 of 65536 inputs (CUDA) and 12927 (OpenCL).
+     */
+    @Test
+    public void strictMathCompilesWithStrictFloatingPoint() {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.RegressionKernels", "strictMathSin", TargetCaps.CUDA_SM89, TcOptions.DEFAULTS, java.util.List.of());
+        assertTrue(c.succeeded(), c.diagnostics().toString());
+        assertTrue(c.source().contains("__dmul_rn("), c.source());
+        assertFalse(c.source().contains("fma("), c.source());
+    }
+
     /** From Java, inlining and local collections are pipeline steps (dumped, timed and verified like the rest). */
     @Test
     public void javaKernelsInlineAsAPipelineStep() {

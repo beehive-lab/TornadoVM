@@ -1,0 +1,52 @@
+; Full unroll wraps i8 and i16 induction variables at their own width too (TC-2 covered i32 only).
+; `for (byte i = 0; i < 120; i += 100)` runs 14 times: 0, 100, -56, 44, -112, ... 20, then 120 ends it;
+; counting in long arithmetic stopped at 200 after 2 trips.
+; `for (short i = 32000; i > 0; i += 1000)` runs once: 33000 wraps to -32536.
+; RUN: tc-opt --passes=unroll,canonicalize,cfg-simplify,dce --no-loc %s | FileCheck %s
+; CHECK-LABEL: device @byteWraps() -> i32 {
+; CHECK-NEXT:  ^entry:
+; CHECK-NEXT:    %cnt1 = const 14 : i32
+; CHECK-NEXT:    ret %cnt1
+; CHECK-NEXT:  }
+; CHECK-LABEL: device @shortWraps() -> i32 {
+; CHECK-NEXT:  ^entry:
+; CHECK-NEXT:    %cnt1 = const 1 : i32
+; CHECK-NEXT:    ret %cnt1
+; CHECK-NEXT:  }
+device @byteWraps() -> i32 {
+^entry:
+  %init = const 0 : i8
+  %zero = const 0 : i32
+  br ^head(%init, %zero)
+^head(%i: i8, %cnt: i32):
+  %bound = const 120 : i8
+  %c = icmp.slt %i, %bound : i1
+  cond_br %c, ^body, ^exit
+^body:
+  %one = const 1 : i32
+  %cnt1 = add %cnt, %one : i32
+  %step = const 100 : i8
+  %i1 = add %i, %step : i8
+  br ^head(%i1, %cnt1)
+^exit:
+  ret %cnt
+}
+
+device @shortWraps() -> i32 {
+^entry:
+  %init = const 32000 : i16
+  %zero = const 0 : i32
+  br ^head(%init, %zero)
+^head(%i: i16, %cnt: i32):
+  %bound = const 0 : i16
+  %c = icmp.sgt %i, %bound : i1
+  cond_br %c, ^body, ^exit
+^body:
+  %one = const 1 : i32
+  %cnt1 = add %cnt, %one : i32
+  %step = const 1000 : i16
+  %i1 = add %i, %step : i16
+  br ^head(%i1, %cnt1)
+^exit:
+  ret %cnt
+}

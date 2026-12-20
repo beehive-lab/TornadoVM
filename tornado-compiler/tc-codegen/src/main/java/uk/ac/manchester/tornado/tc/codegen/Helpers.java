@@ -1130,14 +1130,22 @@ final class Helpers {
             Map.entry("tc_atomic_exchange_i32", atomicOverloads("int", "exchange", "int v", "atomic_exchange_explicit(a, v, memory_order_relaxed)")),
             Map.entry("tc_atomic_min_i32", atomicOverloads("int", "min", "int v", "atomic_fetch_min_explicit(a, v, memory_order_relaxed)")),
             Map.entry("tc_atomic_max_i32", atomicOverloads("int", "max", "int v", "atomic_fetch_max_explicit(a, v, memory_order_relaxed)")),
+            // MSL has only the weak compare-exchange, which may fail although the value equals the
+            // expected one. The caller tells success by comparing the returned value with its expected
+            // value, so a spurious failure would read as a success with nothing stored: retry until the
+            // exchange succeeds or the value really differs.
             Map.entry("tc_atomic_cas_i32", """
                     static inline int tc_atomic_cas(device int *p, int expected, int desired) {
-                      atomic_compare_exchange_weak_explicit((device atomic_int *) p, &expected, desired, memory_order_relaxed, memory_order_relaxed);
-                      return expected;
+                      int seen = expected;
+                      while (!atomic_compare_exchange_weak_explicit((device atomic_int *) p, &seen, desired, memory_order_relaxed, memory_order_relaxed) && seen == expected) {
+                      }
+                      return seen;
                     }
                     static inline int tc_atomic_cas(threadgroup int *p, int expected, int desired) {
-                      atomic_compare_exchange_weak_explicit((threadgroup atomic_int *) p, &expected, desired, memory_order_relaxed, memory_order_relaxed);
-                      return expected;
+                      int seen = expected;
+                      while (!atomic_compare_exchange_weak_explicit((threadgroup atomic_int *) p, &seen, desired, memory_order_relaxed, memory_order_relaxed) && seen == expected) {
+                      }
+                      return seen;
                     }
                     """),
             // No 64-bit add in MSL: add the low words, then the high word plus the carry. The sum is

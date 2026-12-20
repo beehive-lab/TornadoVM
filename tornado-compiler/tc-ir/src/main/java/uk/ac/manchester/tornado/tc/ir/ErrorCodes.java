@@ -89,7 +89,6 @@ public final class ErrorCodes {
             Map.entry("TC-E3202", new Entry(Category.BAILOUT, "at most three @Parallel loops can be nested (x, y, z)")),
             Map.entry("TC-E3204", new Entry(Category.BAILOUT, "a @Reduce reduction must be out[k] = out[k] op value (op: + * min max), one per @Parallel loop, on every iteration")),
             Map.entry("TC-E3205", new Entry(Category.INVALID_KERNEL, "an AtomicInteger must be created in the kernel with a constant initial value, or passed as an argument")),
-            Map.entry("TC-E3206", new Entry(Category.UNSUPPORTED, "batched execution (withBatch) is not compiled by TC yet")),
             Map.entry("TC-E3207", new Entry(Category.UNSUPPORTED, "atomic counters in a kernel launched from the device (KernelContext.launch) are not compiled by TC yet")),
             Map.entry("TC-E3208", new Entry(Category.UNSUPPORTED, "give the overloads launched from the device different names: each becomes one entry point named after its method")),
             Map.entry("TC-E3209", new Entry(Category.UNSUPPORTED, "the launch domain is wider than the runtime's int domains; split the work into several launches")),
@@ -116,13 +115,19 @@ public final class ErrorCodes {
             Map.entry("TC-E4017", new Entry(Category.UNSUPPORTED, "tensor cores (mma.sync) and cp.async need an Ampere (sm_80) or newer GPU; use the scalar path on this device")),
             Map.entry("TC-E4018", new Entry(Category.UNSUPPORTED, "FP8 MMA needs an Ada (sm_89) or newer GPU and CUDA 12.4+; use F16 or BF16 MMA on this device")),
             Map.entry("TC-E4019", new Entry(Category.UNSUPPORTED, "synchronise the threads with KernelContext.localBarrier() instead of waiting on a local-memory flag")),
+            Map.entry("TC-E4020", new Entry(Category.INVALID_KERNEL, "every thread of a work-group must reach a barrier, and every lane of a warp a warp operation: "
+                    + "move it out of the thread-dependent branch (-Dtornado.tc.divergence=warn reports it without refusing the kernel)")),
+            // Warnings: the kernel compiles; the runtime prints them.
+            Map.entry("TC-W4020", new Entry(Category.INVALID_KERNEL, "every thread of a work-group must reach a barrier, and every lane of a warp a warp operation: "
+                    + "move it out of the thread-dependent branch, or ignore this if the condition is the same for all of them")),
             // Code generation.
             Map.entry("TC-E4001", new Entry(Category.UNSUPPORTED, "this type or operation has no CUDA spelling in TC yet")),
             Map.entry("TC-E4002", new Entry(Category.UNSUPPORTED, "this intrinsic has no CUDA spelling in TC yet")),
             // Internal.
             Map.entry("TC-E9001", new Entry(Category.INTERNAL, "a pass produced invalid IR")),
             Map.entry("TC-E9002", new Entry(Category.INTERNAL, "")),
-            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")));
+            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")),
+            Map.entry("TC-E9004", new Entry(Category.INTERNAL, "a pass changed what the kernel computes (found by interpreting it before and after)")));
 
     private ErrorCodes() {
     }
