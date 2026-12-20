@@ -29,7 +29,7 @@
 ; CHECK-NEXT:    s2 = x >> 3;
 ; CHECK-NEXT:    u = (int) ((uint) x >> (k & 31));
 ; CHECK-NEXT:    ul = (long) ((ulong) l >> (l & 63));
-; CHECK-NEXT:    fi = convert_int_sat_rtz(f);
+; CHECK-NEXT:    fi = ((as_uint(f) & 0x7fffffffu) > 0x7f800000u ? 0 : convert_int_sat_rtz(f));
 ; CHECK-NEXT:    dl = ((as_ulong(d) & 0x7fffffffffffffffUL) > 0x7ff0000000000000UL ? 0 : convert_long_sat_rtz(d));
 ; CHECK-NEXT:    mn = java_fminf(f, f);
 ; CHECK-NEXT:    mx = java_fmax(d, d);
