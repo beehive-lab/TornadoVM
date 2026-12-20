@@ -1200,13 +1200,14 @@ public class TornadoVMInterpreter {
             dataContext.setGridScheduler(gridScheduler);
             dataContext.setThreadInfoEnabled(graphExecutionContext.meta().isThreadInfoEnabled());
 
+            int launched;
             try {
                 int lastEvent = useDependencies
                         ? installedCode.launchWithDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads, waitList)
                         : installedCode.launchWithoutDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads);
 
                 eventLists.rewind(eventId);
-                return lastEvent;
+                launched = lastEvent;
 
             } catch (Exception e) {
                 if (DebugFlags.DEBUG.get()) {
@@ -1214,8 +1215,31 @@ public class TornadoVMInterpreter {
                 }
                 throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e);
             }
+            // Outside the launch's try: an out-of-bounds access is the task's exception, not a failed launch.
+            checkBounds(task, bufferAtomics);
+            return launched;
         } else {
             throw new TornadoRuntimeException("Cannot launch task %s: its metadata is a %s, not a TaskDataContext".formatted(task.getId(), task.meta().getClass().getName()));
+        }
+    }
+
+    /**
+     * A kernel compiled with bounds checks ({@code tornado.tc.bounds.check}): reads its atomics region back
+     * once the launch has finished and throws Java's exception for the first out-of-bounds access. Not while a
+     * CUDA graph is captured or replayed: nothing may synchronise then, so the kernel still skips the
+     * out-of-bounds access but the failure is not reported.
+     */
+    private void checkBounds(SchedulableTask task, XPUBuffer bufferAtomics) {
+        var sites = uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks.of(task.meta().getCompiledResolvedJavaMethod());
+        if (sites == null || bufferAtomics == null || executionGraphs.isCapturing() || executionGraphs.hasGraphs()) {
+            return;
+        }
+        interpreterDevice.sync(planId());
+        bufferAtomics.enqueueRead(planId(), null, 0, null, false);
+        interpreterDevice.sync(planId());
+        var failure = uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks.failure(sites, bufferAtomics.getIntBuffer(), task.getId());
+        if (failure != null) {
+            throw failure;
         }
     }
 

@@ -87,6 +87,7 @@ public final class TcHook {
         DivergenceCheck.enabledFrom(() -> !"off".equals(DIVERGENCE));
         TileSpellings.rangeLoopsFrom(TcFlags.TILE_RANGE_LOOPS::get);
         TileSpellings.hintsFrom(TcFlags.TILE_HINTS::get);
+        uk.ac.manchester.tornado.tc.tornado.BoundsChecks.enabledFrom(TcFlags.BOUNDS_CHECK::get);
     }
 
     /**
