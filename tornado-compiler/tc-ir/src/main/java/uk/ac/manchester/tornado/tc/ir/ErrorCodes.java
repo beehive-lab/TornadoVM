@@ -127,7 +127,8 @@ public final class ErrorCodes {
             // Internal.
             Map.entry("TC-E9001", new Entry(Category.INTERNAL, "a pass produced invalid IR")),
             Map.entry("TC-E9002", new Entry(Category.INTERNAL, "")),
-            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")));
+            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")),
+            Map.entry("TC-E9004", new Entry(Category.INTERNAL, "a pass changed what the kernel computes (found by interpreting it before and after)")));
 
     private ErrorCodes() {
     }

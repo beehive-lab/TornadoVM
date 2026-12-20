@@ -114,7 +114,11 @@ public final class Interpreter {
     private final IrModule module;
     private final Map<Inst, Memory.Block> tables = new IdentityHashMap<>();
     private long fuel;
+    private int depth;
     private Inst current;
+
+    /** Calls deeper than this end the run as unsupported (TC rejects recursion; the interpreter must not overflow). */
+    private static final int MAX_DEPTH = 64;
 
     /** An interpreter for functions that call nothing (or only functions of {@code module}, when given). */
     public Interpreter(IrModule module) {
@@ -131,6 +135,7 @@ public final class Interpreter {
      */
     public Outcome run(Function function, List<Object> args, Thread thread, long fuel) {
         this.fuel = fuel;
+        this.depth = 0;
         this.current = null;
         try {
             return new Outcome.Returned(call(function, args, thread));
@@ -267,9 +272,13 @@ public final class Interpreter {
                 for (var operand : inst.operands()) {
                     args.add(env.get(operand));
                 }
+                if (++depth > MAX_DEPTH) {
+                    throw new UnsupportedException("calls nested deeper than " + MAX_DEPTH + " (recursion)");
+                }
                 var saved = current;
                 var result = call(target, args, thread);
                 current = saved;
+                depth--;
                 yield result;
             }
             case Opcode.Intrinsic(var name) -> Intrinsics.execute(this, inst, name, env, thread);
