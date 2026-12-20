@@ -34,6 +34,9 @@ import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
 import uk.ac.manchester.tornado.tc.ir.analysis.PostDominatorTree;
 import uk.ac.manchester.tornado.tc.ir.analysis.Uniformity;
+import uk.ac.manchester.tornado.tc.ir.interp.Interpreter;
+import uk.ac.manchester.tornado.tc.ir.interp.Memory;
+import uk.ac.manchester.tornado.tc.ir.interp.Values;
 
 /**
  * The {@code tc-ir} tool: reads TC-SSA text and prints it back (a round-trip), verifies it, or prints
@@ -48,6 +51,9 @@ import uk.ac.manchester.tornado.tc.ir.analysis.Uniformity;
  *   --postdom                print the post-dominator tree of every function
  *   --uniformity             print which values and blocks can differ between threads
  *   --divergence             print convergent operations only some threads reach (TC-W4020)
+ *   --run                    interpret the first function (or --fn=NAME) and print its result and arrays
+ *   --arg=VALUE              an argument for --run, in parameter order: 7, 1.5, nan, 0x7fc00001, [1,2,3]
+ *   --grid=N                 run threads 0..N-1 of a one-dimensional launch, one thread per work-group
  *   --no-loc                 do not print source locations
  * </pre>
  *
@@ -84,6 +90,10 @@ public final class IrTool {
         boolean postdom = false;
         boolean uniformity = false;
         boolean divergence = false;
+        boolean run = false;
+        var runArgs = new ArrayList<String>();
+        String runFunction = null;
+        long grid = 1;
         boolean locations = true;
         var stage = Verifier.Stage.PRE_ABI;
         String file = null;
@@ -95,10 +105,23 @@ public final class IrTool {
                 case "--postdom" -> postdom = true;
                 case "--uniformity" -> uniformity = true;
                 case "--divergence" -> divergence = true;
+                case "--run" -> run = true;
                 case "--no-loc" -> locations = false;
                 case "--stage=pre-abi" -> stage = Verifier.Stage.PRE_ABI;
                 case "--stage=post-abi" -> stage = Verifier.Stage.POST_ABI;
                 default -> {
+                    if (arg.startsWith("--arg=")) {
+                        runArgs.add(arg.substring("--arg=".length()));
+                        continue;
+                    }
+                    if (arg.startsWith("--fn=")) {
+                        runFunction = arg.substring("--fn=".length());
+                        continue;
+                    }
+                    if (arg.startsWith("--grid=")) {
+                        grid = Long.parseLong(arg.substring("--grid=".length()));
+                        continue;
+                    }
                     if (arg.startsWith("-") && !arg.equals("-")) {
                         return new Result(2, "", "tc-ir: unknown option " + arg + "\n");
                     }
@@ -138,6 +161,9 @@ public final class IrTool {
         if (uniformity) {
             return new Result(0, uniformity(module), "");
         }
+        if (run) {
+            return run(module, runFunction, runArgs, grid);
+        }
         if (divergence) {
             var sb = new StringBuilder();
             for (var function : module.functions()) {
@@ -166,6 +192,47 @@ public final class IrTool {
             }
         }
         return sb.toString();
+    }
+
+    private static Result run(IrModule module, String name, List<String> texts, long grid) {
+        var function = name == null ? module.functions().get(0)
+                : module.functions().stream().filter(f -> f.name().equals(name)).findFirst().orElse(null);
+        if (function == null) {
+            return new Result(2, "", "tc-ir: no function @" + name + "\n");
+        }
+        var params = function.params();
+        if (texts.size() != params.size()) {
+            return new Result(2, "", "tc-ir: @" + function.name() + " takes " + params.size() + " arguments, " + texts.size() + " given\n");
+        }
+        var printer = new IrPrinter(false);
+        printer.printFunction(function);
+        var args = new ArrayList<Object>();
+        for (int i = 0; i < params.size(); i++) {
+            args.add(Values.parse(texts.get(i), params.get(i).type(), "%" + printer.name(params.get(i))));
+        }
+        var interpreter = new Interpreter(module);
+        var sb = new StringBuilder();
+        for (long t = 0; t < grid; t++) {
+            var thread = Interpreter.Thread.of(new long[] { t, 0, 0 }, new long[] { grid, 1, 1 }, new long[] { 1, 1, 1 });
+            var outcome = interpreter.run(function, args, thread, 10_000_000);
+            var prefix = grid == 1 ? "" : "thread " + t + ": ";
+            switch (outcome) {
+                case Interpreter.Outcome.Returned(var value) -> {
+                    if (value != null) {
+                        sb.append(prefix).append("returned ").append(Values.format(value, function.returnType())).append('\n');
+                    }
+                }
+                case Interpreter.Outcome.Trapped(var why, var at) -> sb.append(prefix).append("trapped: ").append(why).append("\n  at ").append(at).append('\n');
+                case Interpreter.Outcome.Unsupported(var what, var at) -> sb.append(prefix).append("unsupported: ").append(what).append("\n  at ").append(at).append('\n');
+                case Interpreter.Outcome.OutOfFuel f -> sb.append(prefix).append("out of fuel\n");
+            }
+        }
+        for (int i = 0; i < params.size(); i++) {
+            if (args.get(i) instanceof Memory.Ref ref) {
+                sb.append(ref.block().name()).append(" = ").append(Values.formatBlock(ref.block())).append('\n');
+            }
+        }
+        return new Result(0, sb.toString(), "");
     }
 
     private static String postDominatorTrees(IrModule module) {

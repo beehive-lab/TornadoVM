@@ -314,6 +314,9 @@ plug in as a `Backend` service.
 
 ## Further reading
 
+In this repository: [docs/tc-ssa-semantics.md](docs/tc-ssa-semantics.md), what each TC-SSA instruction computes (the
+reference the IR interpreter, `tc-ir --run`, implements).
+
 In [mikepapadim/tornado-compiler-spec](https://github.com/mikepapadim/tornado-compiler-spec):
 
 

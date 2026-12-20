@@ -1,0 +1,66 @@
+; Float semantics: IEEE 754 in the operand's precision; f2i.sat saturates and maps NaN to 0; a NaN
+; keeps its bits through bitcasts and moves; half arithmetic widens to float and rounds back.
+; RUN: tc-ir --run --fn=f2i --arg=nan %s | FileCheck --check-prefix=F2INAN %s
+; RUN: tc-ir --run --fn=f2i --arg=1e20 %s | FileCheck --check-prefix=F2IBIG %s
+; RUN: tc-ir --run --fn=payload --arg=0x7f800001 %s | FileCheck --check-prefix=PAYLOAD %s
+; RUN: tc-ir --run --fn=negzero --arg=0.0 %s | FileCheck --check-prefix=NEGZERO %s
+; RUN: tc-ir --run --fn=unordered --arg=nan --arg=1.0 %s | FileCheck --check-prefix=UNO %s
+; RUN: tc-ir --run --fn=half --arg=65504.0 %s | FileCheck --check-prefix=HALF %s
+; RUN: tc-ir --run --fn=frem --arg=-5.5 --arg=2.0 %s | FileCheck --check-prefix=FREM %s
+; RUN: tc-ir --run --fn=single --arg=16777216.0 %s | FileCheck --check-prefix=SINGLE %s
+
+; F2INAN: returned 0
+; F2IBIG: returned 2147483647
+device @f2i(%x: f32) -> i32 {
+^entry:
+  %r = f2i.sat %x : i32
+  ret %r
+}
+
+; A signalling NaN's bits survive bitcasts both ways.
+; PAYLOAD: returned 2139095041
+device @payload(%x: i32) -> i32 {
+^entry:
+  %f = bitcast %x : f32
+  %i = bitcast %f : i32
+  ret %i
+}
+
+; fneg flips the sign bit: -0.0.
+; NEGZERO: returned -0.0
+device @negzero(%x: f32) -> f32 {
+^entry:
+  %r = fneg %x : f32
+  ret %r
+}
+
+; UNO: returned 1
+device @unordered(%x: f32, %y: f32) -> i1 {
+^entry:
+  %r = fcmp.une %x, %y : i1
+  ret %r
+}
+
+; The largest half doubled overflows to infinity in half.
+; HALF: returned Infinity
+device @half(%x: f16) -> f16 {
+^entry:
+  %r = fadd %x, %x : f16
+  ret %r
+}
+
+; FREM: returned -1.5
+device @frem(%x: f32, %y: f32) -> f32 {
+^entry:
+  %r = frem %x, %y : f32
+  ret %r
+}
+
+; Float addition rounds in single precision: 2^24 + 1 is 2^24.
+; SINGLE: returned 1.6777216E7
+device @single(%x: f32) -> f32 {
+^entry:
+  %one = const 1.0 : f32
+  %r = fadd %x, %one : f32
+  ret %r
+}
