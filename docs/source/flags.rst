@@ -345,7 +345,7 @@ HIP backend
      - Named hipRTC option bundle: ``default`` (none), ``fast`` (``-ffast-math``), ``debug`` (``-gline-tables-only``, so profilers can attribute samples to the generated HIP C++) or ``repro`` (``-ffp-contract=off``).
    * - ``-Dtornado.hip.compiler.flags``
      - *empty*
-     - Options passed to hipRTC, added to those of ``tornado.hip.compile.profile`` and a plan's ``withCompilerFlags(...)``; an option of the same name replaces the profile's.
+     - Options passed to hipRTC, added to those of ``tornado.hip.compile.profile`` and a plan's ``withCompilerFlags(...)``; an option of the same name replaces the profile's. Kernels are compiled with ``-mllvm -disable-lsr`` (no loop strength reduction); ``-mllvm -disable-lsr=false`` turns that pass back on.
    * - ``-Dtornado.hip.priority``
      - ``0``
      - Priority of the HIP backend when choosing the default backend; the highest priority comes first.
