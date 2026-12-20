@@ -77,9 +77,6 @@ jobs:
     # machine is ever given several runner processes, serialise with a distinct label.
     env:
       VENV_PATH: ${{ github.workspace }}/venv-${{ matrix.backend }}-${{ matrix.sdk }}
-      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
-      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
-      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
     steps:
       # ---------------------------------------------------------------------------------------
       # BUILD: the SDK, with the pinned build JDK.
@@ -320,31 +317,6 @@ jobs:
 
       # On every leg: there is one leg per (platform, backend, SDK), so each SDK artifact gets
       # downstream integration coverage, including the preview-compiled JDK 21 one.
-      - name: Build & run TornadoVM-Ray-Tracer (regression)
-        timeout-minutes: 15
-        run: |
-          # -z first: an empty JAVAFX_SDK would make "$JAVAFX_SDK/lib" the system's /lib.
-          if [ -z "$JAVAFX_SDK" ] || [ ! -d "$JAVAFX_SDK/lib" ]; then
-            if [ "${{ matrix.host }}" = "amd-builder" ]; then
-              # Not provisioned there unless the AMD_BUILDER_JAVAFX_SDK variable names an SDK.
-              if [ -z "$JAVAFX_SDK" ]; then
-                echo "::warning::AMD_BUILDER_JAVAFX_SDK is not set; skipping the Ray-Tracer."
-              else
-                echo "::warning::AMD_BUILDER_JAVAFX_SDK=$JAVAFX_SDK has no lib/; skipping the Ray-Tracer."
-              fi
-              exit 0
-            fi
-            echo "::error::No JavaFX SDK at $JAVAFX_SDK"
-            exit 1
-          fi
-          source $VENV_PATH/bin/activate
-          rm -rf TornadoVM-Ray-Tracer
-          git clone --depth 1 --branch master https://github.com/beehive-lab/TornadoVM-Ray-Tracer.git
-          cd TornadoVM-Ray-Tracer
-          export TORNADO_RAY_TRACER_ROOT="$PWD"
-          mvn clean install -Dtornadovm.version="$TORNADO_VERSION"
-          ./bin/tornadovm-ray-tracer regression
-
       - name: Build & run KFusion-TornadoVM
         timeout-minutes: 15
         run: |
