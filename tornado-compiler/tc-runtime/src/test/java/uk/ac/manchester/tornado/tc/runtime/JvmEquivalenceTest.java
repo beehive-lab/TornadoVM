@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -100,7 +101,7 @@ public class JvmEquivalenceTest {
             for (var f : files.filter(p -> p.toString().endsWith(".class") && !p.toString().contains("$") && !p.toString().endsWith("module-info.class")).sorted().toList()) {
                 Class<?> cls;
                 try {
-                    cls = Class.forName(classes.relativize(f).toString().replace(".class", "").replace('/', '.'), false, loader);
+                    cls = Class.forName(classes.relativize(f).toString().replace(".class", "").replace(File.separatorChar, '.'), false, loader);
                 } catch (Throwable e) {
                     continue;
                 }

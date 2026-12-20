@@ -636,6 +636,36 @@ def patch_worktree_glibc_compat(worktree_path, repo_root):
         ok(f"Patched worktree {module} to build glibc_compat.cpp into lib{target}.so.")
 
 
+def patch_worktree_fix_jvm_equivalence_test(worktree_path):
+    """
+    Patch JvmEquivalenceTest.java in the worktree so it finds its test kernels on Windows.
+
+    The v8.3.1 test turns a relative file path into a class name by replacing '/' only. Windows
+    paths use a backslash, so no class loads, the test compares 0 kernels and fails, and Maven stops
+    the SDK build. This replaces File.separatorChar instead. Tags without the test, or with
+    the fix, are left alone.
+    """
+    test_path = os.path.join(
+        worktree_path, "tornado-compiler", "tc-runtime", "src", "test", "java", "uk", "ac", "manchester",
+        "tornado", "tc", "runtime", "JvmEquivalenceTest.java"
+    )
+    if not os.path.isfile(test_path):
+        return
+
+    # newline="" keeps the checkout's line endings.
+    with open(test_path, "r", encoding="utf-8", newline="") as f:
+        src = f.read()
+
+    old = """classes.relativize(f).toString().replace(".class", "").replace('/', '.')"""
+    new = """classes.relativize(f).toString().replace(".class", "").replace(java.io.File.separatorChar, '.')"""
+    if old not in src:
+        return
+
+    with open(test_path, "w", encoding="utf-8", newline="") as f:
+        f.write(src.replace(old, new))
+    ok("Patched worktree JvmEquivalenceTest.java to load its test kernels on Windows.")
+
+
 def patch_worktree_skip_executables(worktree_path):
     """
     Neutralise the places where the tagged bin/compile launches native
@@ -1222,6 +1252,7 @@ def main():
 
         if current_platform == "windows":
             patch_worktree_fix_cutlass(worktree_path)
+            patch_worktree_fix_jvm_equivalence_test(worktree_path)
 
         if skip_win_exe:
             patch_worktree_skip_executables(worktree_path)
