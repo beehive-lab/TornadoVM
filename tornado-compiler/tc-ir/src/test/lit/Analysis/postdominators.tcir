@@ -1,0 +1,42 @@
+; Post-dominator tree: a diamond inside a loop, a block that only returns early, and an infinite loop
+; from which no exit is reachable.
+; RUN: tc-ir --postdom %s | FileCheck %s
+
+; CHECK-LABEL: post-dominators @f
+; CHECK-NEXT:    ^entry: ipdom ^head
+; CHECK-NEXT:    ^head: ipdom ^exit
+; CHECK-NEXT:    ^left: ipdom ^latch
+; CHECK-NEXT:    ^right: ipdom ^latch
+; CHECK-NEXT:    ^latch: ipdom ^head
+; CHECK-NEXT:    ^exit: ipdom -
+device @f(%c: i1, %d: i1) -> void {
+^entry:
+  br ^head
+^head:
+  cond_br %c, ^left, ^exit
+^left:
+  cond_br %d, ^latch, ^right
+^right:
+  br ^latch
+^latch:
+  br ^head
+^exit:
+  ret
+}
+
+; Every path that reaches an exit passes through ^early: the infinite loop counts as no path.
+; CHECK-LABEL: post-dominators @g
+; CHECK-NEXT:    ^entry: ipdom ^early
+; CHECK-NEXT:    ^early: ipdom -
+; CHECK-NEXT:    ^late: ipdom ^early
+; CHECK-NEXT:    ^spin: no exit
+device @g(%c: i1, %d: i1) -> void {
+^entry:
+  cond_br %c, ^early, ^late
+^early:
+  ret
+^late:
+  cond_br %d, ^spin, ^early
+^spin:
+  br ^spin
+}

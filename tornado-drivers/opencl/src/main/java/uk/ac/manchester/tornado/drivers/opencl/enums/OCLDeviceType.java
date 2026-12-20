@@ -42,15 +42,21 @@ public enum OCLDeviceType {
         return value;
     }
 
+    /**
+     * The type of a device from its {@code CL_DEVICE_TYPE}, a bitfield. A device may set several bits:
+     * Oclgrind, the OpenCL simulator, reports {@code GPU | ACCELERATOR | CPU | DEFAULT}, and some drivers
+     * add {@code DEFAULT} to the device they prefer. Such a device takes its most specific bit (GPU, then
+     * accelerator, CPU, custom, default) instead of {@link #Unknown}, which made the runtime drop it.
+     */
     public static OCLDeviceType toDeviceType(final long v) {
-        return switch ((int) v) {
-            case 1 -> OCLDeviceType.CL_DEVICE_TYPE_DEFAULT;
-            case 1 << 1 -> OCLDeviceType.CL_DEVICE_TYPE_CPU;
-            case 1 << 2 -> OCLDeviceType.CL_DEVICE_TYPE_GPU;
-            case 1 << 3 -> OCLDeviceType.CL_DEVICE_TYPE_ACCELERATOR;
-            case 1 << 4 -> OCLDeviceType.CL_DEVICE_TYPE_CUSTOM;
-            case 0xFFFFFFFF -> OCLDeviceType.CL_DEVICE_TYPE_ALL;
-            default -> OCLDeviceType.Unknown;
-        };
+        if ((v & 0xFFFFFFFFL) == 0xFFFFFFFFL) {
+            return OCLDeviceType.CL_DEVICE_TYPE_ALL;
+        }
+        for (var type : new OCLDeviceType[] { CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_ACCELERATOR, CL_DEVICE_TYPE_CPU, CL_DEVICE_TYPE_CUSTOM, CL_DEVICE_TYPE_DEFAULT }) {
+            if ((v & type.value) != 0) {
+                return type;
+            }
+        }
+        return OCLDeviceType.Unknown;
     }
 }

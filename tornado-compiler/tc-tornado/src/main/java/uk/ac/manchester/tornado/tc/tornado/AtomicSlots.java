@@ -45,9 +45,18 @@ import uk.ac.manchester.tornado.tc.ir.Value;
 public final class AtomicSlots {
 
     /** Initial value per slot (argument slots hold a placeholder); argument index -> slot. */
-    public record Info(List<Integer> initial, Map<Integer, Integer> params) {
+    public record Info(List<Integer> initial, Map<Integer, Integer> params, int boundsSlot, List<String> boundsSites) {
+        public Info(List<Integer> initial, Map<Integer, Integer> params) {
+            this(initial, params, -1, List.of());
+        }
+
         public boolean isEmpty() {
             return initial.isEmpty();
+        }
+
+        /** Whether the kernel records bounds-check failures ({@link BoundsChecks}). */
+        public boolean boundsChecked() {
+            return boundsSlot >= 0;
         }
     }
 
@@ -114,14 +123,18 @@ public final class AtomicSlots {
     public static Info info(Function function) {
         var initial = new java.util.TreeMap<Integer, Integer>();
         var params = new LinkedHashMap<Integer, Integer>();
+        var sites = new java.util.TreeMap<Integer, String>();
+        int bounds = -1;
         for (var a : function.attributes()) {
             switch (a.name()) {
                 case "atomic_slot" -> initial.put(a.integer("slot"), a.integer("init"));
                 case "atomic_param" -> params.put(a.integer("param"), a.integer("slot"));
+                case "bounds_check" -> bounds = a.integer("slot");
+                case "bounds_site" -> sites.put(a.integer("id"), a.values().string("at").orElse("?"));
                 default -> {
                 }
             }
         }
-        return new Info(List.copyOf(initial.values()), params);
+        return new Info(List.copyOf(initial.values()), params, bounds, List.copyOf(sites.values()));
     }
 }

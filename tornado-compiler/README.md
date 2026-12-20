@@ -306,12 +306,16 @@ plug in as a `Backend` service.
 | `tornado.tc.only=<Class.method>` | restrict dumps and reports to one kernel |
 | `tornado.tc.report=html` | a self-contained HTML report per kernel: bytecode, every stage, the source |
 | `tornado.tc.verify=each` | verify the IR after every pass and stage instead of once at the end (the default); names the pass that broke it |
+| `tornado.tc.divergence=warn\|error\|off` | a barrier or warp operation that only some threads reach (a thread-dependent branch around it): `warn` (default) prints `TC-W4020`, `error` refuses the kernel with `TC-E4020` |
 | `tornado.tc.java.math=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
 | `tornado.tc.memoize=false` | compile every task, even when an earlier one had the same method and facts |
 | `tornado.tc.varying.scalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
 | `--printKernel` (launcher flag) | print the generated source |
 
 ## Further reading
+
+In this repository: [docs/tc-ssa-semantics.md](docs/tc-ssa-semantics.md), what each TC-SSA instruction computes (the
+reference the IR interpreter, `tc-ir --run`, implements).
 
 In [mikepapadim/tornado-compiler-spec](https://github.com/mikepapadim/tornado-compiler-spec):
 

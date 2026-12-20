@@ -247,6 +247,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.loops.TestGridStrideOverflow"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcCompilerBugs"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcDynamicShapes"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestBoundsChecks",
+              testParameters=["-Dtornado.tc.bounds.check=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIntegers"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsFloats"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIterationCounts"),
@@ -662,7 +664,7 @@ def composeAllOptions(args):
         options = options + __PRINT_OPENCL_KERNEL__
 
     if (args.device != None):
-        options = options + args.device
+        options = options + _deviceOption(args.device)
 
     if (args.printExecution):
         options = options + __PRINT_EXECUTION_TIMER__
@@ -674,7 +676,7 @@ def composeAllOptions(args):
         options = options + "-Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
 
     if (args.jvmFlags != None):
-        options = options + args.jvmFlags
+        options = options + args.jvmFlags + " "
 
     if (args.enable_profiler != None):
         if (args.enable_profiler == "silent"):
@@ -686,6 +688,20 @@ def composeAllOptions(args):
             sys.exit(0)
 
     return options
+
+
+def _deviceOption(device):
+    """
+    The JVM option for --device: `B:D` selects the unit tests' device (-Dtornado.unittests.device=B:D);
+    a property such as `s0.t0.device=0:1` or a full `-D...` option is passed as given. Always ends in a
+    space, so the options that follow stay separate.
+    """
+    device = device.strip()
+    if device.startswith("-D"):
+        return device + " "
+    if "=" in device:
+        return "-D" + device + " "
+    return "-Dtornado.unittests.device=" + device + " "
 
 
 def _psutil():
@@ -1212,7 +1228,7 @@ def parseArguments():
                         help="Quick pass without stress memory and output for logs in a file.")
     parser.add_argument('--mlx', action="store_true", dest="mlx", default=False,
                         help="Run only the Apple MLX library-task tests (Metal backend with MLX installed)")
-    parser.add_argument('--device', dest="device", default=None, help="Set an specific device. E.g `s0.t0.device=0:1`")
+    parser.add_argument('--device', dest="device", default=None, help="Device for the unit tests, as `<backend>:<device>` from `tornado --devices` (e.g. `1:0`); a property such as `s0.t0.device=0:1` is passed as -Ds0.t0.device=0:1")
     parser.add_argument('--printExec', dest="printExecution", action="store_true", default=False,
                         help="Print OpenCL Kernel Execution Time")
     parser.add_argument('--jvm', "-J", dest="jvmFlags", required=False, default=None,

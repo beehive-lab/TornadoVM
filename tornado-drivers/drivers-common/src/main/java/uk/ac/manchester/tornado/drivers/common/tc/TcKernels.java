@@ -27,6 +27,7 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
+import uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks;
 import uk.ac.manchester.tornado.runtime.common.KernelAccess;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
@@ -114,6 +115,11 @@ public final class TcKernels {
             if (!atomics.params().isEmpty()) {
                 ATOMIC_PARAMETERS.put(method, new HashMap<>(atomics.params()));
             }
+        }
+        if (atomics.boundsChecked()) {
+            KernelBoundsChecks.register(method, new KernelBoundsChecks.Sites(atomics.boundsSlot(), atomics.boundsSites()));
+        } else {
+            KernelBoundsChecks.unregister(method);
         }
         var shared = kernel;
         if (kernel.generic()) {

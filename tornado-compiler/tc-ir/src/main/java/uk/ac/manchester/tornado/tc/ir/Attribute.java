@@ -45,6 +45,8 @@ public record Attribute(String name, Immediates values) {
             def("domain", Scope.FUNCTION, "the launch domain of one dimension: offset, step and exclusive upper bound", "dim", "offset", "step", "upper"),
             def("atomic_slot", Scope.FUNCTION, "an AtomicInteger slot of the atomics region and its initial value", "slot", "init"),
             def("atomic_param", Scope.FUNCTION, "an AtomicInteger parameter and the slot it uses", "param", "slot"),
+            def("bounds_check", Scope.FUNCTION, "array accesses are bounds-checked; the first of four atomics slots that record a failure", "slot"),
+            def("bounds_site", Scope.FUNCTION, "a bounds-checked access: its number and source location", "id", "at"),
             def("device_launched", Scope.FUNCTION, "a kernel launched from the device (KernelContext.launch): its parent passes arrays as bytes"),
             def("noalias", Scope.FUNCTION, "kernel parameters (comma-separated names) whose memory no other parameter overlaps", "params"),
             // Informative only: the emitters decide contraction per compilation (tornado.enable.fma, strict plans).

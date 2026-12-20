@@ -58,6 +58,11 @@ public final class TcFlags {
             .description("When the compiler verifies its IR: `end` of the pipeline or after `each` stage.") //
             .category(CATEGORY).build();
 
+    public static final Option<String> DIVERGENCE = Option.choice("tornado.tc.divergence", "warn", "error", "off") //
+            .defaultValue("warn") //
+            .description("A barrier or warp operation that only some threads reach (TC-W4020): `warn` prints it, `error` refuses the kernel, `off` ignores it.") //
+            .category(CATEGORY).build();
+
     public static final Option<String> ONLY = Option.string("tornado.tc.only") //
             .defaultValue("") //
             .description("Dump and report only the functions whose name contains this text; empty selects every function.") //
@@ -117,6 +122,14 @@ public final class TcFlags {
                     + "JDK's FdLibm code instead of the device library, so their results are bit-identical to `StrictMath`'s. Implies "
                     + "strict floating point (no fused multiply-adds).") //
             .category(CATEGORY).deprecatedKey("tornado.tc.javaMath", NEXT_RELEASE).build();
+
+    public static final Option<Boolean> BOUNDS_CHECK = Option.bool("tornado.tc.bounds.check") //
+            .defaultValue(false) //
+            .description("Java's array bounds checks in kernels: an index outside an array makes the task throw "
+                    + "`ArrayIndexOutOfBoundsException` with Java's message after the launch, instead of reading or writing out of bounds. "
+                    + "Indices proven in range (loop bounds, explicit guards) are not checked; only arrays passed to the kernel are. "
+                    + "Under CUDA graphs an out-of-bounds access is skipped but not reported.") //
+            .category(CATEGORY).build();
 
     public static final Option<Boolean> FRAGMENT_PORTABLE = Option.bool("tornado.fragment.portable") //
             .defaultValue(false) //
