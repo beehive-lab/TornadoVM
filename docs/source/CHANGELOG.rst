@@ -7,15 +7,6 @@ This file summarizes the new features and major changes for each *TornadoVM* ver
 
 CHANGELOG
 
-Unreleased
-----------
-
-Breaking Changes
-~~~~~~~~~~~~~~~~
-
-- `#1447 <https://github.com/beehive-lab/TornadoVM/issues/1447>`_: Metal kernels are compiled with fast math off when ``-Dtornado.metal.fast.math`` is ``false``, its default, as documented. Metal's own default, which had applied until now, has fast math on.
-  Float division and ``sqrt`` now match Java bit for bit; compute-heavy kernels can run slower. ``-Dtornado.metal.fast.math=true`` restores the previous behaviour.
-
 TornadoVM 8.3.1
 ---------------
 20/12/26
