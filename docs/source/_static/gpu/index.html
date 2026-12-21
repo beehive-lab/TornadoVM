@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Try TornadoVM in Java. Render a fractal, check 786,432 pixels and compare first and warm GPU times on NVIDIA and Intel.">
+  <title>Run Java on a GPU · TornadoVM</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="runs.js" defer></script>
+  <script src="demo.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the demo</a>
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="https://www.tornadovm.org"><img src="logo.png" alt="TornadoVM" width="1796" height="480"></a>
+    <div>
+      <a href="#results">Timings</a>
+      <a href="https://tornadovm.readthedocs.io/en/latest/programming.html">Guide</a>
+      <a href="https://github.com/beehive-lab/TornadoVM">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </nav>
+</header>
+<main id="main">
+  <section class="hero">
+    <div class="wrap pair">
+      <div>
+        <p class="label">TornadoVM <span> / </span> 8.3.1</p>
+        <h1>Run Java<br>on <em>your GPU.</em></h1>
+        <p class="intro">Two parallel loops draw this image. TornadoVM compiles the Java bytecode for your GPU, then the demo checks every pixel against Java on the CPU.</p>
+        <div class="actions">
+          <a class="button" href="#start">Run the demo <span aria-hidden="true">↓</span></a>
+          <a href="https://colab.research.google.com/github/beehive-lab/TornadoVM/blob/b78c00bfc4d90a6e7672781b98a52c25fdb000a9/docs/TornadoVM-GPU.ipynb">Open in Colab <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <figure>
+        <img src="mandelbrot.png" width="1024" height="768" alt="Mandelbrot set rendered with nested bands of blue, turquoise and orange">
+        <figcaption>1,024 × 768 <span aria-hidden="true">/</span> identical on NVIDIA and Intel</figcaption>
+      </figure>
+    </div>
+  </section>
+  <section class="wrap pair block" id="start">
+    <div>
+      <p class="label">01 / Try it</p>
+      <h2>Start with one command</h2>
+      <p>Install <a href="https://www.jbang.dev/download/">JBang</a> and your GPU driver. The first run fetches JDK 25 if needed and downloads the runtime from Maven Central. Review the <a href="https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/gpu">pinned sources</a> before trusting them.</p>
+      <p class="note">CUDA needs NVRTC from the toolkit. Other options include a vendor OpenCL runtime, Metal on Apple silicon and experimental HIP on Linux.</p>
+    </div>
+    <div class="console">
+      <label for="action">Choose an example</label>
+      <select id="action">
+        <option value="mandelbrot">Draw the Mandelbrot set</option>
+        <option value="demo">Check a 7 × 7 blur</option>
+        <option value="doctor">List my GPUs</option>
+        <option value="benchmark">Measure four workloads</option>
+        <option value="starter">Create a Maven project</option>
+      </select>
+      <div class="terminal">
+        <code id="command" tabindex="0">jbang mandelbrot@beehive-lab/jbang-catalog/f0cecca32098b257448870510f16ae3728b2c4b5</code>
+        <button id="copy" type="button" aria-live="polite">Copy</button>
+      </div>
+      <p id="tip" class="note" aria-live="polite">Writes mandelbrot.png in the current directory. Choose a fresh folder to avoid a filename clash.</p>
+      <details>
+        <summary>Watch the blur demo · 9 seconds</summary>
+        <video controls playsinline preload="none" width="1100" aria-label="Terminal replay of a checked blur on a GeForce RTX 4090" aria-describedby="transcript">
+          <source src="demo.mp4" type="video/mp4">
+          <a href="demo.mp4">Download the replay</a>
+        </video>
+        <p class="note" id="transcript">In a catalog checkout, <code>jbang run demo</code> runs a blur on the RTX 4090 using CUDA. The Java and GPU results agree on all 786,432 pixels. This silent replay condenses the waits. It is a separate run from the measurements below.</p>
+      </details>
+    </div>
+  </section>
+  <section id="results" class="light">
+    <div class="wrap block">
+      <p class="label">02 / Explore the measurements</p>
+      <h2>When does the GPU pay off?</h2>
+      <p class="lead">The first call can include compilation. Switch to warm runs to see what changes when the same Java plan runs repeatedly.</p>
+      <div class="chartbox">
+        <div class="controls">
+          <label>GPU and backend
+            <select id="device">
+              <option value="rtx4090-cuda">RTX 4090 · CUDA</option>
+              <option value="rtx4090-opencl">RTX 4090 · OpenCL</option>
+              <option value="uhd770-opencl">Intel UHD 770 · OpenCL</option>
+            </select>
+          </label>
+          <label>Workload
+            <select id="kernel">
+              <option value="blur">7 × 7 blur</option>
+              <option value="matmul">Matrix multiplication</option>
+              <option value="similarity">Vector similarity</option>
+              <option value="monteCarlo">Monte Carlo</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>Execution</legend>
+            <div class="toggle">
+              <button type="button" aria-pressed="false" id="first">First call</button>
+              <button type="button" aria-pressed="true" id="warm">Warm</button>
+            </div>
+          </fieldset>
+        </div>
+        <div class="chart" aria-live="polite" aria-atomic="true">
+          <p id="shape">786,432 grayscale pixels with a three-pixel border.</p>
+          <div class="bars">
+            <div>Java · 1 thread</div><div class="track" aria-hidden="true"><i id="cpu-bar"></i></div><strong id="cpu">8.079 ms</strong>
+            <div>GPU + transfers</div><div class="track" aria-hidden="true"><i id="gpu-bar"></i></div><strong id="gpu">0.413 ms</strong>
+          </div>
+          <div class="explain"><b id="factor">19.6×</b><span id="reading">The GPU finished the warm blur faster on this host.</span></div>
+        </div>
+        <div class="sources">
+          <span>Lower time is better. Bars rescale for each selection.</span>
+          <a id="raw" href="https://github.com/beehive-lab/jbang-catalog/blob/f0cecca32098b257448870510f16ae3728b2c4b5/challenge/results/reference/rtx4090-cuda.json">Raw JSON ↗</a>
+        </div>
+      </div>
+      <p class="note">One Linux i9-13900K host, JDK 25.0.2 and TornadoVM 8.3.1. Both devices run the same integer method. Warm values are medians of seven executions after 16 warm-ups. Timings include transfers and exclude application launch, discovery, setup and verification. Optimized CPU libraries may differ. <a href="https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/challenge">Method and limits</a></p>
+      <a class="arrow" href="https://github.com/beehive-lab/TornadoVM/discussions/1478">Compare your GPU in the public challenge <span aria-hidden="true">→</span></a>
+      <noscript><p>JavaScript is off. The displayed values are the warm RTX 4090 CUDA blur. <a href="https://github.com/beehive-lab/jbang-catalog/blob/f0cecca32098b257448870510f16ae3728b2c4b5/challenge/LEADERBOARD.md">Open the full results table.</a></p></noscript>
+    </div>
+  </section>
+  <section class="wrap block">
+    <p class="label">03 / Build with it</p>
+    <h2>Follow the Java code</h2>
+    <div class="more">
+      <a href="https://github.com/NVIDIA/nvmath-python/discussions/78"><b>MathDx Tile <span>↗</span></b><p>Compare Java and cuTile Python on the same 10,000 least-squares systems.</p></a>
+      <a href="https://github.com/beehive-lab/jitllm/tree/0241977be99efd3ec355749cdd377c9943402104/examples/local-ai"><b>Local AI <span>↗</span></b><p>Ask a question with Spring AI, LangChain4j or Quarkus using a local GGUF.</p></a>
+      <a href="https://github.com/beestream-ai/beestream/tree/1c9c761c62b65db02a9b48c8a2ab6287ad09f9b2/use/first-run"><b>Spark and Iceberg <span>↗</span></b><p>Check which UDFs ran on the GPU and verify rows after compaction.</p></a>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><a href="https://github.com/beehive-lab/TornadoVM">TornadoVM on GitHub ↗</a><a href="#main">Back to top ↑</a></div></footer>
+</body>
+</html>

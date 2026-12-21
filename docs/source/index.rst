@@ -10,6 +10,12 @@ TornadoVM is a GPU programming framework for Java (JDK 21+, including JDK 21 and
 It runs the same Java source on NVIDIA, AMD, Intel and Apple Silicon GPUs, integrated GPUs (Intel HD Graphics, Apple M1-M5, ARM Mali), and multi-core CPUs.
 TornadoVM is a plug-in to OpenJDK and other JDK distributions (GraalVM, Red Hat Mandrel, Amazon Corretto, Microsoft OpenJDK, SAP, Azul Zulu); it does not replace your JVM, it complements it.
 
+.. only:: html
+
+   **Try the GPU demo.** `Render an image, watch a checked Java loop and compare first and warm timings <_static/gpu/index.html>`_.
+   You can also `open the notebook in Colab <https://colab.research.google.com/github/beehive-lab/TornadoVM/blob/b78c00bfc4d90a6e7672781b98a52c25fdb000a9/docs/TornadoVM-GPU.ipynb>`_ with an NVIDIA GPU runtime.
+
+
 TornadoVM provides four backends, and developers choose which one/s to install and run:
   - **OpenCL C**: dispatched through an OpenCL runtime.
   - **NVIDIA CUDA C**: dispatched through the NVIDIA driver API; emits CUDA C and compiles it to PTX via NVRTC at runtime.

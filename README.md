@@ -1,13 +1,8 @@
-<img src="etc/tornadovm-logo.png#gh-light-mode-only" alt="TornadoVM logo" align="left" width="300"><img src="etc/tornadovm-logo-dark.png#gh-dark-mode-only" alt="TornadoVM logo" align="left" width="300">
+<img src="etc/tornadovm-logo.png#gh-light-mode-only" alt="TornadoVM logo" width="260"><img src="etc/tornadovm-logo-dark.png#gh-dark-mode-only" alt="TornadoVM logo" width="260">
 
+# Run Java on GPUs
 
---- 
-
-## Write Java. Run on GPUs. Fast.
-
-TornadoVM is a GPU programming framework for Java that works with JDK 21+ (currently JDK 21-27). It JIT-compiles Java bytecode into **NVIDIA CUDA, AMD HIP, OpenCL C, and Apple Metal (MSL)** at runtime, so your existing Java code runs on **NVIDIA GPUs (via CUDA)**, **AMD GPUs (via HIP, experimental)**, Intel, and Apple Silicon GPUs, integrated GPUs, and multi-core CPUs. 
-
-On NVIDIA hardware it goes further: beyond generating CUDA, TornadoVM now calls straight into the **NVIDIA library ecosystem (cuBLAS, cuFFT, cuDNN, cuDF) and exposes Tensor Core `mma.sync` instructions from pure Java**. No CUDA C. No JNI bindings to maintain. No native toolchain in your application. In addition, it has support for Tile Programming [cuTile](https://developer.nvidia.com/cuda/tile) via its **TileContext API**.
+**TornadoVM compiles Java bytecode into GPU kernels at run time.** Start with a Java loop, mark independent iterations with `@Parallel`, and run the same method on a CPU and GPU. Keep the rest of your application on the JVM.
 
 [![GPU CI](https://github.com/beehive-lab/TornadoVM/actions/workflows/gpu-ci.yml/badge.svg)](https://github.com/beehive-lab/TornadoVM/actions/workflows/gpu-ci.yml)
 [![Tornado API](https://img.shields.io/maven-central/v/io.github.beehive-lab/tornado-api?logo=apache-maven&color=blue&label=Tornado%20API)](https://central.sonatype.com/artifact/io.github.beehive-lab/tornado-api)
@@ -15,12 +10,41 @@ On NVIDIA hardware it goes further: beyond generating CUDA, TornadoVM now calls 
 [![Docs](https://img.shields.io/badge/docs-readthedocs-blue)](https://tornadovm.readthedocs.io/en/latest/)
 [![Slack](https://img.shields.io/badge/chat-Slack-4A154B?logo=slack)](https://join.slack.com/t/tornadovmcommunity/shared_invite/zt-3ai2wyqva-bKz~cQRFlaJ~ZnPrbkwIEw)
 
-**Latest release:** TornadoVM 8.3.1 (JDK 21 - JDK 27) — native **NVIDIA library integration** (cuBLAS / cuFFT / cuDNN) and Tensor Core intrinsics, plus a native **Apple Metal backend** for Apple Silicon. [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
+## Try a GPU in one command
 
+With [JBang](https://www.jbang.dev/download/) and a GPU driver, run a 7 × 7 image blur and check all **786,432 pixels** against single-thread Java.
+
+```bash
+jbang demo@beehive-lab/jbang-catalog/f0cecca32098b257448870510f16ae3728b2c4b5
+```
+
+JBang fetches JDK 25 if needed and the TornadoVM 8.3.1 jars from Maven Central. Review the [pinned Java source](https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/gpu) before accepting its trust prompt. CUDA needs NVRTC from the toolkit. Other options include vendor OpenCL, Metal on Apple silicon and experimental HIP on Linux.
+
+**[Run the notebook in Colab](https://colab.research.google.com/github/beehive-lab/TornadoVM/blob/b78c00bfc4d90a6e7672781b98a52c25fdb000a9/docs/TornadoVM-GPU.ipynb)** · [Watch the 9-second demo](docs/source/_static/gpu/demo.mp4) · [Check supported devices](https://tornadovm.readthedocs.io/en/latest/installation.html)
+
+| I want to… | Start here |
+|---|---|
+| **Try a GPU** | [Compare four workloads and see the raw results](https://github.com/beehive-lab/TornadoVM/discussions/1478). Replace `demo@` above with `doctor@` to list visible GPUs. |
+| **Build an application** | [Run a single Java file](https://github.com/beehive-lab/jbang-catalog/blob/f0cecca32098b257448870510f16ae3728b2c4b5/gpu/starter/src/main/java/FirstGpu.java), [start a Maven project](https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/gpu/starter), or [install the SDK](#install-via-sdkman). |
+| **Use a Java framework** | [Try a local LLM with Spring AI, Quarkus or LangChain4j](https://github.com/beehive-lab/jitllm/tree/0241977be99efd3ec355749cdd377c9943402104/examples/local-ai), or [trace a Spark UDF through a RAPIDS fork](https://github.com/NVIDIA/cudf-spark/discussions/17632). |
+
+<img src="docs/source/_static/gpu/mandelbrot.png" width="290" align="right" alt="A Mandelbrot image produced by the same Java method on NVIDIA and Intel GPUs">
+
+### What changes after the first call?
+
+The blur took **206.887 ms on its first GPU call** on an RTX 4090 with CUDA. After warm-up, the median was **0.413 ms including transfers**, compared with **8.079 ms for a single Java thread**. These timings cover one loop on one machine and exclude JVM startup. [See all samples and the measurement method](https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/challenge).
+
+Try `mandelbrot@` in place of `demo@` to draw this image. The GPU produced identical pixels on NVIDIA CUDA, NVIDIA OpenCL and Intel OpenCL.
+
+[Explore first and warm runs locally](docs/source/_static/gpu) by opening `index.html` in a checkout. [Notebook source](docs/TornadoVM-GPU.ipynb) · [Coding agent guide](.agents/skills/tornadovm-kernels/SKILL.md) · [llms.txt](llms.txt)
+
+<br clear="all">
+
+**TornadoVM 8.3.1** supports JDK 21–27. On NVIDIA hardware, combine Java kernels with cuBLAS, cuFFT, cuDNN or cuDF tasks and use Tensor Core intrinsics. [Compare Java MathDx Tile with cuTile Python](https://github.com/NVIDIA/nvmath-python/discussions/78) · [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
 
 ---
 
-## This is the whole programming model
+## Choose a programming model
 
 TornadoVM gives you three Java APIs for writing GPU kernels, from the least to the most explicit about how work maps onto the hardware. All three build the same `TaskGraph`, run through the same `TornadoExecutionPlan`, and can be mixed in a single graph. Here's one computation, dense matrix multiplication, `C = A × B`  written all three ways:
 
@@ -194,6 +218,8 @@ Commands, JDK requirements and measurements: [LEYDEN_GRAALVM_NATIVE_IMAGE.md](LE
 | Project | What it shows |
 |---|---|
 | 🦙 [**jitllm**](https://github.com/beehive-lab/jitllm) | LLM inference (Llama 3, Qwen 3, Mistral, Phi-3, Granite, DeepSeek distills) in pure Java — **117 tok/s on an RTX 5090**, official GPU engine for [LangChain4j](https://docs.langchain4j.dev/integrations/language-models/jitllm/) and [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/jitllm-chat-model.html) |
+| [**MathDx Tile**](https://github.com/mikepapadim/tornadovm-mathdx-tile-demo/blob/72d7a2af1907233421415d1e6c51925f6a1eb257/PARITY.md) | Java and NVIDIA cuTile Python solve the same 10,000 systems and check against FP64. |
+| [**Beestream**](https://github.com/beestream-ai/beestream/tree/1c9c761c62b65db02a9b48c8a2ab6287ad09f9b2/use/first-run) | JVM UDFs through a RAPIDS fork and GPU maintenance of Iceberg tables with CPU reference checks. |
 | 🔆 [**TornadoVM-Ray-Tracer**](https://github.com/Vinhixus/TornadoVM-Ray-Tracer) | Real-time ray tracing in Java, interactive frame rates on consumer GPUs |
 | 📷 [**kfusion-tornadovm**](https://github.com/beehive-lab/kfusion-tornadovm) | KinectFusion 3D reconstruction — a full computer-vision pipeline on integrated and discrete GPUs |
 | 📷 Gaia Mission (ESA) | High-performance algorithms for space exploration at the European Space Agency use TornadoVM |
@@ -207,7 +233,7 @@ TornadoVM is used to accelerate machine learning and deep learning, computer vis
 
 ## ⚡ Quick start
 
-### Prerequisites
+### SDK prerequisites
 
 - min **JDK 21** — `JAVA_HOME` must point to it
 - GCC/G++ ≥ 13, plus the driver for your target (OpenCL runtime, CUDA Toolkit, ROCm for HIP, or macOS for Metal)
@@ -293,7 +319,7 @@ The same with [JBang](https://www.jbang.dev):
 //JAVA 25
 //DEPS io.github.beehive-lab:tornado-runtime:8.3.1-jdk22plus
 //DEPS io.github.beehive-lab:tornado-drivers-opencl:8.3.1-jdk22plus
-//RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
+//JAVA_OPTIONS --enable-native-access=ALL-UNNAMED
 ```
 
 For `-jdk21` artifacts use `//JAVA 21` and add `//PREVIEW`.

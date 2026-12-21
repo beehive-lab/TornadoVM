@@ -1,0 +1,28 @@
+# TornadoVM
+
+> TornadoVM compiles Java bytecode for GPUs at run time. The same Java method can provide a CPU reference and run as a GPU task. Target CUDA, OpenCL, Metal or experimental HIP with a compatible JDK, vendor driver and runtime.
+
+## Working examples
+
+- [Application skill](https://github.com/beehive-lab/TornadoVM/blob/270431879527620c98ba5386809fc5c01d34a070/.agents/skills/tornadovm-kernels/SKILL.md) explains how to port a Java loop, choose transfers and verify repeated GPU executions.
+- [One-file Java program](https://github.com/beehive-lab/jbang-catalog/blob/f0cecca32098b257448870510f16ae3728b2c4b5/gpu/starter/src/main/java/FirstGpu.java) selects a GPU explicitly, inverts an image and checks every result.
+- [Maven starter](https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/gpu/starter) includes all driver coordinates and the required JVM flags.
+- [Four benchmark kernels](https://github.com/beehive-lab/jbang-catalog/blob/f0cecca32098b257448870510f16ae3728b2c4b5/gpu/Kernels.java) show integer blur, matrix multiplication, similarity and Monte Carlo.
+- [Local AI](https://github.com/beehive-lab/jitllm/tree/0241977be99efd3ec355749cdd377c9943402104/examples/local-ai) runs a verified GGUF from Java with Spring AI, Quarkus or LangChain4j.
+- [MathDx Tile](https://github.com/NVIDIA/nvmath-python/discussions/78) shows TileContext, cuSolverDx, cuBLASDx and cuFFTDx calls and links to the Python comparison.
+- [Spark and Iceberg](https://github.com/beestream-ai/beestream/tree/1c9c761c62b65db02a9b48c8a2ab6287ad09f9b2/use/first-run) uses a RAPIDS fork and a GPU-enabled Iceberg maintenance CLI. These projects have their own pinned dependencies.
+
+## Runtime choices
+
+- [Installation](https://tornadovm.readthedocs.io/en/latest/installation.html) covers SDK and driver requirements. For application class paths, match versions of io.github.beehive-lab:tornado-runtime and tornado-drivers-cuda, tornado-drivers-opencl, tornado-drivers-metal or tornado-drivers-hip. The examples use 8.3.1-jdk22plus and JDK 25. For JDK 21, use 8.3.1-jdk21 and --enable-preview at compile and run time.
+- [Programming](https://tornadovm.readthedocs.io/en/latest/programming.html) covers @Parallel, KernelContext, TaskGraph and TornadoExecutionPlan. Begin with independent output elements, fixed shapes and explicit transfers. Reuse the plan and close it when done.
+- [Array types](https://tornadovm.readthedocs.io/en/latest/offheap-types.html) describes off-heap data. Use EVERY_EXECUTION for changing host inputs and FIRST_EXECUTION for data that stays resident.
+- [Tile programming](https://tornadovm.readthedocs.io/en/latest/tile-api.html) covers supported devices and tile operations.
+- [Hybrid API](https://tornadovm.readthedocs.io/en/latest/hybrid-api.html) combines Java kernels with vendor libraries.
+- [Unsupported features](https://tornadovm.readthedocs.io/en/latest/unsupported.html) describes limits on the accelerator path.
+
+## Checks
+
+- [Developer tools](https://tornadovm.readthedocs.io/en/latest/dev-tools.html) covers profiling and diagnostics. On the class path run Java with --enable-native-access=ALL-UNNAMED. For tests set -Dtornado.recover.bailout=false and check the selected device type.
+- [Benchmark method](https://github.com/beehive-lab/jbang-catalog/tree/f0cecca32098b257448870510f16ae3728b2c4b5/challenge) separates first executions, warm wall-clock timings and profiler counters. Validate every output, including odd shapes and changed inputs on a reused plan. Keep cold-start and transfer costs visible.
+- [Questions and reports](https://github.com/beehive-lab/TornadoVM/discussions) welcome minimal examples with JDK, TornadoVM version, OS, GPU, backend and driver. Remove personal paths and secrets before sharing.
