@@ -6,6 +6,9 @@ name: "No-GPU tests: TC + runtime [JDK 21-27]"
 # class-file version; the GPU workflows build on one host JDK only. The full build comes first so the
 # modular dependencies are on the module path; the tests themselves touch no device.
 #
+# The jdk21 leg is also what guards the JDK 21 build on a pull request, whose GPU legs run on JDK 25
+# only: it builds the SDK and then compiles every backend's driver.
+#
 # gpu-ci.yml proves one ARTIFACT runs on every JDK; this proves the jdk22plus profile BUILDS on
 # every JDK. The matrix axis is therefore the host JDK, not the profile.
 
@@ -98,3 +101,13 @@ jobs:
 
       - name: Run the no-GPU tests (${{ matrix.profile }})
         run: make test-nogpu JDK=${{ matrix.profile }}
+
+      - name: Build every backend's driver on JDK 21
+        # The SDK above has the OpenCL driver only. The other drivers are plain Java, so they
+        # build here without a CUDA or ROCm toolkit or a Mac; the native libraries that do need
+        # one (cutlass-jni, ck-hip, ...) are left out, being C++ that no JDK version affects.
+        if: matrix.profile == 'jdk21'
+        run: >-
+          ./mvnw -Pjdk21,opencl-backend,cuda-backend,hip-backend,metal-backend
+          -pl tornado-drivers/opencl,tornado-drivers/cuda,tornado-drivers/hip,tornado-drivers/metal
+          -am clean package
