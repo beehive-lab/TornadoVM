@@ -1,0 +1,4 @@
+interface:
+  display_name: "TornadoVM Java GPU kernels"
+  short_description: "Port Java loops to GPUs and check every output"
+  default_prompt: "Use $tornadovm-kernels to port a Java loop to the GPU and verify it against its CPU implementation."
