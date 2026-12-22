@@ -32,4 +32,7 @@ public class TornadoRuntimeException extends RuntimeException {
         super(e);
     }
 
+    public TornadoRuntimeException(final String msg, final Throwable cause) {
+        super(msg, cause);
+    }
 }

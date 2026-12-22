@@ -286,9 +286,8 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             final byte[] source = Files.readAllBytes(path);
             return deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), executable.getEntryPoint(), source);
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Cannot read the prebuilt kernel file " + path.toAbsolutePath() + " of task " + task.getId(), e);
         }
-        return null;
     }
 
     private TornadoInstalledCode compileJavaToAccelerator(long executionPlanId, SchedulableTask task) {
