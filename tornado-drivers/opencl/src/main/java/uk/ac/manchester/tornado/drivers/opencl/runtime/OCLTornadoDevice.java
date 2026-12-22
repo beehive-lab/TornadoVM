@@ -50,6 +50,13 @@ import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLBackendImpl;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContextInterface;
@@ -58,16 +65,9 @@ import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLAtomicsBuffer;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLCharArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLDoubleArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLFieldBuffer;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLLongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
@@ -364,19 +364,19 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     private XPUBuffer createArrayWrapper(Class<?> type, OCLDeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new OCLFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new OCLIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
-            result = new OCLDoubleArrayWrapper(device, batchSize, access);
+            result = new DoubleArrayWrapper(device, batchSize, access);
         } else if (type == short[].class) {
-            result = new OCLShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new OCLByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new OCLLongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new OCLCharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -387,19 +387,19 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLCharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLDoubleArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new DoubleArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == long[].class) {
-            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new OCLLongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new OCLMultiDimArrayWrapper<>(device, (OCLDeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }

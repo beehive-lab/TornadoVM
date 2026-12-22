@@ -20,7 +20,7 @@
  * , Juan Fumero
  *
  */
-package uk.ac.manchester.tornado.drivers.opencl.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableByteCount;
@@ -35,13 +35,19 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
-import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public abstract class OCLArrayWrapper<T> implements XPUBuffer {
+/**
+ * The device buffer of a Java array, for all backends. There is a subclass for each primitive element type, which selects
+ * the matching copies of {@link DeviceBufferOperations}.
+ *
+ * @param <T>
+ *     type of the Java array
+ */
+public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     private static final int INIT_VALUE = -1;
-    protected final OCLDeviceContext deviceContext;
+    protected final DeviceBufferOperations deviceContext;
     private final JavaKind kind;
     private final long batchSize;
     private long bufferId;
@@ -51,7 +57,7 @@ public abstract class OCLArrayWrapper<T> implements XPUBuffer {
     private TornadoLogger logger;
     private Access access;
 
-    protected OCLArrayWrapper(final OCLDeviceContext device, final JavaKind kind, long batchSize, Access access) {
+    protected ArrayWrapper(final DeviceBufferOperations device, final JavaKind kind, long batchSize, Access access) {
         this.deviceContext = device;
         this.kind = kind;
         this.batchSize = batchSize;
@@ -62,7 +68,7 @@ public abstract class OCLArrayWrapper<T> implements XPUBuffer {
         logger = new TornadoLogger(this.getClass());
     }
 
-    protected OCLArrayWrapper(final T array, final OCLDeviceContext device, final JavaKind kind, long batchSize, Access access) {
+    protected ArrayWrapper(final T array, final DeviceBufferOperations device, final JavaKind kind, long batchSize, Access access) {
         this(device, kind, batchSize, access);
         bufferSize = sizeOf(array);
     }
@@ -251,6 +257,16 @@ public abstract class OCLArrayWrapper<T> implements XPUBuffer {
     @Override
     public long getBufferOffset() {
         return bufferOffset;
+    }
+
+    @Override
+    public long libraryAddress() {
+        return deviceContext.getLibraryAddress(toBuffer(), getBufferOffset());
+    }
+
+    @Override
+    public int getSizeOfType() {
+        return kind.getByteCount();
     }
 
     @Override

@@ -18,19 +18,18 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.opencl.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
-import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 
-public class OCLCharArrayWrapper extends OCLArrayWrapper<char[]> {
+public class CharArrayWrapper extends ArrayWrapper<char[]> {
 
-    public OCLCharArrayWrapper(OCLDeviceContext device, long batchSize, Access access) {
+    public CharArrayWrapper(DeviceBufferOperations device, long batchSize, Access access) {
         super(device, JavaKind.Char, batchSize, access);
     }
 
-    protected OCLCharArrayWrapper(final char[] array, final OCLDeviceContext device, long batchSize, Access access) {
+    public CharArrayWrapper(final char[] array, final DeviceBufferOperations device, long batchSize, Access access) {
         super(array, device, JavaKind.Char, batchSize, access);
     }
 
@@ -52,11 +51,6 @@ public class OCLCharArrayWrapper extends OCLArrayWrapper<char[]> {
     @Override
     protected int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, char[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.enqueueWriteBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
-    }
-
-    @Override
-    public int getSizeOfType() {
-        return Byte.BYTES;
     }
 
 }

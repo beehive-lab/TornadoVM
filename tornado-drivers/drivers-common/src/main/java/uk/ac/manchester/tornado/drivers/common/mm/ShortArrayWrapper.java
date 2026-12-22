@@ -2,8 +2,8 @@
  * This file is part of Tornado: A heterogeneous programming framework:
  * https://github.com/beehive-lab/tornadovm
  *
- * Copyright (c) 2026, APT Group, Department of Computer Science,
- * School of Engineering, The University of Manchester. All rights reserved.
+ * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
+ * The University of Manchester. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,19 +18,18 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.metal.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
-import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 
-public class MetalShortArrayWrapper extends MetalArrayWrapper<short[]> {
+public class ShortArrayWrapper extends ArrayWrapper<short[]> {
 
-    public MetalShortArrayWrapper(MetalDeviceContext deviceContext, long batchSize, Access access) {
+    public ShortArrayWrapper(DeviceBufferOperations deviceContext, long batchSize, Access access) {
         super(deviceContext, JavaKind.Short, batchSize, access);
     }
 
-    protected MetalShortArrayWrapper(final short[] array, final MetalDeviceContext device, long batchSize, Access access) {
+    public ShortArrayWrapper(final short[] array, final DeviceBufferOperations device, long batchSize, Access access) {
         super(array, device, JavaKind.Short, batchSize, access);
     }
 
@@ -52,11 +51,6 @@ public class MetalShortArrayWrapper extends MetalArrayWrapper<short[]> {
     @Override
     protected int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, short[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.enqueueWriteBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
-    }
-
-    @Override
-    public int getSizeOfType() {
-        return Short.BYTES;
     }
 
 }

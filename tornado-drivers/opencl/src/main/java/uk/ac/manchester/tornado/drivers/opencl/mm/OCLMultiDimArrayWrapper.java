@@ -28,24 +28,26 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class OCLMultiDimArrayWrapper<T, E> extends OCLArrayWrapper<T> {
+public class OCLMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<OCLDeviceContext, ? extends OCLArrayWrapper<E>> innerWrapperFactory;
-    private final OCLLongArrayWrapper tableWrapper;
+    private final Function<OCLDeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private OCLArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final OCLDeviceContext deviceContext;
     private Access access;
 
-    public OCLMultiDimArrayWrapper(OCLDeviceContext device, Function<OCLDeviceContext, ? extends OCLArrayWrapper<E>> factory, long batchSize, Access access) {
+    public OCLMultiDimArrayWrapper(OCLDeviceContext device, Function<OCLDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
         super(device, JavaKind.Object, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new OCLLongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -69,7 +71,7 @@ public class OCLMultiDimArrayWrapper<T, E> extends OCLArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new OCLArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }

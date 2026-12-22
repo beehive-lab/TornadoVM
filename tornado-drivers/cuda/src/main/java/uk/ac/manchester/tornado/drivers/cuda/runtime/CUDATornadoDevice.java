@@ -51,6 +51,13 @@ import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.CUDABackendImpl;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
@@ -67,16 +74,9 @@ import uk.ac.manchester.tornado.drivers.cuda.CUDATargetDevice;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDADeviceType;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAAtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAExternalDeviceBuffer;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDACharArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDADoubleArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAFieldBuffer;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDALongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
@@ -377,19 +377,19 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     private XPUBuffer createArrayWrapper(Class<?> type, CUDADeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new CUDAFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new CUDAIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
-            result = new CUDADoubleArrayWrapper(device, batchSize, access);
+            result = new DoubleArrayWrapper(device, batchSize, access);
         } else if (type == short[].class) {
-            result = new CUDAShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new CUDAByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new CUDALongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new CUDACharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -400,19 +400,19 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDACharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDADoubleArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new DoubleArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == long[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDALongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
