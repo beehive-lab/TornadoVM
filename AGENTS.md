@@ -4,6 +4,28 @@ TornadoVM compiles Java bytecode to GPU code (OpenCL C, CUDA C, HIP, Metal) at r
 a short reference for people. The skills in `.claude/skills` go into more depth; start with
 `.claude/skills/tornadovm/SKILL.md`.
 
+## Hard rule: kernels use `KernelContext`, never `@Parallel`
+
+Never write a kernel with the `@Parallel` loop API (nor `@Reduce`, which depends on it). This covers new kernels, tests,
+examples, benchmarks and documentation. Write it with `KernelContext`, and give its size with a `WorkerGrid`:
+
+```java
+static void scale(KernelContext context, FloatArray in, FloatArray out) {
+    int i = context.globalIdx;
+    out.set(i, in.get(i) * 2);
+}
+
+KernelContext context = new KernelContext();
+GridScheduler grid = new GridScheduler("s0.t0", new WorkerGrid1D(size));
+TaskGraph graph = new TaskGraph("s0") //
+        .transferToDevice(DataTransferMode.FIRST_EXECUTION, in) //
+        .task("t0", Example::scale, context, in, out) //
+        .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+    plan.withGridScheduler(grid).execute();
+}
+```
+
 ## Modules
 
 | Module | Content |
