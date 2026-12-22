@@ -25,9 +25,11 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
@@ -52,12 +54,10 @@ public class TestMultiDimArrayMemory extends TornadoTestBase {
     private static final int ROWS_THAT_FIT = 4; // 16 MB an array, 32 MB a plan
     private static final int ROWS_TOO_MANY = 32; // 128 MB an array
 
-    public static void copy(final int[][] input, final int[][] output) {
-        for (@Parallel int i = 0; i < input.length; i++) {
-            for (@Parallel int j = 0; j < input[i].length; j++) {
-                output[i][j] = input[i][j];
-            }
-        }
+    public static void copy(KernelContext context, int[][] input, int[][] output) {
+        int column = context.globalIdx;
+        int row = context.globalIdy;
+        output[row][column] = input[row][column];
     }
 
     private static int[][] filled(int rows, int value) {
@@ -71,8 +71,12 @@ public class TestMultiDimArrayMemory extends TornadoTestBase {
     private static TaskGraph graph(int[][] input, int[][] output) {
         return new TaskGraph("multidim") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, new int[][][] { input }) //
-                .task("copy", TestMultiDimArrayMemory::copy, input, output) //
+                .task("copy", TestMultiDimArrayMemory::copy, new KernelContext(), input, output) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, new int[][][] { output });
+    }
+
+    private static GridScheduler grid(int rows) {
+        return new GridScheduler("multidim.copy", new WorkerGrid2D(COLUMNS, rows));
     }
 
     /**
@@ -83,7 +87,7 @@ public class TestMultiDimArrayMemory extends TornadoTestBase {
         int[][] input = filled(ROWS_THAT_FIT, value);
         int[][] output = new int[ROWS_THAT_FIT][COLUMNS];
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph(input, output).snapshot())) {
-            plan.execute();
+            plan.withGridScheduler(grid(ROWS_THAT_FIT)).execute();
         } catch (RuntimeException | TornadoInternalError e) {
             assertFalse(isOutOfMemory(e), "plan " + value + " ran out of memory: " + e);
         }
@@ -105,7 +109,7 @@ public class TestMultiDimArrayMemory extends TornadoTestBase {
         int[][] output = new int[ROWS_TOO_MANY][COLUMNS];
         for (int attempt = 0; attempt < 3; attempt++) {
             try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph(input, output).snapshot())) {
-                RuntimeException failure = assertThrows(RuntimeException.class, plan::execute);
+                RuntimeException failure = assertThrows(RuntimeException.class, () -> plan.withGridScheduler(grid(ROWS_TOO_MANY)).execute());
                 assertTrue(isOutOfMemory(failure), "attempt " + attempt + ": expected an out-of-memory failure, got " + failure);
             }
         }
