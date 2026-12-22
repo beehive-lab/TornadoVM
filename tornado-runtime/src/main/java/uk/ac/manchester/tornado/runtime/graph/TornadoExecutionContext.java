@@ -65,7 +65,7 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
 
 public class TornadoExecutionContext {
 
-    public static int INIT_VALUE = -1;
+    public static final int INIT_VALUE = -1;
     private static final int INITIAL_TASK_CAPACITY = 256;
     private final int INITIAL_DEVICE_CAPACITY = 16;
     private final String name;

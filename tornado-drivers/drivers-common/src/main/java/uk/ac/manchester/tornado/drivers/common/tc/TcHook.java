@@ -555,7 +555,7 @@ public final class TcHook {
         } catch (RuntimeException | StackOverflowError e) {
             // An internal TC failure becomes a diagnostic, reported like any other.
             if (VERBOSE) {
-                e.printStackTrace();
+                e.printStackTrace(System.err); // in full: the diagnostic below has only its message
             }
             return refuse(name, "TC-E9003", "internal compiler error: " + e);
         }
