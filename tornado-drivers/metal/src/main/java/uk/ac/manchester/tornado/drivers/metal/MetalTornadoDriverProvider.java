@@ -40,7 +40,7 @@ public class MetalTornadoDriverProvider implements TornadoBackendProvider {
 
     @Override
     public TornadoAcceleratorBackend createBackend(TornadoVMConfigAccess vmConfig) {
-        return new MetalBackendImpl(vmConfig);
+        return new MetalBackendImpl();
     }
 
     @Override
