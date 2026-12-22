@@ -1225,10 +1225,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (RuntimeFlags.RECOVER_BAILOUT.get()) {
                 deoptimiseToSequentialJava(e);
             } else {
-                if (DebugFlags.DEBUG.get()) {
-                    e.printStackTrace();
-                }
-                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage());
+                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage(), e);
             }
         }
 

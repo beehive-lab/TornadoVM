@@ -22,10 +22,14 @@ package uk.ac.manchester.tornado.api.exceptions;
  * cannot run it. The message always names the requirement that was not met, because the fix is
  * usually an install rather than a code change.
  */
-public class TornadoDeviceTileNotSupported extends RuntimeException {
+public class TornadoDeviceTileNotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceTileNotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.TILE_NOT_SUPPORTED.code();
+    }
 }

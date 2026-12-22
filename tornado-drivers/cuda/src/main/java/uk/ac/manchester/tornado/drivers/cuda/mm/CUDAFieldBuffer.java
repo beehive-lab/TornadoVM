@@ -213,7 +213,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
             try {
                 PrimitiveSerialiser.put(buffer, FieldLayout.get(field, obj));
             } catch (IllegalArgumentException e) {
-                shouldNotReachHere("unable to write primitive to buffer: ", e.getMessage());
+                shouldNotReachHere("unable to write primitive to buffer: %s", e.getMessage());
             }
         } else if (wrappedFields[index] != null) {
             FieldLayout.putReference(buffer, field, obj, wrappedFields[index].getBufferOffset() - this.bufferOffset);

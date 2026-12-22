@@ -41,6 +41,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
@@ -119,7 +120,7 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         driver = TornadoCoreRuntime.getTornadoRuntime().getBackend(HIPBackendImpl.class);
 
         if (driver == null) {
-            throw new RuntimeException("TornadoVM HIPDriver Driver not found");
+            throw new TornadoBackendNotFound("The TornadoVM HIP backend is not installed or found no device");
         }
 
         platformName = driver.getPlatformContext(platformIndex).getPlatform().getName();
@@ -786,7 +787,7 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
             case CL_DEVICE_TYPE_CUSTOM -> TornadoDeviceType.CUSTOM;
             case CL_DEVICE_TYPE_ALL -> TornadoDeviceType.ALL;
             case CL_DEVICE_TYPE_DEFAULT -> TornadoDeviceType.DEFAULT;
-            default -> throw new RuntimeException("Device not supported");
+            default -> throw new TornadoRuntimeException("Device not supported");
         };
     }
 

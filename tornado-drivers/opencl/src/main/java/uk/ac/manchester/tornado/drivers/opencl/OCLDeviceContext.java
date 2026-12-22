@@ -176,7 +176,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             return OCLCommandQueue.clEnqueueMarkerWithWaitList(commandQueue.getCommandQueuePtr(), null);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -188,7 +188,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLCommandQueue.clEnqueueWaitForEvents(getCommandQueue(executionPlanId).getCommandQueuePtr(), new long[] { 1, fence });
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -200,7 +200,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLEvent.clWaitForEvents(new long[] { fence });
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -212,7 +212,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLEvent.clReleaseEvent(fence);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 

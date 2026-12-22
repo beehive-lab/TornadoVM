@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
@@ -123,7 +124,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         driver = TornadoCoreRuntime.getTornadoRuntime().getBackend(MetalBackendImpl.class);
 
         if (driver == null) {
-            throw new RuntimeException("TornadoVM Metal Driver not found");
+            throw new TornadoBackendNotFound("The TornadoVM Metal backend is not installed or found no device");
         }
 
         platformName = driver.getPlatformContext(platformIndex).getPlatform().getName();
@@ -790,7 +791,7 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
             case METAL_DEVICE_TYPE_CUSTOM -> TornadoDeviceType.CUSTOM;
             case METAL_DEVICE_TYPE_ALL -> TornadoDeviceType.ALL;
             case METAL_DEVICE_TYPE_DEFAULT -> TornadoDeviceType.DEFAULT;
-            default -> throw new RuntimeException("Device not supported");
+            default -> throw new TornadoRuntimeException("Device not supported");
         };
     }
 

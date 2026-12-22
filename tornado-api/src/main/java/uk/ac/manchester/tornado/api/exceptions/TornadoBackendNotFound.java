@@ -21,4 +21,9 @@ public class TornadoBackendNotFound extends TornadoRuntimeException {
     public TornadoBackendNotFound(String msg) {
         super(msg);
     }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.BACKEND_NOT_FOUND.code();
+    }
 }
