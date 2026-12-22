@@ -50,6 +50,13 @@ import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.HIPBackendImpl;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
@@ -65,17 +72,10 @@ import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContextInterface;
 import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPAtomicsBuffer;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPCharArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPDoubleArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPExternalDeviceBuffer;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPFieldBuffer;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPLongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
@@ -373,19 +373,19 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     private XPUBuffer createArrayWrapper(Class<?> type, HIPDeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new HIPFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new HIPIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
-            result = new HIPDoubleArrayWrapper(device, batchSize, access);
+            result = new DoubleArrayWrapper(device, batchSize, access);
         } else if (type == short[].class) {
-            result = new HIPShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new HIPByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new HIPLongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new HIPCharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -396,19 +396,19 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPCharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPDoubleArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new DoubleArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == long[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPLongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }

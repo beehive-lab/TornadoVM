@@ -28,24 +28,26 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class MetalMultiDimArrayWrapper<T, E> extends MetalArrayWrapper<T> {
+public class MetalMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<MetalDeviceContext, ? extends MetalArrayWrapper<E>> innerWrapperFactory;
-    private final MetalLongArrayWrapper tableWrapper;
+    private final Function<MetalDeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private MetalArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final MetalDeviceContext deviceContext;
     private Access access;
 
-    public MetalMultiDimArrayWrapper(MetalDeviceContext device, Function<MetalDeviceContext, ? extends MetalArrayWrapper<E>> factory, long batchSize, Access access) {
+    public MetalMultiDimArrayWrapper(MetalDeviceContext device, Function<MetalDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
         super(device, JavaKind.Object, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new MetalLongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -69,7 +71,7 @@ public class MetalMultiDimArrayWrapper<T, E> extends MetalArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new MetalArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }

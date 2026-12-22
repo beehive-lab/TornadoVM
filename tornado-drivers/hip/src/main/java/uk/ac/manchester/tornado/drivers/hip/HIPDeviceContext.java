@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
@@ -51,7 +52,7 @@ import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class HIPDeviceContext implements HIPDeviceContextInterface {
+public class HIPDeviceContext implements HIPDeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;
