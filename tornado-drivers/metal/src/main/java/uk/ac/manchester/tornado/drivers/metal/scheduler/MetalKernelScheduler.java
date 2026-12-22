@@ -33,9 +33,6 @@ public abstract class MetalKernelScheduler {
 
     protected final MetalDeviceContext deviceContext;
 
-    protected double min;
-    protected double max;
-
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM Metal] Warning: TornadoVM changed the user-defined local size to null. Now, the Metal driver will select the best configuration.";
 
     protected MetalKernelScheduler(final MetalDeviceContext context) {
@@ -47,10 +44,6 @@ public abstract class MetalKernelScheduler {
     public abstract void calculateLocalWork(final TaskDataContext meta);
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
-
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
 
     public int submit(long executionPlanId, final MetalKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, (long[]) null, batchThreads);

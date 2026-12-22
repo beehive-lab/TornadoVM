@@ -34,9 +34,6 @@ public abstract class CUDAKernelScheduler {
 
     protected final CUDADeviceContext deviceContext;
 
-    protected double min;
-    protected double max;
-
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM CUDA] Warning: TornadoVM changed the user-defined local size to null. Now, the CUDADriver driver will select the best configuration.";
 
     protected CUDAKernelScheduler(final CUDADeviceContext context) {
@@ -48,10 +45,6 @@ public abstract class CUDAKernelScheduler {
     public abstract void calculateLocalWork(final TaskDataContext meta);
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
-
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
 
     public int submit(long executionPlanId, final CUDAKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, null, batchThreads);

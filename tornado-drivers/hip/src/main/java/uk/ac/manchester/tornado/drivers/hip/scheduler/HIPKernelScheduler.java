@@ -36,9 +36,6 @@ public abstract class HIPKernelScheduler {
 
     protected final HIPDeviceContext deviceContext;
 
-    protected double min;
-    protected double max;
-
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM HIP] Warning: TornadoVM changed the user-defined local size to null. Now, the HIPDriver driver will select the best configuration.";
 
     protected HIPKernelScheduler(final HIPDeviceContext context) {
@@ -50,10 +47,6 @@ public abstract class HIPKernelScheduler {
     public abstract void calculateLocalWork(final TaskDataContext meta);
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
-
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
 
     public int submit(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, null, batchThreads);
