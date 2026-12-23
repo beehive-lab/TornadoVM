@@ -75,13 +75,13 @@ final class HostWrites {
             throw new Refusal(5, "writeParquetColumns: null argument or no columns");
         }
         int columnCount = types.length;
-        Out[] columns = new Out[columnCount];
-        try (Staging staging = new Staging(copy, stream)) {
+        var columns = new Out[columnCount];
+        try (var staging = new Staging(copy, stream)) {
             if (rows < 0) {
                 if (deviceRows == 0) {
                     throw new Refusal(5, "writeParquetColumns: no row count");
                 }
-                MemorySegment count = staging.arena.allocate(Integer.BYTES, 8);
+                var count = staging.arena.allocate(Integer.BYTES, 8);
                 copy.toHost(stream, count, deviceRows, Integer.BYTES);
                 copy.synchronize(stream);
                 rows = count.get(ValueLayout.JAVA_INT, 0);
@@ -89,7 +89,7 @@ final class HostWrites {
             if (rows > stride) {
                 throw new Refusal(5, "writeParquetColumns: " + rows + " rows do not fit a stride of " + stride);
             }
-            String[] columnNames = names.split("\n", -1);
+            var columnNames = names.split("\n", -1);
             if (columnNames.length != columnCount) {
                 throw new Refusal(5, "writeParquetColumns: " + columnNames.length + " names for " + columnCount + " columns");
             }
@@ -101,7 +101,7 @@ final class HostWrites {
             // column's read offsets, bytes and validity as it comes.
             int[] gather = null;
             for (int c = 0; c < columnCount; c++) {
-                Out out = new Out();
+                var out = new Out();
                 out.name = columnNames[c];
                 out.code = types[c];
                 out.optional = optional[c] != 0;
@@ -116,26 +116,26 @@ final class HostWrites {
                     if (gather == null) {
                         gather = new int[n];
                         if (n > 0) {
-                            MemorySegment map = staging.arena.allocate((long) n * Integer.BYTES, 8);
+                            var map = staging.arena.allocate((long) n * Integer.BYTES, 8);
                             copy.toHost(stream, map, strings.gatherMap(), (long) n * Integer.BYTES);
                             copy.synchronize(stream);
                             MemorySegment.copy(map, ValueLayout.JAVA_INT, 0, gather, 0, n);
                         }
                     }
-                    int[] offsets = new int[(int) readRows + 1];
-                    MemorySegment off = staging.arena.allocate((readRows + 1) * Integer.BYTES, 8);
+                    var offsets = new int[(int) readRows + 1];
+                    var off = staging.arena.allocate((readRows + 1) * Integer.BYTES, 8);
                     copy.toHost(stream, off, strings.offsets() + (long) stringColumn * (stride + 1) * Integer.BYTES, (readRows + 1) * Integer.BYTES);
                     copy.synchronize(stream);
                     MemorySegment.copy(off, ValueLayout.JAVA_INT, 0, offsets, 0, offsets.length);
                     long bytes = offsets[(int) readRows];
-                    MemorySegment chars = staging.arena.allocate(Math.max(1, bytes), 8);
+                    var chars = staging.arena.allocate(Math.max(1, bytes), 8);
                     copy.toHost(stream, chars, strings.chars() + (long) stringColumn * strings.charsStride(), bytes);
                     byte[] readValid = null;
                     if (out.optional && readRows > 0) {
                         if (strings.valid() == 0) {
                             throw new Refusal(5, "writeParquetColumns: an optional STRING column with no validity");
                         }
-                        MemorySegment v = staging.arena.allocate(readRows, 8);
+                        var v = staging.arena.allocate(readRows, 8);
                         copy.toHost(stream, v, strings.valid() + (long) validSlot * stride, readRows);
                         copy.synchronize(stream);
                         readValid = v.toArray(ValueLayout.JAVA_BYTE);
@@ -154,7 +154,7 @@ final class HostWrites {
                         if (present) {
                             int from = offsets[row];
                             int to = offsets[row + 1];
-                            byte[] value = new byte[to - from];
+                            var value = new byte[to - from];
                             MemorySegment.copy(chars, ValueLayout.JAVA_BYTE, from, value, 0, value.length);
                             out.strings[i] = value;
                         }
@@ -179,7 +179,7 @@ final class HostWrites {
                 if (base[kind] == 0) {
                     throw new Refusal(5, "writeParquetColumns: a column needs a buffer that was not given");
                 }
-                MemorySegment data = staging.arena.allocate(Math.max(1, rows * WIDTH[kind]), 8);
+                var data = staging.arena.allocate(Math.max(1, rows * WIDTH[kind]), 8);
                 copy.toHost(stream, data, base[kind] + (long) slot[kind] * stride * WIDTH[kind], rows * WIDTH[kind]);
                 slot[kind]++;
                 MemorySegment v = null;
@@ -212,9 +212,9 @@ final class HostWrites {
     }
 
     private static MessageType schema(Out[] columns, int[] fieldIds) {
-        Types.MessageTypeBuilder message = Types.buildMessage();
+        var message = Types.buildMessage();
         for (int c = 0; c < columns.length; c++) {
-            Out out = columns[c];
+            var out = columns[c];
             Type.Repetition repetition = out.optional ? Type.Repetition.OPTIONAL : Type.Repetition.REQUIRED;
             int type = out.code & 0xff;
             Types.PrimitiveBuilder<org.apache.parquet.schema.PrimitiveType> field = switch (type) {
@@ -244,9 +244,9 @@ final class HostWrites {
     }
 
     private static void writeFile(String path, Out[] columns, int[] fieldIds, int rows, int compression, int rowGroupRows) throws IOException {
-        MessageType schema = schema(columns, fieldIds);
+        var schema = schema(columns, fieldIds);
         CompressionCodecName codec = compression == 2 ? CompressionCodecName.ZSTD : compression == 1 ? CompressionCodecName.SNAPPY : CompressionCodecName.UNCOMPRESSED;
-        Builder builder = new Builder(new LocalOutputFile(Path.of(path)), new ColumnarWriteSupport(schema, columns)) //
+        var builder = new Builder(new LocalOutputFile(Path.of(path)), new ColumnarWriteSupport(schema, columns)) //
                 .withConf(new PlainParquetConfiguration()) //
                 .withCodecFactory(HostCodecs.INSTANCE) //
                 .withCompressionCodec(codec) //
@@ -254,7 +254,7 @@ final class HostWrites {
         if (rowGroupRows > 0) {
             builder = builder.withRowGroupRowCountLimit(rowGroupRows);
         }
-        try (ParquetWriter<Integer> writer = builder.build()) {
+        try (var writer = builder.build()) {
             for (int row = 0; row < rows; row++) {
                 writer.write(row);
             }
@@ -316,7 +316,7 @@ final class HostWrites {
             int i = boxed;
             consumer.startMessage();
             for (int c = 0; c < columns.length; c++) {
-                Out out = columns[c];
+                var out = columns[c];
                 if (out.valid[i] == 0 && out.optional) {
                     continue;
                 }

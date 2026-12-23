@@ -25,7 +25,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
@@ -107,8 +106,8 @@ final class CuRandNativeLib {
 
     /** Returns the generator handle, or 0 on failure. */
     static long curandCreateGenerator(int rngType) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = arena.allocate(C_POINTER);
+        try (var arena = Arena.ofConfined()) {
+            var handle = arena.allocate(C_POINTER);
             if ((int) CURAND_CREATE_GENERATOR.invokeExact(handle, rngType) != CURAND_STATUS_SUCCESS) {
                 return 0;
             }

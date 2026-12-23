@@ -115,27 +115,27 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        FftCall call = FUNCTIONS.get(descriptor.getFunctionName());
+        var call = FUNCTIONS.get(descriptor.getFunctionName());
         if (call == null) {
             return; // dispatch reports the unknown function with a clear error
         }
-        Object[] parameters = descriptor.getParameters();
+        var parameters = descriptor.getParameters();
         getOrCreatePlan((CuFftContext) context, call.kind(), (int) parameters[2], (int) parameters[3]);
     }
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        FftCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuFFT function not supported: " + functionName);
         }
-        CuFftContext context = (CuFftContext) invocation.getContext();
+        var context = (CuFftContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
         long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
         if (stream != context.stream) {
-            for (Long cached : context.planCache.values()) {
+            for (var cached : context.planCache.values()) {
                 CuFftNativeLib.checkResult(CuFftNativeLib.cufftSetStream(cached, stream), "cufftSetStream");
             }
             context.stream = stream;
@@ -154,8 +154,8 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreatePlan(CuFftContext context, PlanKind kind, int dim1, int dim2) {
-        String planKey = kind + ":" + dim1 + ":" + dim2;
-        Long plan = context.planCache.get(planKey);
+        var planKey = kind + ":" + dim1 + ":" + dim2;
+        var plan = context.planCache.get(planKey);
         if (plan == null) {
             plan = switch (kind) {
                 case C2C_1D -> CuFftNativeLib.cufftPlan1dOfType(dim1, dim2, CuFftNativeLib.CUFFT_C2C);
@@ -175,8 +175,8 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CuFftContext cuFftContext = (CuFftContext) context;
-        for (Long plan : cuFftContext.planCache.values()) {
+        var cuFftContext = (CuFftContext) context;
+        for (var plan : cuFftContext.planCache.values()) {
             CuFftNativeLib.cufftDestroy(plan);
         }
         cuFftContext.planCache.clear();

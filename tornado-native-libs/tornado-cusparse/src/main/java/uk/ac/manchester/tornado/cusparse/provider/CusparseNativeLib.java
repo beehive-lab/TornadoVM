@@ -149,8 +149,8 @@ final class CusparseNativeLib {
         if (CREATE == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) CREATE.invokeExact(handle) != CUSPARSE_STATUS_SUCCESS) {
                 return 0;
             }
@@ -181,19 +181,19 @@ final class CusparseNativeLib {
 
     /** Builds the CSR descriptor the SpMV and SpMM paths share; 0 when the library refuses it. */
     private static long createCsr(Arena arena, int rows, int cols, int nnz, long dRow, long dCol, long dVal) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_CSR.invokeExact(out, (long) rows, (long) cols, (long) nnz, dRow, dCol, dVal, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_32F);
         return status == CUSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
     private static long createDnVec(Arena arena, int size, long values) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_DN_VEC.invokeExact(out, (long) size, values, CUDA_R_32F);
         return status == CUSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
     private static long createDnMat(Arena arena, int rows, int cols, int ld, long values) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_DN_MAT.invokeExact(out, (long) rows, (long) cols, (long) ld, values, CUDA_R_32F, CUSPARSE_ORDER_ROW);
         return status == CUSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
@@ -210,7 +210,7 @@ final class CusparseNativeLib {
     }
 
     private static MemorySegment scalar(Arena arena, float value) {
-        MemorySegment segment = arena.allocate(Float.BYTES, Float.BYTES);
+        var segment = arena.allocate(Float.BYTES, Float.BYTES);
         segment.set(FFMSupport.C_FLOAT, 0, value);
         return segment;
     }
@@ -223,14 +223,14 @@ final class CusparseNativeLib {
         long a = 0;
         long x = 0;
         long y = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             a = createCsr(arena, rows, cols, nnz, dRow, dCol, dVal);
             x = a == 0 ? 0 : createDnVec(arena, cols, dX);
             y = x == 0 ? 0 : createDnVec(arena, rows, dY);
             if (y == 0) {
                 return -1;
             }
-            MemorySegment bufferSize = FFMSupport.allocateLong(arena);
+            var bufferSize = FFMSupport.allocateLong(arena);
             int status = (int) SPMV_BUFFER_SIZE.invokeExact(handle, CUSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), a, x, scalar(arena, beta), y, CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT,
                     bufferSize);
             return status == CUSPARSE_STATUS_SUCCESS ? bufferSize.get(C_LONG, 0) : -1;
@@ -250,7 +250,7 @@ final class CusparseNativeLib {
         long a = 0;
         long x = 0;
         long y = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             a = createCsr(arena, rows, cols, nnz, dRow, dCol, dVal);
             x = a == 0 ? 0 : createDnVec(arena, cols, dX);
             y = x == 0 ? 0 : createDnVec(arena, rows, dY);
@@ -275,14 +275,14 @@ final class CusparseNativeLib {
         long a = 0;
         long b = 0;
         long c = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             a = createCsr(arena, rows, k, nnz, dRow, dCol, dVal);
             b = a == 0 ? 0 : createDnMat(arena, k, n, n, dB);
             c = b == 0 ? 0 : createDnMat(arena, rows, n, n, dC);
             if (c == 0) {
                 return -1;
             }
-            MemorySegment bufferSize = FFMSupport.allocateLong(arena);
+            var bufferSize = FFMSupport.allocateLong(arena);
             int status = (int) SPMM_BUFFER_SIZE.invokeExact(handle, CUSPARSE_OPERATION_NON_TRANSPOSE, CUSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), a, b, scalar(arena, beta), c, CUDA_R_32F,
                     CUSPARSE_SPMM_ALG_DEFAULT, bufferSize);
             return status == CUSPARSE_STATUS_SUCCESS ? bufferSize.get(C_LONG, 0) : -1;
@@ -302,7 +302,7 @@ final class CusparseNativeLib {
         long a = 0;
         long b = 0;
         long c = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             a = createCsr(arena, rows, k, nnz, dRow, dCol, dVal);
             b = a == 0 ? 0 : createDnMat(arena, k, n, n, dB);
             c = b == 0 ? 0 : createDnMat(arena, rows, n, n, dC);
@@ -324,8 +324,8 @@ final class CusparseNativeLib {
         if (CUDA_MALLOC == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) CUDA_MALLOC.invokeExact(pointer, bytes) != 0) {
                 return 0;
             }

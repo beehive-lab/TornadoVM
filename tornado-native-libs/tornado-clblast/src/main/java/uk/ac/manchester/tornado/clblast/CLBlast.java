@@ -44,7 +44,7 @@ public final class CLBlast {
     }
 
     private static LibraryTaskDescriptor descriptor(String function, Object[] args, int output, boolean readsOutput) {
-        Access[] access = new Access[args.length];
+        var access = new Access[args.length];
         Arrays.fill(access, Access.READ_ONLY);
         access[output] = readsOutput ? Access.READ_WRITE : Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //

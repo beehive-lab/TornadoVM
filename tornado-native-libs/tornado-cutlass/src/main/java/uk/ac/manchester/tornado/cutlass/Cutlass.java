@@ -55,7 +55,7 @@ public final class Cutlass {
      * otherwise it is WRITE_ONLY.
      */
     public static LibraryTaskDescriptor cutlassSgemm(int m, int n, int k, float alpha, FloatArray a, FloatArray b, float beta, FloatArray c) {
-        Access[] access = new Access[8];
+        var access = new Access[8];
         Arrays.fill(access, Access.READ_ONLY);
         access[7] = (beta == 0.0f) ? Access.WRITE_ONLY : Access.READ_WRITE;
         return new LibraryTaskDescriptor() //
@@ -82,7 +82,7 @@ public final class Cutlass {
      */
     public static LibraryTaskDescriptor cutlassHgemm(int m, int n, int k, float alpha, HalfFloatArray a, HalfFloatArray b, float beta, HalfFloatArray d) {
         checkHalfShape(n, k);
-        Access[] access = new Access[8];
+        var access = new Access[8];
         Arrays.fill(access, Access.READ_ONLY);
         access[7] = (beta == 0.0f) ? Access.WRITE_ONLY : Access.READ_WRITE;
         return new LibraryTaskDescriptor() //
@@ -101,7 +101,7 @@ public final class Cutlass {
      */
     public static LibraryTaskDescriptor cutlassBgemm(int m, int n, int k, float alpha, BFloat16Array a, BFloat16Array b, float beta, BFloat16Array c) {
         checkHalfShape(n, k);
-        Access[] access = new Access[8];
+        var access = new Access[8];
         Arrays.fill(access, Access.READ_ONLY);
         access[7] = (beta == 0.0f) ? Access.WRITE_ONLY : Access.READ_WRITE;
         return new LibraryTaskDescriptor() //
@@ -179,7 +179,7 @@ public final class Cutlass {
         if (batchCount <= 0) {
             throw new TornadoRuntimeException("[ERROR] CUTLASS batched GEMM requires batchCount > 0; got " + batchCount);
         }
-        Access[] access = new Access[9];
+        var access = new Access[9];
         Arrays.fill(access, Access.READ_ONLY);
         access[7] = (beta == 0.0f) ? Access.WRITE_ONLY : Access.READ_WRITE;
         return new LibraryTaskDescriptor() //
@@ -192,7 +192,7 @@ public final class Cutlass {
     private static LibraryTaskDescriptor biasActivation(String function, int m, int n, int k, HalfFloatArray a, HalfFloatArray b, HalfFloatArray bias, HalfFloatArray d) {
         checkHalfShape(n, k);
         // params: m, n, k, a, b, bias, d - only d is written
-        Access[] access = new Access[7];
+        var access = new Access[7];
         Arrays.fill(access, Access.READ_ONLY);
         access[6] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //

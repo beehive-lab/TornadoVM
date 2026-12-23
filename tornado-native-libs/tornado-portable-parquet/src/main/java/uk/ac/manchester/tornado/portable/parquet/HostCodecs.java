@@ -47,13 +47,13 @@ final class HostCodecs implements CompressionCodecFactory {
 
     /** aircompressor: pure Java, so it is shaded and relocated with parquet-java (no JNI libraries). */
     private static byte[] airCompress(Compressor compressor, byte[] in) {
-        byte[] out = new byte[compressor.maxCompressedLength(in.length)];
+        var out = new byte[compressor.maxCompressedLength(in.length)];
         int n = compressor.compress(in, 0, in.length, out, 0, out.length);
         return java.util.Arrays.copyOf(out, n);
     }
 
     private static byte[] airDecompress(Decompressor decompressor, byte[] in, int uncompressedSize) throws IOException {
-        byte[] out = new byte[uncompressedSize];
+        var out = new byte[uncompressedSize];
         int n = decompressor.decompress(in, 0, in.length, out, 0, out.length);
         if (n != uncompressedSize) {
             throw new IOException("a page decompressed to " + n + " bytes, its header says " + uncompressedSize);
@@ -69,14 +69,14 @@ final class HostCodecs implements CompressionCodecFactory {
         return new BytesInputCompressor() {
             @Override
             public BytesInput compress(BytesInput input) throws IOException {
-                byte[] bytes = input.toByteArray();
+                var bytes = input.toByteArray();
                 return switch (codec) {
                     case UNCOMPRESSED -> BytesInput.from(bytes);
                     case SNAPPY -> BytesInput.from(airCompress(new SnappyCompressor(), bytes));
                     case ZSTD -> BytesInput.from(airCompress(new ZstdCompressor(), bytes));
                     case GZIP -> {
-                        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, bytes.length / 2));
-                        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
+                        var out = new ByteArrayOutputStream(Math.max(64, bytes.length / 2));
+                        try (var gzip = new GZIPOutputStream(out)) {
                             gzip.write(bytes);
                         }
                         yield BytesInput.from(out.toByteArray());
@@ -101,13 +101,13 @@ final class HostCodecs implements CompressionCodecFactory {
         return new BytesInputDecompressor() {
             @Override
             public BytesInput decompress(BytesInput input, int uncompressedSize) throws IOException {
-                byte[] bytes = input.toByteArray();
+                var bytes = input.toByteArray();
                 return switch (codec) {
                     case UNCOMPRESSED -> BytesInput.from(bytes);
                     case SNAPPY -> BytesInput.from(airDecompress(new SnappyDecompressor(), bytes, uncompressedSize));
                     case ZSTD -> BytesInput.from(airDecompress(new ZstdDecompressor(), bytes, uncompressedSize));
                     case GZIP -> {
-                        try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
+                        try (var gzip = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
                             yield BytesInput.from(gzip.readNBytes(uncompressedSize));
                         }
                     }
@@ -117,7 +117,7 @@ final class HostCodecs implements CompressionCodecFactory {
 
             @Override
             public void decompress(ByteBuffer input, int compressedSize, ByteBuffer output, int uncompressedSize) throws IOException {
-                byte[] bytes = new byte[compressedSize];
+                var bytes = new byte[compressedSize];
                 input.get(bytes);
                 output.put(decompress(BytesInput.from(bytes), uncompressedSize).toByteBuffer());
             }
