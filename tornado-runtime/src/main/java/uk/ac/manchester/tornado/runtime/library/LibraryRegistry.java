@@ -277,7 +277,9 @@ public final class LibraryRegistry {
      * {@code failure} (null: it did not). A pooled context whose call failed in the library or on the
      * device ({@link TornadoLibraryCallException}) is taken out of use (the handle may be left in a
      * state the next call trips over) and destroyed as soon as no plan is bound to it; any other
-     * failure leaves it in use.
+     * failure leaves it in use. A plan replayed as a CUDA graph that is bound to such a context
+     * keeps replaying the graphs it has captured, but any new library call it makes on the context
+     * fails until the plan is closed.
      */
     public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing, Throwable failure) {
         if (lease.pool == null) {
@@ -290,19 +292,13 @@ public final class LibraryRegistry {
         try {
             if (lease.pool.needsFence(lease.entry, executionPlanId, capturing)) {
                 fence = recordFence(lease.pool, lease.entry, device, executionPlanId);
-                if (lease.pool.inForeignRun(lease.entry, executionPlanId)) {
-                    // outside the pool's monitor: the call finishes before another run's work
-                    try {
-                        lease.pool.awaitOwnFence(lease.entry, fence, executionPlanId);
-                    } finally {
-                        device.releaseFence(fence);
-                        fence = null;
-                    }
-                }
             }
         } finally {
-            lease.pool.giveBack(lease.entry, executionPlanId, fence);
-            destroyBroken(lease.pool, failure);
+            try {
+                lease.pool.giveBack(lease.entry, executionPlanId, fence);
+            } finally {
+                destroyBroken(lease.pool, failure);
+            }
         }
     }
 
