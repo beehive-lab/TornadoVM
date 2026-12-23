@@ -240,12 +240,28 @@ public class OCLDeviceContext implements OCLDeviceContextInterface, DeviceBuffer
         return context.createProgramWithIL(spirvBinary, lengths, this);
     }
 
+    /**
+     * Launches a kernel. A loop without iterations has nothing to run, and before OpenCL 2.1 a global size of 0 is an
+     * error: a marker with the same wait list takes the place of the launch.
+     */
     public int enqueueNDRangeKernel(long executionPlanId, OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents) {
+        if (isEmptyRange(dim, globalWorkSize)) {
+            return enqueueMarker(executionPlanId, waitEvents);
+        }
         OCLCommandQueue commandQueue = getCommandQueue(executionPlanId);
         OCLEventPool eventPool = getOCLEventPool(executionPlanId);
         return eventPool.registerEvent(commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, eventPool.serialiseEvents(waitEvents, commandQueue)
                 ? eventPool.waitEventsBuffer
                 : null), EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue);
+    }
+
+    private static boolean isEmptyRange(int dim, long[] globalWorkSize) {
+        for (int i = 0; i < dim; i++) {
+            if (globalWorkSize[i] == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public long getPowerUsage() {

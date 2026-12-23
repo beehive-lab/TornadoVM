@@ -74,6 +74,9 @@ public class MetalContext implements MetalContextInterface {
     // creates an empty buffer on the device
     public MetalBufferResult createBuffer(long contextId, long flags, long size, long hostPointer) throws MetalException {
         var buffer = MetalObjects.createBuffer(contextId, size);
+        if (buffer.handle() == 0) {
+            throw new MetalException("newBufferWithLength returned no buffer for " + size + " bytes");
+        }
         return new MetalBufferResult(buffer.handle(), buffer.cpuAddress(), buffer.status());
     }
 
