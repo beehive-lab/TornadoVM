@@ -1018,39 +1018,15 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 executionContext.getLocalStateObject(parameter, Access.READ_ONLY).enableUnderDemand();
             }
 
-            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
-                if (!argumentsLookUp.contains(parameter)) {
-                    buffers.lock(parameter);
-                }
-            }
-
-            // Add in the list for fast arguments lookup
-            argumentsLookUp.add(parameter);
+            declareArgument(parameter, RuntimeFlags.REUSE_DEVICE_BUFFERS.get());
         }
     }
 
     @Override
     public void consumeFromDevice(String sourceTaskGraphName, Object... objects) {
         for (Object parameter : objects) {
-            unifiedMemory.refuse(parameter);
-            if (parameter == null) {
-                throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in task-graph " + executionContext.getId());
-            } else if (parameter instanceof Number) {
-                throw new TornadoRuntimeException("[ERROR] Invalid object type (Number) passed into streamIn() in task-graph " + executionContext.getId());
-            }
-
-            // the accessor is set to READ_WRITE because the object is UNDER_DEMAND
-            executionContext.getLocalStateObject(parameter, Access.READ_WRITE).setOnDevice(true);
+            consume(parameter);
             executionContext.addPersistedObject(sourceTaskGraphName, parameter);
-            executionContext.addPersistedObject(parameter);
-
-            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
-                if (!argumentsLookUp.contains(parameter)) {
-                    buffers.lock(parameter);
-                }
-            }
-
-            argumentsLookUp.add(parameter);
         }
     }
 
@@ -1074,33 +1050,30 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void consumeFromDevice(Object... objects) {
         for (Object parameter : objects) {
-            unifiedMemory.refuse(parameter);
-            if (parameter == null) {
-                throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in task-graph " + executionContext.getId());
-            } else if (parameter instanceof Number) {
-                throw new TornadoRuntimeException("[ERROR] Invalid object type (Number) passed into streamIn() in task-graph " + executionContext.getId());
-            }
-
-            // the accessor is set to READ_WRITE because the object is UNDER_DEMAND
-            executionContext.getLocalStateObject(parameter, Access.READ_WRITE).setOnDevice(true);
-            executionContext.addPersistedObject(parameter);
-
-            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
-                if (!argumentsLookUp.contains(parameter)) {
-                    buffers.lock(parameter);
-                }
-            }
-
-            argumentsLookUp.add(parameter);
+            consume(parameter);
         }
     }
 
-    private boolean isANumber(Object parameter) {
-        return parameter instanceof Number;
+    private void consume(Object parameter) {
+        unifiedMemory.refuse(parameter);
+        if (parameter == null) {
+            throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in task-graph " + executionContext.getId());
+        } else if (parameter instanceof Number) {
+            throw new TornadoRuntimeException("[ERROR] Invalid object type (Number) passed into streamIn() in task-graph " + executionContext.getId());
+        }
+
+        // the accessor is set to READ_WRITE because the object is UNDER_DEMAND
+        executionContext.getLocalStateObject(parameter, Access.READ_WRITE).setOnDevice(true);
+        executionContext.addPersistedObject(parameter);
+
+        declareArgument(parameter, RuntimeFlags.REUSE_DEVICE_BUFFERS.get());
     }
 
-    private boolean isAtomic(Object parameter) {
-        return parameter instanceof AtomicInteger;
+    /** Adds {@code object} to the declared ones; the first time, {@code keepBuffer} locks its device buffer. */
+    private void declareArgument(Object object, boolean keepBuffer) {
+        if (argumentsLookUp.add(object) && keepBuffer) {
+            buffers.lock(object);
+        }
     }
 
     @Override
@@ -1112,7 +1085,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 continue;
             }
 
-            if (isANumber(functionParameter) && !isAtomic(functionParameter)) {
+            if (functionParameter instanceof Number && !(functionParameter instanceof AtomicInteger)) {
                 throw new TornadoRuntimeException("[ERROR] Scalar value used as output. Use an array or a vector-type instead");
             }
             HostMemory.checkWritable(functionParameter);
@@ -1128,14 +1101,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 executionContext.addPersistedObject(functionParameter);
             }
 
-            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get() || mode == DataTransferMode.UNDER_DEMAND) {
-                if (!argumentsLookUp.contains(functionParameter)) {
-                    // We already set function parameter in transferToDevice
-                    buffers.lock(functionParameter);
-                }
-            }
-
-            argumentsLookUp.add(functionParameter);
+            declareArgument(functionParameter, RuntimeFlags.REUSE_DEVICE_BUFFERS.get() || mode == DataTransferMode.UNDER_DEMAND);
         }
     }
 
