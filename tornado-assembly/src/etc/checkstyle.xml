@@ -24,6 +24,11 @@
     <module name="SuppressionSingleFilter">
         <property name="message" value=".*IllegalStateException occurred while parsing file.*"/>
     </module>
+    <!-- ErrorHandling: only the code that runs inside an application, not tools, tests and examples. -->
+    <module name="SuppressionSingleFilter">
+        <property name="message" value="See docs/source/error-codes\.rst"/>
+        <property name="files" value="^(?!.*[\\/]tornado-(api|runtime|drivers|native-libs)[\\/]).*$|[\\/]tests?[\\/]|OptionsDocTool\.java$"/>
+    </module>
     <module name="TreeWalker">
         <!-- TornadoVM has no Graal or JVMCI dependency: TC is its compiler. -->
         <module name="IllegalImport">
@@ -154,6 +159,25 @@
             <property name="id" value="SharedArena"/>
             <property name="format" value="\bArena\.ofShared\("/>
             <property name="message" value="Use FFMSupport.sharedArena() instead of Arena.ofShared(): closing a shared arena fails in a native image with the Vector API"/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <!-- Error handling: applies to the modules listed in the ErrorHandling filter above. -->
+        <module name="RegexpSinglelineJava">
+            <property name="id" value="ErrorHandlingPrint"/>
+            <property name="format" value="\.printStackTrace\(\)"/>
+            <property name="message" value="Do not print an exception and carry on: throw a TornadoVM exception with this one as its cause, or log it with TornadoLogger if the program is still correct without the operation. See docs/source/error-codes.rst."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="id" value="ErrorHandlingExit"/>
+            <property name="format" value="\bSystem\.exit\("/>
+            <property name="message" value="Do not end the JVM of the application: throw a TornadoVM exception. See docs/source/error-codes.rst."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="id" value="ErrorHandlingRaw"/>
+            <property name="format" value="\bnew RuntimeException\("/>
+            <property name="message" value="Throw a TornadoVM exception (e.g. TornadoRuntimeException), which has an error code, with the original exception as its cause. See docs/source/error-codes.rst."/>
             <property name="ignoreComments" value="true"/>
         </module>
         <module name="SuppressionCommentFilter">

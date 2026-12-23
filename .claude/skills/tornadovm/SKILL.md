@@ -40,9 +40,10 @@ tornado-test uk.ac.manchester.tornado.unittests.arrays.TestArrays -V # a single 
 tornado-test 'uk.ac...TestArrays#testInitByteArray' -V               # a single method
 ```
 
-Useful flags: `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times — the flag is `--printExec`, **not** `--printExecutionTimes`), `-pk/--printKernel`, `--device s0.t0.device=0:1` (pick device), `-J/--jvm="-Dtornado.<opt>=..."` (extra JVM flags; keep the `=`; which flags exist and what they do: the `tornadovm-flags` skill), `--ea` (assertions).
+Useful flags: `--json <file>` (status, exception, error code and message of each test: read this instead of the console output), `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times — the flag is `--printExec`, **not** `--printExecutionTimes`), `-pk/--printKernel`, `--device s0.t0.device=0:1` (pick device), `-J/--jvm="-Dtornado.<opt>=..."` (extra JVM flags; keep the `=`; which flags exist and what they do: the `tornadovm-flags` skill), `--ea` (assertions).
 
 ### Adding a unit test
+- **Hard rule: write kernels with `KernelContext` and a `WorkerGrid`, never with `@Parallel` or `@Reduce`** (example in `AGENTS.md`).
 - Place it under `tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/<feature>/` (tests live in `src/main/java`, not `src/test`).
 - Class `Test<Feature> extends TornadoTestBase` (`.../unittests/common/TornadoTestBase.java`) with JUnit `@Test` methods; validate against a sequential Java reference.
 - To include it in the full "test the world" sweep, add a `TestEntry(...)` to the `__TEST_THE_WORLD__` list in `tornado-assembly/src/bin/tornado-test`. Running a single class by name needs no registration.
