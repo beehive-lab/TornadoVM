@@ -90,6 +90,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
 
     protected ExecutorFrame executionFrame;
 
+    /** Only used on the root node. */
+    private PlanLeakDetector.Watch leakWatch;
+
     /**
      * Reference to the Root of the List.
      */
@@ -144,6 +147,16 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         executionFrame = new ExecutorFrame(id);
         updateAccess(immutableTaskGraphs);
         rootNode = this;
+        // Every node of the plan refers to the executor.
+        leakWatch = PlanLeakDetector.watch(tornadoExecutor, id);
+    }
+
+    /** A further action on the plan of {@code parent}: a node of the same plan, not a plan of its own. */
+    TornadoExecutionPlan(TornadoExecutionPlan parent) {
+        parentLink = parent;
+        rootNode = parent.rootNode;
+        tornadoExecutor = parent.tornadoExecutor;
+        executionFrame = parent.executionFrame;
     }
 
     /**
@@ -971,6 +984,10 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * Releases what the plan holds on the devices: buffers, compiled kernels and command queues. The
+     * buffers of a plan that is not closed stay allocated until the JVM exits (see
+     * {@code tornado.debug.plan.leaks} to find such plans).
+     *
      * @since 1.0.4
      * 
      * @throws {@link
@@ -978,6 +995,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      */
     @Override
     public void close() throws TornadoExecutionPlanException {
+        rootNode.leakWatch.closed();
         tornadoExecutor.freeDeviceMemory();
     }
 
