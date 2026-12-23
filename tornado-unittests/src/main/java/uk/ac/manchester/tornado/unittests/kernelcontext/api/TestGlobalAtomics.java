@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.kernelcontext.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -33,16 +34,15 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * {@code KernelContext.atomicAdd} on a global (off-heap) {@link IntArray}/{@link FloatArray}
- * spanning MULTIPLE thread blocks -- distinct from {@code TestAtomicRmw}/{@code TestAtomicRmw2D},
- * whose atomics all target one shared-memory slot confined to a SINGLE work-group. Note only
- * {@code atomicAdd} has a global-array overload in {@code KernelContext} today (confirmed by
- * reading the full API surface) -- {@code atomicCAS}/{@code atomicExchange}/{@code atomicMin}/
- * {@code atomicMax} only accept the local-memory {@code int[]} form, so this test is scoped to
- * what's actually reachable rather than assuming parity with the local-memory RMW family.
+ * {@code KernelContext.atomicAdd}, {@code atomicMin} and {@code atomicGetAndAdd} on a global
+ * (off-heap) array, spanning MULTIPLE thread blocks -- distinct from {@code TestAtomicRmw}/
+ * {@code TestAtomicRmw2D}, whose atomics all target one shared-memory slot confined to a SINGLE
+ * work-group. {@code atomicCAS}, {@code atomicExchange} and {@code atomicMax} only accept the
+ * local-memory {@code int[]} form.
  * <p>
  * How to run?
  * </p>
@@ -64,6 +64,118 @@ public class TestGlobalAtomics extends TornadoTestBase {
 
     private static void globalFloatSumKernel(KernelContext ctx, FloatArray accumulator) {
         ctx.atomicAdd(accumulator, 0, 1.5f);
+    }
+
+    private static void bucketMinKernel(KernelContext ctx, IntArray in, IntArray buckets) {
+        ctx.atomicMin(buckets, ctx.globalIdx % NUM_BUCKETS, in.get(ctx.globalIdx));
+    }
+
+    /** The nearest of a bucket's items: the distance in the high word decides, the item rides along. */
+    private static void bucketNearestKernel(KernelContext ctx, IntArray distances, LongArray buckets) {
+        int item = ctx.globalIdx;
+        ctx.atomicMin(buckets, item % NUM_BUCKETS, ((long) distances.get(item) << 32) | item);
+    }
+
+    /** Scatters the items to their buckets' regions, each to a slot it claims from the bucket's counter. */
+    private static void bucketScatterKernel(KernelContext ctx, IntArray next, IntArray items) {
+        int item = ctx.globalIdx;
+        items.set(ctx.atomicGetAndAdd(next, item % NUM_BUCKETS, 1), item);
+    }
+
+    private static GridScheduler grid() {
+        WorkerGrid worker = new WorkerGrid1D(TOTAL);
+        worker.setLocalWork(THREADS, 1, 1);
+        return new GridScheduler("s0.t0", worker);
+    }
+
+    /** Values of both signs in a scrambled order: 7919 has no factor in common with 2048. */
+    private static IntArray scrambled() {
+        IntArray values = new IntArray(TOTAL);
+        for (int i = 0; i < TOTAL; i++) {
+            values.set(i, i * 7919 % TOTAL - TOTAL / 2);
+        }
+        return values;
+    }
+
+    @Test
+    public void testGlobalAtomicMinInt() throws TornadoExecutionPlanException {
+        IntArray in = scrambled();
+        IntArray buckets = new IntArray(NUM_BUCKETS);
+        buckets.init(Integer.MAX_VALUE);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, in, buckets) //
+                .task("t0", TestGlobalAtomics::bucketMinKernel, new KernelContext(), in, buckets) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, buckets);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid()).execute();
+        }
+
+        for (int b = 0; b < NUM_BUCKETS; b++) {
+            int expected = Integer.MAX_VALUE;
+            for (int i = b; i < TOTAL; i += NUM_BUCKETS) {
+                expected = Math.min(expected, in.get(i));
+            }
+            assertEquals(expected, buckets.get(b), "bucket " + b);
+        }
+    }
+
+    @Test
+    public void testGlobalAtomicMinLongKeepsPairsWhole() throws TornadoExecutionPlanException {
+        // OpenCL needs an optional extension for it (cl_khr_int64_extended_atomics), and MSL's returns no value
+        assertNotBackend(TornadoVMBackendType.OPENCL, "no 64-bit atomicMin");
+        assertNotBackend(TornadoVMBackendType.METAL, "no 64-bit atomicMin");
+
+        IntArray distances = scrambled();
+        LongArray buckets = new LongArray(NUM_BUCKETS);
+        buckets.init(Long.MAX_VALUE);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, distances, buckets) //
+                .task("t0", TestGlobalAtomics::bucketNearestKernel, new KernelContext(), distances, buckets) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, buckets);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid()).execute();
+        }
+
+        for (int b = 0; b < NUM_BUCKETS; b++) {
+            int nearest = b;
+            for (int i = b; i < TOTAL; i += NUM_BUCKETS) {
+                nearest = distances.get(i) < distances.get(nearest) ? i : nearest;
+            }
+            assertEquals(nearest, (int) buckets.get(b), "item of bucket " + b);
+            assertEquals(distances.get(nearest), (int) (buckets.get(b) >> 32), "distance of bucket " + b);
+        }
+    }
+
+    @Test
+    public void testGlobalAtomicGetAndAddClaimsEverySlotOnce() throws TornadoExecutionPlanException {
+        int perBucket = TOTAL / NUM_BUCKETS;
+        IntArray next = new IntArray(NUM_BUCKETS);
+        for (int b = 0; b < NUM_BUCKETS; b++) {
+            next.set(b, b * perBucket);
+        }
+        IntArray items = new IntArray(TOTAL);
+        items.init(-1);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, next, items) //
+                .task("t0", TestGlobalAtomics::bucketScatterKernel, new KernelContext(), next, items) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, next, items);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid()).execute();
+        }
+
+        boolean[] seen = new boolean[TOTAL];
+        for (int slot = 0; slot < TOTAL; slot++) {
+            int item = items.get(slot);
+            assertTrue(item >= 0 && !seen[item], "slot " + slot + " holds " + item);
+            seen[item] = true;
+            assertEquals(slot / perBucket, item % NUM_BUCKETS, "bucket of slot " + slot);
+        }
+        for (int b = 0; b < NUM_BUCKETS; b++) {
+            assertEquals((b + 1) * perBucket, next.get(b), "counter " + b);
+        }
     }
 
     @Test
