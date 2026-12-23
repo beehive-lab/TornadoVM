@@ -33,9 +33,6 @@ public abstract class OCLKernelScheduler {
 
     protected final OCLDeviceContext deviceContext;
 
-    protected double min;
-    protected double max;
-
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM OCL] Warning: TornadoVM changed the user-defined local size to null. Now, the OpenCL driver will select the best configuration.";
 
     protected OCLKernelScheduler(final OCLDeviceContext context) {
@@ -47,10 +44,6 @@ public abstract class OCLKernelScheduler {
     public abstract void calculateLocalWork(final TaskDataContext meta);
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
-
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
 
     public int submit(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, null, batchThreads);
