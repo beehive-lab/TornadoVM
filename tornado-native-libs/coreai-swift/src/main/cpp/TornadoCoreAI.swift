@@ -196,8 +196,25 @@ public func tornadoCoreAILoad(_ path: UnsafePointer<CChar>, _ functionName: Unsa
     default: options = .default
     }
     do {
-        let loaded = try blocking { try await AIModel(contentsOf: url, options: options) }
-        guard let function = try loaded.loadFunction(named: name) else {
+        let open = {
+            let loaded = try blocking { try await AIModel(contentsOf: url, options: options) }
+            return (loaded, try loaded.loadFunction(named: name))
+        }
+        let (loaded, found): (AIModel, InferenceFunction?)
+        do {
+            (loaded, found) = try open()
+        } catch {
+            // Core AI's cache is shared by programs with the same bundle identifier, such as the Java of every
+            // vendor, but the Neural Engine refuses an entry that a program of another signer made (macOS 27.2).
+            // Specialize the model again, for this program.
+            do {
+                try AIModelCache.default.deleteEntry(for: url, options: options)
+            } catch _ {
+                throw error
+            }
+            (loaded, found) = try open()
+        }
+        guard let function = found else {
             throw BridgeError("it has no function \(name), only \(loaded.functionNames.joined(separator: ", "))")
         }
         let m = try Model(function: function)
