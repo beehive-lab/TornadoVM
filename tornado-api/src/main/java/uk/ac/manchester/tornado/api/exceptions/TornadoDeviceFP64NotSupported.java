@@ -17,9 +17,14 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoDeviceFP64NotSupported extends RuntimeException {
+public class TornadoDeviceFP64NotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceFP64NotSupported(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.FP64_NOT_SUPPORTED.code();
     }
 }

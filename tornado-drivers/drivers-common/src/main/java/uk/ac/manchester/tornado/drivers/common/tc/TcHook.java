@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceMMANotSupported;
+import uk.ac.manchester.tornado.api.exceptions.TornadoErrorContext;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.runtime.domain.DomainTree;
 import uk.ac.manchester.tornado.runtime.domain.IntDomain;
@@ -650,15 +651,18 @@ public final class TcHook {
             return new TornadoDeviceDynamicParallelismNotSupported(text);
         }
         return switch (category) {
-            // TornadoInternalError formats its message: pass the text as an argument, not as the format.
-            case INTERNAL -> new TornadoInternalError("%s", "TC internal error (please report with the kernel): " + text);
+            case INTERNAL -> TornadoInternalError.withErrorCode(d.code(), "TC internal error (please report with the kernel): " + text);
             // Kernels the GPU cannot run as written raise an Error.
             case INVALID_KERNEL -> switch (d.code()) {
-                case "TC-E1002", "TC-E1004", "TC-E2108" -> new TornadoInternalError("%s", text);
-                default -> new TornadoBailoutRuntimeException(text);
+                case "TC-E1002", "TC-E1004", "TC-E2108" -> TornadoInternalError.withErrorCode(d.code(), text);
+                default -> bailout(d, text);
             };
-            case UNSUPPORTED, BAILOUT -> new TornadoBailoutRuntimeException(text);
+            case UNSUPPORTED, BAILOUT -> bailout(d, text);
         };
+    }
+
+    private static TornadoBailoutRuntimeException bailout(Diagnostic d, String text) {
+        return new TornadoBailoutRuntimeException(text, null, d.code(), TornadoErrorContext.UNKNOWN);
     }
 
     /** {@code [TC] cannot compile Class.method: TC-E1004 message / at File.java:49 (bci 7) / hint: ...}. */

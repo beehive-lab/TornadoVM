@@ -52,6 +52,7 @@ Beyond JIT-compiling Java bytecode to each backend, TornadoVM's runtime provides
    multi-device
    benchmarking
    flags
+   error-codes
 
 .. toctree::
    :caption: Core Programming & Unsupported Features

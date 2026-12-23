@@ -17,8 +17,13 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoInliningException extends RuntimeException {
+public class TornadoInliningException extends RuntimeException implements TornadoError {
     public TornadoInliningException(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.INLINING_FAILED.code();
     }
 }

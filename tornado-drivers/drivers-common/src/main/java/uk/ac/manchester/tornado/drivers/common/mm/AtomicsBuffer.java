@@ -18,7 +18,7 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.opencl.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,24 +28,29 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
-import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class OCLAtomicsBuffer implements XPUBuffer {
+/**
+ * The atomic integers that a kernel uses, for all backends. They are kept in the {@link AtomicsRegion} of the device, not in
+ * a buffer of their own.
+ */
+public class AtomicsBuffer implements XPUBuffer {
 
     private int[] atomicsList;
     private static final int OFFSET = 0;
-    private final OCLDeviceContext deviceContext;
+    private final DeviceBufferOperations deviceContext;
+    private final AtomicsRegion atomicsRegion;
     private long setSubRegionSize;
     private Access access;
 
-    private static final TornadoLogger logger = new TornadoLogger(OCLAtomicsBuffer.class);
+    private static final TornadoLogger logger = new TornadoLogger(AtomicsBuffer.class);
 
-    public OCLAtomicsBuffer(int[] arr, OCLDeviceContext deviceContext, Access access) {
+    public AtomicsBuffer(int[] arr, DeviceBufferOperations deviceContext, AtomicsRegion atomicsRegion, Access access) {
         this.deviceContext = deviceContext;
+        this.atomicsRegion = atomicsRegion;
         this.atomicsList = arr;
         this.access = access;
-        deviceContext.getMemoryManager().allocateAtomicRegion();
+        atomicsRegion.allocateAtomicRegion();
     }
 
     @Override
@@ -80,7 +85,7 @@ public class OCLAtomicsBuffer implements XPUBuffer {
 
     @Override
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
-        return deviceContext.readBuffer(executionPlanId, deviceContext.getMemoryManager().toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events);
+        return deviceContext.readBuffer(executionPlanId, atomicsRegion.toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events);
     }
 
     @Override
@@ -89,12 +94,12 @@ public class OCLAtomicsBuffer implements XPUBuffer {
         if (atomicsList.length == 0) {
             return null;
         }
-        return new ArrayList<>(deviceContext.enqueueWriteBuffer(executionPlanId, deviceContext.getMemoryManager().toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
+        return new ArrayList<>(deviceContext.enqueueWriteBuffer(executionPlanId, atomicsRegion.toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
     }
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
-        deviceContext.getMemoryManager().allocateAtomicRegion();
+        atomicsRegion.allocateAtomicRegion();
     }
 
     @Override

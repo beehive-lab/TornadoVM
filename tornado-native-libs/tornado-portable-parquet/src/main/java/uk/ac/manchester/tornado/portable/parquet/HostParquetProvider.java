@@ -63,7 +63,7 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
         if (!(device instanceof TornadoNativeStreamSupport)) {
             return false;
         }
-        TornadoVMBackendType backend = device.getTornadoVMBackend();
+        var backend = device.getTornadoVMBackend();
         if ((backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) || DeviceCopy.forBackend(backend) == null) {
             return false;
         }
@@ -84,7 +84,7 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
 
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
-        DeviceCopy copy = DeviceCopy.forBackend(device.getTornadoVMBackend());
+        var copy = DeviceCopy.forBackend(device.getTornadoVMBackend());
         if (copy == null) {
             throw new TornadoRuntimeException("[ERROR] tier C Parquet: no host-device copy for " + device.getTornadoVMBackend());
         }
@@ -105,10 +105,10 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
         if (invocation.isCapturing()) {
             throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDF " + functionName + " in tier C reads and writes files on the host, which a graph capture cannot record");
         }
-        TornadoNativeStreamSupport device = (TornadoNativeStreamSupport) invocation.getDevice();
+        var device = (TornadoNativeStreamSupport) invocation.getDevice();
         device.makeNativeContextCurrent();
         long stream = device.getNativeStream(invocation.getExecutionPlanId());
-        DeviceCopy copy = ((HostContext) invocation.getContext()).copy;
+        var copy = ((HostContext) invocation.getContext()).copy;
         try {
             switch (functionName) {
                 case "readParquet" -> HostReads.readParquet(copy, stream, pathOf(invocation.getArg(0)), (Integer) invocation.getArg(1), (Integer) invocation.getArg(2),
@@ -130,7 +130,7 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
                         invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), invocation.getDevicePointer(11),
                         (Integer) invocation.getArg(12), (Integer) invocation.getArg(13), null);
                 case "writeParquetColumnsWithStrings" -> {
-                    long[] settings = (long[]) invocation.getArg(16);
+                    var settings = (long[]) invocation.getArg(16);
                     HostWrites.write(copy, stream, pathOf(invocation.getArg(0)), pathOf(invocation.getArg(1)), (int[]) invocation.getArg(2), (int[]) invocation.getArg(3),
                             (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], invocation.getDevicePointer(6), (Long) invocation.getArg(7),
                             invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), invocation.getDevicePointer(11), (int) settings[0],

@@ -730,12 +730,12 @@ public final class HIPDriverAPI {
      * the versioned {@code hipGetDevicePropertiesR0600}, whose layout is fixed by that version.
      */
     public static String gcnArchName(int device) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment properties = arena.allocate(DEVICE_PROP_R0600_BYTES, 8);
+        try (var arena = Arena.ofConfined()) {
+            var properties = arena.allocate(DEVICE_PROP_R0600_BYTES, 8);
             if (hipGetDeviceProperties(properties, device) != HIP_SUCCESS) {
                 return "";
             }
-            String name = FFMSupport.readCString(properties.asSlice(DEVICE_PROP_R0600_GCN_ARCH_NAME, GCN_ARCH_NAME_BYTES), GCN_ARCH_NAME_BYTES);
+            var name = FFMSupport.readCString(properties.asSlice(DEVICE_PROP_R0600_GCN_ARCH_NAME, GCN_ARCH_NAME_BYTES), GCN_ARCH_NAME_BYTES);
             int colon = name.indexOf(':');
             return colon < 0 ? name.trim() : name.substring(0, colon).trim();
         }
@@ -743,7 +743,7 @@ public final class HIPDriverAPI {
 
     /** The {@code hipError*} name for a hipError_t, or the bare number when the runtime has none. */
     public static String errorName(int result) {
-        String name = readStatic(HIP_GET_ERROR_NAME, result);
+        var name = readStatic(HIP_GET_ERROR_NAME, result);
         return name == null ? Integer.toString(result) : name;
     }
 
@@ -757,7 +757,7 @@ public final class HIPDriverAPI {
             return null;
         }
         try {
-            MemorySegment text = (MemorySegment) handle.invokeExact(result);
+            var text = (MemorySegment) handle.invokeExact(result);
             return FFMSupport.readCString(text);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -769,8 +769,8 @@ public final class HIPDriverAPI {
      * name and numeric code, and the runtime's own description of it.
      */
     public static String describe(String call, int result) {
-        StringBuilder message = new StringBuilder(call).append(" failed: ").append(errorName(result)).append(" (").append(result).append(")");
-        String text = errorString(result);
+        var message = new StringBuilder(call).append(" failed: ").append(errorName(result)).append(" (").append(result).append(")");
+        var text = errorString(result);
         if (text != null) {
             message.append(" - ").append(text);
         }

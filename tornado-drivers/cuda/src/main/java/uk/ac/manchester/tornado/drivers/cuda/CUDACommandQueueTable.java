@@ -37,7 +37,7 @@ public class CUDACommandQueueTable {
 
     public CUDACommandQueue get(CUDATargetDevice device, CUDAContext context) {
         if (!deviceCommandMap.containsKey(device)) {
-            ThreadCommandQueueTable table = new ThreadCommandQueueTable();
+            var table = new ThreadCommandQueueTable();
             table.get(Thread.currentThread().threadId(), device, context);
             deviceCommandMap.put(device, table);
         }
@@ -50,7 +50,7 @@ public class CUDACommandQueueTable {
      * it; releasing only the caller's queue leaked the CUDA stream of every other thread.
      */
     public void cleanup(CUDATargetDevice device) {
-        ThreadCommandQueueTable table = deviceCommandMap.remove(device);
+        var table = deviceCommandMap.remove(device);
         if (table != null) {
             table.cleanupAll();
         }
@@ -77,7 +77,7 @@ public class CUDACommandQueueTable {
                 } catch (CUDAException e) {
                     throw new TornadoRuntimeException(e);
                 }
-                CUDACommandQueue commandQueue = new CUDACommandQueue(commandQueuePtr, commandProperties, deviceVersion);
+                var commandQueue = new CUDACommandQueue(commandQueuePtr, commandProperties, deviceVersion);
                 commandQueueMap.put(threadId, commandQueue);
             }
             return commandQueueMap.get(threadId);
@@ -85,13 +85,13 @@ public class CUDACommandQueueTable {
 
         public void cleanup(long threadId) {
             if (commandQueueMap.containsKey(threadId)) {
-                CUDACommandQueue queue = commandQueueMap.remove(threadId);
+                var queue = commandQueueMap.remove(threadId);
                 queue.cleanup();
             }
         }
 
         public void cleanupAll() {
-            for (Long threadId : Set.copyOf(commandQueueMap.keySet())) {
+            for (var threadId : Set.copyOf(commandQueueMap.keySet())) {
                 cleanup(threadId);
             }
         }

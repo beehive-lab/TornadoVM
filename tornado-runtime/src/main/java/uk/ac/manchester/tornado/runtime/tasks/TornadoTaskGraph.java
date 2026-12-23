@@ -150,7 +150,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             + "Prefer the Metal backend for absolute or cross-backend timing on Apple Silicon." + RESET;
     private static boolean appleOpenCLProfilerWarningShown = false;
 
-    private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
+    private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)\\s*(MB|GB)", Pattern.CASE_INSENSITIVE);
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
     private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
     /** Task-graph runs that left the device running for the execution plan to wait once ({@link #getDeferredWaitRunCount()}). */
@@ -275,37 +275,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     static void performStreamInObject(TaskGraph task, List<Object> inputObjects, final int dataTransferMode) {
-        int numObjectsCopyIn = inputObjects.size();
-        switch (numObjectsCopyIn) {
-            case 0 -> {
-            }
-            case 1 -> task.transferToDevice(dataTransferMode, inputObjects.getFirst());
-            case 2 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1));
-            case 3 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2));
-            case 4 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3));
-            case 5 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4));
-            case 6 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5));
-            case 7 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5), inputObjects
-                    .get(6));
-            case 8 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5), inputObjects
-                    .get(6), inputObjects.get(7));
-            case 9 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5), inputObjects
-                    .get(6), inputObjects.get(7), inputObjects.get(8));
-            case 10 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9));
-            case 11 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9), inputObjects.get(10));
-            case 12 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9), inputObjects.get(10), inputObjects.get(11));
-            case 13 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9), inputObjects.get(10), inputObjects.get(11), inputObjects.get(12));
-            case 14 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9), inputObjects.get(10), inputObjects.get(11), inputObjects.get(12), inputObjects.get(13));
-            case 15 -> task.transferToDevice(dataTransferMode, inputObjects.get(0), inputObjects.get(1), inputObjects.get(2), inputObjects.get(3), inputObjects.get(4), inputObjects.get(5),
-                    inputObjects.get(6), inputObjects.get(7), inputObjects.get(8), inputObjects.get(9), inputObjects.get(10), inputObjects.get(11), inputObjects.get(12), inputObjects.get(13),
-                    inputObjects.get(14));
-            default -> System.out.println("COPY-IN Not supported yet: " + numObjectsCopyIn);
-        }
+        task.transferToDevice(dataTransferMode, inputObjects.toArray());
     }
 
     static void performStreamOutThreads(final int mode, TaskGraph task, Object outputObject) {
@@ -313,35 +283,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     static void performStreamOutThreads(final int mode, TaskGraph task, List<Object> outputArrays) {
-        int numObjectsCopyOut = outputArrays.size();
-        switch (numObjectsCopyOut) {
-            case 0 -> {
-            }
-            case 1 -> task.transferToHost(mode, outputArrays.getFirst());
-            case 2 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1));
-            case 3 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2));
-            case 4 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3));
-            case 5 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4));
-            case 6 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5));
-            case 7 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6));
-            case 8 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7));
-            case 9 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8));
-            case 10 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9));
-            case 11 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9), outputArrays.get(10));
-            case 12 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9), outputArrays.get(10), outputArrays.get(11));
-            case 13 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9), outputArrays.get(10), outputArrays.get(11), outputArrays.get(12));
-            case 14 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9), outputArrays.get(10), outputArrays.get(11), outputArrays.get(12), outputArrays.get(13));
-            case 15 -> task.transferToHost(mode, outputArrays.get(0), outputArrays.get(1), outputArrays.get(2), outputArrays.get(3), outputArrays.get(4), outputArrays.get(5), outputArrays.get(6),
-                    outputArrays.get(7), outputArrays.get(8), outputArrays.get(9), outputArrays.get(10), outputArrays.get(11), outputArrays.get(12), outputArrays.get(13), outputArrays.get(14));
-            default -> System.out.println("COPY-OUT Not supported yet: " + numObjectsCopyOut);
-        }
+        task.transferToHost(mode, outputArrays.toArray());
     }
 
     @Override
@@ -630,8 +572,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         HashMap<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
 
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamInObject = inputStreamObject.getObject();
+            if (inputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamInObject = inputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamInObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamInObject, currentAccess, Access.READ_WRITE);
@@ -640,8 +582,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
+            if (outputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamOutObject = outputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamOutObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
@@ -650,8 +592,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
+            if (outputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamOutObject = outputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamOutObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
@@ -1283,10 +1225,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (RuntimeFlags.RECOVER_BAILOUT.get()) {
                 deoptimiseToSequentialJava(e);
             } else {
-                if (DebugFlags.DEBUG.get()) {
-                    e.printStackTrace();
-                }
-                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage());
+                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage(), e);
             }
         }
 
@@ -1344,8 +1283,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (!(object instanceof TornadoNativeArray)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports TornadoNativeArray inputs");
             }
-            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object == object)
-                    || outputModeObjects.stream().anyMatch(output -> output.object == object);
+            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object() == object)
+                    || outputModeObjects.stream().anyMatch(output -> output.object() == object);
             LocalObjectState state = executionContext.getLocalStateObject(object, Access.READ_ONLY);
             if (transferred || state.isOnDevice() || executionContext.getPersistedObjects().contains(object)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory conflicts with transfers and device-buffer sharing");
@@ -1690,10 +1629,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         if (objectAccessByIdentity == null || objectAccessInputs != inputModesObjects.size() || objectAccessOutputs != outputModeObjects.size()) {
             IdentityHashMap<Object, Access> map = new IdentityHashMap<>();
             for (StreamingObject inputStreamObject : inputModesObjects) {
-                map.put(inputStreamObject.object, Access.READ_ONLY);
+                map.put(inputStreamObject.object(), Access.READ_ONLY);
             }
             for (StreamingObject outputStreamObject : outputModeObjects) {
-                map.merge(outputStreamObject.object, Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
+                map.merge(outputStreamObject.object(), Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
             }
             objectAccessByIdentity = map;
             objectAccessInputs = inputModesObjects.size();
@@ -1711,13 +1650,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         boolean isRead = false;
         boolean isWrite = false;
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.object.equals(object)) {
+            if (inputStreamObject.object().equals(object)) {
                 isRead = true;
             }
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.object.equals(object)) {
+            if (outputStreamObject.object().equals(object)) {
                 isWrite = true;
             }
         }
@@ -1766,20 +1705,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (streamOutObjects.contains(inputStreamObject.object)) {
+            if (streamOutObjects.contains(inputStreamObject.object())) {
                 // READ-WRITE
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_WRITE);
+                freeDeviceMemoryObject(inputStreamObject.object(), Access.READ_WRITE);
             } else {
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_ONLY);
+                freeDeviceMemoryObject(inputStreamObject.object(), Access.READ_ONLY);
             }
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (streamInObjects.contains(outputStreamObject.object)) {
+            if (streamInObjects.contains(outputStreamObject.object())) {
                 // READ-WRITE
-                freeDeviceMemoryObject(outputStreamObject.object, Access.READ_WRITE);
+                freeDeviceMemoryObject(outputStreamObject.object(), Access.READ_WRITE);
             } else {
-                freeDeviceMemoryObject(outputStreamObject.object, Access.WRITE_ONLY);
+                freeDeviceMemoryObject(outputStreamObject.object(), Access.WRITE_ONLY);
             }
         }
     }
@@ -1956,7 +1895,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private boolean copyUnderDemand(Object object) {
         for (StreamingObject outputObject : outputModeObjects) {
-            if (outputObject.getObject().equals(object) && outputObject.getMode() == DataTransferMode.UNDER_DEMAND) {
+            if (outputObject.object().equals(object) && outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
                 return true;
             }
         }
@@ -2650,20 +2589,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         executionContext.setExecutionPlanMemoryLimit(TornadoExecutionContext.INIT_VALUE);
     }
 
-    private long parseSizeToBytes(String sizeStr) {
-        Matcher matcher = SIZE_PATTERN.matcher(sizeStr);
-        if (!matcher.find()) {
-            throw new IllegalArgumentException("Invalid size format");
+    /**
+     * Parses a memory size such as {@code 512MB} or {@code 1 GB}: a whole number and a decimal unit, in any case.
+     */
+    static long parseSizeToBytes(String size) {
+        Matcher matcher = SIZE_PATTERN.matcher(size.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid memory size \"" + size + "\": expected a whole number followed by MB or GB, e.g. \"512MB\" or \"1GB\"");
         }
-
-        long value = Long.parseLong(matcher.group(1));
-        String units = matcher.group(2).toUpperCase();
-
-        return switch (Objects.requireNonNull(units)) {
-            case "MB" -> value * 1_000_000;
-            case "GB" -> value * 1_000_000_000;
-            default -> throw new TornadoRuntimeException("Units not supported: " + units);
-        };
+        long bytesPerUnit = matcher.group(2).equalsIgnoreCase("GB") ? 1_000_000_000L : 1_000_000L;
+        try {
+            return Math.multiplyExact(Long.parseLong(matcher.group(1)), bytesPerUnit);
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Memory size \"" + size + "\" is too large", e);
+        }
     }
 
     @Override

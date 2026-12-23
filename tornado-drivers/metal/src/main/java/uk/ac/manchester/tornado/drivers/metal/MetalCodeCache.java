@@ -228,13 +228,13 @@ public class MetalCodeCache {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(log.getBytes());
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
         file = new File(outDir + "/" + identifier + METAL_SOURCE_SUFFIX);
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(source);
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
     }
 
@@ -257,7 +257,7 @@ public class MetalCodeCache {
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(source);
             } catch (IOException e) {
-                logger.error("unable to dump source: ", e.getMessage());
+                logger.error("unable to dump source: %s", e.getMessage());
             }
         }
 
@@ -309,10 +309,6 @@ public class MetalCodeCache {
 
         if (PRINT_LOAD_TIME) {
             System.out.println("Binary load time: " + (afterLoad - beforeLoad) + (ProfilerFlags.TIME_IN_NANOSECONDS.get() ? " ns" : " ms") + "\n");
-        }
-
-        if (program == null) {
-            throw new MetalException("unable to load binary for " + entryPoint);
         }
 
         program.build("");

@@ -184,7 +184,7 @@ public final class Nccl {
         access.add(Access.READ_ONLY);
         access.add(Access.READ_ONLY);
         // Per operation: kind, a, b, data type, count, then its buffers.
-        for (NcclGroup.Operation operation : group.operations()) {
+        for (var operation : group.operations()) {
             parameters.add(operation.kind().ordinal());
             parameters.add(operation.a());
             parameters.add(operation.b());
@@ -233,7 +233,7 @@ public final class Nccl {
     /** Checks that {@code larger} has the type of {@code smaller} and {@code factor} times its elements. */
     static void requireSameShape(TornadoNativeArray larger, TornadoNativeArray smaller, int factor, String function) {
         if (larger.getClass() != smaller.getClass()) {
-            String types = larger.getClass().getSimpleName() + " and " + smaller.getClass().getSimpleName();
+            var types = larger.getClass().getSimpleName() + " and " + smaller.getClass().getSimpleName();
             throw new TornadoRuntimeException("[ERROR] NCCL " + function + ": buffers must have the same type (" + types + ")");
         }
         if ((long) larger.getSize() != (long) smaller.getSize() * factor) {

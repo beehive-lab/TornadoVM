@@ -111,7 +111,7 @@ public class MetalPlatform implements TornadoPlatformInterface {
             long contextPtr = metalCreateContext(metalPlatformPtr, deviceIds.array());
             contextObject = new MetalContext(this, contextPtr, devices);
         } catch (MetalException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return contextObject;
     }

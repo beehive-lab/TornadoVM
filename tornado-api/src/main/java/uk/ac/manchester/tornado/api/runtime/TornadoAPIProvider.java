@@ -19,7 +19,6 @@ package uk.ac.manchester.tornado.api.runtime;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 
 import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.TornadoSetting;
@@ -37,7 +36,7 @@ public class TornadoAPIProvider {
     public static TornadoTaskGraphInterface loadScheduleRuntime(String name) {
         TornadoTaskGraphInterface taskGraphImpl;
         try {
-            String tornadoAPIImplementation = RuntimeFlags.API_IMPLEMENTATION.get();
+            var tornadoAPIImplementation = RuntimeFlags.API_IMPLEMENTATION.get();
             Class<?> klass = Class.forName(tornadoAPIImplementation);
             Constructor<?> constructor = klass.getConstructor(String.class);
             taskGraphImpl = (TornadoTaskGraphInterface) constructor.newInstance(name);
@@ -50,9 +49,9 @@ public class TornadoAPIProvider {
     public static TornadoRuntime loadTornadoRuntimeImpl() {
         TornadoRuntime runtime;
         try {
-            String tornadoRuntimeImplementation = RuntimeFlags.RUNTIME_IMPLEMENTATION.get();
+            var tornadoRuntimeImplementation = RuntimeFlags.RUNTIME_IMPLEMENTATION.get();
             Class<?> klass = Class.forName(tornadoRuntimeImplementation);
-            Method method = klass.getDeclaredMethod("getTornadoRuntime");
+            var method = klass.getDeclaredMethod("getTornadoRuntime");
             runtime = (TornadoRuntime) method.invoke(null);
         } catch (ClassNotFoundException | IllegalAccessException | NoSuchMethodException | SecurityException | IllegalArgumentException | InvocationTargetException e) {
             throw new TornadoAPIException("[ERROR] Tornado Runtime Implementation class not found", e);
@@ -63,7 +62,7 @@ public class TornadoAPIProvider {
     public static TornadoSetting loadTornadoImpl() {
         TornadoSetting tornado;
         try {
-            String tornadoImplementation = RuntimeFlags.SETTINGS_IMPLEMENTATION.get();
+            var tornadoImplementation = RuntimeFlags.SETTINGS_IMPLEMENTATION.get();
             Class<?> klass = Class.forName(tornadoImplementation);
             Constructor<?> constructor = klass.getConstructor();
             tornado = (TornadoSetting) constructor.newInstance();

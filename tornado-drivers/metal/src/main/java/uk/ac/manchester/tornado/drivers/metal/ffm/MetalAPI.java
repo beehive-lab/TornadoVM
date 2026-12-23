@@ -165,7 +165,7 @@ public final class MetalAPI {
      */
     public static MemorySegment deviceMaxThreadsPerThreadgroup(Arena arena, long device) {
         try {
-            MethodHandle handle = Handles.SIZE_LONG_LONG_STRET;
+            var handle = Handles.SIZE_LONG_LONG_STRET;
             return (MemorySegment) handle.invoke(arena, device, ObjCRuntime.sel("maxThreadsPerThreadgroup"));
         } catch (Throwable t) {
             throw rethrow(t);
@@ -204,7 +204,7 @@ public final class MetalAPI {
      */
     public static long newBufferWithBytes(long device, MemorySegment bytes, long length, long options) {
         try {
-            MethodHandle handle = Handles.LONG_LONG_LONG_POINTER_LONG_LONG;
+            var handle = Handles.LONG_LONG_LONG_POINTER_LONG_LONG;
             return (long) handle.invokeExact(device, ObjCRuntime.sel("newBufferWithBytes:length:options:"), bytes, length, options);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -248,7 +248,7 @@ public final class MetalAPI {
      */
     public static long newLibraryWithSource(long device, long sourceNSString, long options, MemorySegment error) {
         try {
-            MethodHandle handle = Handles.LONG_LONG_LONG_LONG_LONG_POINTER;
+            var handle = Handles.LONG_LONG_LONG_LONG_LONG_POINTER;
             return (long) handle.invokeExact(device, ObjCRuntime.sel("newLibraryWithSource:options:error:"), sourceNSString, options, error);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -262,7 +262,7 @@ public final class MetalAPI {
      */
     public static long newLibraryWithData(long device, long data, MemorySegment error) {
         try {
-            MethodHandle handle = Handles.LONG_LONG_LONG_LONG_POINTER;
+            var handle = Handles.LONG_LONG_LONG_LONG_POINTER;
             return (long) handle.invokeExact(device, ObjCRuntime.sel("newLibraryWithData:error:"), data, error);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -277,7 +277,7 @@ public final class MetalAPI {
     /** {@code -[MTLDevice newComputePipelineStateWithFunction:error:]}. Owned by the caller. */
     public static long newComputePipelineStateWithFunction(long device, long function, MemorySegment error) {
         try {
-            MethodHandle handle = Handles.LONG_LONG_LONG_LONG_POINTER;
+            var handle = Handles.LONG_LONG_LONG_LONG_POINTER;
             return (long) handle.invokeExact(device, ObjCRuntime.sel("newComputePipelineStateWithFunction:error:"), function, error);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -292,7 +292,7 @@ public final class MetalAPI {
      */
     public static long newComputePipelineStateWithFunctionReflection(long device, long function, long options, MemorySegment reflection, MemorySegment error) {
         try {
-            MethodHandle handle = Handles.LONG_LONG_LONG_LONG_LONG_POINTER_POINTER;
+            var handle = Handles.LONG_LONG_LONG_LONG_LONG_POINTER_POINTER;
             return (long) handle.invokeExact(device, ObjCRuntime.sel("newComputePipelineStateWithFunction:options:reflection:error:"), function, options, reflection, error);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -376,7 +376,7 @@ public final class MetalAPI {
     /** {@code -[MTLComputeCommandEncoder setBuffer:offset:atIndex:]}. */
     public static void setBuffer(long encoder, long buffer, long offset, long index) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_LONG_LONG_LONG;
+            var handle = Handles.VOID_LONG_LONG_LONG_LONG_LONG;
             handle.invokeExact(encoder, ObjCRuntime.sel("setBuffer:offset:atIndex:"), buffer, offset, index);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -386,7 +386,7 @@ public final class MetalAPI {
     /** {@code -[MTLComputeCommandEncoder setBytes:length:atIndex:]}, for small by-value arguments. */
     public static void setBytes(long encoder, MemorySegment bytes, long length, long index) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_POINTER_LONG_LONG;
+            var handle = Handles.VOID_LONG_LONG_POINTER_LONG_LONG;
             handle.invokeExact(encoder, ObjCRuntime.sel("setBytes:length:atIndex:"), bytes, length, index);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -396,7 +396,7 @@ public final class MetalAPI {
     /** {@code -[MTLComputeCommandEncoder setThreadgroupMemoryLength:atIndex:]}. */
     public static void setThreadgroupMemoryLength(long encoder, long length, long index) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_LONG_LONG;
+            var handle = Handles.VOID_LONG_LONG_LONG_LONG;
             handle.invokeExact(encoder, ObjCRuntime.sel("setThreadgroupMemoryLength:atIndex:"), length, index);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -414,7 +414,7 @@ public final class MetalAPI {
      */
     public static void dispatchThreadgroups(long encoder, MemorySegment threadgroupsPerGrid, MemorySegment threadsPerThreadgroup) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_SIZE_SIZE;
+            var handle = Handles.VOID_LONG_LONG_SIZE_SIZE;
             handle.invokeExact(encoder, ObjCRuntime.sel("dispatchThreadgroups:threadsPerThreadgroup:"), threadgroupsPerGrid, threadsPerThreadgroup);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -430,7 +430,7 @@ public final class MetalAPI {
      */
     public static void dispatchThreads(long encoder, MemorySegment threadsPerGrid, MemorySegment threadsPerThreadgroup) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_SIZE_SIZE;
+            var handle = Handles.VOID_LONG_LONG_SIZE_SIZE;
             handle.invokeExact(encoder, ObjCRuntime.sel("dispatchThreads:threadsPerThreadgroup:"), threadsPerGrid, threadsPerThreadgroup);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -440,7 +440,7 @@ public final class MetalAPI {
     /** {@code -[MTLBlitCommandEncoder copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:]}. */
     public static void blitCopy(long encoder, long source, long sourceOffset, long destination, long destinationOffset, long size) {
         try {
-            MethodHandle handle = Handles.VOID_LONG_LONG_LONG_LONG_LONG_LONG_LONG;
+            var handle = Handles.VOID_LONG_LONG_LONG_LONG_LONG_LONG_LONG;
             handle.invokeExact(encoder, ObjCRuntime.sel("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), source, sourceOffset, destination, destinationOffset, size);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -522,7 +522,7 @@ public final class MetalAPI {
             return 0.0d;
         }
         try {
-            MethodHandle handle = Handles.DOUBLE_LONG_LONG;
+            var handle = Handles.DOUBLE_LONG_LONG;
             return (double) handle.invokeExact(receiver, ObjCRuntime.sel(selector));
         } catch (Throwable t) {
             throw rethrow(t);

@@ -24,7 +24,6 @@ package uk.ac.manchester.tornado.drivers;
 import java.util.Arrays;
 import java.util.HashMap;
 
-import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.utils.ColoursTerminal;
@@ -68,14 +67,14 @@ public class TornadoDeviceQuery {
             verboseFlag = args[0];
         }
 
-        StringBuilder deviceInfoBuffer = new StringBuilder().append("\n");
+        var deviceInfoBuffer = new StringBuilder().append("\n");
         final int numDrivers = TornadoRuntimeProvider.getTornadoRuntime().getNumBackends();
         deviceInfoBuffer.append("Number of Tornado drivers: " + numDrivers + "\n");
 
         for (int driverIndex = 0; driverIndex < numDrivers; driverIndex++) {
-            final TornadoBackend driver = TornadoRuntimeProvider.getTornadoRuntime().getBackend(driverIndex);
-            TornadoVMBackendType backendType = TornadoRuntimeProvider.getTornadoRuntime().getBackendType(driverIndex);
-            String colour = colourMapping.getOrDefault(backendType, "");
+            final var driver = TornadoRuntimeProvider.getTornadoRuntime().getBackend(driverIndex);
+            var backendType = TornadoRuntimeProvider.getTornadoRuntime().getBackendType(driverIndex);
+            var colour = colourMapping.getOrDefault(backendType, "");
             final int numDevices = driver.getNumDevices();
             deviceInfoBuffer.append("Driver: " + colour + driver.getName() + ColoursTerminal.RESET + "\n");
             deviceInfoBuffer.append("  Total number of " + driver.getName() + " devices  : " + numDevices + "\n");

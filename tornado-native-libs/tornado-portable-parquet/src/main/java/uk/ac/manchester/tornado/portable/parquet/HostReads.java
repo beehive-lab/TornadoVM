@@ -43,13 +43,13 @@ final class HostReads {
 
     /** {@code array} in host memory of {@code arena} (Arena.allocateFrom is JDK 22+). */
     private static MemorySegment stage(Arena arena, int[] array) {
-        MemorySegment segment = arena.allocate(Math.max(1L, (long) array.length * Integer.BYTES), 8);
+        var segment = arena.allocate(Math.max(1L, (long) array.length * Integer.BYTES), 8);
         MemorySegment.copy(array, 0, segment, ValueLayout.JAVA_INT, 0, array.length);
         return segment;
     }
 
     private static MemorySegment stage(Arena arena, byte[] array) {
-        MemorySegment segment = arena.allocate(Math.max(1L, array.length), 8);
+        var segment = arena.allocate(Math.max(1L, array.length), 8);
         MemorySegment.copy(array, 0, segment, ValueLayout.JAVA_BYTE, 0, array.length);
         return segment;
     }
@@ -64,7 +64,7 @@ final class HostReads {
         if (intColumn < 0 && doubleCount == 0) {
             throw new Refusal(5, "readParquet: no columns requested");
         }
-        List<String> schema = HostColumns.schemaNames(path);
+        var schema = HostColumns.schemaNames(path);
         List<String> names = new ArrayList<>();
         if (intColumn >= 0) {
             if (intColumn >= schema.size()) {
@@ -79,23 +79,23 @@ final class HostReads {
             }
             names.add(schema.get(index));
         }
-        Column[] table = HostColumns.read(List.of(path), rowGroupStart, rowGroupCount, names, "readParquet");
+        var table = HostColumns.read(List.of(path), rowGroupStart, rowGroupCount, names, "readParquet");
         int read = table.length == 0 ? 0 : table[0].rows;
         if (read != rows) {
             throw new Refusal(7, "readParquet: file gave " + read + " rows where the caller sized for " + rows);
         }
-        try (Staging staging = new Staging(copy, stream)) {
-            Arena arena = staging.arena;
+        try (var staging = new Staging(copy, stream)) {
+            var arena = staging.arena;
             int column = 0;
             if (intColumn >= 0) {
-                Column key = table[column++];
+                var key = table[column++];
                 if (key.type != TypeId.INT32) {
                     throw new Refusal(8, "readParquet: key column is not INT32");
                 }
                 if (key.nulls != 0) {
                     throw new Refusal(9, "readParquet: key column contains nulls; declare it NOT NULL or use a provider that reads validity masks");
                 }
-                MemorySegment staged = arena.allocate(rows * Integer.BYTES, 8);
+                var staged = arena.allocate(rows * Integer.BYTES, 8);
                 for (int i = 0; i < rows; i++) {
                     staged.setAtIndex(ValueLayout.JAVA_INT, i, (int) key.longs[i]);
                 }
@@ -103,7 +103,7 @@ final class HostReads {
             }
             boolean narrow = valueWidth == 4;
             for (int c = 0; c < doubleCount; c++) {
-                Column value = table[column++];
+                var value = table[column++];
                 if (value.type != (narrow ? TypeId.FLOAT32 : TypeId.FLOAT64)) {
                     throw new Refusal(8, "readParquet: value column " + c + " is not " + (narrow ? "FP32" : "FP64")
                             + "; the file's column and the buffer the caller sized must agree, and this reader does not cast between them");
@@ -111,7 +111,7 @@ final class HostReads {
                 if (value.nulls != 0) {
                     throw new Refusal(9, "readParquet: value column " + c + " contains nulls; declare it NOT NULL or use a provider that reads validity masks");
                 }
-                MemorySegment staged = arena.allocate(rows * valueWidth, 8);
+                var staged = arena.allocate(rows * valueWidth, 8);
                 for (int i = 0; i < rows; i++) {
                     if (narrow) {
                         staged.setAtIndex(ValueLayout.JAVA_FLOAT, i, (float) value.doubles[i]);
@@ -127,11 +127,11 @@ final class HostReads {
     /** {@code tornado_cudf_read_parquet_strings}: one STRING column, no nulls; returns the byte count. */
     static long readParquetStrings(DeviceCopy copy, long stream, String path, int rowGroupStart, int rowGroupCount, int column, long rows, long outOffsets, long outChars,
             long charsCapacity) throws IOException {
-        List<String> schema = HostColumns.schemaNames(path);
+        var schema = HostColumns.schemaNames(path);
         if (column < 0 || column >= schema.size()) {
             throw new Refusal(6, "readParquetStrings: column " + column + " is beyond the file's " + schema.size() + " columns");
         }
-        Column col = HostColumns.read(List.of(path), rowGroupStart, rowGroupCount, List.of(schema.get(column)), "readParquetStrings")[0];
+        var col = HostColumns.read(List.of(path), rowGroupStart, rowGroupCount, List.of(schema.get(column)), "readParquetStrings")[0];
         if (col.rows != rows) {
             throw new Refusal(7, "readParquetStrings: file gave " + col.rows + " rows where the caller sized for " + rows);
         }
@@ -145,8 +145,8 @@ final class HostReads {
         if (bytes > charsCapacity) {
             throw new Refusal(6, "readParquetStrings: the column decodes to " + bytes + " bytes and the caller sized " + charsCapacity);
         }
-        try (Staging staging = new Staging(copy, stream)) {
-            Arena arena = staging.arena;
+        try (var staging = new Staging(copy, stream)) {
+            var arena = staging.arena;
             copy.toDevice(stream, outOffsets, stage(arena, col.offsets), (rows + 1) * Integer.BYTES);
             if (bytes > 0) {
                 copy.toDevice(stream, outChars, stage(arena, col.chars), bytes);
@@ -167,14 +167,14 @@ final class HostReads {
         if (rows < 0 || rows > stride) {
             throw new Refusal(5, "readParquetColumns: " + rows + " rows do not fit a stride of " + stride);
         }
-        List<String> paths = HostColumns.paths(path);
+        var paths = HostColumns.paths(path);
         if (paths.isEmpty()) {
             throw new Refusal(5, "readParquetColumns: no path");
         }
         if (paths.size() > 1 && rowGroupCount > 0) {
             throw new Refusal(5, "readParquetColumns: a row-group range applies to one file, not to " + paths.size());
         }
-        List<String> schema = HostColumns.schemaNames(paths.get(0));
+        var schema = HostColumns.schemaNames(paths.get(0));
         List<String> names = new ArrayList<>();
         for (int c = 0; c < columns.length; c++) {
             if (columns[c] == -1) {
@@ -191,7 +191,7 @@ final class HostReads {
             }
             names.add(schema.get(columns[c]));
         }
-        Column[] table = new Column[0];
+        var table = new Column[0];
         if (!names.isEmpty()) {
             table = HostColumns.read(paths, rowGroupStart, rowGroupCount, names, "readParquetColumns");
             if (table[0].rows != rows) {
@@ -202,8 +202,8 @@ final class HostReads {
         int[] slot = { 0, 0, 0 };
         int next = 0;
         int n = (int) rows;
-        try (Staging staging = new Staging(copy, stream)) {
-            Arena arena = staging.arena;
+        try (var staging = new Staging(copy, stream)) {
+            var arena = staging.arena;
             for (int c = 0; c < columns.length; c++) {
                 if (columns[c] == -1) {
                     int kind = kinds[c] == 3 ? 2 : kinds[c] == 4 ? 1 : kinds[c];
@@ -214,13 +214,13 @@ final class HostReads {
                     slot[kind]++;
                     continue;
                 }
-                Column col = table[next];
-                String name = names.get(next);
+                var col = table[next];
+                var name = names.get(next);
                 next++;
                 boolean widenFloat = kinds[c] == 3;
                 boolean decimal = kinds[c] == 4;
                 int kind = widenFloat ? 2 : decimal ? 1 : kinds[c];
-                TypeId id = col.type;
+                var id = col.type;
                 boolean narrowInt = !decimal && (id == TypeId.INT8 || id == TypeId.INT16);
                 boolean accepted = switch (kind) {
                     case 0 -> id == TypeId.INT32 || id == TypeId.TIMESTAMP_DAYS || narrowInt;
@@ -237,7 +237,7 @@ final class HostReads {
                     throw new Refusal(9, "readParquetColumns: column " + columns[c] + " (" + name + ") contains nulls and validity was not requested");
                 }
                 if (rows > 0) {
-                    MemorySegment staged = arena.allocate(rows * WIDTH[kind], 8);
+                    var staged = arena.allocate(rows * WIDTH[kind], 8);
                     for (int i = 0; i < n; i++) {
                         switch (kind) {
                             case 0 -> staged.setAtIndex(ValueLayout.JAVA_INT, i, (int) col.longs[i]);
@@ -267,11 +267,11 @@ final class HostReads {
         if (rows < 0 || rows > stride) {
             throw new Refusal(5, "readParquetStringColumns: " + rows + " rows do not fit a stride of " + stride);
         }
-        List<String> paths = HostColumns.paths(path);
+        var paths = HostColumns.paths(path);
         if (paths.isEmpty()) {
             throw new Refusal(5, "readParquetStringColumns: no path");
         }
-        List<String> schema = HostColumns.schemaNames(paths.get(0));
+        var schema = HostColumns.schemaNames(paths.get(0));
         List<String> names = new ArrayList<>();
         for (int column : columns) {
             if (column < 0 || column >= schema.size()) {
@@ -279,14 +279,14 @@ final class HostReads {
             }
             names.add(schema.get(column));
         }
-        Column[] table = HostColumns.read(paths, 0, 0, names, "readParquetStringColumns");
+        var table = HostColumns.read(paths, 0, 0, names, "readParquetStringColumns");
         if (table[0].rows != rows) {
             throw new Refusal(7, "readParquetStringColumns: files gave " + table[0].rows + " rows where the caller asked for " + rows);
         }
-        try (Staging staging = new Staging(copy, stream)) {
-            Arena arena = staging.arena;
+        try (var staging = new Staging(copy, stream)) {
+            var arena = staging.arena;
             for (int c = 0; c < columns.length; c++) {
-                Column col = table[c];
+                var col = table[c];
                 if (col.type != TypeId.STRING) {
                     throw new Refusal(8, "readParquetStringColumns: column " + names.get(c) + " is not a STRING column");
                 }

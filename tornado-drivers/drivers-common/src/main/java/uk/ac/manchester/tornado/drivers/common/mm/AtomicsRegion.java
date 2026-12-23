@@ -2,7 +2,7 @@
  * This file is part of Tornado: A heterogeneous programming framework:
  * https://github.com/beehive-lab/tornadovm
  *
- * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,19 +18,18 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.cuda.enums;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
-public enum CUDAPlatformInfo {
+/**
+ * The memory region of a device that holds the atomic integers of its kernels. Each backend's memory manager owns one,
+ * and it lives as long as the device.
+ */
+public interface AtomicsRegion {
 
-    CL_PLATFORM_PROFILE(0x0900), CL_PLATFORM_VERSION(0x0901), CL_PLATFORM_NAME(0x0902), CL_PLATFORM_VENDOR(0x0903), CL_PLATFORM_EXTENSIONS(0x0904);
+    /** Allocates the region, if this has not been done yet. */
+    void allocateAtomicRegion();
 
-    private final int value;
+    /** The device buffer that holds the region. */
+    long toAtomicAddress();
 
-    CUDAPlatformInfo(final int v) {
-        value = v;
-    }
-
-    public int getValue() {
-        return value;
-    }
 }

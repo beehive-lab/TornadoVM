@@ -23,8 +23,6 @@ import java.util.Arrays;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
-import uk.ac.manchester.tornado.api.TornadoBackend;
-import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -89,7 +87,7 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         CuVSNativeLib.load();
         // A host call has no task device: its resources go to the thread's current native device,
         // which the library must have code for.
-        String architecture = hostCallArchitecture();
+        var architecture = hostCallArchitecture();
         if (!runsOnArchitecture(architecture)) {
             throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuVS allNeighborsOnHost: hipVS has no code for " + architecture + " (it has "
                     + GpuCodeObjects.targets(LibraryFlags.CUVS_GPU_TARGETS, "libcuvs.so") + ")");
@@ -124,12 +122,12 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
      * HIP's order); the default device when the current one cannot be asked. Null when unknown.
      */
     private static String hostCallArchitecture() {
-        TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
+        var runtime = TornadoRuntimeProvider.getTornadoRuntime();
         int ordinal = CuVSNativeLib.isHipvs() ? CuVSNativeLib.currentHipDevice() : -1;
         if (ordinal >= 0) {
             for (int b = 0; b < runtime.getNumBackends(); b++) {
                 if (runtime.getBackendType(b) == TornadoVMBackendType.HIP) {
-                    TornadoBackend backend = runtime.getBackend(b);
+                    var backend = runtime.getBackend(b);
                     if (ordinal < backend.getNumDevices() && backend.getDevice(ordinal) instanceof TornadoNativeStreamSupport stream) {
                         return stream.getNativeArchitecture();
                     }
@@ -161,14 +159,14 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CuVSCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuVS function not supported: " + functionName);
         }
         if (invocation.isCapturing()) {
             throw new TornadoRuntimeException("[ERROR] cuVS library tasks cannot be captured in a CUDA graph (cuVS allocates scratch memory during the call)");
         }
-        CuVSContext context = (CuVSContext) invocation.getContext();
+        var context = (CuVSContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -177,7 +175,7 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
             CuVSNativeLib.streamSet(context.resources, stream);
             context.stream = stream;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             call.invoke(context, invocation, arena);
         }
     }
@@ -198,10 +196,10 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         int nQueries = (int) inv.getArg(4);
         int k = (int) inv.getArg(5);
         int metric = (int) inv.getArg(6);
-        MemorySegment dataset = floats(ctx, inv, arena, 0, nRows, dim);
-        MemorySegment queries = floats(ctx, inv, arena, 3, nQueries, dim);
-        MemorySegment neighbors = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(7), ctx.deviceId, CuVSNativeLib.DL_INT, 64, nQueries, k);
-        MemorySegment distances = floats(ctx, inv, arena, 8, nQueries, k);
+        var dataset = floats(ctx, inv, arena, 0, nRows, dim);
+        var queries = floats(ctx, inv, arena, 3, nQueries, dim);
+        var neighbors = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(7), ctx.deviceId, CuVSNativeLib.DL_INT, 64, nQueries, k);
+        var distances = floats(ctx, inv, arena, 8, nQueries, k);
         CuVSNativeLib.bruteForceKnn(ctx.resources, dataset, queries, metric, neighbors, distances);
     }
 
@@ -212,9 +210,9 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         int k = (int) inv.getArg(3);
         int algo = (int) inv.getArg(4);
         int metric = (int) inv.getArg(5);
-        MemorySegment dataset = floats(ctx, inv, arena, 0, nRows, dim);
-        MemorySegment neighbors = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(6), ctx.deviceId, CuVSNativeLib.DL_INT, 64, nRows, k);
-        MemorySegment distances = floats(ctx, inv, arena, 7, nRows, k);
+        var dataset = floats(ctx, inv, arena, 0, nRows, dim);
+        var neighbors = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(6), ctx.deviceId, CuVSNativeLib.DL_INT, 64, nRows, k);
+        var distances = floats(ctx, inv, arena, 7, nRows, k);
         CuVSNativeLib.allNeighbors(ctx.resources, dataset, algo, metric, k, neighbors, distances, //
                 inv.getTuning() instanceof CuVSAllNeighborsOptions options ? options : null);
     }
@@ -225,8 +223,8 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         int dim = (int) inv.getArg(2);
         int nClusters = (int) inv.getArg(3);
         int maxIter = (int) inv.getArg(4);
-        MemorySegment data = floats(ctx, inv, arena, 0, nRows, dim);
-        MemorySegment centroids = floats(ctx, inv, arena, 5, nClusters, dim);
+        var data = floats(ctx, inv, arena, 0, nRows, dim);
+        var centroids = floats(ctx, inv, arena, 5, nClusters, dim);
         CuVSNativeLib.kmeansFit(ctx.resources, data, nClusters, maxIter, centroids);
     }
 
@@ -235,9 +233,9 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
         int nRows = (int) inv.getArg(1);
         int dim = (int) inv.getArg(2);
         int nClusters = (int) inv.getArg(4);
-        MemorySegment data = floats(ctx, inv, arena, 0, nRows, dim);
-        MemorySegment centroids = floats(ctx, inv, arena, 3, nClusters, dim);
-        MemorySegment labels = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(5), ctx.deviceId, CuVSNativeLib.DL_INT, 32, nRows, 0);
+        var data = floats(ctx, inv, arena, 0, nRows, dim);
+        var centroids = floats(ctx, inv, arena, 3, nClusters, dim);
+        var labels = CuVSNativeLib.deviceTensor(arena, inv.getDevicePointer(5), ctx.deviceId, CuVSNativeLib.DL_INT, 32, nRows, 0);
         CuVSNativeLib.kmeansPredict(ctx.resources, data, nClusters, centroids, labels);
     }
 }

@@ -74,7 +74,7 @@ public final class VectorHalf4 implements TornadoCollectionInterface<ShortBuffer
     }
 
     private Half4 loadFromArray(final HalfFloatArray array, int index) {
-        final Half4 result = new Half4();
+        final var result = new Half4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -116,7 +116,7 @@ public final class VectorHalf4 implements TornadoCollectionInterface<ShortBuffer
      * @param values
      */
     public void set(HalfFloatArray values) {
-        VectorHalf4 vector = new VectorHalf4(values);
+        var vector = new VectorHalf4(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -134,7 +134,7 @@ public final class VectorHalf4 implements TornadoCollectionInterface<ShortBuffer
      * @return vector
      */
     public VectorHalf4 duplicate() {
-        VectorHalf4 vector = new VectorHalf4(numElements);
+        var vector = new VectorHalf4(numElements);
         vector.set(this);
         return vector;
     }
@@ -143,7 +143,7 @@ public final class VectorHalf4 implements TornadoCollectionInterface<ShortBuffer
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorHalf4 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -151,7 +151,7 @@ public final class VectorHalf4 implements TornadoCollectionInterface<ShortBuffer
     }
 
     public Half4 sum() {
-        Half4 result = new Half4();
+        var result = new Half4();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }

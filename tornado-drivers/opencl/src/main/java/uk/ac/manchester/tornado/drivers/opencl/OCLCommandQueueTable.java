@@ -37,7 +37,7 @@ public class OCLCommandQueueTable {
 
     public OCLCommandQueue get(OCLTargetDevice device, OCLContext context) {
         if (!deviceCommandMap.containsKey(device)) {
-            ThreadCommandQueueTable table = new ThreadCommandQueueTable();
+            var table = new ThreadCommandQueueTable();
             table.get(Thread.currentThread().threadId(), device, context);
             deviceCommandMap.put(device, table);
         }
@@ -74,7 +74,7 @@ public class OCLCommandQueueTable {
                 } catch (OCLException e) {
                     throw new TornadoRuntimeException(e);
                 }
-                OCLCommandQueue commandQueue = new OCLCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
+                var commandQueue = new OCLCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
                 commandQueueMap.put(threadId, commandQueue);
             }
             return commandQueueMap.get(threadId);
@@ -82,7 +82,7 @@ public class OCLCommandQueueTable {
 
         public void cleanup(long threadId) {
             if (commandQueueMap.containsKey(threadId)) {
-                OCLCommandQueue queue = commandQueueMap.remove(threadId);
+                var queue = commandQueueMap.remove(threadId);
                 queue.cleanup();
             }
         }

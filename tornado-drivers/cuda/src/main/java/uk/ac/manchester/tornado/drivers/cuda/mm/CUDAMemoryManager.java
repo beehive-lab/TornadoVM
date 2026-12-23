@@ -29,11 +29,13 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAContext;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDAMemFlags;
 
-public class CUDAMemoryManager implements TornadoMemoryProvider {
+public class CUDAMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
 
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
@@ -69,7 +71,7 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
-        return new CUDAAtomicsBuffer(array, deviceContext, access);
+        return new AtomicsBuffer(array, deviceContext, this, access);
     }
 
     /**
@@ -92,11 +94,13 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
         return constantMemoryPointer;
     }
 
-    long toAtomicAddress() {
+    @Override
+    public long toAtomicAddress() {
         return atomicsRegionPointer;
     }
 
-    void allocateAtomicRegion() {
+    @Override
+    public void allocateAtomicRegion() {
         if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
             this.atomicsRegionPointer = createBuffer(atomicRegionSize(), CUDAMemFlags.CL_MEM_READ_WRITE | CUDAMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
         }

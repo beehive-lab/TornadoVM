@@ -62,7 +62,7 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
         if (!GpuParquetReader.enabled() || !(device instanceof TornadoNativeStreamSupport)) {
             return false;
         }
-        TornadoVMBackendType backend = device.getTornadoVMBackend();
+        var backend = device.getTornadoVMBackend();
         if ((backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) || DeviceCopy.forBackend(backend) == null) {
             return false;
         }
@@ -82,7 +82,7 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
 
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
-        DeviceCopy copy = DeviceCopy.forBackend(device.getTornadoVMBackend());
+        var copy = DeviceCopy.forBackend(device.getTornadoVMBackend());
         if (copy == null) {
             throw new TornadoRuntimeException("[ERROR] GPU Parquet: no host-device copy for " + device.getTornadoVMBackend());
         }
@@ -103,16 +103,16 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
         if (invocation.isCapturing()) {
             throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDF " + functionName + " reads files on the host, which a graph capture cannot record");
         }
-        TornadoXPUDevice xpu = invocation.getDevice();
-        TornadoNativeStreamSupport device = (TornadoNativeStreamSupport) xpu;
+        var xpu = invocation.getDevice();
+        var device = (TornadoNativeStreamSupport) xpu;
         device.makeNativeContextCurrent();
         long stream = device.getNativeStream(invocation.getExecutionPlanId());
-        GpuParquetReader.GpuContext gpu = ((Context) invocation.getContext()).gpu;
+        var gpu = ((Context) invocation.getContext()).gpu;
         String path = invocation.getArg(0) == null ? null : invocation.getArg(0).toString();
         int rowGroupStart = ParquetReadArgs.rowGroupStart(invocation.getArg(1));
         int rowGroupCount = ParquetReadArgs.rowGroupCount(invocation.getArg(1), invocation.getArg(2));
-        int[] columns = (int[]) invocation.getArg(3);
-        int[] kinds = (int[]) invocation.getArg(4);
+        var columns = (int[]) invocation.getArg(3);
+        var kinds = (int[]) invocation.getArg(4);
         long rows = ((long[]) invocation.getArg(5))[0];
         long stride = (Long) invocation.getArg(6);
         long outInt32 = invocation.getDevicePointer(7);
@@ -124,7 +124,7 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
             try {
                 // the outputs may still be in use by the calling plan's earlier work
                 xpu.sync(invocation.getExecutionPlanId());
-                String mode = GpuParquetReader.readParquetColumns(gpu, stream, path, rowGroupStart, rowGroupCount, columns, kinds, rows, stride, outInt32, outInt64, outFp64, outValid,
+                var mode = GpuParquetReader.readParquetColumns(gpu, stream, path, rowGroupStart, rowGroupCount, columns, kinds, rows, stride, outInt32, outInt64, outFp64, outValid,
                         nullable);
                 if (GpuParquetReader.VERBOSE) {
                     System.err.println("[tornado-parquet] GPU decode (" + mode + "): " + rows + " rows, " + columns.length + " columns, " + HostColumns.paths(path).size() + " files");

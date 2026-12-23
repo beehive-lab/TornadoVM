@@ -92,7 +92,7 @@ public final class Matrix3DLong extends Matrix3DType implements TornadoMatrixInt
     }
 
     public Matrix3DLong duplicate() {
-        Matrix3DLong matrix = new Matrix3DLong(ROWS, COLUMNS, DEPTH);
+        var matrix = new Matrix3DLong(ROWS, COLUMNS, DEPTH);
         matrix.set(this);
         return matrix;
     }
@@ -104,7 +104,7 @@ public final class Matrix3DLong extends Matrix3DType implements TornadoMatrixInt
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 for (int k = 0; k < DEPTH; k++) {
@@ -118,7 +118,7 @@ public final class Matrix3DLong extends Matrix3DType implements TornadoMatrixInt
 
     @Override
     public String toString() {
-        String result = String.format("Matrix3DLong <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
+        var result = String.format("Matrix3DLong <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
         if (ROWS < 16 && COLUMNS < 16 && DEPTH < 16) {
             result += "\n" + toString(LongOps.FMT);
         }

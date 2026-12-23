@@ -104,7 +104,7 @@ final class MlxMetalKernels {
 
     /** Where MLX installs its compiled kernel library, next to {@code libmlx.dylib}; null if not found. */
     private static String installedMetallib() {
-        for (String candidate : new String[] { "/opt/homebrew/opt/mlx/lib/mlx.metallib", "/usr/local/opt/mlx/lib/mlx.metallib" }) {
+        for (var candidate : new String[] { "/opt/homebrew/opt/mlx/lib/mlx.metallib", "/usr/local/opt/mlx/lib/mlx.metallib" }) {
             if (Files.isReadable(Path.of(candidate))) {
                 return candidate;
             }
@@ -192,9 +192,9 @@ final class MlxMetalKernels {
      */
     record Layout(int[] shape, long[] a, long[] b) {
         static Layout collapse(int[] shape, long[] a, long[] b) {
-            int[] sh = new int[shape.length];
-            long[] sa = new long[shape.length];
-            long[] sb = new long[shape.length];
+            var sh = new int[shape.length];
+            var sa = new long[shape.length];
+            var sb = new long[shape.length];
             int nd = 0;
             for (int i = 0; i < shape.length; i++) {
                 if (shape[i] == 1) {
@@ -236,7 +236,7 @@ final class MlxMetalKernels {
 
     /** Row-major strides of {@code shape}. */
     static long[] contiguousStrides(int... shape) {
-        long[] strides = new long[shape.length];
+        var strides = new long[shape.length];
         long stride = 1;
         for (int i = shape.length - 1; i >= 0; i--) {
             strides[i] = stride;
@@ -247,7 +247,7 @@ final class MlxMetalKernels {
 
     /** MLX's {@code get_block_dims}: a power-of-two threadgroup of up to 1024 threads over a 3D grid. */
     private static long[] blockDims(long dim0, long dim1, long dim2) {
-        int[] pows = new int[3];
+        var pows = new int[3];
         int sum = 0;
         while (true) {
             int presum = sum;
@@ -377,7 +377,7 @@ final class MlxMetalKernels {
 
         /** {@code out[i] = start + i * step} for {@code size} elements: MLX's arange kernel. */
         void arange(int type, int size, double start, double step, Ref out) {
-            long[] pipeline = pipeline(device, "arange" + typeName(type));
+            var pipeline = pipeline(device, "arange" + typeName(type));
             sendVoid(encoder, "setComputePipelineState:", pipeline[0]);
             // MLX sets the step to T(start + step) - T(start), computed in the output type.
             bytes(scalarBytes(type, start), 0);
@@ -393,7 +393,7 @@ final class MlxMetalKernels {
          */
         void generalCopy(int inType, int outType, int[] shape, long[] srcStrides, Ref src, long[] dstStrides, Ref dst, byte[] scalar) {
             boolean contiguousDst = dstStrides == null;
-            Layout layout = Layout.collapse(shape, srcStrides, contiguousDst ? contiguousStrides(shape) : dstStrides);
+            var layout = Layout.collapse(shape, srcStrides, contiguousDst ? contiguousStrides(shape) : dstStrides);
             int nd = layout.ndim();
             if (src != null && nd == 1 && layout.a()[0] == 1 && layout.b()[0] == 1) {
                 copy(inType, outType, (int) layout.size(), src, dst);
@@ -411,8 +411,8 @@ final class MlxMetalKernels {
                 nd = layout.ndim();
             }
             int wpt = nd > 3 ? 2 : 1;
-            String name = (gg ? "gg" : "g") + (nd > 3 ? "n2" : Integer.toString(nd)) + "_copy" + typeName(inType) + typeName(outType);
-            long[] pipeline = pipeline(device, name);
+            var name = (gg ? "gg" : "g") + (nd > 3 ? "n2" : Integer.toString(nd)) + "_copy" + typeName(inType) + typeName(outType);
+            var pipeline = pipeline(device, name);
             sendVoid(encoder, "setComputePipelineState:", pipeline[0]);
             if (src == null) {
                 bytes(scalar, 0);
@@ -438,13 +438,13 @@ final class MlxMetalKernels {
          * kernel, or the {@code vv} kernel when both operands turn out contiguous.
          */
         void generalBinary(String op, int inType, int[] shape, long[] stridesA, Ref a, long[] stridesB, Ref b, Ref out) {
-            Layout layout = Layout.collapse(shape, stridesA, stridesB);
+            var layout = Layout.collapse(shape, stridesA, stridesB);
             int nd = layout.ndim();
             if (nd == 1 && layout.a()[0] == 1 && layout.b()[0] == 1) {
                 binary(op, inType, (int) layout.size(), a, b, out);
                 return;
             }
-            long[] pipeline = pipeline(device, (nd > 3 ? "gn2" : "g" + nd) + "_" + op + typeName(inType));
+            var pipeline = pipeline(device, (nd > 3 ? "gn2" : "g" + nd) + "_" + op + typeName(inType));
             sendVoid(encoder, "setComputePipelineState:", pipeline[0]);
             sendVoid(encoder, "setBuffer:offset:atIndex:", a.buffer(), a.offset(), 0);
             sendVoid(encoder, "setBuffer:offset:atIndex:", b.buffer(), b.offset(), 1);
@@ -465,7 +465,7 @@ final class MlxMetalKernels {
 
         /** Starts a hand-bound launch of kernel {@code name}, optionally specialised with boolean function constants 1... */
         Launch launch(String name, boolean... constants) {
-            int[] indices = new int[constants.length];
+            var indices = new int[constants.length];
             for (int i = 0; i < indices.length; i++) {
                 indices[i] = i + 1;
             }
@@ -475,7 +475,7 @@ final class MlxMetalKernels {
 
         /** A launch of kernel {@code name} specialised with boolean function constants {@code values[i]} at {@code indices[i]}. */
         Launch launchIndexed(String name, int[] indices, boolean[] values) {
-            Object[] boxed = new Object[values.length];
+            var boxed = new Object[values.length];
             for (int i = 0; i < values.length; i++) {
                 boxed[i] = values[i];
             }
@@ -484,7 +484,7 @@ final class MlxMetalKernels {
 
         /** A launch of kernel {@code name} specialised with function constants (Boolean or Integer) {@code values[i]} at {@code indices[i]}. */
         Launch launchConstants(String name, int[] indices, Object[] values) {
-            long[] pipeline = pipeline(device, name, indices.length == 0 ? null : indices, values);
+            var pipeline = pipeline(device, name, indices.length == 0 ? null : indices, values);
             sendVoid(encoder, "setComputePipelineState:", pipeline[0]);
             return new Launch(pipeline[1]);
         }
@@ -531,7 +531,7 @@ final class MlxMetalKernels {
 
             /** {@code dispatchThreads} over (x, y, z) threads in MLX's {@code get_block_dims} groups. */
             void blocks(long x, long y, long z) {
-                long[] group = blockDims(x, y, z);
+                var group = blockDims(x, y, z);
                 dispatchThreads(arena, encoder, x, group[0], y, group[1], z, group[2]);
             }
         }
@@ -545,12 +545,12 @@ final class MlxMetalKernels {
             if (nd > 3) {
                 dim0 = (dim0 + wpt - 1) / wpt;
             }
-            long[] group = blockDims(dim0, dim1, rest);
+            var group = blockDims(dim0, dim1, rest);
             dispatchThreads(arena, encoder, dim0, group[0], dim1, group[1], rest, group[2]);
         }
 
         private void bytes(byte[] value, int index) {
-            MemorySegment segment = arena.allocate(Math.max(1, value.length));
+            var segment = arena.allocate(Math.max(1, value.length));
             MemorySegment.copy(value, 0, segment, FFMSupport.C_CHAR, 0, value.length);
             sendVoid(encoder, "setBytes:length:atIndex:", segment.address(), value.length, index);
         }
@@ -561,18 +561,18 @@ final class MlxMetalKernels {
          * them.
          */
         private void dispatch(String name, long size, int wpt, Ref[] refs, byte[] scalar) {
-            long[] pipeline = pipeline(device, name);
+            var pipeline = pipeline(device, name);
             sendVoid(encoder, "setComputePipelineState:", pipeline[0]);
             for (int i = 0; i < refs.length; i++) {
                 if (refs[i] == null) {
-                    MemorySegment bytes = arena.allocate(scalar.length);
+                    var bytes = arena.allocate(scalar.length);
                     MemorySegment.copy(scalar, 0, bytes, FFMSupport.C_CHAR, 0, scalar.length);
                     sendVoid(encoder, "setBytes:length:atIndex:", bytes.address(), scalar.length, i);
                 } else {
                     sendVoid(encoder, "setBuffer:offset:atIndex:", refs[i].buffer(), refs[i].offset(), i);
                 }
             }
-            MemorySegment sizeArg = arena.allocate(Integer.BYTES);
+            var sizeArg = arena.allocate(Integer.BYTES);
             sizeArg.set(FFMSupport.C_INT, 0, (int) size);
             sendVoid(encoder, "setBytes:length:atIndex:", sizeArg.address(), Integer.BYTES, refs.length);
             long threads = (size + wpt - 1) / wpt;
@@ -594,7 +594,7 @@ final class MlxMetalKernels {
 
     /** A scalar in MLX's representation of {@code dtype}, as {@code array(value, dtype)} would hold it. */
     static byte[] scalarBytes(int dtype, double value) {
-        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var b = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         switch (dtype) {
             case MLX_FLOAT32 -> b.putFloat((float) value);
             case MLX_FLOAT16 -> b.putShort(Float.floatToFloat16((float) value));
@@ -606,13 +606,13 @@ final class MlxMetalKernels {
             case MLX_COMPLEX64 -> b.putFloat((float) value).putFloat(0.0f);
             default -> throw new TornadoRuntimeException("[ERROR] No scalar form for MLX dtype " + dtype);
         }
-        byte[] out = new byte[itemSize(dtype)];
+        var out = new byte[itemSize(dtype)];
         System.arraycopy(b.array(), 0, out, 0, out.length);
         return out;
     }
 
     static byte[] intBytes(int[] values) {
-        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(4 * values.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var b = java.nio.ByteBuffer.allocate(4 * values.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         for (int v : values) {
             b.putInt(v);
         }
@@ -620,7 +620,7 @@ final class MlxMetalKernels {
     }
 
     static byte[] longBytes(long[] values) {
-        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(8 * values.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var b = java.nio.ByteBuffer.allocate(8 * values.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         for (long v : values) {
             b.putLong(v);
         }
@@ -659,8 +659,8 @@ final class MlxMetalKernels {
         if (slot >= SCRATCH_SLOTS) {
             throw new TornadoRuntimeException("[ERROR] Too many MLX scratch buffers in one program");
         }
-        long[][] slots = SCRATCH.computeIfAbsent(device, d -> new long[SCRATCH_SLOTS][2]);
-        long[] entry = slots[slot];
+        var slots = SCRATCH.computeIfAbsent(device, d -> new long[SCRATCH_SLOTS][2]);
+        var entry = slots[slot];
         if (entry[1] < bytes) {
             if (entry[0] != 0) {
                 sendVoid(entry[0], "release");
@@ -685,7 +685,7 @@ final class MlxMetalKernels {
      * {@code constants[i]} at index {@code indices[i]} when given.
      */
     private static long[] pipeline(long device, String name, int[] indices, Object[] constants) {
-        String key = device + ":" + name + (constants == null ? "" : java.util.Arrays.toString(indices) + java.util.Arrays.toString(constants));
+        var key = device + ":" + name + (constants == null ? "" : java.util.Arrays.toString(indices) + java.util.Arrays.toString(constants));
         return PIPELINES.computeIfAbsent(key, k -> {
             long library = LIBRARIES.computeIfAbsent(device, MlxMetalKernels::loadLibrary);
             long function;
@@ -693,9 +693,9 @@ final class MlxMetalKernels {
                 function = send(library, "newFunctionWithName:", nsString(name));
             } else {
                 long values = send(objcClass("MTLFunctionConstantValues"), "new");
-                try (Arena arena = Arena.ofConfined()) {
+                try (var arena = Arena.ofConfined()) {
                     for (int i = 0; i < constants.length; i++) {
-                        MemorySegment value = arena.allocate(4);
+                        var value = arena.allocate(4);
                         if (constants[i] instanceof Integer number) {
                             value.set(FFMSupport.C_INT, 0, number);
                             sendVoid(values, "setConstantValue:type:atIndex:", value.address(), MTL_DATA_TYPE_INT, indices[i]);
@@ -705,7 +705,7 @@ final class MlxMetalKernels {
                         }
                     }
                 }
-                MemorySegment error = FFMSupport.scratchPointer();
+                var error = FFMSupport.scratchPointer();
                 error.set(C_POINTER, 0, MemorySegment.NULL);
                 function = send(library, "newFunctionWithName:constantValues:error:", nsString(name), values, error.address());
                 sendVoid(values, "release");
@@ -713,7 +713,7 @@ final class MlxMetalKernels {
             if (function == 0) {
                 throw new TornadoRuntimeException("[ERROR] mlx.metallib has no kernel " + name);
             }
-            MemorySegment error = FFMSupport.scratchPointer();
+            var error = FFMSupport.scratchPointer();
             error.set(C_POINTER, 0, MemorySegment.NULL);
             long pso = send(device, "newComputePipelineStateWithFunction:error:", function, error.address());
             if (pso == 0) {
@@ -725,7 +725,7 @@ final class MlxMetalKernels {
 
     private static long loadLibrary(long device) {
         long url = send(objcClass("NSURL"), "fileURLWithPath:", nsString(METALLIB));
-        MemorySegment error = FFMSupport.scratchPointer();
+        var error = FFMSupport.scratchPointer();
         error.set(C_POINTER, 0, MemorySegment.NULL);
         long library = send(device, "newLibraryWithURL:error:", url, error.address());
         if (library == 0) {
@@ -742,7 +742,7 @@ final class MlxMetalKernels {
     private static final boolean ASYNC = LibraryFlags.MLX_ASYNC.get();
 
     private static void commitAndWait(long queue, long device, long commandBuffer) {
-        long[] queueEvent = QUEUE_EVENTS.computeIfAbsent(queue, q -> new long[] { send(device, "newSharedEvent"), 0 });
+        var queueEvent = QUEUE_EVENTS.computeIfAbsent(queue, q -> new long[] { send(device, "newSharedEvent"), 0 });
         long value;
         synchronized (queueEvent) {
             value = ++queueEvent[1];
@@ -792,7 +792,7 @@ final class MlxMetalKernels {
 
     private static long sel(String name) {
         return SELECTORS.computeIfAbsent(name, key -> {
-            try (Arena arena = Arena.ofConfined()) {
+            try (var arena = Arena.ofConfined()) {
                 return (long) SEL_REGISTER_NAME.invokeExact(FFMSupport.allocateCString(arena, key));
             } catch (Throwable t) {
                 throw rethrow(t);
@@ -801,7 +801,7 @@ final class MlxMetalKernels {
     }
 
     private static long objcClass(String name) {
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             return (long) OBJC_GET_CLASS.invokeExact(FFMSupport.allocateCString(arena, name));
         } catch (Throwable t) {
             throw rethrow(t);
@@ -809,7 +809,7 @@ final class MlxMetalKernels {
     }
 
     private static long nsString(String value) {
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             return send(objcClass("NSString"), "stringWithUTF8String:", FFMSupport.allocateCString(arena, value).address());
         }
     }
@@ -871,11 +871,11 @@ final class MlxMetalKernels {
     }
 
     private static void dispatchThreadgroups(Arena arena, long encoder, long x, long y, long z, long gx, long gy, long gz) {
-        MemorySegment grid = arena.allocate(MTL_SIZE);
+        var grid = arena.allocate(MTL_SIZE);
         grid.set(C_LONG, 0, x);
         grid.set(C_LONG, 8, y);
         grid.set(C_LONG, 16, z);
-        MemorySegment tg = arena.allocate(MTL_SIZE);
+        var tg = arena.allocate(MTL_SIZE);
         tg.set(C_LONG, 0, gx);
         tg.set(C_LONG, 8, gy);
         tg.set(C_LONG, 16, gz);
@@ -923,7 +923,7 @@ final class MlxMetalKernels {
 
     /** MLX's get_architecture_gen: the number after "applegpu_g", or 0. */
     static int architectureGeneration(String architecture) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("applegpu_g(\\d+)").matcher(architecture);
+        var m = java.util.regex.Pattern.compile("applegpu_g(\\d+)").matcher(architecture);
         return m.find() ? Integer.parseInt(m.group(1)) : 0;
     }
 
@@ -933,11 +933,11 @@ final class MlxMetalKernels {
     }
 
     private static void dispatchThreads(Arena arena, long encoder, long x, long gx, long y, long gy, long z, long gz) {
-        MemorySegment grid = arena.allocate(MTL_SIZE);
+        var grid = arena.allocate(MTL_SIZE);
         grid.set(C_LONG, 0, x);
         grid.set(C_LONG, 8, y);
         grid.set(C_LONG, 16, z);
-        MemorySegment tg = arena.allocate(MTL_SIZE);
+        var tg = arena.allocate(MTL_SIZE);
         tg.set(C_LONG, 0, gx);
         tg.set(C_LONG, 8, gy);
         tg.set(C_LONG, 16, gz);

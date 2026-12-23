@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.drivers.cuda.scheduler;
 
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
-import uk.ac.manchester.tornado.drivers.cuda.CUDATargetDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class CUDAGenericGPUScheduler extends CUDAKernelScheduler {
@@ -33,13 +32,13 @@ public class CUDAGenericGPUScheduler extends CUDAKernelScheduler {
 
     public CUDAGenericGPUScheduler(final CUDADeviceContext context) {
         super(context);
-        CUDATargetDevice device = context.getDevice();
+        var device = context.getDevice();
         maxWorkItemSizes = device.getDeviceMaxWorkItemSizes();
     }
 
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
 
         for (int i = 0; i < meta.getDims(); i++) {
             long value = (batchThreads <= 0) ? (long) (meta.getDomain().get(i).cardinality()) : batchThreads;
@@ -52,7 +51,7 @@ public class CUDAGenericGPUScheduler extends CUDAKernelScheduler {
 
     @Override
     public void calculateLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.initLocalWork();
+        final var localWork = meta.initLocalWork();
 
         switch (meta.getDims()) {
             case 3:
@@ -93,7 +92,7 @@ public class CUDAGenericGPUScheduler extends CUDAKernelScheduler {
     }
 
     private long[] calculateEffectiveMaxWorkItemSizes(TaskDataContext metaData) {
-        long[] intermediates = new long[] { 1, 1, 1 };
+        var intermediates = new long[] { 1, 1, 1 };
 
         switch (metaData.getDims()) {
             case 3:

@@ -24,7 +24,6 @@ import java.util.Set;
 
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.GridScheduler;
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
@@ -124,7 +123,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         if (!(device instanceof TornadoNativeStreamSupport)) {
             return false;
         }
-        TornadoVMBackendType backend = device.getTornadoVMBackend();
+        var backend = device.getTornadoVMBackend();
         if (backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) {
             return false;
         }
@@ -162,9 +161,9 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         if (invocation.isCapturing()) {
             throw new TornadoLibraryTaskNotSupported("[UNSUPPORTED] cuDF " + functionName + " in tier B runs a nested execution plan, which a graph capture cannot record");
         }
-        PortableContext context = (PortableContext) invocation.getContext();
-        TornadoXPUDevice device = invocation.getDevice();
-        Call call = Call.of(functionName, invocation);
+        var context = (PortableContext) invocation.getContext();
+        var device = invocation.getDevice();
+        var call = Call.of(functionName, invocation);
         int outGroupsArg = groupCountArg(functionName);
 
         // The task's inputs are produced on the calling plan's stream; the nested plan has its own.
@@ -183,13 +182,13 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         }
         device.sync(invocation.getExecutionPlanId());
         if (denseCandidate(call)) {
-            Nested dense = context.plans.computeIfAbsent(call.key() + ":dense", key -> build(context, call, true));
+            var dense = context.plans.computeIfAbsent(call.key() + ":dense", key -> build(context, call, true));
             run(dense, call, invocation, device, functionName);
             if (dense.range.get(2) != 0) {
                 return;
             }
         }
-        Nested nested = context.plans.computeIfAbsent(call.key(), key -> build(context, call, false));
+        var nested = context.plans.computeIfAbsent(call.key(), key -> build(context, call, false));
         run(nested, call, invocation, device, functionName);
         if (nested.selected != null && nested.selected.get(0) > call.fixed()[0]) {
             // the native task's contract: a filter larger than its capacity fails rather than truncating
@@ -261,7 +260,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
     private record Call(String function, int[] meta, int[] viewArgs, Object[] arrays, int[] fixed) {
 
         String key() {
-            StringBuilder key = new StringBuilder(function);
+            var key = new StringBuilder(function);
             for (int i = 0; i < viewArgs.length; i++) {
                 key.append(':').append(viewArgs[i]).append('=').append(arrays[i].getClass().getSimpleName()).append(((TornadoNativeArray) arrays[i]).getSize());
             }
@@ -277,7 +276,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
                         new int[] { intArg(inv, 1), intArg(inv, 2), intArg(inv, 0) });
                 // (int[] size{rows, columns}, keys, stride, outOrder)
                 case "sortedOrderLongs" -> {
-                    int[] size = (int[]) inv.getArg(0);
+                    var size = (int[]) inv.getArg(0);
                     yield new Call(f, new int[] { size[0] }, new int[] { 1, 3 }, arrays(inv, 1, 3), new int[] { size[1], intArg(inv, 2) });
                 }
                 // (int[] size, keys, out, type)
@@ -289,7 +288,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
                         new int[] { intArg(inv, 1), intArg(inv, 2), intArg(inv, 0) });
                 // (int[] size{rows, keyColumns, valueColumns}, aggregation, keys, values, stride, outKeys, outResults, outGroups)
                 case "groupAggregateLongs" -> {
-                    int[] size = (int[]) inv.getArg(0);
+                    var size = (int[]) inv.getArg(0);
                     yield new Call(f, new int[] { size[0] }, new int[] { 2, 3, 5, 6, 7 }, arrays(inv, 2, 3, 5, 6, 7),
                             new int[] { size[1], size[2], intArg(inv, 1), intArg(inv, 4) });
                 }
@@ -311,7 +310,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
                 case "selectedIndices" -> new Call(f, new int[] { intArg(inv, 0) }, new int[] { 2, 3, 4 }, arrays(inv, 2, 3, 4), new int[] { intArg(inv, 1) });
                 // (int[] sizes{keys, set}, keys, set, outMask, type)
                 case "containedIn" -> {
-                    int[] sizes = (int[]) inv.getArg(0);
+                    var sizes = (int[]) inv.getArg(0);
                     yield new Call(f, new int[] { sizes[0], sizes[1] }, new int[] { 1, 2, 3 }, arrays(inv, 1, 2, 3), new int[] { intArg(inv, 4) });
                 }
                 default -> throw new IllegalStateException(f);
@@ -323,7 +322,7 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         }
 
         private static Object[] arrays(LibraryInvocation inv, int... indices) {
-            Object[] out = new Object[indices.length];
+            var out = new Object[indices.length];
             for (int i = 0; i < indices.length; i++) {
                 out[i] = inv.getArg(indices[i]);
             }
@@ -350,18 +349,18 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         for (int index : call.viewArgs()) {
             arguments = Math.max(arguments, index + 1);
         }
-        TornadoNativeArray[] views = new TornadoNativeArray[arguments];
+        var views = new TornadoNativeArray[arguments];
         for (int i = 0; i < call.viewArgs().length; i++) {
             views[call.viewArgs()[i]] = viewLike(call.arrays()[i]);
         }
-        IntArray meta = new IntArray(2);
-        String name = "tierB" + (context.graphs++);
-        TaskGraph graph = new TaskGraph(name);
-        GridScheduler grid = new GridScheduler();
-        PortableGraph pg = new PortableGraph(graph, grid, "k");
+        var meta = new IntArray(2);
+        var name = "tierB" + (context.graphs++);
+        var graph = new TaskGraph(name);
+        var grid = new GridScheduler();
+        var pg = new PortableGraph(graph, grid, "k");
         PortableCudf.bindMeta(pg, meta);
-        int[] x = call.fixed();
-        TornadoNativeArray[] v = views;
+        var x = call.fixed();
+        var v = views;
         LongArray range = null;
         if (dense) {
             range = new LongArray(3);
@@ -376,8 +375,8 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
                 default -> throw new IllegalStateException(call.function());
             }
             graph.transferToHost(DataTransferMode.EVERY_EXECUTION, range);
-            ImmutableTaskGraph snapshot = graph.snapshot();
-            TornadoExecutionPlan plan = new TornadoExecutionPlan(snapshot);
+            var snapshot = graph.snapshot();
+            var plan = new TornadoExecutionPlan(snapshot);
             plan.withDevice(context.device).withGridScheduler(grid);
             return new Nested(plan, views, meta, range, null);
         }
@@ -416,15 +415,15 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
             }
             default -> throw new IllegalStateException(call.function());
         }
-        ImmutableTaskGraph snapshot = graph.snapshot();
-        TornadoExecutionPlan plan = new TornadoExecutionPlan(snapshot);
+        var snapshot = graph.snapshot();
+        var plan = new TornadoExecutionPlan(snapshot);
         plan.withDevice(context.device).withGridScheduler(grid);
         return new Nested(plan, views, meta, null, selected);
     }
 
     @Override
     public void destroyContext(LibraryContext context) {
-        for (Nested nested : ((PortableContext) context).plans.values()) {
+        for (var nested : ((PortableContext) context).plans.values()) {
             try {
                 nested.plan.close();
             } catch (TornadoExecutionPlanException e) {
