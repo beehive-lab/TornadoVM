@@ -1,0 +1,59 @@
+; `new C(c ? a : b)` keeps the unconstructed object on the operand stack across the merge: its two copies
+; are one object, which the constructor call replaces, and never become block arguments. A setter's receiver
+; (`v.setX(c ? a : b)`) is likewise still the local v after the merge.
+; It leaves alone the locals that are not read later or are not vectors.
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.half | FileCheck %s --check-prefix=HALF
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.vector | FileCheck %s --check-prefix=VECTOR
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.nested | FileCheck %s --check-prefix=NESTED
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.switched | FileCheck %s --check-prefix=SWITCHED
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.collection | FileCheck %s --check-prefix=COLLECTION
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.atomic | FileCheck %s --check-prefix=ATOMIC
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.setter | FileCheck %s --check-prefix=SETTER
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.setterInArgument | FileCheck %s --check-prefix=INARG
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.setterInLoop | FileCheck %s --check-prefix=INLOOP
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.assignedOnOnePath | FileCheck %s --check-prefix=ONEPATH
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.ConstructorKernels.reusedSlot | FileCheck %s --check-prefix=SLOT
+
+; HALF:      ^bci32(%[[V:[0-9]+]]: f32):
+; HALF-NEXT:   %[[H:[0-9]+]] = ftrunc %[[V]] : f16
+; HALF-NEXT:   array.store %out[%id], %[[H]]
+
+; VECTOR:      ^bci49(%[[Z:[0-9]+]]: f32):
+; VECTOR-NEXT:   %[[W:[0-9]+]] = const 4.0 : f32
+; VECTOR-NEXT:   %v = tornado.vector.make(%{{[0-9]+}}, %{{[0-9]+}}, %[[Z]], %[[W]]) : vec<4 x f32>
+; VECTOR-NEXT:   %{{[0-9]+}} = tornado.vector.lane<lane = 0>(%v) : f32
+
+; NESTED:      ^bci54(%[[A:[0-9]+]]: f32):
+; NESTED-NEXT:   %[[AH:[0-9]+]] = ftrunc %[[A]] : f16
+; NESTED:      ^bci73(%[[B:[0-9]+]]: f32):
+; NESTED-NEXT:   %[[BH:[0-9]+]] = ftrunc %[[B]] : f16
+; NESTED-NEXT:   %{{[0-9]+}} = fext %[[AH]] : f32
+; NESTED-NEXT:   %{{[0-9]+}} = fext %[[BH]] : f32
+
+; SWITCHED:      ^bci85(%[[V:[0-9]+]]: f32):
+; SWITCHED-NEXT:   %[[H:[0-9]+]] = ftrunc %[[V]] : f16
+; SWITCHED-NEXT:   array.store %out[%id], %[[H]]
+
+; COLLECTION: ^bci30(%[[N:[0-9]+]]: i32):
+; COLLECTION: %v = tornado.local_collection(%{{[0-9]+}}, %[[N]], %{{[0-9]+}})
+; COLLECTION: .get_I(%v, %{{[0-9]+}}) : vec<4 x f32>
+
+; ATOMIC:      ^bci17(%[[N:[0-9]+]]: i32):
+; ATOMIC-NEXT:   %counter = tornado.atomic_int.new(%[[N]])
+; ATOMIC:        tornado.atomic_int.add_get(%counter, %{{[0-9]+}}) : i32
+
+; SETTER:      ^bci43(%[[X:[0-9]+]]: f32):
+; SETTER-NEXT:   %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%v, %[[X]]) : vec<4 x f32>
+; SETTER-NEXT:   %{{[0-9]+}} = tornado.vector.lane<lane = 0>(%[[NEW]]) : f32
+
+; INARG:      %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%{{[0-9]+}}, %{{[0-9]+}}) : vec<4 x f32>
+; INARG-NEXT: %{{[0-9]+}} = tornado.vector.lane<lane = 0>(%[[NEW]]) : f32
+; INARG-NEXT: %{{[0-9]+}} = tornado.vector.lane<lane = 1>(%[[NEW]]) : f32
+
+; INLOOP:      %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%v.1, %{{[0-9]+}}) : vec<4 x f32>
+; INLOOP:      br ^bci33(%{{.*}}, %[[NEW]])
+
+; ONEPATH:      %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%v, %{{[0-9]+}}) : vec<4 x f32>
+; ONEPATH-NEXT: tornado.vector.lane<lane = 0>(%[[NEW]]) : f32
+
+; SLOT:         %{{[0-9]+}} = array.load %out[%id] : f32

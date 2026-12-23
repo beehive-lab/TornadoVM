@@ -1,0 +1,15 @@
+; A helper that returns its vector parameter returns the caller's vector: the caller's variable takes the
+; returned value, with the helper's changes. One that may return a parameter makes a reference whose object
+; depends on the path.
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorHelperKernels.returnsChanged | FileCheck %s --check-prefix=CHANGED
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorHelperKernels.picked | FileCheck %s --check-prefix=PICKED
+; RUN: not tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorHelperKernels.pickedRead 2>&1 | FileCheck %s --check-prefix=REFUSED
+
+; CHANGED:      %w = call @{{.*}}.bump_{{.*}}(%a) : vec<4 x f32>
+; CHANGED-NEXT: %{{[0-9]+}} = tornado.vector.lane<lane = 0>(%w) : f32
+
+; PICKED:       %w = call @{{.*}}.pick_{{.*}}(%a, %b, %id) : vec<4 x f32>
+; PICKED:       %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%w, %{{[0-9]+}}) : vec<4 x f32>
+; PICKED:       tornado.vector.lane<lane = 0>(%[[NEW]]) : f32
+
+; REFUSED: error TC-E1018
