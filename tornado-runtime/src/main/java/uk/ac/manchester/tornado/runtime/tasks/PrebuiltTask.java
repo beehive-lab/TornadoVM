@@ -61,7 +61,7 @@ public class PrebuiltTask implements SchedulableTask {
 
     @Override
     public String toString() {
-        final StringBuilder sb = new StringBuilder();
+        final var sb = new StringBuilder();
 
         sb.append("task: ").append(entryPoint).append("()\n");
         for (int i = 0; i < args.length; i++) {

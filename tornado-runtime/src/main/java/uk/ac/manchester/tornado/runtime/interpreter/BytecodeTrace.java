@@ -195,8 +195,8 @@ final class BytecodeTrace {
 
     /** The kernels a launched task launches from the device (CUDA Dynamic Parallelism), one row each. */
     void deviceLaunches(List<String> tree) {
-        for (String line : tree) {
-            final String launch = line.stripLeading();
+        for (var line : tree) {
+            final var launch = line.stripLeading();
             final int depth = (line.length() - launch.length()) / 2;
             add(Op.DEVICE_LAUNCH, null, 0, 0, 0, -1, Status.NONE, null, depth, launch.replaceFirst("^-> ", ""), false);
         }
@@ -221,9 +221,9 @@ final class BytecodeTrace {
     }
 
     private void add(Op op, Object object, long size, long batchSize, long offset, int slot, Status status, SchedulableTask task, int value, String text, boolean waits) {
-        int[] waitsOn = NONE;
+        var waitsOn = NONE;
         if (waits) {
-            final List<Integer> producers = pending.remove(slot);
+            final var producers = pending.remove(slot);
             if (producers != null) {
                 waitsOn = producers.stream().mapToInt(Integer::intValue).distinct().toArray();
             }

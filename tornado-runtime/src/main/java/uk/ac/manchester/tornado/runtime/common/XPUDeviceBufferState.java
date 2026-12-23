@@ -91,7 +91,7 @@ public class XPUDeviceBufferState implements DeviceBufferState {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         if (hasObjectBuffer()) {
             sb.append(String.format(" buffer=0x%x, size=%s ", xpuBuffer.toBuffer(), humanReadableByteCount(xpuBuffer.size(), true)));
         } else {
@@ -127,7 +127,7 @@ public class XPUDeviceBufferState implements DeviceBufferState {
     }
 
     public XPUDeviceBufferState createSnapshot() {
-        XPUDeviceBufferState xpuDeviceBufferState = new XPUDeviceBufferState();
+        var xpuDeviceBufferState = new XPUDeviceBufferState();
         xpuDeviceBufferState.setLockBuffer(this.isLockedBuffer());
         xpuDeviceBufferState.setUnifiedMemory(this.isUnifiedMemory());
         return xpuDeviceBufferState;

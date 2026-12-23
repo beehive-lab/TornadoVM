@@ -45,8 +45,8 @@ public final class ROCmLibraries {
     /** The ROCm install roots, in the order they are searched. */
     public static List<String> roots() {
         List<String> roots = new ArrayList<>();
-        for (String variable : new String[] { "ROCM_PATH", "HIP_PATH", "ROCM_HOME" }) {
-            String value = System.getenv(variable);
+        for (var variable : new String[] { "ROCM_PATH", "HIP_PATH", "ROCM_HOME" }) {
+            var value = System.getenv(variable);
             if (value != null && !value.isBlank() && !roots.contains(value)) {
                 roots.add(value);
             }
@@ -67,10 +67,10 @@ public final class ROCmLibraries {
     public static SymbolLookup load(List<String> linuxNames, List<String> windowsNames) {
         List<String> names = WINDOWS ? windowsNames : linuxNames;
         List<String> candidates = new ArrayList<>();
-        for (String root : roots()) {
-            for (String directory : LIB_DIRS) {
-                for (String name : names) {
-                    File file = new File(root + File.separator + directory, name);
+        for (var root : roots()) {
+            for (var directory : LIB_DIRS) {
+                for (var name : names) {
+                    var file = new File(root + File.separator + directory, name);
                     if (file.isFile()) {
                         candidates.add(file.getAbsolutePath());
                     }
@@ -78,8 +78,8 @@ public final class ROCmLibraries {
             }
         }
         candidates.addAll(names);
-        for (String candidate : candidates) {
-            SymbolLookup lookup = FFMSupport.loadLibrary(candidate);
+        for (var candidate : candidates) {
+            var lookup = FFMSupport.loadLibrary(candidate);
             if (lookup != null) {
                 return lookup;
             }
