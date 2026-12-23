@@ -249,6 +249,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcDynamicShapes"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestConditionalArguments"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestVectorAliases"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestVectorHelpers"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestBoundsChecks",
               testParameters=["-Dtornado.tc.bounds.check=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIntegers"),
