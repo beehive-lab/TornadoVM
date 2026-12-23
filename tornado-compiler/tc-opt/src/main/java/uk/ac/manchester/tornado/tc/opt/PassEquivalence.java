@@ -35,8 +35,10 @@ import uk.ac.manchester.tornado.tc.ir.interp.Values;
 /**
  * Checks that a pass did not change what a function computes: it interprets the function before and
  * after the pass on the same seeded inputs and compares the results and every argument array, bit for
- * bit (any two NaNs are equal). It needs no GPU, and it names the pass, the input and the first
- * difference ({@code TC-E9004}).
+ * bit by default (any two NaNs are equal). With a positive {@code maxUlps} tolerance, two finite floats
+ * sharing a sign bit may differ by at most that many adjacent IEEE-754 encodings (signed zeros remain
+ * distinct; NaN vs non-NaN and Inf vs finite always fail). It needs no GPU, and it names the pass,
+ * the input and the first difference ({@code TC-E9004}).
  *
  * <p>An input on which the function before the pass traps (division by zero, an index out of bounds)
  * or reaches an operation the interpreter does not model is skipped: the IR leaves the result
@@ -74,17 +76,37 @@ public final class PassEquivalence {
     private final int inputs;
     private final long seed;
     private final long fuel;
+    private final long maxUlps;
     private final Stats stats = new Stats();
 
     public PassEquivalence() {
-        this(12, 0x7C55A, 200_000);
+        this(12, 0x7C55A, 200_000, 0);
     }
 
     /** @param inputs inputs per comparison; @param seed the first input's seed; @param fuel instructions one run may execute */
     public PassEquivalence(int inputs, long seed, long fuel) {
+        this(inputs, seed, fuel, 0);
+    }
+
+    /**
+     * @param maxUlps maximum allowed distance in adjacent IEEE-754 encodings for finite floats sharing
+     *     the same sign bit (may cross zero/subnormal or subnormal/normal boundaries); 0 means bit-exact.
+     *     Any two NaNs compare equal regardless of sign or payload; signed zeros, NaN vs non-NaN, and
+     *     Inf vs finite always fail.
+     */
+    public PassEquivalence(int inputs, long seed, long fuel, long maxUlps) {
+        if (maxUlps < 0) {
+            throw new IllegalArgumentException("maxUlps must be non-negative: " + maxUlps);
+        }
         this.inputs = inputs;
         this.seed = seed;
         this.fuel = fuel;
+        this.maxUlps = maxUlps;
+    }
+
+    /** Returns a checker with the same settings except the allowed float ULP tolerance. */
+    public PassEquivalence withMaxUlps(long ulps) {
+        return new PassEquivalence(inputs, seed, fuel, ulps);
     }
 
     public Stats stats() {
@@ -126,7 +148,7 @@ public final class PassEquivalence {
                 var y = interpreter.run(after, afterArgs, thread, 4 * fuel);
                 switch (y) {
                     case Outcome.Returned ry -> {
-                        if (!Values.same(rx.value(), ry.value(), before.returnType())) {
+                        if (!sameValue(rx.value(), ry.value(), before.returnType())) {
                             verdict = "thread " + t + " returned " + Values.format(rx.value(), before.returnType()) + " before and " + Values.format(ry.value(), before.returnType()) + " after";
                         }
                     }
@@ -144,7 +166,7 @@ public final class PassEquivalence {
             if (verdict == null) {
                 for (int i = 0; i < args.size() && verdict == null; i++) {
                     if (beforeArgs.get(i) instanceof Memory.Ref a && afterArgs.get(i) instanceof Memory.Ref b) {
-                        verdict = Values.difference(a.block(), b.block()).orElse(null);
+                        verdict = blockDifference(a.block(), b.block()).orElse(null);
                     }
                 }
             }
@@ -155,6 +177,69 @@ public final class PassEquivalence {
             }
         }
         return Optional.empty();
+    }
+
+    private boolean sameValue(Object a, Object b, Type type) {
+        if (maxUlps == 0 || a == null || b == null) {
+            return Values.same(a, b, type);
+        }
+        return switch (type) {
+            case Type.FloatType f -> sameFloatWithinUlps((Long) a, (Long) b, f, maxUlps);
+            case Type.VectorType(var element, var length) -> {
+                var x = (long[]) a;
+                var y = (long[]) b;
+                for (int i = 0; i < length; i++) {
+                    if (!sameValue(x[i], y[i], element)) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            default -> Values.same(a, b, type);
+        };
+    }
+
+    private Optional<String> blockDifference(Memory.Block a, Memory.Block b) {
+        if (maxUlps == 0) {
+            return Values.difference(a, b);
+        }
+        if (a.data().length != b.data().length) {
+            return Optional.of("sizes " + a.data().length + " and " + b.data().length + " bytes");
+        }
+        var element = a.element();
+        int size = Memory.size(element);
+        for (long i = 0; i < a.length(); i++) {
+            long x = a.read(i * size, size);
+            long y = b.read(i * size, size);
+            if (!sameValue(Bits.wrap(x, element), Bits.wrap(y, element), element)) {
+                return Optional.of(a.name() + "[" + i + "]: " + Values.format(Bits.wrap(x, element), element) + " vs " + Values.format(Bits.wrap(y, element), element));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** True when two raw floats match, are both NaN (any sign/payload), or are finite with the same sign within {@code maxUlps} encodings. */
+    private static boolean sameFloatWithinUlps(long rawA, long rawB, Type.FloatType f, long maxUlps) {
+        long mask = Bits.widthMask(f);
+        long a = rawA & mask;
+        long b = rawB & mask;
+        if (a == b) {
+            return true;
+        }
+        double da = Bits.toDouble(a, f);
+        double db = Bits.toDouble(b, f);
+        if (Double.isNaN(da) && Double.isNaN(db)) {
+            return true;
+        }
+        if (Double.isNaN(da) || Double.isNaN(db) || Double.isInfinite(da) || Double.isInfinite(db)) {
+            return false;
+        }
+        long sign = Bits.signBit(f);
+        if ((a & sign) != (b & sign)) {
+            return false;
+        }
+        long dist = Long.compareUnsigned(a, b) >= 0 ? a - b : b - a;
+        return Long.compareUnsigned(dist, maxUlps) <= 0;
     }
 
     private void skip(String reason) {
