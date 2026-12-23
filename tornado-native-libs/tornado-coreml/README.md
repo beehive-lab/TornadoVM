@@ -44,8 +44,15 @@ registered as a `TornadoLibraryProvider` (`apple/coreml`) and found through `Ser
 `CoreML.load(path, options)` takes an `.mlpackage` or `.mlmodel`, which it compiles first, or a
 compiled `.mlmodelc`, which it loads as it is. Models usually come from
 [coremltools](https://github.com/apple/coremltools), e.g. `ct.convert(traced_model, ...).save("M.mlpackage")`.
-Compiling a large model takes a while; compile it once with `xcrun coremlcompiler compile` and load
-the `.mlmodelc` to skip that step.
+Compiling a large model takes a while, and the compiled copy, in the temporary directory, takes as much
+disk space as the model until `model.close()` deletes it. Compile it once with
+`xcrun coremlcompiler compile` and load the `.mlmodelc` to avoid both.
+
+macOS also keeps the versions of a model that it prepared for the devices of this Mac, in
+`~/Library/Caches/<application>/com.apple.e5rt.e5bundlecache`; for Java programs the application is
+usually `net.java.openjdk.java`. They can take several times the size of a large model, and stay after the
+model file is deleted. The folder is safe to delete while no program uses Core ML: the next load of each
+model is then slower.
 
 Every input and output must be a multi-array:
 

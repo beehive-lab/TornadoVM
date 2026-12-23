@@ -31,6 +31,8 @@ import static uk.ac.manchester.tornado.coreml.provider.ObjC.poolPush;
 import static uk.ac.manchester.tornado.coreml.provider.ObjC.send;
 import static uk.ac.manchester.tornado.coreml.provider.ObjC.string;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
@@ -39,6 +41,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +50,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -150,17 +154,19 @@ public final class CoreMLRuntime {
         }
         long pool = poolPush();
         long model = 0;
+        String compiledPath = null;
+        CoreMLModel loaded = null;
         try {
             MemorySegment error = FFMSupport.scratchPointer();
             long url = send(objcClass("NSURL"), "fileURLWithPath:", nsString(path));
-            if (!path.endsWith(".mlmodelc") && !path.endsWith(".mlmodelc/")) {
-                // Compiled into a temporary directory that Core ML loads the model from.
+            if (!isCompiled(path)) {
+                // Compiled into a temporary directory of its own, which nobody else deletes.
                 url = send(objcClass("MLModel"), "compileModelAtURL:error:", url, error.address());
                 if (url == 0) {
                     throw new TornadoRuntimeException("[ERROR] Cannot compile Core ML model " + path + ": " + errorMessage(error));
                 }
             }
-            String compiledPath = string(send(url, "path"));
+            compiledPath = string(send(url, "path"));
             long configuration = configuration(options);
             try {
                 error = FFMSupport.scratchPointer();
@@ -175,12 +181,38 @@ public final class CoreMLRuntime {
             long description = send(model, "modelDescription");
             List<Feature> inputs = features(path, send(description, "inputDescriptionsByName"), options.getInputs(), options, true);
             List<Feature> outputs = features(path, send(description, "outputDescriptionsByName"), options.getOutputs(), options, false);
-            CoreMLModel loaded = new CoreMLModel(path, compiledPath, options, inputs, outputs, states(path, description), model);
-            model = 0;
+            loaded = new CoreMLModel(path, compiledPath, options, inputs, outputs, states(path, description), model);
             return loaded;
         } finally {
-            ObjC.release(model);
+            if (loaded == null) {
+                ObjC.release(model);
+                deleteCompiled(path, compiledPath);
+            }
             poolPop(pool);
+        }
+    }
+
+    private static boolean isCompiled(String path) {
+        return path.endsWith(".mlmodelc") || path.endsWith(".mlmodelc/");
+    }
+
+    /** Releases the {@code MLModel} of a model, and deletes the copy {@link #load} compiled, if it did. */
+    public static void unload(CoreMLModel model, long handle) {
+        ObjC.release(handle);
+        deleteCompiled(model.getPath(), model.getCompiledPath());
+    }
+
+    /** Deletes the compiled copy of a model that was not loaded compiled; it holds all of its weights. */
+    private static void deleteCompiled(String path, String compiledPath) {
+        if (isCompiled(path) || compiledPath == null) {
+            return;
+        }
+        try (Stream<Path> files = Files.walk(Path.of(compiledPath))) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(file);
+            }
+        } catch (IOException | UncheckedIOException e) {
+            System.err.println("[TornadoVM-CoreML] cannot delete the compiled copy " + compiledPath + " of " + path + ": " + e);
         }
     }
 
