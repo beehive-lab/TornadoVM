@@ -259,15 +259,6 @@ final class SsaVariables {
         return values;
     }
 
-    boolean definedSomewhere(Var key) {
-        for (var defs : currentDef.values()) {
-            if (defs.containsKey(key)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
      * The value of {@code key} at the end of {@code block}, if defined on a path into it, without
      * creating block arguments; {@code filledOnly} follows only predecessors already translated.
