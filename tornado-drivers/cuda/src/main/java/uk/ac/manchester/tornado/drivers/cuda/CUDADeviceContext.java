@@ -247,6 +247,11 @@ public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBuff
         CUDACommandQueue.awaitFenceEvent(fence);
     }
 
+    /** Whether a fence recorded by {@link #recordFence} has completed, without blocking. */
+    public static boolean isFenceComplete(long fence) {
+        return CUDACommandQueue.isFenceEventComplete(fence);
+    }
+
     /** Releases a fence recorded by {@link #recordFence}. */
     public static void releaseFence(long fence) {
         CUDACommandQueue.releaseFenceEvent(fence);

@@ -197,6 +197,8 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.fuzz.genDir", null);
         // Blank on develop, which meant choose by what loads: the closed set names it `auto`.
         DEFAULTS.put("tornado.lib.tier", "auto");
+        DEFAULTS.put("tornado.lib.context.pool", "true");
+        DEFAULTS.put("tornado.lib.context.pool.log", "false");
         DEFAULTS.put("tornado.cudf.library", "auto");
         DEFAULTS.put("tornado.cuvs.library", "auto");
         DEFAULTS.put("tornado.nccl.library", "auto");

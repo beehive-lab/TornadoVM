@@ -27,6 +27,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
@@ -404,7 +405,7 @@ final class CuBlasNativeLib {
 
     static void checkStatus(int status, String function) {
         if (status != 0) {
-            throw new TornadoRuntimeException("[ERROR] " + function + " failed with status: " + decodeStatus(status));
+            throw new TornadoLibraryCallException("[ERROR] " + function + " failed with status: " + decodeStatus(status));
         }
     }
 }
