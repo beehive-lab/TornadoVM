@@ -20,75 +20,20 @@
  */
 package uk.ac.manchester.tornado.drivers.hip;
 
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.CommandQueueTable;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 
-public class HIPCommandQueueTable {
+public class HIPCommandQueueTable extends CommandQueueTable<HIPTargetDevice, HIPContext, HIPCommandQueue> {
 
-    private final Map<HIPTargetDevice, ThreadCommandQueueTable> deviceCommandMap;
-
-    public HIPCommandQueueTable() {
-        deviceCommandMap = new ConcurrentHashMap<>();
-    }
-
-    public HIPCommandQueue get(HIPTargetDevice device, HIPContext context) {
-        if (!deviceCommandMap.containsKey(device)) {
-            var table = new ThreadCommandQueueTable();
-            table.get(Thread.currentThread().threadId(), device, context);
-            deviceCommandMap.put(device, table);
-        }
-        return deviceCommandMap.get(device).get(Thread.currentThread().threadId(), device, context);
-    }
-
-    public void cleanup(HIPTargetDevice device) {
-        if (deviceCommandMap.containsKey(device)) {
-            deviceCommandMap.get(device).cleanup(Thread.currentThread().threadId());
-        }
-        if (deviceCommandMap.get(device).size() == 0) {
-            deviceCommandMap.remove(device);
-        }
-    }
-
-    public int size() {
-        return deviceCommandMap.size();
-    }
-
-    private static class ThreadCommandQueueTable {
-        private final Map<Long, HIPCommandQueue> commandQueueMap;
-
-        ThreadCommandQueueTable() {
-            commandQueueMap = new ConcurrentHashMap<>();
-        }
-
-        public HIPCommandQueue get(long threadId, HIPTargetDevice device, HIPContext context) {
-            if (!commandQueueMap.containsKey(threadId)) {
-                final int deviceVersion = device.deviceVersion();
-                long commandProperties = context.getProperties();
-                long commandQueuePtr;
-                try {
-                    commandQueuePtr = context.clCreateCommandQueue(context.getContextId(device.getIndex()), device.getDevicePointer(), commandProperties);
-                } catch (HIPException e) {
-                    throw new TornadoRuntimeException(e);
-                }
-                var commandQueue = new HIPCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
-                commandQueueMap.put(threadId, commandQueue);
-            }
-            return commandQueueMap.get(threadId);
-        }
-
-        public void cleanup(long threadId) {
-            if (commandQueueMap.containsKey(threadId)) {
-                var queue = commandQueueMap.remove(threadId);
-                queue.cleanup();
-            }
-        }
-
-        public int size() {
-            return commandQueueMap.size();
+    @Override
+    protected HIPCommandQueue createQueue(HIPTargetDevice device, HIPContext context) {
+        final long commandProperties = context.getProperties();
+        try {
+            final long commandQueuePtr = context.clCreateCommandQueue(context.getContextId(device.getIndex()), device.getDevicePointer(), commandProperties);
+            return new HIPCommandQueue(commandQueuePtr, commandProperties, device.deviceVersion());
+        } catch (HIPException e) {
+            throw new TornadoRuntimeException(e);
         }
     }
 }

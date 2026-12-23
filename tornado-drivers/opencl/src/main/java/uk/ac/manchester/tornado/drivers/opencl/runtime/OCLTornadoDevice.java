@@ -187,6 +187,14 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     @Override
+    public void clean(long executionPlanId) {
+        final var deviceContext = device.getDeviceContext();
+        if (deviceContext.getRegisteredPlanIds().contains(executionPlanId)) {
+            deviceContext.reset(executionPlanId);
+        }
+    }
+
+    @Override
     public String toString() {
         return String.format(" [" + getPlatformName() + "] -- " + device.getDeviceName());
     }

@@ -473,4 +473,110 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
 
         }
     }
+
+    /**
+     * {@code resetDevice()} resets the plan it is called on. It used to reset every plan on the device, and released the
+     * command queue and the kernels of a plan that was running on another thread.
+     */
+    @Test
+    public void test08ResetDeviceWhileAnotherPlanRuns() throws InterruptedException {
+        final int size = 1024;
+        final int iterations = 20_000;
+        final int executions = 200;
+        IntArray input = new IntArray(size);
+        for (int i = 0; i < size; i++) {
+            input.set(i, i);
+        }
+        AtomicBoolean finished = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread running = new Thread(() -> {
+            IntArray output = new IntArray(size);
+            TaskGraph taskGraph = new TaskGraph("keepsRunning") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                    .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, iterations) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                for (int i = 0; i < executions; i++) {
+                    output.init(-1);
+                    plan.execute();
+                    checkSpin(input, output, iterations);
+                }
+            } catch (Throwable e) {
+                failure.compareAndSet(null, e);
+            } finally {
+                finished.set(true);
+            }
+        });
+
+        Thread resetting = new Thread(() -> {
+            IntArray output = new IntArray(size);
+            while (!finished.get()) {
+                TaskGraph taskGraph = new TaskGraph("resets") //
+                        .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                        .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, 10) //
+                        .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.execute();
+                    plan.resetDevice();
+                    plan.execute();
+                    checkSpin(input, output, 10);
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                    return;
+                }
+            }
+        });
+
+        running.start();
+        resetting.start();
+        running.join();
+        resetting.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    /**
+     * {@code resetDevice()} on one of two plans made from the same task-graph, while the other one runs. The reset
+     * has to wait until the kernel of the task-graph has finished.
+     */
+    @Test
+    public void test09ResetDeviceWhileAPlanOfTheSameTaskGraphRuns() throws Exception {
+        final int size = 1024;
+        final int iterations = 20_000;
+        IntArray input = new IntArray(size);
+        IntArray output = new IntArray(size);
+        for (int i = 0; i < size; i++) {
+            input.set(i, i);
+        }
+        ImmutableTaskGraph taskGraph = new TaskGraph("shared") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, iterations) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output) //
+                .snapshot();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try (TornadoExecutionPlan resetting = new TornadoExecutionPlan(taskGraph); TornadoExecutionPlan running = new TornadoExecutionPlan(taskGraph)) {
+            resetting.execute();
+            Thread thread = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 300; i++) {
+                        running.execute();
+                    }
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+            });
+            thread.start();
+            while (thread.isAlive()) {
+                resetting.resetDevice();
+                Thread.sleep(1);
+            }
+            thread.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        checkSpin(input, output, iterations);
+    }
 }
