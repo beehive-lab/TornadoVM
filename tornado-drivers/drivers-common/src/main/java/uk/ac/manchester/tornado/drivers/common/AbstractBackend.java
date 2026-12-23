@@ -46,7 +46,7 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 public abstract class AbstractBackend<C, B extends DeviceBackend<?>> implements TornadoAcceleratorBackend {
 
     /** The order of the devices by type. Devices of any other type are not offered to users. */
-    private static final List<TornadoDeviceType> DEVICE_TYPE_ORDER = List.of( //
+    private static final List<TornadoDeviceType> DEVICE_TYPE_ORDER = List.of(//
             TornadoDeviceType.GPU, //
             TornadoDeviceType.CPU, //
             TornadoDeviceType.ACCELERATOR, //
