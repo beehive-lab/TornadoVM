@@ -320,11 +320,11 @@ class ReduceTaskGraph {
                 streamInObjects.add(reduceArray.getValue());
             }
 
-            TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, streamInObjects, DataTransferMode.EVERY_EXECUTION);
+            rewrittenTaskGraph.transferToDevice(DataTransferMode.EVERY_EXECUTION, streamInObjects.toArray());
 
             for (StreamingObject so : inputModeObjects) {
                 if (so.getMode() == DataTransferMode.FIRST_EXECUTION) {
-                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.getObject(), DataTransferMode.FIRST_EXECUTION);
+                    rewrittenTaskGraph.transferToDevice(DataTransferMode.FIRST_EXECUTION, so.getObject());
                 }
             }
 
@@ -549,7 +549,7 @@ class ReduceTaskGraph {
 
         // Copy-OUT Rewritten Rule for Reductions sets the outputs to EVERY_EXECUTION
         // mode.
-        TornadoTaskGraph.performStreamOutThreads(DataTransferMode.EVERY_EXECUTION, rewrittenTaskGraph, streamOutObjects);
+        rewrittenTaskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, streamOutObjects.toArray());
         ImmutableTaskGraph immutableTaskGraph = rewrittenTaskGraph.snapshot();
         this.executionPlan = new TornadoExecutionPlan(immutableTaskGraph);
         // The rewritten graph has a generated name, so the worker grids the user set for this graph's

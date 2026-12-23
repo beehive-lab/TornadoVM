@@ -166,4 +166,43 @@ public class TestReductionsAutomatic extends TornadoTestBase {
         // Check result
         assertEquals(sequential.get(0), result.get(0), 0.01);
     }
+
+    private static void copyPlus(IntArray input, IntArray output, int value) {
+        for (@Parallel int i = 0; i < input.getSize(); i++) {
+            output.set(i, input.get(i) + value);
+        }
+    }
+
+    /** Every output of a graph with a reduction comes back to the host, however many there are. */
+    @Test
+    public void testManyOutputs() throws TornadoExecutionPlanException {
+        final int size = 1024;
+        final int numOutputs = 20;
+        IntArray input = new IntArray(size);
+        input.init(1);
+        IntArray result = new IntArray(1);
+        IntArray[] outputs = new IntArray[numOutputs];
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestReductionsAutomatic::test, input, result);
+        for (int i = 0; i < numOutputs; i++) {
+            outputs[i] = new IntArray(size);
+            taskGraph.task("copy" + i, TestReductionsAutomatic::copyPlus, input, outputs[i], i);
+        }
+        taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, result);
+        taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, (Object[]) outputs);
+
+        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
+            executionPlan.execute();
+        }
+
+        assertEquals(size, result.get(0));
+        for (int i = 0; i < numOutputs; i++) {
+            for (int j = 0; j < size; j++) {
+                assertEquals(1 + i, outputs[i].get(j));
+            }
+        }
+    }
 }
