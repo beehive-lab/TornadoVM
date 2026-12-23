@@ -1181,7 +1181,7 @@ public class TornadoVMInterpreter {
         }
 
         if (atomicsArray != null) {
-            bufferAtomics = interpreterDevice.createOrReuseAtomicsBuffer(atomicsArray, Access.READ_WRITE);
+            bufferAtomics = interpreterDevice.createAtomicsBuffer(atomicsArray, Access.READ_WRITE);
             List<Integer> allEvents = bufferAtomics.enqueueWrite(planId(), null, 0, 0, null, false);
             profiler.accountAtomicsUpload(allEvents);
             if (logBuilder != null) {

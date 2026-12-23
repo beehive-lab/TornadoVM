@@ -31,6 +31,7 @@ import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
+import uk.ac.manchester.tornado.drivers.common.mm.PlanAtomicsRegions;
 import uk.ac.manchester.tornado.drivers.opencl.OCLContext;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLMemFlags;
@@ -42,8 +43,7 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
     private final OCLDeviceContext deviceContext;
     private Map<Long, OCLKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
-    private long NON_EXISTING_ADDRESS = -1;
-    private long atomicsRegionPointer = -1;
+    private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
     public OCLMemoryManager(final OCLDeviceContext deviceContext) {
         this.deviceContext = deviceContext;
@@ -68,6 +68,7 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
         if (stackFrame != null) {
             stackFrame.invalidate();
         }
+        atomicsRegions.release(executionPlanId);
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
@@ -79,7 +80,7 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
      */
     public void allocateDeviceMemoryRegions() {
         this.constantMemoryPointer = createBuffer(4, OCLMemFlags.CL_MEM_READ_ONLY | OCLMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
-        allocateAtomicRegion();
+        atomicsRegions.allocateUnusedRegion();
     }
 
     public OCLContext.OCLBufferResult createBuffer(long size, long flags) {
@@ -95,15 +96,17 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
     }
 
     @Override
-    public long toAtomicAddress() {
-        return atomicsRegionPointer;
+    public long toAtomicAddress(long executionPlanId) {
+        return atomicsRegions.toAtomicAddress(executionPlanId);
     }
 
     @Override
-    public void allocateAtomicRegion() {
-        if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
-            this.atomicsRegionPointer = deviceContext.getPlatformContext().createBuffer(OCLMemFlags.CL_MEM_READ_WRITE | OCLMemFlags.CL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
-        }
+    public long acquireAtomicRegion(long executionPlanId) {
+        return atomicsRegions.acquireAtomicRegion(executionPlanId);
+    }
+
+    private long allocateAtomicRegion() {
+        return deviceContext.getPlatformContext().createBuffer(OCLMemFlags.CL_MEM_READ_WRITE | OCLMemFlags.CL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
     }
 
     public static long atomicRegionSize() {

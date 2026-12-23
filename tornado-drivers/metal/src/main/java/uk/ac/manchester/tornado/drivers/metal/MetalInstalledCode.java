@@ -144,7 +144,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
      * @param meta
      *     task metadata {@link TaskDataContext}
      */
-    private void setKernelArgs(final MetalKernelStackFrame kernelArgs, final XPUBuffer atomicSpace, TaskDataContext meta) {
+    private void setKernelArgs(long executionPlanId, final MetalKernelStackFrame kernelArgs, final XPUBuffer atomicSpace, TaskDataContext meta) {
         int index = 0;
 
         // If native reflection is available, print/reflection info in debug mode
@@ -218,7 +218,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
         index++;
 
         // Atomics in Global Memory - use setArgRef for device buffer
-        kernel.setArgRef(index, kernelArgs.toAtomicAddress());
+        kernel.setArgRef(index, kernelArgs.toAtomicAddress(executionPlanId));
         index++;
 
         // Parameters
@@ -328,7 +328,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
          * Only set the kernel arguments if they are either: - not set or - have changed
          */
         // The stack frame is bound by value in setKernelArgs, so it is not written to the device.
-        setKernelArgs(kernelArgs, atomicSpace, meta);
+        setKernelArgs(executionPlanId, kernelArgs, atomicSpace, meta);
         long[] waitEventsLong = null;
         if (events != null) {
             waitEventsLong = new long[events.length];
@@ -406,7 +406,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
         }
 
         // The stack frame is bound by value in setKernelArgs, so it is not written to the device.
-        setKernelArgs(metalKernelStackFrame, atomicSpace, meta);
+        setKernelArgs(executionPlanId, metalKernelStackFrame, atomicSpace, meta);
 
         if (meta == null) {
             executeSingleThread(executionPlanId);

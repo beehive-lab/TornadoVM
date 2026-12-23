@@ -1013,6 +1013,8 @@ public class HIPDeviceContext implements HIPDeviceContextInterface, DeviceBuffer
      * launches and device-to-host copies are recorded as graph nodes.
      */
     public void beginExecutionGraphCapture(long executionPlanId) {
+        // Memory cannot be allocated during a capture, so the region for atomics is allocated before it.
+        getMemoryManager().acquireAtomicRegion(executionPlanId);
         getCommandQueue(executionPlanId).beginGraphCapture();
     }
 
