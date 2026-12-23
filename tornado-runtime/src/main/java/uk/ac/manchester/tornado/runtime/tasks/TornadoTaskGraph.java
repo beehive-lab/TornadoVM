@@ -27,8 +27,6 @@ import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_KERNEL_TI
 
 import java.lang.foreign.MemorySegment;
 import java.lang.reflect.Method;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -136,8 +134,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private static final CompileInfo NOT_COMPILE_UPDATE = new CompileInfo(false, false);
     private MetaReduceCodeAnalysis analysisTaskGraph;
     private TornadoExecutionContext executionContext;
-    private byte[] highLevelCode = new byte[8192];
-    private ByteBuffer hlBuffer;
+    private RecordedTasks code = new RecordedTasks();
     private long batchSizeBytes = -1;
     /**
      * One TornadoVM instance per TornadoExecutionPlan.
@@ -202,22 +199,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean bailout;
 
     /**
-     * Makes room in the high-level graph description for one more task with {@code numArgs}
-     * arguments (CONTEXT, ARG_LIST, one load per argument and LAUNCH), doubling the buffer when it
-     * is full so that graphs with many tasks can be recorded.
-     */
-    private void ensureHighLevelCodeCapacity(int numArgs) {
-        final int needed = 1 + 2 * Integer.BYTES + 1 + Integer.BYTES + numArgs * (1 + Integer.BYTES) + 1;
-        if (hlBuffer.remaining() < needed) {
-            final int position = hlBuffer.position();
-            highLevelCode = Arrays.copyOf(highLevelCode, Math.max(2 * highLevelCode.length, position + needed));
-            hlBuffer = ByteBuffer.wrap(highLevelCode);
-            hlBuffer.order(ByteOrder.LITTLE_ENDIAN);
-            hlBuffer.position(position);
-        }
-    }
-
-    /**
      * Task Schedule implementation that uses GPU and multicore backends. This constructor must be public. It is invoked using the reflection API.
      *
      * @param taskScheduleName
@@ -225,9 +206,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     public TornadoTaskGraph(String taskScheduleName) {
         executionContext = new TornadoExecutionContext(taskScheduleName);
-        hlBuffer = ByteBuffer.wrap(highLevelCode);
-        hlBuffer.order(ByteOrder.LITTLE_ENDIAN);
-        hlBuffer.rewind();
         this.taskGraphName = taskScheduleName;
         vmTable = new HashMap<>();
         argumentsLookUp = new HashSet<>();
@@ -345,7 +323,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         newTaskGraph.crossPlanObjects.addAll(this.crossPlanObjects);
 
         newTaskGraph.streamOutObjects = Collections.unmodifiableList(this.streamOutObjects);
-        newTaskGraph.hlBuffer = this.hlBuffer;
+        newTaskGraph.code = this.code.snapshot();
 
         newTaskGraph.executionContext = this.executionContext.clone();
 
@@ -355,7 +333,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         newTaskGraph.reduceTaskGraph = this.reduceTaskGraph;
         newTaskGraph.analysisTaskGraph = this.analysisTaskGraph;
-        newTaskGraph.highLevelCode = this.highLevelCode;
 
         newTaskGraph.timeProfiler = this.timeProfiler;
         newTaskGraph.gridScheduler = this.gridScheduler;
@@ -908,16 +885,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         // Prepare Initial Graph before the TornadoVM bytecode generation
-        ensureHighLevelCodeCapacity(task.getArguments().length);
-        hlBuffer.put(TornadoGraphBitcodes.CONTEXT.index());
-        int globalTaskId = executionContext.getTaskCountAndIncrement();
-        hlBuffer.putInt(globalTaskId);
-        hlBuffer.putInt(index);
-
-        // create parameter list
         final Object[] args = task.getArguments();
-        hlBuffer.put(TornadoGraphBitcodes.ARG_LIST.index());
-        hlBuffer.putInt(args.length);
+        code.beginTask(executionContext.getTaskCountAndIncrement(), index, args.length);
         int i = 0;
 
         for (final Object arg : args) {
@@ -930,16 +899,14 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             final boolean hostOnly = task instanceof LibraryTask && arg instanceof CharSequence;
             index = hostOnly ? executionContext.insertConstant(arg) : executionContext.insertVariable(arg, accesses[i]);
             if (hostOnly || arg.getClass().isPrimitive() || RuntimeUtilities.isBoxedPrimitiveClass(arg.getClass())) {
-                hlBuffer.put(TornadoGraphBitcodes.LOAD_PRIM.index());
+                code.loadPrimitive(index);
             } else {
-                hlBuffer.put(TornadoGraphBitcodes.LOAD_REF.index());
+                code.loadReference(index);
             }
-            hlBuffer.putInt(index);
             i++;
         }
 
-        // launch code
-        hlBuffer.put(TornadoGraphBitcodes.LAUNCH.index());
+        code.launch();
     }
 
     private void logTaskMethodHandle(SchedulableTask task) {
@@ -983,11 +950,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     private TornadoVM compileGraphAndBuildVM(boolean setNewDevice) {
         checkTaskKeys();
-        final ByteBuffer buffer = ByteBuffer.wrap(highLevelCode);
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
-        buffer.limit(hlBuffer.position());
-
-        final TornadoGraph tornadoGraph = TornadoGraphBuilder.buildGraph(executionContext, buffer);
+        final TornadoGraph tornadoGraph = TornadoGraphBuilder.buildGraph(executionContext, code.toRead());
         validateUnifiedMemory();
         validateDeviceViews();
 
@@ -1537,23 +1500,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void dump() {
-        final int width = 16;
-        System.out.printf("code  : capacity = %s, in use = %s %n", RuntimeUtilities.humanReadableByteCount(hlBuffer.capacity(), true), RuntimeUtilities.humanReadableByteCount(hlBuffer.position(),
-                true));
-        for (int i = 0; i < hlBuffer.position(); i += width) {
-            System.out.printf("[0x%04x]: ", i);
-            for (int j = 0; j < Math.min(hlBuffer.capacity() - i, width); j++) {
-                if (j % 2 == 0) {
-                    System.out.print(" ");
-                }
-                if (j < hlBuffer.position() - i) {
-                    System.out.printf("%02x", hlBuffer.get(i + j));
-                } else {
-                    System.out.print("..");
-                }
-            }
-            System.out.println();
-        }
+        code.dump();
     }
 
     @Override
