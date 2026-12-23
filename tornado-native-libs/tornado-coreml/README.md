@@ -125,6 +125,33 @@ try (CoreMLModel model = CoreML.load("Model.mlpackage", CoreMLOptions.computeUni
 }
 ```
 
+## Running on the Neural Engine
+
+`ComputeUnits.CPU_AND_NEURAL_ENGINE` allows the Neural Engine but does not guarantee it: Core ML moves
+operations, or the whole model, to the CPU without a warning. Check `model.computePlan()` after every
+change to a model. The advice below comes from Qwen3-4B on an M4 Pro with macOS 27; other chips and macOS
+versions may differ.
+
+- **Keep each model below about 2 GB.** Parts of 1.5 to 1.7 GB ran on the Neural Engine; parts of about
+  2.4 GB and the whole 7.5 GB model ran on the CPU.
+- **Split a larger model into parts** and chain them in one task graph. The output of one part is the input
+  of the next, in the same TornadoVM buffer, and each stateful part has its own state:
+
+  ```java
+  taskGraph
+      .libraryTask("layers0", CoreML::predict, state0, tokens, hidden0)
+      .libraryTask("layers1", CoreML::predict, state1, hidden0, hidden1)
+      .libraryTask("layers2", CoreML::predict, state2, hidden1, logits);
+  ```
+
+- **Use float16 weights.** Weights in int8 with one scale per block of 32 ran on the CPU.
+- **Compare the outputs with a float32 reference.** The Neural Engine computes in float16, and its rounding
+  error was larger than the GPU's: 2.4% against 0.2% (RMS of the logits), with the same top token at all 88
+  positions compared.
+- **Measure the GPU too.** The Neural Engine is not always faster: Qwen3-4B generated 15 tokens/s there, in
+  five parts, and 40 tokens/s on the GPU with int8 weights. It does leave the GPU free for kernels; see
+  [Asynchronous predictions](#asynchronous-predictions).
+
 ## How a task runs
 
 - On the Metal backend every TornadoVM buffer is a shared-storage `MTLBuffer`, so the CPU can address
