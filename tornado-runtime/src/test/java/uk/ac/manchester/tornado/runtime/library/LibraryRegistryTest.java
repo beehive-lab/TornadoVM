@@ -635,6 +635,22 @@ public class LibraryRegistryTest {
     }
 
     @Test
+    public void testAContextWhoseCallFailedIsNotLentAgain() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        LibraryRegistry.Lease failing = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
+        LibraryRegistry.giveBack(failing, device.device, 1, false, true);
+        device.completeAll();
+        assertNotSame(failing.context(), call(pooled, device, 2));
+        assertNotSame(failing.context(), call(pooled, device, 1));
+        LibraryRegistry.destroyContexts(1);
+        LibraryRegistry.destroyContexts(2);
+        assertTrue(pooled.destroyed.contains(failing.context()), "destroyed with the pool");
+    }
+
+    @Test
     public void testShutdownDestroysThePooledContextsOfItsBackend() {
         PooledProvider pooled = new PooledProvider("pooled");
         LibraryRegistry.useProviders(List.of(pooled));

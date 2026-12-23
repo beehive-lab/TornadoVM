@@ -241,8 +241,9 @@ final class ContextPool {
     }
 
     /**
-     * The device work of the last call on {@code entry} is not known to have finished and no fence
-     * marks it (recording one failed and so did waiting for the plan): no other plan may borrow it.
+     * No other plan may borrow or bind {@code entry} from now on: a call on it failed, or the device
+     * work of its last call is not known to have finished and no fence marks it (recording one failed
+     * and so did waiting for the plan). Plans already bound to it keep it (their graphs point at it).
      */
     synchronized void markBroken(Entry entry) {
         entry.broken = true;

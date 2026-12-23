@@ -70,13 +70,15 @@ final class LibraryTaskLauncher {
         final long planId = context.getExecutionPlanId();
         final boolean capturing = executionGraphs.isCapturing();
         final LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device, planId, context.isExecutionGraphEnabled(), capturing);
+        boolean failed = true;
         try {
             if (lease.pooled()) {
                 provider.bindStream(lease.context(), device, planId);
             }
             provider.prepare(descriptor, lease.context());
+            failed = false;
         } finally {
-            LibraryRegistry.giveBack(lease, device, planId, capturing);
+            LibraryRegistry.giveBack(lease, device, planId, capturing, failed);
         }
         profiler.registerTask(task);
     }
@@ -124,6 +126,7 @@ final class LibraryTaskLauncher {
         final LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device, planId, context.isExecutionGraphEnabled(), capturing);
         final LibraryContext libraryContext = lease.context();
         boolean pushed = false;
+        boolean failed = true;
         try {
             if (nvtx != null) {
                 nvtx.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
@@ -134,9 +137,10 @@ final class LibraryTaskLauncher {
             }
             provider.dispatch(descriptor.getFunctionName(), new LibraryInvocation(arguments.callArgs(), arguments.devicePointers(), arguments.nativeBuffers(), arguments.nativeOffsets(),
                     arguments.isReference(), device, planId, libraryContext, descriptor.getTuning(), capturing));
+            failed = false;
         } finally {
             try {
-                LibraryRegistry.giveBack(lease, device, planId, capturing);
+                LibraryRegistry.giveBack(lease, device, planId, capturing, failed);
             } finally {
                 if (pushed) {
                     nvtx.nvtxRangePop();

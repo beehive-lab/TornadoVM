@@ -268,8 +268,20 @@ public final class LibraryRegistry {
      * device).
      */
     public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing) {
+        giveBack(lease, device, executionPlanId, capturing, false);
+    }
+
+    /**
+     * {@link #giveBack(Lease, TornadoXPUDevice, long, boolean)} after a call that may have failed: a
+     * pooled context whose call failed is taken out of use for other plans (the library may have left
+     * the handle in a state the next call trips over); it is destroyed with its pool.
+     */
+    public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing, boolean failed) {
         if (lease.pool == null) {
             return;
+        }
+        if (failed) {
+            lease.pool.markBroken(lease.entry);
         }
         Object fence = null;
         try {

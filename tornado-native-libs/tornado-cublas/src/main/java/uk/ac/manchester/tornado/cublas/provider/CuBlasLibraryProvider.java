@@ -151,9 +151,22 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         }
     }
 
+    /**
+     * Workspace of a pooled handle that was not given a larger one: cuBLAS's own default workspace
+     * pool keeps a workspace per stream the handle is used with (a pooled handle sees the streams of
+     * many plans) and allocates it on first use, which may be inside a CUDA-graph capture. 32 MiB is
+     * cuBLAS's recommendation for Hopper and later GPUs.
+     */
+    private static final long POOLED_WORKSPACE_BYTES = 32L << 20;
+
+    /** Called only for pooled handles, before every prepare and dispatch (first: before a capture). */
     @Override
     public void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
-        bind((CuBlasContext) context, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+        CuBlasContext cuBlasContext = (CuBlasContext) context;
+        bind(cuBlasContext, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+        if (cuBlasContext.workspacePtr == 0) {
+            ensureWorkspace(cuBlasContext, POOLED_WORKSPACE_BYTES);
+        }
     }
 
     @Override
@@ -219,7 +232,7 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
      * already holds at least {@code bytes}, which is what keeps {@link #dispatch}
      * allocation-free after {@link #prepare} has run.
      */
-    private void ensureWorkspace(CuBlasContext context, long bytes) {
+    private static void ensureWorkspace(CuBlasContext context, long bytes) {
         if (bytes <= context.workspaceBytes) {
             return;
         }
