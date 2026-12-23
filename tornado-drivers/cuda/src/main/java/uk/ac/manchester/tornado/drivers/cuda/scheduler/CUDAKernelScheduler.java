@@ -21,10 +21,10 @@
 package uk.ac.manchester.tornado.drivers.cuda.scheduler;
 
 import uk.ac.manchester.tornado.api.WorkerGrid;
-import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
+import uk.ac.manchester.tornado.drivers.common.LocalWorkLimits;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
-import uk.ac.manchester.tornado.drivers.cuda.CUDAGridInfo;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAKernel;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
@@ -57,17 +57,7 @@ public abstract class CUDAKernelScheduler {
             // Metrics captured before blocking
             meta.getProfiler().setTaskPowerUsage(ProfilerType.POWER_USAGE_mW, meta.getId(), deviceContext.getPowerUsage());
 
-            Event tornadoKernelEvent = deviceContext.resolveEvent(executionPlanId, taskEvent);
-            tornadoKernelEvent.waitForEvents(executionPlanId);
-            long timer = meta.getProfiler().getTimer(ProfilerType.TOTAL_KERNEL_TIME);
-            // Register globalTime
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_KERNEL_TIME, timer + tornadoKernelEvent.getElapsedTime());
-            // Register the time for the task
-            meta.getProfiler().setTaskTimer(ProfilerType.TASK_KERNEL_TIME, meta.getId(), tornadoKernelEvent.getElapsedTime());
-            // Register the dispatch time of the kernel
-            long dispatchValue = meta.getProfiler().getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            dispatchValue += tornadoKernelEvent.getDriverDispatchTime();
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME, dispatchValue);
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, taskEvent));
         }
     }
 
@@ -97,14 +87,10 @@ public abstract class CUDAKernelScheduler {
     private void checkLocalWorkGroupFitsOnDevice(final TaskDataContext meta) {
         WorkerGrid grid = meta.getWorkerGrid(meta.getId());
         long[] local = grid.getLocalWork();
-        if (local != null) {
-            CUDAGridInfo gridInfo = new CUDAGridInfo(deviceContext, local);
-            boolean checkedDimensions = gridInfo.checkGridDimensions();
-            if (!checkedDimensions) {
-                System.out.println(WARNING_THREAD_LOCAL);
-                grid.setLocalWorkToNull();
-                grid.setNumberOfWorkgroupsToNull();
-            }
+        if (local != null && !LocalWorkLimits.fitsOnDevice(deviceContext.getDevice(), local)) {
+            System.out.println(WARNING_THREAD_LOCAL);
+            grid.setLocalWorkToNull();
+            grid.setNumberOfWorkgroupsToNull();
         }
     }
 
