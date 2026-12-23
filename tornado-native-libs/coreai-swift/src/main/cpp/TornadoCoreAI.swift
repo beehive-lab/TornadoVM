@@ -42,11 +42,12 @@ private struct BridgeError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// Held while a run is encoded. Runs encoded by several threads at once give wrong results on the GPU
-/// and the Neural Engine, without an error, also when each thread has its own function (macOS 27.2).
-private let encoding = NSLock()
-
 private final class Model {
+    /// Held while a run is encoded. Runs of one loaded model that several threads encode at once give wrong
+    /// results on the GPU and the Neural Engine, without an error, also when each thread has its own
+    /// function of the model (macOS 27.2). Models loaded separately do not disturb each other.
+    private let encoding = NSLock()
+
     let function: InferenceFunction
     let features: [Feature]
 
@@ -262,8 +263,8 @@ public func tornadoCoreAIIsQueued(_ model: UnsafeMutableRawPointer) -> Int32 {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let gate = device.makeSharedEvent() else { return 0 }
         var buffers: [any MTLBuffer] = [], copies: [any MTLBuffer] = []
         for f in m.features {
-            guard let b = device.makeBuffer(length: max(f.byteCount, 4), options: .storageModeShared),
-                  let c = device.makeBuffer(length: max(f.byteCount, 4), options: .storageModeShared) else { return 0 }
+            guard let b = device.makeBuffer(length: blitSize(f), options: .storageModeShared),
+                  let c = device.makeBuffer(length: blitSize(f), options: .storageModeShared) else { return 0 }
             buffers.append(b)
             copies.append(c)
         }
@@ -307,7 +308,7 @@ public func tornadoCoreAIIsQueued(_ model: UnsafeMutableRawPointer) -> Int32 {
             fillInputs(true)
             guard let after = queue.makeCommandBuffer(), let blit = after.makeBlitCommandEncoder() else { return 0 }
             for (i, f) in m.features.enumerated() where f.role == .output {
-                blit.copy(from: buffers[i], sourceOffset: 0, to: copies[i], destinationOffset: 0, size: max(f.byteCount, 4))
+                blit.copy(from: buffers[i], sourceOffset: 0, to: copies[i], destinationOffset: 0, size: blitSize(f))
             }
             blit.endEncoding()
             after.commit()
@@ -319,6 +320,11 @@ public func tornadoCoreAIIsQueued(_ model: UnsafeMutableRawPointer) -> Int32 {
             return 0
         }
     }
+}
+
+/// The size of a feature rounded up to 4 bytes: macOS only copies buffers in multiples of 4.
+private func blitSize(_ f: Feature) -> Int {
+    max((f.byteCount + 3) / 4 * 4, 4)
 }
 
 /// Zeros, or a pattern of values from 0 to 1, which are valid for any type of input.

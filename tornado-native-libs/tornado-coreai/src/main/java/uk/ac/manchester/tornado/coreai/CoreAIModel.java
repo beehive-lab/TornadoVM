@@ -27,8 +27,9 @@ import uk.ac.manchester.tornado.coreai.provider.CoreAINativeLib;
 /**
  * A function of a Core AI model loaded by {@link CoreAI#load(String, CoreAIOptions)}, with the arrays a
  * task passes to it. It can be used by any number of tasks and execution plans, also from several
- * threads: Core AI encodes one run at a time in the whole process, and a run on the CPU or the Neural
- * Engine is over once it is encoded. {@link #close()} it after the last plan that uses it is closed.
+ * threads: its runs are encoded one at a time, and a run on the CPU or the Neural Engine is over once it
+ * is encoded. Load the model once per plan to overlap such runs. {@link #close()} it after the last plan
+ * that uses it is closed.
  */
 public final class CoreAIModel implements AutoCloseable {
 

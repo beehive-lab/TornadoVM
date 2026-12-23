@@ -263,4 +263,35 @@ public class TestCoreAI extends CoreAITestBase {
             }
         }
     }
+
+    /** Models loaded separately, on different compute units, are encoded at the same time. */
+    @Test
+    public void testModelPerThread() throws Exception {
+        ComputeUnit[] units = units();
+        ExecutorService threads = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int t = 0; t < 4; t++) {
+                final int id = t;
+                runs.add(threads.submit(() -> {
+                    try (CoreAIModel model = CoreAI.load(linearModel(), CoreAIOptions.prefer(units[id % units.length]))) {
+                        for (int k = 0; k < 25; k++) {
+                            FloatArray x = ramp(id, 0.5f);
+                            FloatArray y = ramp(k, -0.5f);
+                            FloatArray sum = new FloatArray(N);
+                            FloatArray diff = new FloatArray(N);
+                            runLinear(model, x, y, sum, diff);
+                            assertLinear(x, y, sum, diff);
+                        }
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> run : runs) {
+                run.get();
+            }
+        } finally {
+            threads.shutdown();
+        }
+    }
 }

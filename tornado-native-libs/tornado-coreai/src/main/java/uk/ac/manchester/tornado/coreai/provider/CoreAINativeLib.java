@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -60,6 +61,9 @@ public final class CoreAINativeLib {
     private static final MethodHandle RUN = bind("tornado_coreai_run", FunctionDescriptor.of(FFMSupport.C_POINTER, FFMSupport.C_LONG, FFMSupport.C_LONG, FFMSupport.C_POINTER,
             FFMSupport.C_POINTER, FFMSupport.C_INT));
 
+    /** Asked once: every launch of a task checks it. */
+    private static final Set<ComputeUnit> AVAILABLE = queryComputeUnits();
+
     private static final FFMSupport.Staging ARGUMENTS = new FFMSupport.Staging();
 
     private CoreAINativeLib() {
@@ -75,6 +79,10 @@ public final class CoreAINativeLib {
     }
 
     public static Set<ComputeUnit> availableComputeUnits() {
+        return AVAILABLE;
+    }
+
+    private static Set<ComputeUnit> queryComputeUnits() {
         Set<ComputeUnit> units = EnumSet.noneOf(ComputeUnit.class);
         if (COMPUTE_UNITS != null) {
             int available;
@@ -85,7 +93,7 @@ public final class CoreAINativeLib {
             }
             Arrays.stream(ComputeUnit.values()).filter(unit -> (unit.value() & available) != 0).forEach(units::add);
         }
-        return units;
+        return Collections.unmodifiableSet(units);
     }
 
     static void checkAvailable() {

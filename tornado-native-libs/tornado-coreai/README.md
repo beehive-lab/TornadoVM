@@ -62,7 +62,10 @@ TorchConverter().add_exported_program(program, input_names=["x"], output_names=[
 ```
 
 Core AI specializes a model for the host the first time it is loaded, which can take from a second to
-minutes for a large one, and keeps the result.
+minutes for a large one, and keeps the result in `~/Library/Caches/coreai-cache`. The cache has a version for
+every compute unit and program, which can take several times the size of a large model, and stays after the
+model file is deleted. The folder is safe to delete while no program uses Core AI: the next load of each
+model is then slower.
 
 Every input, state and output must be an array with a fixed shape:
 
@@ -110,9 +113,10 @@ Core AI does not say which of the two a model gets, and a preferred compute unit
 the queue. `model.isQueued()` tells the result. With `ComputeUnit.DEFAULT` models are often not queued, so
 prefer `GPU` for that. `CoreAIOptions.queued(false)` skips the test and always waits.
 
-A model can be shared by plans on several threads. Core AI gives wrong results when threads encode at the
-same time, so this module encodes one run at a time in the whole process. A run on the CPU or the Neural
-Engine is over once it is encoded, so such runs do not overlap.
+A model can be shared by plans on several threads. Core AI gives wrong results when threads encode the same
+loaded model at the same time, so this module encodes its runs one at a time. A run on the CPU or the Neural
+Engine is over once it is encoded, so runs of one model do not overlap there. Models loaded separately run
+independently: load a model once per plan to overlap its runs.
 
 If a queued run fails on the GPU, Core AI does not report it, and the outputs are not valid.
 
@@ -124,6 +128,18 @@ Median latency of ResNet-50 (float16) on an M4 Pro with macOS 27.2, from host in
 |---|---:|---:|---:|---:|
 | Batch 1 | 3.1 ms | 3.3 ms | 1.2 ms | 1.1 ms |
 | Batch 32 | 58.8 ms | 59.2 ms | 26.2 ms | 35.7 ms |
+
+Large models can run on the Neural Engine in one piece. Qwen3-4B (float16, 7.5 GB, with a KV cache of 256
+tokens) on the same Mac:
+
+| | Tokens/s | Error of the logits (RMS, against float32) |
+|---|---:|---:|
+| GPU | 22 | 0.2% |
+| Neural Engine | 14 | 2.3% |
+| Neural Engine, split into five chained models | 13 | 2.3% |
+
+The top token matched float32 at all 88 positions compared, in every row. Core AI does not report where a
+model ran; the Neural Engine rows are inferred from the CPU and the GPU being nearly idle.
 
 ## Tests
 
