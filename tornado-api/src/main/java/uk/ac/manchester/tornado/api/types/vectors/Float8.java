@@ -59,7 +59,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 add(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -67,7 +67,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 add(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -75,7 +75,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 add(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -83,7 +83,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 add(Float8 a, float b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -91,7 +91,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 sub(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -99,7 +99,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 sub(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -107,7 +107,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 sub(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -115,7 +115,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 sub(Float8 a, float b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -123,7 +123,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 div(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -131,7 +131,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 div(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -139,7 +139,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 div(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -147,7 +147,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 div(Float8 a, float value) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -155,7 +155,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 mult(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -163,7 +163,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 mult(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -171,7 +171,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 mult(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -179,7 +179,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 mult(Float8 a, float value) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -187,7 +187,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 min(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -195,7 +195,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 min(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -203,7 +203,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 min(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -219,7 +219,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 max(Float8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -227,7 +227,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 max(Int8 a, Float8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -235,7 +235,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 max(Float8 a, Int8 b) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -251,7 +251,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float8 sqrt(Float8 a) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             a.set(i, TornadoMath.sqrt(a.get(i)));
         }
@@ -259,7 +259,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static float dot(Float8 a, Float8 b) {
-        final Float8 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getS0() + m.getS1() + m.getS2() + m.getS3() + m.getS4() + m.getS5() + m.getS6() + m.getS7();
     }
 
@@ -367,7 +367,7 @@ public final class Float8 implements TornadoVectorsInterface<FloatBuffer> {
      * @return {@link Float8}
      */
     public Float8 duplicate() {
-        Float8 vector = new Float8();
+        var vector = new Float8();
         vector.set(this);
         return vector;
     }

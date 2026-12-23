@@ -25,24 +25,24 @@ public class VolumeOps {
 
     public static Float3 grad(final VolumeShort2 volume, final Float3 dim, final Float3 point) {
 
-        final Float3 scaledPos = new Float3(((point.getX() * volume.X()) / dim.getX()) - 0.5f, ((point.getY() * volume.Y()) / dim.getY()) - 0.5f, ((point.getZ() * volume.Z()) / dim.getZ()) - 0.5f);
+        final var scaledPos = new Float3(((point.getX() * volume.X()) / dim.getX()) - 0.5f, ((point.getY() * volume.Y()) / dim.getY()) - 0.5f, ((point.getZ() * volume.Z()) / dim.getZ()) - 0.5f);
 
-        final Float3 tmp = Float3.floor(scaledPos);
+        final var tmp = Float3.floor(scaledPos);
 
-        final Float3 factor = Float3.fract(scaledPos);
+        final var factor = Float3.fract(scaledPos);
 
-        final Int3 base = new Int3((int) tmp.getX(), (int) tmp.getY(), (int) tmp.getZ());
+        final var base = new Int3((int) tmp.getX(), (int) tmp.getY(), (int) tmp.getZ());
 
-        final Int3 zeros = new Int3();
-        final Int3 limits = Int3.sub(new Int3(volume.X(), volume.Y(), volume.Z()), 1);
+        final var zeros = new Int3();
+        final var limits = Int3.sub(new Int3(volume.X(), volume.Y(), volume.Z()), 1);
 
-        final Int3 lowerLower = Int3.max(zeros, Int3.sub(base, 1));
-        final Int3 lowerUpper = Int3.max(zeros, base);
-        final Int3 upperLower = Int3.min(limits, Int3.add(base, 1));
-        final Int3 upperUpper = Int3.min(limits, Int3.add(base, 2));
+        final var lowerLower = Int3.max(zeros, Int3.sub(base, 1));
+        final var lowerUpper = Int3.max(zeros, base);
+        final var upperLower = Int3.min(limits, Int3.add(base, 1));
+        final var upperUpper = Int3.min(limits, Int3.add(base, 2));
 
-        final Int3 lower = lowerUpper;
-        final Int3 upper = upperLower;
+        final var lower = lowerUpper;
+        final var upper = upperLower;
 
         // @formatter:off
         final float gx = ((((((vs(volume, upperLower.getX(), lower.getY(), lower.getZ())) - vs(volume, lowerLower.getX(), lower.getY(), lower.getZ())) * (1 - factor.getX())
@@ -125,7 +125,7 @@ public class VolumeOps {
                 * factor.getX()))
                 * factor.getY())) * factor.getZ());
         // @formatter:on
-        final Float3 tmp1 = Float3.mult(new Float3(dim.getX() / volume.X(), dim.getY() / volume.Y(), dim.getZ() / volume.Z()), (0.5f * 0.00003051944088f));
+        final var tmp1 = Float3.mult(new Float3(dim.getX() / volume.X(), dim.getY() / volume.Y(), dim.getZ() / volume.Z()), (0.5f * 0.00003051944088f));
 
         return Float3.mult(new Float3(gx, gy, gz), tmp1);
 
@@ -133,18 +133,18 @@ public class VolumeOps {
 
     public static float interp(final VolumeShort2 volume, final Float3 dim, final Float3 point) {
 
-        final Float3 scaledPos = new Float3((point.getX() * volume.X() / dim.getX()) - 0.5f, (point.getY() * volume.Y() / dim.getY()) - 0.5f, (point.getZ() * volume.Z() / dim.getZ()) - 0.5f);
+        final var scaledPos = new Float3((point.getX() * volume.X() / dim.getX()) - 0.5f, (point.getY() * volume.Y() / dim.getY()) - 0.5f, (point.getZ() * volume.Z() / dim.getZ()) - 0.5f);
 
-        final Float3 tmp = Float3.floor(scaledPos);
-        final Float3 factor = Float3.fract(scaledPos);
+        final var tmp = Float3.floor(scaledPos);
+        final var factor = Float3.fract(scaledPos);
 
-        final Int3 base = new Int3((int) tmp.getX(), (int) tmp.getY(), (int) tmp.getZ());
+        final var base = new Int3((int) tmp.getX(), (int) tmp.getY(), (int) tmp.getZ());
 
-        final Int3 zeros = new Int3(0, 0, 0);
-        final Int3 limits = Int3.sub(new Int3(volume.X(), volume.Y(), volume.Z()), 1);
+        final var zeros = new Int3(0, 0, 0);
+        final var limits = Int3.sub(new Int3(volume.X(), volume.Y(), volume.Z()), 1);
 
-        final Int3 lower = Int3.max(base, zeros);
-        final Int3 upper = Int3.min(limits, Int3.add(base, 1));
+        final var lower = Int3.max(base, zeros);
+        final var upper = Int3.min(limits, Int3.add(base, 1));
 
         final float factorX = (1 - factor.getX());
         final float factorY = (1 - factor.getY());

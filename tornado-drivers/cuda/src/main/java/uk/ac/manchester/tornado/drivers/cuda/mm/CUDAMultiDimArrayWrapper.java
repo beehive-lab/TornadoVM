@@ -28,24 +28,26 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class CUDAMultiDimArrayWrapper<T, E> extends CUDAArrayWrapper<T> {
+public class CUDAMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<CUDADeviceContext, ? extends CUDAArrayWrapper<E>> innerWrapperFactory;
-    private final CUDALongArrayWrapper tableWrapper;
+    private final Function<CUDADeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private CUDAArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final CUDADeviceContext deviceContext;
     private Access access;
 
-    public CUDAMultiDimArrayWrapper(CUDADeviceContext device, Function<CUDADeviceContext, ? extends CUDAArrayWrapper<E>> factory, long batchSize, Access access) {
+    public CUDAMultiDimArrayWrapper(CUDADeviceContext device, Function<CUDADeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
         super(device, JavaKind.Object, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new CUDALongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -69,7 +71,7 @@ public class CUDAMultiDimArrayWrapper<T, E> extends CUDAArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new CUDAArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }

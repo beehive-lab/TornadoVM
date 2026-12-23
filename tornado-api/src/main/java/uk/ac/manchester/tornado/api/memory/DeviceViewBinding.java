@@ -281,7 +281,7 @@ public sealed class DeviceViewBinding permits CUDADeviceViewBinding {
                     + "Leave setLengthVisibleToKernel off and pass the length to the kernel as a parameter instead.");
         }
         Object token = holder == null ? NO_OWNER : holder;
-        Object current = owner.compareAndExchange(null, token);
+        var current = owner.compareAndExchange(null, token);
         if (current != null && current != token) {
             throw new IllegalStateException("This device view is already bound by another holder; a view belongs to one task at a time");
         }
@@ -297,7 +297,7 @@ public sealed class DeviceViewBinding permits CUDADeviceViewBinding {
     /** Releases the binding. The device memory is the caller's and is not freed here. */
     public void unbind(Object holder) {
         Object token = holder == null ? NO_OWNER : holder;
-        Object current = owner.get();
+        var current = owner.get();
         if (current != null && current != token) {
             throw new IllegalStateException("This device view is bound by another holder and cannot be unbound here");
         }

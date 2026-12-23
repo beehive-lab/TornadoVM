@@ -88,7 +88,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     private Int8 loadFromArray(final IntArray array, int index) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < ELEMENT_SIZE; i++) {
             result.set(i, array.get(index + i));
         }
@@ -128,7 +128,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt8 vector = new VectorInt8(values);
+        var vector = new VectorInt8(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -146,7 +146,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
      * @return
      */
     public VectorInt8 duplicate() {
-        VectorInt8 vector = new VectorInt8(numElements);
+        var vector = new VectorInt8(numElements);
         vector.set(this);
         return vector;
     }
@@ -155,7 +155,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt8 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -163,7 +163,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 sum() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -171,7 +171,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 min() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = Int8.min(result, get(i));
         }
@@ -179,7 +179,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 max() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = Int8.max(result, get(i));
         }

@@ -58,6 +58,12 @@ import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.MetalBackendImpl;
 import uk.ac.manchester.tornado.drivers.metal.MetalDevice;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
@@ -67,16 +73,10 @@ import uk.ac.manchester.tornado.drivers.metal.enums.MetalDeviceType;
 import uk.ac.manchester.tornado.drivers.metal.MetalInstalledCode;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalAtomicsBuffer;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalCharArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalExternalDeviceBuffer;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalFieldBuffer;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalLongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.metal.mm.MetalShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
@@ -403,19 +403,19 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     private XPUBuffer createArrayWrapper(Class<?> type, MetalDeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new MetalFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new MetalIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
             throw unsupportedMetalFP64();
         } else if (type == short[].class) {
-            result = new MetalShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new MetalByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new MetalLongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new MetalCharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -426,19 +426,19 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalCharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
             throw unsupportedMetalFP64();
         } else if (componentType == long[].class) {
-            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new MetalLongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new MetalMultiDimArrayWrapper<>(device, (MetalDeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }

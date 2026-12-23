@@ -17,7 +17,6 @@ open module tornado.runtime {
     exports uk.ac.manchester.tornado.runtime.common;
     exports uk.ac.manchester.tornado.runtime.common.enums;
     exports uk.ac.manchester.tornado.runtime.common.exceptions;
-    exports uk.ac.manchester.tornado.runtime.directives;
     exports uk.ac.manchester.tornado.runtime.domain;
     exports uk.ac.manchester.tornado.runtime.graph;
     exports uk.ac.manchester.tornado.runtime.graph.nodes;

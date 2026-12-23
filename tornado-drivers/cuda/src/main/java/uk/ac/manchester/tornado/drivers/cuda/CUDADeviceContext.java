@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMemoryManager;
@@ -51,7 +52,7 @@ import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class CUDADeviceContext implements CUDADeviceContextInterface {
+public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;

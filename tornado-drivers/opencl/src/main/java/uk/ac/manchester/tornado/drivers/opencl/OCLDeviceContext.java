@@ -38,6 +38,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
@@ -49,7 +50,7 @@ import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLBufferProvider;
 import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLTornadoDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class OCLDeviceContext implements OCLDeviceContextInterface {
+public class OCLDeviceContext implements OCLDeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;

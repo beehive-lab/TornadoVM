@@ -18,45 +18,39 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.cuda.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
-import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 
-public class CUDAShortArrayWrapper extends CUDAArrayWrapper<short[]> {
+public class IntArrayWrapper extends ArrayWrapper<int[]> {
 
-    public CUDAShortArrayWrapper(CUDADeviceContext deviceContext, long batchSize, Access access) {
-        super(deviceContext, JavaKind.Short, batchSize, access);
+    public IntArrayWrapper(DeviceBufferOperations device, long batchSize, Access access) {
+        super(device, JavaKind.Int, batchSize, access);
     }
 
-    protected CUDAShortArrayWrapper(final short[] array, final CUDADeviceContext device, long batchSize, Access access) {
-        super(array, device, JavaKind.Short, batchSize, access);
+    public IntArrayWrapper(int[] array, final DeviceBufferOperations device, long batchSize, Access access) {
+        super(array, device, JavaKind.Int, batchSize, access);
     }
 
     @Override
-    protected int readArrayData(long executionPlanId, long bufferId, long offset, long bytes, short[] value, long hostOffset, int[] waitEvents) {
+    protected int readArrayData(long executionPlanId, long bufferId, long offset, long bytes, int[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.readBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
     }
 
     @Override
-    protected void writeArrayData(long executionPlanId, long bufferId, long offset, long bytes, short[] value, long hostOffset, int[] waitEvents) {
+    protected void writeArrayData(long executionPlanId, long bufferId, long offset, long bytes, int[] value, long hostOffset, int[] waitEvents) {
         deviceContext.writeBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
     }
 
     @Override
-    protected int enqueueReadArrayData(long executionPlanId, long bufferId, long offset, long bytes, short[] value, long hostOffset, int[] waitEvents) {
+    protected int enqueueReadArrayData(long executionPlanId, long bufferId, long offset, long bytes, int[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.enqueueReadBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
     }
 
     @Override
-    protected int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, short[] value, long hostOffset, int[] waitEvents) {
+    protected int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, int[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.enqueueWriteBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
-    }
-
-    @Override
-    public int getSizeOfType() {
-        return Short.BYTES;
     }
 
 }

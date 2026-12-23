@@ -18,19 +18,18 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.hip.mm;
+package uk.ac.manchester.tornado.drivers.common.mm;
 
 import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
-import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 
-public class HIPFloatArrayWrapper extends HIPArrayWrapper<float[]> {
+public class FloatArrayWrapper extends ArrayWrapper<float[]> {
 
-    public HIPFloatArrayWrapper(HIPDeviceContext deviceContext, long batchSize, Access access) {
+    public FloatArrayWrapper(DeviceBufferOperations deviceContext, long batchSize, Access access) {
         super(deviceContext, JavaKind.Float, batchSize, access);
     }
 
-    protected HIPFloatArrayWrapper(final float[] array, final HIPDeviceContext device, long batchSize, Access access) {
+    public FloatArrayWrapper(final float[] array, final DeviceBufferOperations device, long batchSize, Access access) {
         super(array, device, JavaKind.Float, batchSize, access);
     }
 
@@ -52,11 +51,6 @@ public class HIPFloatArrayWrapper extends HIPArrayWrapper<float[]> {
     @Override
     protected int enqueueWriteArrayData(long executionPlanId, long bufferId, long offset, long bytes, float[] value, long hostOffset, int[] waitEvents) {
         return deviceContext.enqueueWriteBuffer(executionPlanId, bufferId, offset, bytes, value, hostOffset, waitEvents);
-    }
-
-    @Override
-    public int getSizeOfType() {
-        return Float.BYTES;
     }
 
 }

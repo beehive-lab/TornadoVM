@@ -28,24 +28,26 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class HIPMultiDimArrayWrapper<T, E> extends HIPArrayWrapper<T> {
+public class HIPMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<HIPDeviceContext, ? extends HIPArrayWrapper<E>> innerWrapperFactory;
-    private final HIPLongArrayWrapper tableWrapper;
+    private final Function<HIPDeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private HIPArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final HIPDeviceContext deviceContext;
     private Access access;
 
-    public HIPMultiDimArrayWrapper(HIPDeviceContext device, Function<HIPDeviceContext, ? extends HIPArrayWrapper<E>> factory, long batchSize, Access access) {
+    public HIPMultiDimArrayWrapper(HIPDeviceContext device, Function<HIPDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
         super(device, JavaKind.Object, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new HIPLongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -69,7 +71,7 @@ public class HIPMultiDimArrayWrapper<T, E> extends HIPArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new HIPArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }
