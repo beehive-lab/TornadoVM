@@ -115,8 +115,8 @@ final class TaskGraphBuffers {
         if (localStateDest == null) {
             return false;
         }
-        if (!source.executionContext.meta().getXPUDevice().equals(executionContext.meta().getXPUDevice())) {
-            throw new TornadoRuntimeException("[ERROR] Object " + objectToSync + " is not on the same device persisted and consumed: " + source.executionContext.meta().getXPUDevice() + " " + " vs " + executionContext.meta().getXPUDevice());
+        if (!device.equals(executionContext.meta().getXPUDevice())) {
+            throw new TornadoRuntimeException("[ERROR] Object " + objectToSync + " is not on the same device persisted and consumed: " + device + "  vs " + executionContext.meta().getXPUDevice());
         }
 
         if (deviceStateSrc.getXPUBuffer() == null) {
