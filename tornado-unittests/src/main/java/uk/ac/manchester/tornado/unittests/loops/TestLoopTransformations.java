@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.unittests.loops;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Locale;
 import java.util.Random;
 import java.util.stream.IntStream;
 
@@ -127,7 +128,7 @@ public class TestLoopTransformations extends TornadoTestBase {
         TornadoRuntimeProvider.setProperty("tornado.experimental.partial.unroll", "True");
 
         for (int i = 0; i < TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getNumDevices(); i++) {
-            if (TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getDevice(i).getPlatformName().toLowerCase().contains("nvidia")) {
+            if (TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getDevice(i).getPlatformName().toLowerCase(Locale.ROOT).contains("nvidia")) {
                 TornadoBackend driver = TornadoRuntimeProvider.getTornadoRuntime().getBackend(0);
                 driver.setDefaultDevice(i);
             }

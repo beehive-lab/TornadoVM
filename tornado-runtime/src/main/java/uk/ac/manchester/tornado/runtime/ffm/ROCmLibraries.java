@@ -24,6 +24,7 @@ import java.io.File;
 import java.lang.foreign.SymbolLookup;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 
 /**
@@ -35,7 +36,7 @@ import java.util.List;
  */
 public final class ROCmLibraries {
 
-    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase().startsWith("windows");
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"); // check-flags: allow JDK property
 
     private static final String[] LIB_DIRS = { "lib", "lib64", "bin" };
 

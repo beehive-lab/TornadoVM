@@ -20,6 +20,8 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
+import java.util.Locale;
+
 /**
  * Named bundle of NVRTC options, selected with {@code -Dtornado.cuda.compile.profile=<name>}.
  *
@@ -67,7 +69,7 @@ public enum CudaCompileProfile {
         if (value == null || value.isBlank()) {
             return DEFAULT;
         }
-        return switch (value.trim().toLowerCase()) {
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "default", "none" -> DEFAULT;
             case "fast" -> FAST;
             case "debug", "lineinfo" -> DEBUG;
