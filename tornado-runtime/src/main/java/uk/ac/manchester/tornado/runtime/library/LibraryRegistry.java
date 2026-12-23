@@ -31,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
-import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
@@ -53,8 +52,6 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * </p>
  */
 public final class LibraryRegistry {
-
-    private static final TornadoLogger LOGGER = new TornadoLogger(LibraryRegistry.class);
 
     private static volatile List<TornadoLibraryProvider> providers;
 
@@ -257,8 +254,9 @@ public final class LibraryRegistry {
                 throw failure;
             }
             entry = pool.addBorrowed(created, executionPlanId, graph, inRun);
-            LOGGER.info("[TornadoVM] library context pool %s on %s: %d contexts (%d plans, %d host waits, %d device waits)", provider.libraryName(), device.getDeviceName(), pool.size(),
-                    pool.users(), pool.hostWaits(), pool.deviceWaits());
+            if (LibraryFlags.CONTEXT_POOL_LOG.get()) {
+                System.err.println(describe(pool, "grew to"));
+            }
         }
         return new Lease(entry.context, pool, entry);
     }
@@ -384,6 +382,9 @@ public final class LibraryRegistry {
         for (ContextPool pool : poolArray) {
             if (pool.device().getTornadoVMBackend() == backend) {
                 try {
+                    if (LibraryFlags.CONTEXT_POOL_LOG.get()) {
+                        System.err.println(describe(pool, "at shutdown"));
+                    }
                     makeCurrent(pool.device());
                     destroy(pool, pool.drain());
                 } catch (RuntimeException | Error ignored) {
@@ -400,6 +401,11 @@ public final class LibraryRegistry {
             sizes.merge(pool.provider().libraryName() + "@" + pool.device().getDeviceName(), pool.size(), Integer::sum);
         }
         return sizes;
+    }
+
+    private static String describe(ContextPool pool, String when) {
+        return String.format("[TornadoVM] library context pool %s on %s %s %d contexts (%d plans using it, %d host waits, %d device waits)", pool.provider().libraryName(),
+                pool.device().getDeviceName(), when, pool.size(), pool.users(), pool.hostWaits(), pool.deviceWaits());
     }
 
     /** Tests only: the pool of {@code provider} on {@code device}, or null. */

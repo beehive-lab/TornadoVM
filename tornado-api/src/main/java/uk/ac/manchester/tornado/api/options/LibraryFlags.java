@@ -64,6 +64,11 @@ public final class LibraryFlags {
                     + "library and device; `false` gives every plan contexts of its own.") //
             .category(CATEGORY).internal().build();
 
+    public static final Option<Boolean> CONTEXT_POOL_LOG = Option.bool("tornado.lib.context.pool.log") //
+            .defaultValue(false) //
+            .description("Print a line to stderr when a library context pool grows, and each pool's size and waits at shutdown.") //
+            .category(CATEGORY).internal().build();
+
     public static final Option<Boolean> GPU_TARGET_CHECK = Option.bool("tornado.lib.gpu.target.check") //
             .defaultValue(true) //
             .description("Use a ROCm library only on AMD GPUs it has code for; `false` skips the check.") //

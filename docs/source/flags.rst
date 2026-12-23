@@ -584,6 +584,9 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.lib.context.pool``
      - ``true``
      - Share library contexts (cuBLAS, cuDNN, cuFFT, ... handles and workspaces) between execution plans through a pool per library and device; ``false`` gives every plan contexts of its own.
+   * - ``-Dtornado.lib.context.pool.log``
+     - ``false``
+     - Print a line to stderr when a library context pool grows, and each pool's size and waits at shutdown.
    * - ``-Dtornado.lib.gpu.target.check``
      - ``true``
      - Use a ROCm library only on AMD GPUs it has code for; ``false`` skips the check. Formerly ``-Dtornado.lib.gpuTargetCheck`` (until 8.4.0).
