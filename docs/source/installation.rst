@@ -72,10 +72,40 @@ TornadoVM is also published on Maven Central, so you can add it directly to an e
 Every backend binds its native library through ``java.lang.foreign``, so these jars are a complete runtime on the plain classpath. Run with:
 
 - ``--enable-native-access=ALL-UNNAMED``, which silences the restricted-method warning.
-- ``--enable-preview``, for ``-jdk21`` artifacts only.
+- ``--enable-preview``, for ``-jdk21`` artifacts only. The compiler needs it too (``javac --enable-preview --release 21``).
 - ``-Dtornado.enabled.backends=opencl`` (or ``metal``, ``cuda``, ``hip``), to pick a backend when several are on the classpath.
 
 Settings and code-cache dumps go to ``$TORNADOVM_HOME`` if it is set, otherwise to ``~/.tornadovm``. Override this with ``-Dtornado.home=<dir>``.
+
+From the release after 8.3.1, ``tornado-bom`` sets one version for all TornadoVM artifacts:
+
+.. code-block:: xml
+
+   <dependencyManagement>
+      <dependencies>
+         <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-bom</artifactId>
+            <version>...</version>
+            <type>pom</type>
+            <scope>import</scope>
+         </dependency>
+      </dependencies>
+   </dependencyManagement>
+
+In Gradle: ``implementation platform("io.github.beehive-lab:tornado-bom:...")``.
+
+A program that is a Java module requires the runtime, and opens the packages of its kernels, which TornadoVM reads through reflection:
+
+.. code-block:: java
+
+   module com.example.app {
+      requires tornado.runtime;
+      opens com.example.app.kernels;
+   }
+
+On the module path, use ``--enable-native-access=tornado.runtime`` instead of ``ALL-UNNAMED``.
+A ``jlink`` image also needs the backend, which no module requires: ``jlink --add-modules com.example.app,tornado.drivers.opencl ...``.
 
 With `JBang <https://www.jbang.dev>`_:
 

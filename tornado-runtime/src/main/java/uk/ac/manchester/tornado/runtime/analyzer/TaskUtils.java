@@ -26,6 +26,7 @@ import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.unimp
 
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Field;
+import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -119,6 +120,10 @@ public class TaskUtils {
             Method implementation = findDeclaredMethod(implClass, serializedLambda.getImplMethodName(), parameterTypes);
             implementation.setAccessible(true);
             return implementation;
+        } catch (InaccessibleObjectException e) {
+            Class<?> kernelClass = task.getClass();
+            throw new TornadoRuntimeException("[ERROR] Module " + kernelClass.getModule().getName() + " must open the package of its kernels to TornadoVM: add \"opens " //
+                    + kernelClass.getPackageName() + ";\" to its module-info.java", e);
         } catch (ReflectiveOperationException e) {
             throw new TornadoInternalError("Unable to resolve kernel entry via SerializedLambda: " + e);
         }

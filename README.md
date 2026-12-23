@@ -282,7 +282,7 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
 **No SDK needed.** Every backend binds its native library (OpenCL, Metal, CUDA driver, ROCm HIP runtime) through `java.lang.foreign`, so these jars are a complete runtime on the plain classpath. `tornado-drivers-opencl` and `tornado-drivers-metal` are on Maven Central from the release after 8.0.0; `tornado-drivers-hip` from the release after 8.2.0 (it needs ROCm installed, but not the TornadoVM SDK). The JVM flags:
 
 - `--enable-native-access=ALL-UNNAMED`: silences the restricted-method warning.
-- `--enable-preview`: `-jdk21` artifacts only.
+- `--enable-preview`: `-jdk21` artifacts only, for `javac` too.
 - `-Dtornado.enabled.backends=opencl|metal|cuda|hip`: picks a backend when several are on the classpath.
 
 Settings and code-cache dumps go to `$TORNADOVM_HOME` if set, otherwise `~/.tornadovm` (override with `-Dtornado.home=...`).
