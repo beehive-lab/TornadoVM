@@ -603,7 +603,7 @@ __TORNADOVM_ENABLE_PROFILER_CONSOLE__ = " -Dtornado.profiler=True "
 if (os.name == 'nt'):
     TORNADO_CMD = os.path.expandvars(r"%TORNADOVM_HOME%/bin/tornado.exe").replace("\\", "/") + " "
 else:
-    TORNADO_CMD = os.environ["TORNADOVM_HOME"] + "/bin/tornado "
+    TORNADO_CMD = shlex.quote(os.environ["TORNADOVM_HOME"] + "/bin/tornado") + " "
 
 ENABLE_ASSERTIONS = "-ea "
 
@@ -1257,7 +1257,7 @@ def writeStatusInFile():
 
 def getJavaVersion():
     # Get the java version
-    return subprocess.Popen(javaHome + '/bin/java -version 2>&1 | awk -F[\\\"\\.] -v OFS=. \'NR==1{print $2,$3}\'',
+    return subprocess.Popen(shlex.quote(javaHome + '/bin/java') + ' -version 2>&1 | awk -F[\\\"\\.] -v OFS=. \'NR==1{print $2,$3}\'',
                             stdout=subprocess.PIPE, shell=True).communicate()[0].decode('utf-8')[:-1]
 
 
