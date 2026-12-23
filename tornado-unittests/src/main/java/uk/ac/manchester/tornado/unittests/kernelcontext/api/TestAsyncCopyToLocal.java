@@ -65,6 +65,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * committed group.
  * <li>{@code testAsyncCopyFP8Array} / {@code testAsyncCopyHalfFloatArray} - the remaining two source
  * overloads, asserting the same little-endian packing contract.
+ * <li>{@code testAsyncCopy16IntArray} - the 16-byte copy of four ints.
  * </ol>
  *
  * <p>How to run:
@@ -229,6 +230,45 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
         GridScheduler grid = new GridScheduler(taskId, worker);
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
             plan.withGridScheduler(grid).execute();
+        }
+    }
+
+    /** Four ints per copy: each lane stages four slots and reads those of the mirrored lane. */
+    public static void stageInts16Kernel(KernelContext ctx, IntArray in, IntArray out) {
+        int[] tile = ctx.allocateIntLocalArray(WIDE_SLOTS);
+        int lane = ctx.localIdx;
+
+        ctx.asyncCopyToLocal16(tile, lane * 4, in, lane * 4);
+        ctx.asyncCopyCommit();
+        ctx.asyncCopyWaitGroup(0);
+        ctx.localBarrier();
+
+        for (int i = 0; i < 4; i++) {
+            out.set(lane * 4 + i, tile[(SLOTS - 1 - lane) * 4 + i]);
+        }
+    }
+
+    @Test
+    public void testAsyncCopy16IntArray() throws TornadoExecutionPlanException {
+        assumeCpAsyncBackend();
+
+        IntArray input = new IntArray(WIDE_SLOTS);
+        for (int i = 0; i < WIDE_SLOTS; i++) {
+            input.set(i, i * 0x01010101 - 7);
+        }
+        IntArray output = new IntArray(WIDE_SLOTS);
+
+        TaskGraph taskGraph = new TaskGraph("cpasyncInts") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("stage", TestAsyncCopyToLocal::stageInts16Kernel, new KernelContext(), input, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+
+        runSingleBlock(taskGraph, "cpasyncInts.stage");
+
+        for (int lane = 0; lane < SLOTS; lane++) {
+            for (int i = 0; i < 4; i++) {
+                assertEquals(input.get((SLOTS - 1 - lane) * 4 + i), output.get(lane * 4 + i));
+            }
         }
     }
 

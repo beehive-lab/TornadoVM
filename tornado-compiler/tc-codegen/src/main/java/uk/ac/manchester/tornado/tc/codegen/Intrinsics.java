@@ -137,6 +137,7 @@ public final class Intrinsics {
         cudaTyped("tornado.atomic.cas", "i32", "atomicCAS($&0, $1, $2)");
         cudaTyped("tornado.atomic.exchange", "i32", "atomicExch($&0, $1)");
         cudaTyped("tornado.atomic.min", "i32", "atomicMin($&0, $1)");
+        cudaTyped("tornado.atomic.min", "i64", "atomicMin((long long *) $&0, (long long) $1)");
         cudaTyped("tornado.atomic.max", "i32", "atomicMax($&0, $1)");
         // cp.async (sm_80+) of a 4- or 16-byte slot into a shared int[]; the source index counts elements of elem_bytes each.
         TABLE.put(new Key("tornado.async_copy", Dialect.CUDA, ""),
