@@ -3,7 +3,7 @@
 This module lets a TornadoVM `TaskGraph` run [Core ML](https://developer.apple.com/documentation/coreml)
 models between JIT-compiled tasks on the Metal backend. A Core ML library task is one prediction of a
 whole model. Core ML schedules the model on the CPU, the GPU and the Neural Engine itself, within the
-compute units you allow. It is the only public way to use the Neural Engine.
+compute units you allow.
 
 ```java
 CoreMLModel model = CoreML.load("Classifier.mlpackage", CoreMLOptions.computeUnits(ComputeUnits.ALL));
@@ -92,7 +92,10 @@ try (CoreMLModel model = CoreML.load("Model.mlpackage", CoreMLOptions.computeUni
 - Each output is passed to Core ML as an output backing (`MLPredictionOptions.outputBackings`), so
   Core ML writes the result directly into the TornadoVM buffer. When Core ML returns an output
   elsewhere (a different element type, or padded strides), it is copied into the buffer afterwards.
-  When Core ML refuses the backings, the task predicts without them and copies every output.
+  When Core ML refuses the backings, the task predicts without them, copies every output and logs a
+  warning with Core ML's reason.
+- A model can be shared by plans on several threads; its predictions run one at a time. Load the model
+  once per plan to let Core ML overlap them.
 - The Core ML objects for a set of buffers are built on the first execution and reused afterwards.
 - Core ML runs on the host and returns when the prediction is done. The kernels queued before the
   task are finished first, also with `-Dtornado.mlx.async=true`. The kernels after it see its outputs.

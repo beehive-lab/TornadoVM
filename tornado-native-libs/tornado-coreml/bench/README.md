@@ -13,7 +13,7 @@ From a shell where TornadoVM (Metal backend) is built and `setvars.sh` is source
 installed (`COREMLTOOLS_PYTHON`, default `~/.venvs/coremltools/bin/python`):
 
 ```bash
-tornado-coreml/bench/run.sh ~/coreml-bench
+tornado-native-libs/tornado-coreml/bench/run.sh ~/coreml-bench
 ```
 
 `WARMUP` (50), `ITERATIONS` (500), `UNITS` and `SHAPES` (`"64,256,2 256,1024,4 512,2048,8"`)

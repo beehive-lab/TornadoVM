@@ -19,7 +19,7 @@ package uk.ac.manchester.tornado.coreml;
 
 /**
  * The processing units Core ML may run a model on, as {@code MLComputeUnits}. Core ML splits the
- * model between the allowed units itself; the Neural Engine is reachable only through Core ML.
+ * model between the allowed units itself.
  */
 public enum ComputeUnits {
 

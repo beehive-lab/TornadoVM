@@ -25,7 +25,8 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLRuntime;
 /**
  * A Core ML model loaded by {@link CoreML#load(String, CoreMLOptions)}, with the multi-array inputs
  * and outputs a task passes to it, in task order. A model can be used by any number of tasks and
- * execution plans; {@link #close()} it after the last plan that uses it is closed.
+ * execution plans, also from several threads: its predictions run one at a time. Load the model once
+ * per plan to let Core ML overlap them. {@link #close()} it after the last plan that uses it is closed.
  */
 public final class CoreMLModel implements AutoCloseable {
 
@@ -120,7 +121,7 @@ public final class CoreMLModel implements AutoCloseable {
         return handle == 0;
     }
 
-    /** Releases the {@code MLModel}. */
+    /** Releases the {@code MLModel}, after the prediction that is using it, if any. */
     @Override
     public synchronized void close() {
         if (handle != 0) {

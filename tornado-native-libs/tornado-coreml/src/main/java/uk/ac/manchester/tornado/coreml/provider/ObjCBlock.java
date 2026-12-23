@@ -91,7 +91,7 @@ final class ObjCBlock {
      * it. The object is retained for the caller, who releases it.
      */
     static final class ObjectHandler {
-        private final Arena arena = Arena.ofShared();
+        private final Arena arena = FFMSupport.sharedArena();
         private final CompletableFuture<Long> result = new CompletableFuture<>();
         private final MemorySegment literal;
 

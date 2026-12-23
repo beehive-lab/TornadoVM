@@ -18,7 +18,9 @@
 package uk.ac.manchester.tornado.examples.coreml;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -48,14 +50,14 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLLibraryProvider;
  * How to run?
  * </p>
  * <code>
- * tornado --jvm "-Dbench.warmup=50 -Dbench.iterations=500" -m tornado.examples/uk.ac.manchester.tornado.examples.coreml.CoreMLBenchmark Mlp_256x1024x4.mlpackage ...
+ * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.coreml.CoreMLBenchmark warmup=50 iterations=500 Mlp_256x1024x4.mlpackage ...
  * </code>
  */
 public class CoreMLBenchmark {
 
-    private static final int WARMUP = Integer.getInteger("bench.warmup", 50);
-    private static final int ITERATIONS = Integer.getInteger("bench.iterations", 500);
-    private static final String UNITS = System.getProperty("bench.units", "CPU_ONLY,CPU_AND_GPU,CPU_AND_NEURAL_ENGINE,ALL");
+    private static int warmup = 50;
+    private static int iterations = 500;
+    private static String units = "CPU_ONLY,CPU_AND_GPU,CPU_AND_NEURAL_ENGINE,ALL";
 
     private record Timing(double firstMs, double median, double p10, double p90) {
     }
@@ -64,17 +66,17 @@ public class CoreMLBenchmark {
         long start = System.nanoTime();
         plan.execute();
         double firstMs = (System.nanoTime() - start) / 1e6;
-        for (int i = 0; i < WARMUP; i++) {
+        for (int i = 0; i < warmup; i++) {
             plan.execute();
         }
-        double[] us = new double[ITERATIONS];
-        for (int i = 0; i < ITERATIONS; i++) {
+        double[] us = new double[iterations];
+        for (int i = 0; i < iterations; i++) {
             start = System.nanoTime();
             plan.execute();
             us[i] = (System.nanoTime() - start) / 1e3;
         }
         Arrays.sort(us);
-        return new Timing(firstMs, us[ITERATIONS / 2], us[ITERATIONS / 10], us[Math.min(ITERATIONS - 1, ITERATIONS * 9 / 10)]);
+        return new Timing(firstMs, us[iterations / 2], us[iterations / 10], us[Math.min(iterations - 1, iterations * 9 / 10)]);
     }
 
     private static String placement(CoreMLModel model) {
@@ -122,14 +124,26 @@ public class CoreMLBenchmark {
     }
 
     public static void main(String[] args) throws TornadoExecutionPlanException {
-        if (args.length == 0) {
-            System.err.println("usage: CoreMLBenchmark <model> ...  [-Dbench.units=ALL,...] [-Dbench.warmup=N] [-Dbench.iterations=N]");
+        List<String> models = new ArrayList<>();
+        for (String arg : args) {
+            if (arg.startsWith("warmup=")) {
+                warmup = Integer.parseInt(arg.substring("warmup=".length()));
+            } else if (arg.startsWith("iterations=")) {
+                iterations = Integer.parseInt(arg.substring("iterations=".length()));
+            } else if (arg.startsWith("units=")) {
+                units = arg.substring("units=".length());
+            } else {
+                models.add(arg);
+            }
+        }
+        if (models.isEmpty()) {
+            System.err.println("usage: CoreMLBenchmark [units=ALL,...] [warmup=N] [iterations=N] <model> ...");
             System.exit(1);
         }
         System.out.println("mode,model,units,load_ms,first_ms,median_us,p10_us,p90_us,placement,in_place");
-        for (String path : args) {
-            for (String units : UNITS.split(",")) {
-                run(path, ComputeUnits.valueOf(units.trim()));
+        for (String path : models) {
+            for (String unit : units.split(",")) {
+                run(path, ComputeUnits.valueOf(unit.trim()));
             }
         }
     }

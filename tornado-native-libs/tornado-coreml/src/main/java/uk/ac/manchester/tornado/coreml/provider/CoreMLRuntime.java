@@ -336,8 +336,8 @@ public final class CoreMLRuntime {
                 String name = count(outputs) > 0 ? string(send(objectAt(outputs, 0), "name")) : "";
                 long cost = send(plan, "estimatedCostOfMLProgramOperation:", operation);
                 double weight = cost == 0 ? Double.NaN : ObjC.sendDouble(cost, "weight");
-                operations.add(new CoreMLComputePlan.Operation(name, string(send(operation, "operatorName")), device(send(usage, "preferredComputeDevice")), devices(send(usage, "supportedComputeDevices")),
-                        weight));
+                operations.add(new CoreMLComputePlan.Operation(name, string(send(operation, "operatorName")), device(send(usage, "preferredComputeDevice")),
+                        devices(send(usage, "supportedComputeDevices")), weight));
             }
             long blocks = send(operation, "blocks");
             for (long b = 0; b < count(blocks); b++) {
@@ -465,12 +465,13 @@ public final class CoreMLRuntime {
         long handle = model.nativeHandle();
         MemorySegment error = FFMSupport.scratchPointer();
         long result = 0;
+        String refusal = null;
         if (binding.useBackings) {
             result = send(handle, "predictionFromFeatures:options:error:", binding.features, binding.backedOptions, error.address());
             if (result == 0) {
-                // A backing Core ML refuses (alignment, type) fails the whole prediction; from now on
-                // this binding predicts without backings and copies its outputs instead.
-                binding.useBackings = false;
+                // A backing Core ML refuses (alignment, type) fails the whole prediction, like any other
+                // error: predict again without the backings to tell them apart.
+                refusal = errorMessage(error);
             }
         }
         if (result == 0) {
@@ -478,7 +479,13 @@ public final class CoreMLRuntime {
             result = send(handle, "predictionFromFeatures:options:error:", binding.features, binding.plainOptions, error.address());
         }
         if (result == 0) {
-            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + model.getPath() + " failed: " + errorMessage(error));
+            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + model.getPath() + " failed: " + errorMessage(error)
+                    + (refusal == null ? "" : " (with output backings: " + refusal + ")"));
+        }
+        if (refusal != null) {
+            // Only the backings were at fault: from now on this binding copies its outputs instead.
+            binding.useBackings = false;
+            System.err.println("[TornadoVM-CoreML] outputs of " + model.getPath() + " are copied after each prediction instead of written in place: " + refusal);
         }
         int numInputs = model.getInputs().size();
         for (int o = 0; o < binding.outputNames.length; o++) {

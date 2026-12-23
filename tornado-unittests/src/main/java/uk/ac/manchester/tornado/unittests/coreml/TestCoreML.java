@@ -22,7 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +40,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.coreml.ComputeUnits;
 import uk.ac.manchester.tornado.coreml.CoreML;
 import uk.ac.manchester.tornado.coreml.CoreMLDataType;
@@ -44,7 +51,8 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLLibraryProvider;
 /**
  * Unit tests for Core ML library tasks: loading a model and its description, predictions that read
  * and write TornadoVM buffers in place, every compute-unit setting, Core ML between JIT-compiled
- * kernels in one graph, new inputs on every execution, feature order and argument checks. Skipped
+ * kernels in one graph, new inputs on every execution, feature order, argument
+ * checks, refused output backings and models shared by threads. Skipped
  * unless the default device is on the Metal backend and Core ML is available.
  *
  * <p>
@@ -288,6 +296,89 @@ public class TestCoreML extends CoreMLTestBase {
                 cause = cause.getCause();
             }
             assertTrue(cause.getMessage().contains("has 16 elements; its array has 8"), "message: " + cause.getMessage());
+        }
+    }
+
+    @Test
+    public void testRefusedBackingIsCopied() throws TornadoExecutionPlanException {
+        // Core ML cannot write its float32 output into a float16 backing: the outputs are converted and
+        // copied instead, on the first prediction and on the later ones.
+        FloatArray x = values(N, -1, 1, 11);
+        FloatArray y = values(N, -1, 1, 12);
+        HalfFloatArray prod = new HalfFloatArray(N);
+        FloatArray sum = new FloatArray(N);
+
+        try (CoreMLModel model = CoreML.load(addMulModel(), CoreMLOptions.computeUnits(ComputeUnits.CPU_ONLY))) {
+            TaskGraph taskGraph = new TaskGraph("g") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                    .libraryTask("addmul", CoreML::predict, model, x, y, prod, sum) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, prod, sum);
+            long copied = CoreMLLibraryProvider.copiedOutputs();
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                plan.execute();
+                plan.execute();
+            }
+            assertEquals(copied + 4, CoreMLLibraryProvider.copiedOutputs(), "outputs copied");
+        }
+        for (int i = 0; i < N; i++) {
+            assertClose("prod", i, (double) x.get(i) * y.get(i), prod.get(i).getFloat32());
+            assertClose("sum", i, (double) x.get(i) + y.get(i), sum.get(i));
+        }
+    }
+
+    @Test
+    public void testModelSharedByThreads() throws Exception {
+        // One plan per thread, all of them on the same model.
+        int threads = 4;
+        try (CoreMLModel model = CoreML.load(addMulModel()); ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                int seed = 20 + 2 * t;
+                runs.add(pool.submit(() -> {
+                    FloatArray x = values(N, -1, 1, seed);
+                    FloatArray y = values(N, -1, 1, seed + 1);
+                    predictRepeatedly(model, x, y, 200);
+                    return null;
+                }));
+            }
+            for (Future<?> run : runs) {
+                run.get(60, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test
+    public void testPredictionsOfAModelDoNotOverlap() throws Exception {
+        // While another user holds the model, a prediction waits; it completes once the model is free.
+        FloatArray x = values(N, -1, 1, 31);
+        FloatArray y = values(N, -1, 1, 32);
+        try (CoreMLModel model = CoreML.load(addMulModel()); ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            final Future<?> run;
+            synchronized (model) {
+                run = pool.submit(() -> {
+                    predictRepeatedly(model, x, y, 1);
+                    return null;
+                });
+                assertThrows(TimeoutException.class, () -> run.get(2, TimeUnit.SECONDS));
+            }
+            run.get(60, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void predictRepeatedly(CoreMLModel model, FloatArray x, FloatArray y, int executions) throws TornadoExecutionPlanException {
+        FloatArray prod = new FloatArray(N);
+        FloatArray sum = new FloatArray(N);
+        TaskGraph taskGraph = new TaskGraph("g") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .libraryTask("addmul", CoreML::predict, model, x, y, prod, sum) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, prod, sum);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int i = 0; i < executions; i++) {
+                prod.init(0);
+                sum.init(0);
+                plan.execute();
+                assertAddMul(x, y, prod, sum);
+            }
         }
     }
 }

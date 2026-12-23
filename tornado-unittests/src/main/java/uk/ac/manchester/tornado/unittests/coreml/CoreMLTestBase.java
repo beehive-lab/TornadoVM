@@ -45,7 +45,7 @@ import uk.ac.manchester.tornado.unittests.common.TornadoVMMetalNotSupported;
  * <p>
  * The test model, {@code AddMul.mlpackage}, has two float32 inputs {@code x} and {@code y} of shape
  * [16] and two float32 outputs, {@code prod = x * y} and {@code sum = x + y}. It is written by
- * {@code tornado-coreml/scripts/make_test_model.py}.
+ * {@code tornado-native-libs/tornado-coreml/scripts/make_test_model.py}.
  * </p>
  */
 public abstract class CoreMLTestBase extends TornadoTestBase {
@@ -106,7 +106,7 @@ public abstract class CoreMLTestBase extends TornadoTestBase {
     /**
      * The Neural Engine test model, {@code Mlp.mlpackage}: a float16 ML program
      * {@code y = relu(x @ W1^T) @ W2^T} with {@code x} and {@code y} of shape [64, 256], written by
-     * {@code tornado-coreml/scripts/make_ane_model.py}. See {@link #mlpWeight1} and {@link #mlpWeight2}.
+     * {@code tornado-native-libs/tornado-coreml/scripts/make_ane_model.py}. See {@link #mlpWeight1} and {@link #mlpWeight2}.
      */
     protected static String mlpModel() {
         return unpack("Mlp.mlpackage", "Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin");

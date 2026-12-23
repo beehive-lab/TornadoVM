@@ -25,6 +25,7 @@ import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.coreml.CoreML;
 import uk.ac.manchester.tornado.coreml.CoreMLDataType;
@@ -54,7 +55,7 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
     private static final int MAX_BINDINGS = 64;
 
     /** Set by the Metal backend's {@code -Dtornado.mlx.async=true}: the queue is then flushed, not finished, before a library task. */
-    private static final boolean ASYNC_LIBRARY_DISPATCH = Boolean.getBoolean("tornado.mlx.async");
+    private static final boolean ASYNC_LIBRARY_DISPATCH = LibraryFlags.MLX_ASYNC.get();
 
     private static final AtomicLong PREDICTIONS = new AtomicLong();
 
@@ -74,7 +75,11 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
                     binding = CoreMLRuntime.bind(model, types, addresses);
                     bindings.put(key, binding);
                 }
-                CoreMLRuntime.predict(model, binding, types, addresses, sizes);
+                // An MLModel must be used by one thread at a time, and plans can share a model. close()
+                // takes the same lock, so it waits for a running prediction.
+                synchronized (model) {
+                    CoreMLRuntime.predict(model, binding, types, addresses, sizes);
+                }
             } finally {
                 ObjC.poolPop(pool);
             }

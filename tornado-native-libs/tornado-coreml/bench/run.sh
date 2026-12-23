@@ -51,8 +51,8 @@ for model in "${models[@]}"; do
     done
 done
 
-tornado --jvm "-Dbench.warmup=$WARMUP -Dbench.iterations=$ITERATIONS -Dbench.units=$UNITS" \
-    -m tornado.examples/uk.ac.manchester.tornado.examples.coreml.CoreMLBenchmark "${models[@]}" \
+tornado -m tornado.examples/uk.ac.manchester.tornado.examples.coreml.CoreMLBenchmark \
+    "warmup=$WARMUP" "iterations=$ITERATIONS" "units=$UNITS" "${models[@]}" \
     | grep -E '^(mode|tornado-)' | tee "$OUT/tornado.csv"
 
 python3 -I "$HERE/summarize.py" "$OUT/native.csv" "$OUT/tornado.csv" | tee "$OUT/summary.md"
