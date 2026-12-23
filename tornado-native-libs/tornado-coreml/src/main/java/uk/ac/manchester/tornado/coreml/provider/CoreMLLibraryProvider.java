@@ -17,7 +17,9 @@
  */
 package uk.ac.manchester.tornado.coreml.provider;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -31,6 +33,7 @@ import uk.ac.manchester.tornado.coreml.CoreML;
 import uk.ac.manchester.tornado.coreml.CoreMLDataType;
 import uk.ac.manchester.tornado.coreml.CoreMLModel;
 import uk.ac.manchester.tornado.coreml.CoreMLModel.Feature;
+import uk.ac.manchester.tornado.coreml.CoreMLState;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
@@ -44,9 +47,10 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * <p>
  * A Core ML task is one prediction of a whole model, which Core ML schedules on the CPU, the GPU and
  * the Neural Engine itself. The task's arrays are the model's inputs and outputs, read and written in
- * place in TornadoVM's shared-storage Metal buffers ({@link CoreMLRuntime}). Core ML runs on the host
- * and returns when the prediction is done, so the kernels queued before the task are finished first
- * and the kernels after it see its outputs.
+ * place in TornadoVM's shared-storage Metal buffers ({@link CoreMLRuntime}). The kernels queued before
+ * the task are finished first. A {@code predict} task returns when the prediction is done, so the
+ * kernels after it see its outputs; a {@code predictAsync} task returns at once, and its outputs are
+ * ready after an {@code await} task on them.
  * </p>
  */
 public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
@@ -62,30 +66,87 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
     /** The Core ML objects of one execution plan on one device. */
     static final class Session implements LibraryContext {
         private final Map<CoreMLRuntime.BindingKey, CoreMLRuntime.Binding> bindings = new HashMap<>();
+        private final List<CoreMLRuntime.Pending> pending = new ArrayList<>();
 
-        synchronized void predict(CoreMLModel model, CoreMLDataType[] types, long[] addresses, long[] sizes) {
+        synchronized void predict(CoreMLRuntime.Call call, boolean async) {
+            for (CoreMLRuntime.Pending running : pending) {
+                if (running.call().conflictsWith(call)) {
+                    throw new TornadoRuntimeException("[ERROR] Core ML " + call.model().getPath() + " uses arrays of a prediction of " + running.call().model().getPath()
+                            + " that was started with CoreML::predictAsync and not awaited: add a CoreML::await task on its outputs");
+                }
+            }
             long pool = ObjC.poolPush();
             try {
-                CoreMLRuntime.BindingKey key = new CoreMLRuntime.BindingKey(model, addresses, types, sizes);
+                CoreMLRuntime.BindingKey key = new CoreMLRuntime.BindingKey(call.model(), call.addresses(), call.types(), call.sizes());
                 CoreMLRuntime.Binding binding = bindings.get(key);
                 if (binding == null) {
-                    if (bindings.size() >= MAX_BINDINGS) {
-                        clear();
+                    if (bindings.size() >= MAX_BINDINGS && pending.isEmpty()) {
+                        releaseBindings();
                     }
-                    binding = CoreMLRuntime.bind(model, types, addresses);
+                    binding = CoreMLRuntime.bind(call.model(), call.types(), call.addresses());
                     bindings.put(key, binding);
                 }
                 // An MLModel must be used by one thread at a time, and plans can share a model. close()
                 // takes the same lock, so it waits for a running prediction.
-                synchronized (model) {
-                    CoreMLRuntime.predict(model, binding, types, addresses, sizes);
+                synchronized (call.model()) {
+                    if (async) {
+                        pending.add(CoreMLRuntime.start(call, binding));
+                    } else {
+                        CoreMLRuntime.predict(call, binding);
+                    }
                 }
             } finally {
                 ObjC.poolPop(pool);
             }
         }
 
-        synchronized void clear() {
+        /** Finishes the predictions that write these arrays, each once. */
+        synchronized void await(long[] addresses, long[] bytes) {
+            List<CoreMLRuntime.Pending> awaited = new ArrayList<>();
+            for (int i = 0; i < addresses.length; i++) {
+                boolean found = false;
+                for (CoreMLRuntime.Pending running : pending) {
+                    if (running.call().writes(addresses[i], bytes[i])) {
+                        found = true;
+                        if (!awaited.contains(running)) {
+                            awaited.add(running);
+                        }
+                    }
+                }
+                if (!found) {
+                    throw new TornadoRuntimeException("[ERROR] CoreML::await: argument " + i + " is not an output of a prediction started with CoreML::predictAsync, or was already awaited");
+                }
+            }
+            pending.removeAll(awaited);
+            RuntimeException failure = null;
+            for (CoreMLRuntime.Pending prediction : awaited) {
+                try {
+                    prediction.finish();
+                } catch (RuntimeException e) {
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        }
+
+        /** Waits for the predictions nobody awaited, which still use the plan's buffers, and releases everything. */
+        synchronized void close() {
+            for (CoreMLRuntime.Pending prediction : pending) {
+                String error = prediction.abandon();
+                System.err.println("[TornadoVM-CoreML] a prediction of " + prediction.call().model().getPath() + " started with CoreML::predictAsync was never awaited"
+                        + (error == null ? "" : ", and failed: " + error));
+            }
+            pending.clear();
+            releaseBindings();
+        }
+
+        private void releaseBindings() {
             bindings.values().forEach(CoreMLRuntime.Binding::release);
             bindings.clear();
         }
@@ -132,12 +193,15 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
     @Override
     public void destroyContext(LibraryContext context) {
         if (context instanceof Session session) {
-            session.clear();
+            session.close();
         }
     }
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
+        if (CoreML.AWAIT.equals(descriptor.getFunctionName())) {
+            return;
+        }
         CoreMLModel model = modelOf(descriptor.getTuning());
         Object[] parameters = descriptor.getParameters();
         checkArguments(model, parameters.length, parameters);
@@ -145,29 +209,43 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        if (!CoreML.PREDICT.equals(functionName)) {
+        boolean await = CoreML.AWAIT.equals(functionName);
+        boolean async = CoreML.PREDICT_ASYNC.equals(functionName);
+        if (!await && !async && !CoreML.PREDICT.equals(functionName)) {
             throw new TornadoRuntimeException("[ERROR] Unknown Core ML function: " + functionName);
         }
         if (invocation.isCapturing()) {
             throw new TornadoLibraryTaskNotSupported("Core ML predictions run on the host and cannot be captured");
         }
-        CoreMLModel model = modelOf(invocation.getTuning());
         int numArgs = invocation.getNumArgs();
         Object[] arrays = new Object[numArgs];
-        for (int i = 0; i < numArgs; i++) {
-            if (!invocation.isReference(i)) {
-                throw new TornadoRuntimeException("[ERROR] Core ML " + model.getPath() + ": argument " + i + " is not an array");
-            }
-            arrays[i] = invocation.getArg(i);
-        }
-        CoreMLDataType[] types = checkArguments(model, numArgs, arrays);
         long[] addresses = new long[numArgs];
         long[] sizes = new long[numArgs];
         for (int i = 0; i < numArgs; i++) {
+            if (!invocation.isReference(i) || !(invocation.getArg(i) instanceof TornadoNativeArray array)) {
+                throw new TornadoRuntimeException("[ERROR] " + functionName + ": argument " + i + " is not a TornadoVM array");
+            }
+            arrays[i] = array;
             addresses[i] = invocation.getDevicePointer(i);
-            sizes[i] = ((TornadoNativeArray) arrays[i]).getSizeLong();
+            sizes[i] = array.getSizeLong();
+        }
+        Session session = (Session) invocation.getContext();
+        if (await) {
+            // The kernels queued since the prediction started run while the host waits for Core ML.
+            if (invocation.getDevice() instanceof TornadoNativeStreamSupport streams) {
+                streams.getNativeStream(invocation.getExecutionPlanId());
+            }
+            long[] bytes = new long[numArgs];
+            for (int i = 0; i < numArgs; i++) {
+                bytes[i] = sizes[i] * CoreMLRuntime.dataTypeOf(arrays[i]).byteSize();
+            }
+            session.await(addresses, bytes);
+            return;
         }
 
+        Object tuning = invocation.getTuning();
+        CoreMLModel model = modelOf(tuning);
+        CoreMLDataType[] types = checkArguments(model, numArgs, arrays);
         // Core ML reads and writes the buffers on the host: the kernels before this task must be done.
         if (invocation.getDevice() instanceof TornadoNativeStreamSupport streams) {
             long queue = streams.getNativeStream(invocation.getExecutionPlanId());
@@ -175,7 +253,7 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
                 waitForQueue(queue);
             }
         }
-        ((Session) invocation.getContext()).predict(model, types, addresses, sizes);
+        session.predict(new CoreMLRuntime.Call(model, tuning instanceof CoreMLState state ? state : null, types, addresses, sizes), async);
         PREDICTIONS.incrementAndGet();
     }
 
@@ -192,9 +270,12 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static CoreMLModel modelOf(Object tuning) {
-        if (!(tuning instanceof CoreMLModel model)) {
-            throw new TornadoRuntimeException("[ERROR] A Core ML task carries its CoreMLModel; build it with CoreML::predict");
-        }
+        CoreMLModel model = switch (tuning) {
+            case CoreMLModel stateless -> stateless;
+            case CoreMLState state when state.isClosed() -> throw new TornadoRuntimeException("[ERROR] Core ML state of " + state.getModel().getPath() + " is closed");
+            case CoreMLState state -> state.getModel();
+            case null, default -> throw new TornadoRuntimeException("[ERROR] A Core ML task carries its CoreMLModel or CoreMLState; build it with CoreML::predict");
+        };
         if (model.isClosed()) {
             throw new TornadoRuntimeException("[ERROR] Core ML model " + model.getPath() + " is closed");
         }
@@ -214,6 +295,10 @@ public final class CoreMLLibraryProvider implements TornadoLibraryProvider {
                 throw new TornadoRuntimeException("[ERROR] Core ML " + feature + " of " + model.getPath() + " must be a TornadoVM array, not " + arrays[i]);
             }
             types[i] = CoreMLRuntime.dataTypeOf(array);
+            if ((types[i] == CoreMLDataType.INT8) != (feature.dataType() == CoreMLDataType.INT8)) {
+                throw new TornadoRuntimeException("[ERROR] Core ML " + feature + " of " + model.getPath() + " cannot take a " + array.getClass().getSimpleName()
+                        + ": int8 features take a ByteArray, and only they do");
+            }
             if (feature.shape().length > 0 && array.getSizeLong() != feature.elements()) {
                 throw new TornadoRuntimeException("[ERROR] Core ML " + feature + " of " + model.getPath() + " has " + feature.elements() + " elements; its array has " + array.getSizeLong());
             }

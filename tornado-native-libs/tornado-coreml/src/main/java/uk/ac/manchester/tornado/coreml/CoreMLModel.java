@@ -30,7 +30,7 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLRuntime;
  */
 public final class CoreMLModel implements AutoCloseable {
 
-    /** A multi-array input or output of a model. */
+    /** A multi-array input, output or state buffer of a model. */
     public record Feature(String name, long[] shape, CoreMLDataType dataType) {
 
         /** The number of elements of the feature. */
@@ -53,15 +53,17 @@ public final class CoreMLModel implements AutoCloseable {
     private final CoreMLOptions options;
     private final List<Feature> inputs;
     private final List<Feature> outputs;
+    private final List<Feature> states;
     private volatile long handle;
 
     /** A loaded model, compiled at {@code compiledPath}; {@code handle} is the retained {@code MLModel}. */
-    public CoreMLModel(String path, String compiledPath, CoreMLOptions options, List<Feature> inputs, List<Feature> outputs, long handle) {
+    public CoreMLModel(String path, String compiledPath, CoreMLOptions options, List<Feature> inputs, List<Feature> outputs, List<Feature> states, long handle) {
         this.path = path;
         this.compiledPath = compiledPath;
         this.options = options;
         this.inputs = List.copyOf(inputs);
         this.outputs = List.copyOf(outputs);
+        this.states = List.copyOf(states);
         this.handle = handle;
     }
 
@@ -87,6 +89,16 @@ public final class CoreMLModel implements AutoCloseable {
     /** The outputs, in the order a task passes them, after the inputs. */
     public List<Feature> getOutputs() {
         return outputs;
+    }
+
+    /** The state buffers, by name; empty for a stateless model. They are not arrays of a task. */
+    public List<Feature> getStates() {
+        return states;
+    }
+
+    /** New state buffers for this model, set to zeros (macOS 15 or newer). */
+    public CoreMLState newState() {
+        return new CoreMLState(this, CoreMLRuntime.newStateHandle(this));
     }
 
     /** The number of arrays a task passes: the inputs, then the outputs. */
@@ -125,6 +137,7 @@ public final class CoreMLModel implements AutoCloseable {
     @Override
     public synchronized void close() {
         if (handle != 0) {
+            CoreMLRuntime.awaitIdle(this);
             CoreMLRuntime.release(handle);
             handle = 0;
         }
@@ -132,6 +145,6 @@ public final class CoreMLModel implements AutoCloseable {
 
     @Override
     public String toString() {
-        return "CoreMLModel[" + path + ", inputs=" + inputs + ", outputs=" + outputs + ", " + options.getComputeUnits() + "]";
+        return "CoreMLModel[" + path + ", inputs=" + inputs + ", outputs=" + outputs + (states.isEmpty() ? "" : ", states=" + states) + ", " + options.getComputeUnits() + "]";
     }
 }

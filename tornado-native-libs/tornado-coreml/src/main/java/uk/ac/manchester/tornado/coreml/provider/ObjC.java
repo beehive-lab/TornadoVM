@@ -137,6 +137,14 @@ final class ObjC {
         }
     }
 
+    static long send(long receiver, String selector, long first, long second, long third, long fourth) {
+        try {
+            return (long) msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG)).invokeExact(receiver, sel(selector), first, second, third, fourth);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
     static long send(long receiver, String selector, long a, long b, long c, long d, long e, long f) {
         try {
             return (long) msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG)).invokeExact(receiver, sel(selector), a, b, c, d, e, f);

@@ -112,6 +112,44 @@ public abstract class CoreMLTestBase extends TornadoTestBase {
         return unpack("Mlp.mlpackage", "Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin");
     }
 
+    /**
+     * The int8 test model: int8 {@code y = clip(-x, -128, 127)} of shape [64]. The feature models are
+     * written by {@code tornado-native-libs/tornado-coreml/scripts/make_feature_models.py}.
+     */
+    protected static String int8Model() {
+        requireMacOS(26, "int8 multi-arrays");
+        return unpack("Int8.mlpackage", "Manifest.json", "Data/com.apple.CoreML/model.mlmodel");
+    }
+
+    /** float32 inputs {@code a} to {@code j} of shape [16]: {@code first = a + 2b + ... + 10j}, {@code second = a - j}. */
+    protected static String tenInputsModel() {
+        return unpack("TenInputs.mlpackage", "Manifest.json", "Data/com.apple.CoreML/model.mlmodel");
+    }
+
+    /** A float16 state {@code total} of shape [16]: {@code total += x}, {@code y = total}. */
+    protected static String accumulatorModel() {
+        requireMacOS(15, "model states");
+        return unpack("Accumulator.mlpackage", "Manifest.json", "Data/com.apple.CoreML/model.mlmodel");
+    }
+
+    /** Reports the test as unsupported before this version of macOS. */
+    protected static void requireMacOS(int version, String feature) {
+        int major = Integer.parseInt(System.getProperty("os.version").split("\\.")[0]);
+        // A JDK built with an older SDK reports macOS 26 as 16.
+        if ((major == 16 ? 26 : major) < version) {
+            throw new TornadoVMMetalNotSupported("Core ML " + feature + " need macOS " + version + " or newer");
+        }
+    }
+
+    /** The message of the exception at the root of {@code e}. */
+    protected static String rootMessage(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return String.valueOf(cause.getMessage());
+    }
+
     /** {@code W1[o][i]} of the Neural Engine test model, as stored (float16). */
     protected static double mlpWeight1(int o, int i) {
         return Float.float16ToFloat(Float.floatToFloat16((float) (0.0625 * Math.sin(0.37 * o + 0.11 * i))));

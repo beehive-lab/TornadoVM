@@ -33,7 +33,10 @@ public enum CoreMLDataType {
     FLOAT64(0x10000 | 64, 8),
 
     /** {@code int}, held in an {@code IntArray}. */
-    INT32(0x20000 | 32, 4);
+    INT32(0x20000 | 32, 4),
+
+    /** {@code byte}, held in a {@code ByteArray} (models for macOS 26 or newer). */
+    INT8(0x20000 | 8, 1);
 
     private final long value;
     private final int byteSize;

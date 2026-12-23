@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.coreml;
 
+import java.util.Arrays;
 import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.Access;
@@ -43,15 +44,34 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLRuntime;
  * units of the model's options. Inputs are passed in the order of their names and outputs after them,
  * also by name, unless {@link CoreMLOptions#inputs(String...)} and
  * {@link CoreMLOptions#outputs(String...)} set the order; {@link CoreMLModel#getInputs()} and
- * {@link CoreMLModel#getOutputs()} list it.
+ * {@link CoreMLModel#getOutputs()} list it. A task takes up to 17 arrays.
  * </p>
+ *
+ * <p>
+ * A model with states (a KV cache, say) is predicted with a {@link CoreMLState} in place of the model.
+ * {@code CoreML::predictAsync} starts a prediction without waiting for it, so kernels can use the GPU
+ * while Core ML uses the Neural Engine; a {@code CoreML::await} task on its outputs joins it:
+ * </p>
+ *
+ * <pre>
+ * taskGraph.libraryTask("classify", CoreML::predictAsync, model, pixels, logits) //
+ *         .task("other", MyKernels::other, context, a, b) //
+ *         .libraryTask("join", CoreML::await, logits) //
+ *         .task("softmax", MyKernels::softmax, context, logits, probabilities);
+ * </pre>
  */
 public final class CoreML {
 
     public static final String LIBRARY_NAME = "apple/coreml";
 
-    /** The function name of every Core ML task. */
+    /** The function name of a prediction. */
     public static final String PREDICT = "coreml_predict";
+
+    /** The function name of a prediction that a later {@link #AWAIT} task waits for. */
+    public static final String PREDICT_ASYNC = "coreml_predict_async";
+
+    /** The function name of a wait for asynchronous predictions. */
+    public static final String AWAIT = "coreml_await";
 
     private CoreML() {
     }
@@ -80,7 +100,7 @@ public final class CoreML {
     }
 
     /** One prediction of {@code model}; its inputs come first in {@code arrays}, then its outputs. */
-    private static LibraryTaskDescriptor task(CoreMLModel model, TornadoNativeArray... arrays) {
+    private static LibraryTaskDescriptor task(String function, CoreMLModel model, Object tuning, TornadoNativeArray... arrays) {
         if (arrays.length != model.getNumFeatures()) {
             throw new IllegalArgumentException("Core ML model " + model.getPath() + " takes " + model.getInputs() + " then " + model.getOutputs() + ", not " + arrays.length + " arrays");
         }
@@ -90,52 +110,58 @@ public final class CoreML {
         }
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
-                .withFunction(PREDICT) //
+                .withFunction(function) //
                 .withParameters(arrays) //
                 .withAccess(accesses) //
-                .withTuning(model);
+                .withTuning(tuning);
     }
 
-    /** A prediction of a model with one input and one output, or no inputs and one output. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0) {
-        return task(model, a0);
+    /** A prediction of {@code model}: {@code arrays} are its inputs, then its outputs. */
+    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray... arrays) {
+        checkStateless(model);
+        return task(PREDICT, model, model, arrays);
     }
 
-    /** A prediction of a model with two features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1) {
-        return task(model, a0, a1);
+    /**
+     * A prediction of the model of {@code state} that reads and updates that state (macOS 15 or
+     * newer): {@code arrays} are the model's inputs, then its outputs.
+     */
+    public static LibraryTaskDescriptor predict(CoreMLState state, TornadoNativeArray... arrays) {
+        return task(PREDICT, state.getModel(), state, arrays);
     }
 
-    /** A prediction of a model with three features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2) {
-        return task(model, a0, a1, a2);
+    /**
+     * Starts a prediction of {@code model} and lets the tasks after it run meanwhile (macOS 14 or
+     * newer). Until an {@link #await} task on its outputs, no task or transfer may write its inputs
+     * or use its outputs.
+     */
+    public static LibraryTaskDescriptor predictAsync(CoreMLModel model, TornadoNativeArray... arrays) {
+        checkStateless(model);
+        return task(PREDICT_ASYNC, model, model, arrays);
     }
 
-    /** A prediction of a model with four features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2, TornadoNativeArray a3) {
-        return task(model, a0, a1, a2, a3);
+    /** {@link #predictAsync(CoreMLModel, TornadoNativeArray...)} with a state (macOS 15 or newer). */
+    public static LibraryTaskDescriptor predictAsync(CoreMLState state, TornadoNativeArray... arrays) {
+        return task(PREDICT_ASYNC, state.getModel(), state, arrays);
     }
 
-    /** A prediction of a model with five features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2, TornadoNativeArray a3, TornadoNativeArray a4) {
-        return task(model, a0, a1, a2, a3, a4);
+    /**
+     * Waits for the {@link #predictAsync} predictions that write {@code outputs}, and fails if one of
+     * them did. One output of a prediction is enough: all its outputs are ready afterwards.
+     */
+    public static LibraryTaskDescriptor await(TornadoNativeArray... outputs) {
+        Access[] accesses = new Access[outputs.length];
+        Arrays.fill(accesses, Access.READ_ONLY);
+        return new LibraryTaskDescriptor() //
+                .withLibrary(LIBRARY_NAME) //
+                .withFunction(AWAIT) //
+                .withParameters(outputs) //
+                .withAccess(accesses);
     }
 
-    /** A prediction of a model with six features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2, TornadoNativeArray a3, TornadoNativeArray a4,
-            TornadoNativeArray a5) {
-        return task(model, a0, a1, a2, a3, a4, a5);
-    }
-
-    /** A prediction of a model with seven features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2, TornadoNativeArray a3, TornadoNativeArray a4,
-            TornadoNativeArray a5, TornadoNativeArray a6) {
-        return task(model, a0, a1, a2, a3, a4, a5, a6);
-    }
-
-    /** A prediction of a model with eight features: its inputs, then its outputs. */
-    public static LibraryTaskDescriptor predict(CoreMLModel model, TornadoNativeArray a0, TornadoNativeArray a1, TornadoNativeArray a2, TornadoNativeArray a3, TornadoNativeArray a4,
-            TornadoNativeArray a5, TornadoNativeArray a6, TornadoNativeArray a7) {
-        return task(model, a0, a1, a2, a3, a4, a5, a6, a7);
+    private static void checkStateless(CoreMLModel model) {
+        if (!model.getStates().isEmpty()) {
+            throw new IllegalArgumentException("Core ML model " + model.getPath() + " has the states " + model.getStates() + ": pass a CoreMLState from newState() instead of the model");
+        }
     }
 }

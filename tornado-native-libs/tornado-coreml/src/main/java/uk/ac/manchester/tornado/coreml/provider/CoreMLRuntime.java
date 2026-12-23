@@ -45,20 +45,24 @@ import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.coreml.ComputeDevice;
 import uk.ac.manchester.tornado.coreml.CoreMLComputePlan;
 import uk.ac.manchester.tornado.coreml.CoreMLDataType;
 import uk.ac.manchester.tornado.coreml.CoreMLModel;
 import uk.ac.manchester.tornado.coreml.CoreMLModel.Feature;
 import uk.ac.manchester.tornado.coreml.CoreMLOptions;
+import uk.ac.manchester.tornado.coreml.CoreMLState;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
 /**
@@ -80,6 +84,9 @@ public final class CoreMLRuntime {
 
     /** {@code MLFeatureTypeMultiArray}. */
     private static final long ML_FEATURE_TYPE_MULTI_ARRAY = 5;
+
+    /** {@code MLFeatureTypeState}. */
+    private static final long ML_FEATURE_TYPE_STATE = 8;
 
     private static final boolean AVAILABLE = COREML != null && objcClass("MLModel") != 0 && supportsOutputBackings();
 
@@ -124,7 +131,9 @@ public final class CoreMLRuntime {
             case HalfFloatArray ignored -> CoreMLDataType.FLOAT16;
             case DoubleArray ignored -> CoreMLDataType.FLOAT64;
             case IntArray ignored -> CoreMLDataType.INT32;
-            default -> throw new TornadoLibraryTaskNotSupported("Core ML takes FloatArray, HalfFloatArray, DoubleArray and IntArray arguments, not " + array.getClass().getSimpleName());
+            case ByteArray ignored -> CoreMLDataType.INT8;
+            default -> throw new TornadoLibraryTaskNotSupported("Core ML takes FloatArray, HalfFloatArray, DoubleArray, IntArray and ByteArray arguments, not "
+                    + array.getClass().getSimpleName());
         };
     }
 
@@ -166,7 +175,7 @@ public final class CoreMLRuntime {
             long description = send(model, "modelDescription");
             List<Feature> inputs = features(path, send(description, "inputDescriptionsByName"), options.getInputs(), options, true);
             List<Feature> outputs = features(path, send(description, "outputDescriptionsByName"), options.getOutputs(), options, false);
-            CoreMLModel loaded = new CoreMLModel(path, compiledPath, options, inputs, outputs, model);
+            CoreMLModel loaded = new CoreMLModel(path, compiledPath, options, inputs, outputs, states(path, description), model);
             model = 0;
             return loaded;
         } finally {
@@ -231,9 +240,79 @@ public final class CoreMLRuntime {
         return features;
     }
 
-    /** Releases an object retained by {@link #load}. */
+    /** The state buffers of a model description, by name; none before macOS 15. */
+    private static List<Feature> states(String path, long description) {
+        List<Feature> states = new ArrayList<>();
+        if (!ObjC.sendBoolean(description, "respondsToSelector:", ObjC.sel("stateDescriptionsByName"))) {
+            return states;
+        }
+        long byName = send(description, "stateDescriptionsByName");
+        long keys = send(byName, "allKeys");
+        TreeSet<String> names = new TreeSet<>();
+        for (long i = 0; i < count(keys); i++) {
+            names.add(string(objectAt(keys, i)));
+        }
+        for (String name : names) {
+            long state = send(byName, "objectForKey:", nsString(name));
+            long constraint = send(state, "type") == ML_FEATURE_TYPE_STATE ? send(state, "stateConstraint") : 0;
+            CoreMLDataType dataType = constraint == 0 ? null : CoreMLDataType.of(send(constraint, "dataType"));
+            if (dataType == null) {
+                throw new TornadoLibraryTaskNotSupported("Core ML state " + name + " of " + path + " has an unsupported type");
+            }
+            states.add(new Feature(name, longs(send(constraint, "bufferShape")), dataType));
+        }
+        return states;
+    }
+
+    /** Releases an object retained by {@link #load} or {@link #newStateHandle}. */
     public static void release(long object) {
         ObjC.release(object);
+    }
+
+    // ---------------------------------------------------------------- State
+
+    /** A new {@code MLState} of a model, with its buffers set to zeros; owned by the caller. */
+    public static long newStateHandle(CoreMLModel model) {
+        synchronized (model) {
+            awaitIdle(model);
+            long handle = model.nativeHandle();
+            if (!ObjC.sendBoolean(handle, "respondsToSelector:", ObjC.sel("newState"))) {
+                throw new TornadoLibraryTaskNotSupported("Core ML model states need macOS 15 or newer");
+            }
+            long pool = poolPush();
+            try {
+                long state = send(handle, "newState");
+                if (state == 0) {
+                    throw new TornadoRuntimeException("[ERROR] Cannot create a Core ML state of " + model.getPath());
+                }
+                return state;
+            } finally {
+                poolPop(pool);
+            }
+        }
+    }
+
+    /** Copies between a state buffer and a host array of the same number of elements. */
+    public static void copyState(CoreMLState state, String name, TornadoNativeArray array, boolean toState) {
+        CoreMLModel model = state.getModel();
+        Feature feature = model.getStates().stream().filter(f -> f.name().equals(name)).findFirst().orElseThrow(
+                () -> new IllegalArgumentException("Core ML model " + model.getPath() + " has the states " + model.getStates() + ", not " + name));
+        CoreMLDataType type = dataTypeOf(array);
+        synchronized (model) {
+            awaitIdle(model);
+            long handle = state.nativeHandle();
+            long pool = poolPush();
+            try {
+                long key = nsString(name);
+                boolean called = ObjCBlock.visit(block -> send(handle, "getMultiArrayForStateNamed:handler:", key, block),
+                        buffer -> copyElements("state " + feature.name() + " of " + model.getPath(), buffer, array.getSegment(), type, array.getSizeLong(), toState));
+                if (!called) {
+                    throw new TornadoRuntimeException("[ERROR] Core ML gave no access to the state " + name + " of " + model.getPath());
+                }
+            } finally {
+                poolPop(pool);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- Placement
@@ -440,7 +519,8 @@ public final class CoreMLRuntime {
             ObjC.retain(outputNames[o]);
             // An output whose shape the description leaves open cannot have a backing: Core ML requires
             // the backing's shape to be the output's.
-            if (feature.shape().length > 0) {
+            // A backing of another type is refused, which a prediction with a state cannot recover from.
+            if (feature.shape().length > 0 && (model.getStates().isEmpty() || types[position] == feature.dataType())) {
                 long array = wrap(addresses[position], feature.shape(), types[position]);
                 backings.put(outputNames[o], array);
             }
@@ -457,77 +537,235 @@ public final class CoreMLRuntime {
         return new Binding(features, backedOptions, newObject("MLPredictionOptions"), outputNames);
     }
 
-    /**
-     * Runs one prediction of {@code model} on a binding of its arguments and makes sure every output
-     * is in its TornadoVM buffer. Called inside an autorelease pool.
-     */
-    static void predict(CoreMLModel model, Binding binding, CoreMLDataType[] types, long[] addresses, long[] sizes) {
-        long handle = model.nativeHandle();
-        MemorySegment error = FFMSupport.scratchPointer();
-        long result = 0;
-        String refusal = null;
-        if (binding.useBackings) {
-            result = send(handle, "predictionFromFeatures:options:error:", binding.features, binding.backedOptions, error.address());
-            if (result == 0) {
-                // A backing Core ML refuses (alignment, type) fails the whole prediction, like any other
-                // error: predict again without the backings to tell them apart.
-                refusal = errorMessage(error);
+    /** The models an asynchronous prediction is running on; guarded by the monitor of each model. */
+    private static final Set<CoreMLModel> RUNNING = ConcurrentHashMap.newKeySet();
+
+    /** Waits until no asynchronous prediction of {@code model} is running. The caller holds the model's monitor. */
+    public static void awaitIdle(CoreMLModel model) {
+        boolean interrupted = false;
+        while (RUNNING.contains(model)) {
+            try {
+                model.wait();
+            } catch (InterruptedException e) {
+                // Core ML is still using the model and the caller's buffers: keep waiting.
+                interrupted = true;
             }
         }
-        if (result == 0) {
-            error = FFMSupport.scratchPointer();
-            result = send(handle, "predictionFromFeatures:options:error:", binding.features, binding.plainOptions, error.address());
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
-        if (result == 0) {
-            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + model.getPath() + " failed: " + errorMessage(error)
-                    + (refusal == null ? "" : " (with output backings: " + refusal + ")"));
+    }
+
+    private static void idle(CoreMLModel model) {
+        synchronized (model) {
+            RUNNING.remove(model);
+            model.notifyAll();
         }
-        if (refusal != null) {
-            // Only the backings were at fault: from now on this binding copies its outputs instead.
+    }
+
+    /** One prediction: the model, its state or null, and the task's arrays. */
+    record Call(CoreMLModel model, CoreMLState state, CoreMLDataType[] types, long[] addresses, long[] sizes) {
+
+        boolean isOutput(int position) {
+            return position >= model.getInputs().size();
+        }
+
+        /** Whether one of the predictions writes an array the other uses. */
+        boolean conflictsWith(Call other) {
+            for (int i = 0; i < addresses.length; i++) {
+                for (int j = 0; j < other.addresses.length; j++) {
+                    if ((isOutput(i) || other.isOutput(j)) && overlaps(i, other.addresses[j], other.sizes[j] * other.types[j].byteSize())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /** Whether an output of the prediction lies in this memory. */
+        boolean writes(long address, long bytes) {
+            for (int i = model.getInputs().size(); i < addresses.length; i++) {
+                if (overlaps(i, address, bytes)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean overlaps(int position, long address, long bytes) {
+            return addresses[position] < address + bytes && address < addresses[position] + sizes[position] * types[position].byteSize();
+        }
+    }
+
+    /**
+     * Runs one prediction on a binding of its arrays and makes sure every output is in its TornadoVM
+     * buffer. Called inside an autorelease pool, with the monitor of the model.
+     */
+    static void predict(Call call, Binding binding) {
+        awaitIdle(call.model);
+        boolean backed = binding.useBackings;
+        MemorySegment error = FFMSupport.scratchPointer();
+        long result = run(call, binding, backed, error);
+        if (result == 0) {
+            result = predictAgain(call, binding, backed, errorMessage(error));
+        }
+        collect(call, binding, result);
+    }
+
+    /** Sends the synchronous prediction message; 0 after an error. */
+    private static long run(Call call, Binding binding, boolean backed, MemorySegment error) {
+        long handle = call.model.nativeHandle();
+        long options = backed ? binding.backedOptions : binding.plainOptions;
+        return call.state == null
+                ? ObjC.send(handle, "predictionFromFeatures:options:error:", binding.features, options, error.address())
+                : ObjC.send(handle, "predictionFromFeatures:usingState:options:error:", binding.features, call.state.nativeHandle(), options, error.address());
+    }
+
+    /**
+     * After a failed prediction. A backing Core ML refuses (alignment, type) fails the whole
+     * prediction, like any other error: predicting again without the backings tells them apart. A
+     * prediction with a state is not repeated, because the failed one may have updated the state.
+     */
+    private static long predictAgain(Call call, Binding binding, boolean backed, String failure) {
+        String path = call.model.getPath();
+        if (!backed) {
+            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + path + " failed: " + failure);
+        }
+        if (call.state != null) {
             binding.useBackings = false;
-            System.err.println("[TornadoVM-CoreML] outputs of " + model.getPath() + " are copied after each prediction instead of written in place: " + refusal);
+            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + path + " failed: " + failure
+                    + ". Its state may have been updated: reset it before predicting again. Later predictions of this plan copy their outputs, in case Core ML refused to write them in place");
         }
+        MemorySegment error = FFMSupport.scratchPointer();
+        long result = run(call, binding, false, error);
+        if (result == 0) {
+            throw new TornadoRuntimeException("[ERROR] Core ML prediction of " + path + " failed: " + errorMessage(error) + " (with output backings: " + failure + ")");
+        }
+        // Only the backings were at fault: from now on this binding copies its outputs instead.
+        binding.useBackings = false;
+        System.err.println("[TornadoVM-CoreML] outputs of " + path + " are copied after each prediction instead of written in place: " + failure);
+        return result;
+    }
+
+    /** An asynchronous prediction whose outputs have not been collected yet. */
+    static final class Pending {
+        private final Call call;
+        private final Binding binding;
+        private final boolean backed;
+        private final ObjCBlock.ObjectHandler handler;
+
+        private Pending(Call call, Binding binding) {
+            this.call = call;
+            this.binding = binding;
+            this.backed = binding.useBackings;
+            this.handler = new ObjCBlock.ObjectHandler(() -> idle(call.model));
+        }
+
+        Call call() {
+            return call;
+        }
+
+        /** Waits for the prediction and puts its outputs in their TornadoVM buffers. */
+        void finish() {
+            long result = handler.join();
+            long pool = poolPush();
+            try {
+                if (result != 0) {
+                    collect(call, binding, result);
+                } else {
+                    synchronized (call.model) {
+                        awaitIdle(call.model);
+                        collect(call, binding, predictAgain(call, binding, backed, handler.errorMessage()));
+                    }
+                }
+            } finally {
+                ObjC.release(result);
+                poolPop(pool);
+            }
+        }
+
+        /** Waits for the prediction and drops its result; returns its error, or null. */
+        String abandon() {
+            ObjC.release(handler.join());
+            return handler.errorMessage();
+        }
+    }
+
+    /** Starts one prediction. Called inside an autorelease pool, with the monitor of the model. */
+    static Pending start(Call call, Binding binding) {
+        awaitIdle(call.model);
+        long handle = call.model.nativeHandle();
+        if (!ObjCBlock.isAvailable() || !ObjC.sendBoolean(handle, "respondsToSelector:", ObjC.sel("predictionFromFeatures:options:completionHandler:"))) {
+            throw new TornadoLibraryTaskNotSupported("Asynchronous Core ML predictions need macOS 14 or newer");
+        }
+        long state = call.state == null ? 0 : call.state.nativeHandle();
+        Pending pending = new Pending(call, binding);
+        long options = pending.backed ? binding.backedOptions : binding.plainOptions;
+        RUNNING.add(call.model);
+        try {
+            if (state == 0) {
+                ObjC.send(handle, "predictionFromFeatures:options:completionHandler:", binding.features, options, pending.handler.block());
+            } else {
+                ObjC.send(handle, "predictionFromFeatures:usingState:options:completionHandler:", binding.features, state, options, pending.handler.block());
+            }
+        } catch (RuntimeException | Error e) {
+            pending.handler.discard();
+            idle(call.model);
+            throw e;
+        }
+        return pending;
+    }
+
+    /** Copies the outputs Core ML did not write in place into their TornadoVM buffers. */
+    private static void collect(Call call, Binding binding, long result) {
+        CoreMLModel model = call.model;
         int numInputs = model.getInputs().size();
         for (int o = 0; o < binding.outputNames.length; o++) {
             int position = numInputs + o;
+            Feature feature = model.getOutputs().get(o);
             long value = send(result, "featureValueForName:", binding.outputNames[o]);
             long array = value == 0 ? 0 : send(value, "multiArrayValue");
             if (array == 0) {
-                throw new TornadoRuntimeException("[ERROR] Core ML model " + model.getPath() + " returned no multi-array " + model.getOutputs().get(o).name());
+                throw new TornadoRuntimeException("[ERROR] Core ML model " + model.getPath() + " returned no multi-array " + feature.name());
             }
-            if (send(array, "dataPointer") == addresses[position]) {
+            long destination = call.addresses[position];
+            if (send(array, "dataPointer") == destination) {
                 IN_PLACE_OUTPUTS.incrementAndGet();
             } else {
-                copyOut(model, model.getOutputs().get(o), array, addresses[position], types[position], sizes[position]);
+                CoreMLDataType type = call.types[position];
+                long elements = call.sizes[position];
+                copyElements("output " + feature.name() + " of " + model.getPath(), array, FFMSupport.asSegment(destination, elements * type.byteSize()), type, elements, false);
                 COPIED_OUTPUTS.incrementAndGet();
             }
         }
     }
 
-    /** Copies a multi-array Core ML returned into a contiguous TornadoVM buffer, converting its elements. */
-    private static void copyOut(CoreMLModel model, Feature feature, long array, long destination, CoreMLDataType destinationType, long destinationSize) {
-        CoreMLDataType sourceType = CoreMLDataType.of(send(array, "dataType"));
+    /**
+     * Copies a multi-array of Core ML, which may have padded strides, into contiguous memory of
+     * TornadoVM or back ({@code toMultiArray}), converting the elements.
+     */
+    private static void copyElements(String what, long array, MemorySegment memory, CoreMLDataType memoryType, long memoryElements, boolean toMultiArray) {
+        CoreMLDataType arrayType = CoreMLDataType.of(send(array, "dataType"));
         long[] shape = longs(send(array, "shape"));
         long[] strides = longs(send(array, "strides"));
         long elements = 1;
         for (long d : shape) {
             elements *= d;
         }
-        if (sourceType == null) {
-            throw new TornadoLibraryTaskNotSupported("Core ML output " + feature.name() + " of " + model.getPath() + " has an unsupported element type");
+        if (arrayType == null) {
+            throw new TornadoLibraryTaskNotSupported("Core ML " + what + " has an unsupported element type");
         }
-        if (elements != destinationSize) {
-            throw new TornadoRuntimeException("[ERROR] Core ML output " + feature.name() + " of " + model.getPath() + " has " + elements + " elements " + Arrays.toString(shape)
-                    + "; its TornadoVM array has " + destinationSize);
+        if (elements != memoryElements) {
+            throw new TornadoRuntimeException("[ERROR] Core ML " + what + " has " + elements + " elements " + Arrays.toString(shape) + "; its TornadoVM array has " + memoryElements);
         }
         long extent = 1;
         for (int d = 0; d < shape.length; d++) {
             extent += (shape[d] - 1) * strides[d];
         }
-        MemorySegment src = FFMSupport.asSegment(send(array, "dataPointer"), extent * sourceType.byteSize());
-        MemorySegment dst = FFMSupport.asSegment(destination, elements * destinationType.byteSize());
-        if (sourceType == destinationType && Arrays.equals(strides, contiguousStrides(shape))) {
-            MemorySegment.copy(src, 0, dst, 0, elements * sourceType.byteSize());
+        MemorySegment multiArray = FFMSupport.asSegment(send(array, "dataPointer"), extent * arrayType.byteSize());
+        if (arrayType == memoryType && Arrays.equals(strides, contiguousStrides(shape))) {
+            long bytes = elements * arrayType.byteSize();
+            MemorySegment.copy(toMultiArray ? memory : multiArray, 0, toMultiArray ? multiArray : memory, 0, bytes);
             return;
         }
         long[] index = new long[shape.length];
@@ -536,7 +774,11 @@ public final class CoreMLRuntime {
             for (int d = 0; d < shape.length; d++) {
                 offset += index[d] * strides[d];
             }
-            write(dst, destinationType, i, read(src, sourceType, offset));
+            if (toMultiArray) {
+                write(multiArray, arrayType, offset, read(memory, memoryType, i));
+            } else {
+                write(memory, memoryType, i, read(multiArray, arrayType, offset));
+            }
             for (int d = shape.length - 1; d >= 0; d--) {
                 if (++index[d] < shape[d]) {
                     break;
@@ -552,6 +794,7 @@ public final class CoreMLRuntime {
             case FLOAT16 -> Float.float16ToFloat(segment.getAtIndex(ValueLayout.JAVA_SHORT, index));
             case FLOAT64 -> segment.getAtIndex(ValueLayout.JAVA_DOUBLE, index);
             case INT32 -> segment.getAtIndex(ValueLayout.JAVA_INT, index);
+            case INT8 -> segment.get(ValueLayout.JAVA_BYTE, index);
         };
     }
 
@@ -561,6 +804,7 @@ public final class CoreMLRuntime {
             case FLOAT16 -> segment.setAtIndex(ValueLayout.JAVA_SHORT, index, Float.floatToFloat16((float) value));
             case FLOAT64 -> segment.setAtIndex(ValueLayout.JAVA_DOUBLE, index, value);
             case INT32 -> segment.setAtIndex(ValueLayout.JAVA_INT, index, (int) Math.rint(value));
+            case INT8 -> segment.set(ValueLayout.JAVA_BYTE, index, (byte) Math.clamp(Math.rint(value), Byte.MIN_VALUE, Byte.MAX_VALUE));
         }
     }
 }

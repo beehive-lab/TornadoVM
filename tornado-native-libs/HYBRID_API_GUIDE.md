@@ -501,8 +501,8 @@ TaskGraph graph = new TaskGraph("g")
   another order with `CoreMLOptions.inputs(...)` / `.outputs(...)`; `model.getInputs()` and
   `model.getOutputs()` list it.
 - **Types.** Every input and output is a multi-array: `FloatArray` (float32), `HalfFloatArray`
-  (float16), `DoubleArray` (float64) or `IntArray` (int32). Each array has exactly as many elements
-  as its feature's shape. A feature with a flexible shape needs `CoreMLOptions.shape(name, dims...)`.
+  (float16), `DoubleArray` (float64), `IntArray` (int32) or `ByteArray` (int8, macOS 26+). Each array
+  has exactly as many elements as its feature's shape, and a task takes up to 17 arrays. A feature with a flexible shape needs `CoreMLOptions.shape(name, dims...)`.
 - **Compute units.** `CPU_ONLY`, `CPU_AND_GPU`, `CPU_AND_NEURAL_ENGINE` or `ALL` (default).
   `CoreMLOptions.function(name)` picks a function of a multi-function model (macOS 15+).
 - **No copies where Core ML allows it.** TornadoVM's Metal buffers are shared with the CPU, so each
@@ -511,6 +511,10 @@ TaskGraph graph = new TaskGraph("g")
   strides from the Neural Engine) is copied into the TornadoVM buffer after the prediction.
 - **Synchronisation.** Core ML runs on the host and returns when the prediction is done. The kernels
   queued before the task are finished first, and the kernels after it see its outputs.
+- **Asynchronous predictions.** `CoreML::predictAsync` starts a prediction and lets the kernels after it
+  run meanwhile (macOS 14+); a `CoreML::await` task on its outputs waits for it.
+- **States.** `model.newState()` creates the state buffers of a stateful model, such as a KV cache
+  (macOS 15+). Pass the `CoreMLState` to `CoreML::predict` in place of the model.
 - **Placement.** `model.computePlan()` (macOS 14.4+) reports the device Core ML prefers for each
   operation (`CPU`, `GPU`, `NEURAL_ENGINE`) and, for ML programs, its estimated cost; use it to check
   that a model actually reaches the Neural Engine.
@@ -844,6 +848,7 @@ Key SPI types (in `tornado-runtime/.../runtime/library/spi/`):
 | MLX task fails with ``Library `apple/mlx` is not supported`` | Default device is not Metal, or `mlx.metallib` is missing. Build `make BACKEND=metal`; `brew install mlx`. |
 | Core ML task fails with ``Library `apple/coreml` is not supported`` | Default device is not Metal, or macOS is older than 13. Build `make BACKEND=metal`. |
 | `Core ML model ... takes N inputs ... and M outputs ..., not K arrays` | Pass every input, then every output, in `model.getInputs()` / `getOutputs()` order. |
+| `... started with CoreML::predictAsync and not awaited` | Add a `CoreML::await` task on an output of that prediction, before anything uses its arrays again. |
 | `MLX <op>: no TornadoVM/MLX kernel takes these arguments` | The arguments are outside what the TornadoVM/MLX kernels reproduce (dtype or shape). Change the shape (e.g. reduce trailing axes) or the dtype. |
 | `CUDA_ERROR_LAUNCH_FAILED` after a tensor-core call | The kernel was built for the wrong SM. Rebuild with `CUDA_ARCH=<your cc>`. |
 

@@ -230,6 +230,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreML"),
     TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLComputePlan"),
     TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLNeuralEngine"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLState"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncPredict"),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncDispatch",
               testParameters=["-Dtornado.mlx.async=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.virtualization.TestsVirtualLayer"),

@@ -39,6 +39,7 @@ import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.coreml.ComputeUnits;
@@ -52,7 +53,8 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLLibraryProvider;
  * Unit tests for Core ML library tasks: loading a model and its description, predictions that read
  * and write TornadoVM buffers in place, every compute-unit setting, Core ML between JIT-compiled
  * kernels in one graph, new inputs on every execution, feature order, argument
- * checks, refused output backings and models shared by threads. Skipped
+ * checks, refused output backings, models shared by threads, int8 arrays and models with many
+ * features. Skipped
  * unless the default device is on the Metal backend and Core ML is available.
  *
  * <p>
@@ -323,6 +325,80 @@ public class TestCoreML extends CoreMLTestBase {
         for (int i = 0; i < N; i++) {
             assertClose("prod", i, (double) x.get(i) * y.get(i), prod.get(i).getFloat32());
             assertClose("sum", i, (double) x.get(i) + y.get(i), sum.get(i));
+        }
+    }
+
+    @Test
+    public void testInt8() throws TornadoExecutionPlanException {
+        int n = 64;
+        ByteArray x = new ByteArray(n);
+        ByteArray y = new ByteArray(n);
+        for (int i = 0; i < n; i++) {
+            x.set(i, (byte) (i == 0 ? -128 : i == 1 ? 127 : 3 * i - 90));
+        }
+        String path = int8Model();
+        for (ComputeUnits units : ComputeUnits.values()) {
+            y.init((byte) 0);
+            try (CoreMLModel model = CoreML.load(path, CoreMLOptions.computeUnits(units))) {
+                assertEquals(CoreMLDataType.INT8, model.getFeature(0).dataType());
+                assertEquals(CoreMLDataType.INT8, model.getFeature(1).dataType());
+                TaskGraph taskGraph = new TaskGraph("g") //
+                        .transferToDevice(DataTransferMode.EVERY_EXECUTION, x) //
+                        .libraryTask("negate", CoreML::predict, model, x, y) //
+                        .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.execute();
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                assertEquals(Math.min(127, -x.get(i)), y.get(i), units + " element " + i);
+            }
+        }
+    }
+
+    @Test
+    public void testInt8NeedsByteArray() {
+        FloatArray x = new FloatArray(64);
+        ByteArray y = new ByteArray(64);
+        try (CoreMLModel model = CoreML.load(int8Model())) {
+            TaskGraph taskGraph = new TaskGraph("g") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, x) //
+                    .libraryTask("negate", CoreML::predict, model, x, y) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
+            RuntimeException e = assertThrows(RuntimeException.class, () -> {
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.execute();
+                }
+            });
+            assertTrue(rootMessage(e).contains("int8 features take a ByteArray"), "message: " + rootMessage(e));
+        }
+    }
+
+    @Test
+    public void testTwelveArrays() throws TornadoExecutionPlanException {
+        FloatArray[] in = new FloatArray[10];
+        for (int k = 0; k < in.length; k++) {
+            in[k] = values(N, -1, 1, 40 + k);
+        }
+        FloatArray first = new FloatArray(N);
+        FloatArray second = new FloatArray(N);
+        try (CoreMLModel model = CoreML.load(tenInputsModel())) {
+            assertEquals(12, model.getNumFeatures());
+            TaskGraph taskGraph = new TaskGraph("g") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, (Object[]) in) //
+                    .libraryTask("ten", CoreML::predict, model, in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], first, second) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, first, second);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                plan.execute();
+            }
+        }
+        for (int i = 0; i < N; i++) {
+            double expected = 0;
+            for (int k = 0; k < in.length; k++) {
+                expected += (k + 1.0) * in[k].get(i);
+            }
+            assertEquals(expected, first.get(i), 0.05, "first element " + i);
+            assertClose("second", i, (double) in[0].get(i) - in[9].get(i), second.get(i));
         }
     }
 

@@ -55,8 +55,10 @@ Every input and output must be a multi-array:
 | float16 | `HalfFloatArray` |
 | float64 | `DoubleArray` |
 | int32 | `IntArray` |
+| int8 (macOS 26 or newer) | `ByteArray` |
 
-Each array holds exactly as many elements as its feature's shape, in row-major order.
+Each array holds exactly as many elements as its feature's shape, in row-major order. A task
+takes up to 17 arrays.
 
 ## Options
 
@@ -69,6 +71,44 @@ Each array holds exactly as many elements as its feature's shape, in row-major o
 
 `model.getInputs()` and `model.getOutputs()` list the features in task order, with their shapes and
 types.
+
+## Stateful models
+
+A model with states, such as the KV cache of a language model, keeps them between predictions (macOS 15
+or newer). Create a `CoreMLState` per independent sequence and pass it in place of the model:
+
+```java
+try (CoreMLModel model = CoreML.load("Decoder.mlpackage"); CoreMLState state = model.newState()) {
+    TaskGraph taskGraph = new TaskGraph("g")
+        .transferToDevice(DataTransferMode.EVERY_EXECUTION, token)
+        .libraryTask("decode", CoreML::predict, state, token, logits)
+        .transferToHost(DataTransferMode.EVERY_EXECUTION, logits);
+    // every execution reads and updates the state
+}
+```
+
+- The state buffers start as zeros; `state.reset()` sets them back. `state.read(name, array)` and
+  `state.write(name, array)` copy a buffer to and from a host array. `model.getStates()` lists them.
+- Core ML owns the state buffers: kernels cannot use them directly.
+- When a prediction with a state fails, the state may have been updated. Reset it before going on.
+
+## Asynchronous predictions
+
+`CoreML::predict` returns when the prediction is done. `CoreML::predictAsync` only starts it (macOS 14 or
+newer), so the kernels after it use the GPU while Core ML uses the Neural Engine. A `CoreML::await` task on
+one or more of its outputs waits for it, and reports its error if it failed:
+
+```java
+taskGraph
+    .libraryTask("classify", CoreML::predictAsync, model, pixels, logits) // starts
+    .task("other", MyKernels::other, context, a, b)                       // runs meanwhile
+    .libraryTask("join", CoreML::await, logits)                           // waits
+    .task("softmax", MyKernels::softmax, context, logits, probabilities);
+```
+
+Until the `await` task, no other task or transfer may write the inputs of the prediction or use its
+outputs. TornadoVM checks this between Core ML tasks, but not for kernels and transfers. Predictions of one
+model still run one at a time; use a second model for two at once.
 
 ## Where Core ML runs a model
 
@@ -97,8 +137,8 @@ try (CoreMLModel model = CoreML.load("Model.mlpackage", CoreMLOptions.computeUni
 - A model can be shared by plans on several threads; its predictions run one at a time. Load the model
   once per plan to let Core ML overlap them.
 - The Core ML objects for a set of buffers are built on the first execution and reused afterwards.
-- Core ML runs on the host and returns when the prediction is done. The kernels queued before the
-  task are finished first, also with `-Dtornado.mlx.async=true`. The kernels after it see its outputs.
+- Core ML runs on the host. The kernels queued before the task are finished first, also with
+  `-Dtornado.mlx.async=true`. The kernels after a `predict` or `await` task see the outputs.
 
 ## Tests
 
@@ -110,4 +150,5 @@ The tests load `AddMul.mlpackage` (two float32 inputs of 16 elements, outputs `p
 `sum = x + y`), written by `scripts/make_test_model.py` without any Python package.
 `TestCoreMLNeuralEngine` loads `Mlp.mlpackage`, a float16 two-layer perceptron on [64, 256]
 `HalfFloatArray`s that Core ML places entirely on the Neural Engine. `scripts/make_ane_model.py`
-writes it with coremltools; `--check` prints where Core ML places each operation.
+writes it with coremltools; `--check` prints where Core ML places each operation. The stateful, int8 and
+ten-input models are written by `scripts/make_feature_models.py`, also with coremltools.
