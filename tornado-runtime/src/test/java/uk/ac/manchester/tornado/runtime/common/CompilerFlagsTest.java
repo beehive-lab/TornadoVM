@@ -21,6 +21,7 @@
 package uk.ac.manchester.tornado.runtime.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.Test;
 
@@ -99,5 +100,15 @@ public class CompilerFlagsTest {
         assertEquals("--fmad=true", CompilerFlags.forPlan(TornadoVMBackendType.CUDA, "", "--fmad=true", true));
         // Strict adds nothing to OpenCL here; its build options are not where OpenCL fusion is decided.
         assertEquals(OPENCL_DEFAULTS, CompilerFlags.forPlan(TornadoVMBackendType.OPENCL, OPENCL_DEFAULTS, null, true));
+    }
+
+    @Test
+    public void strictAddsWhatTheBackendNeedsUnlessItIsStated() {
+        assertEquals("--fmad=false", CompilerFlags.strict(TornadoVMBackendType.CUDA, null));
+        assertEquals("--use_fast_math --fmad=false", CompilerFlags.strict(TornadoVMBackendType.CUDA, "--use_fast_math"));
+        assertEquals("--fmad=true", CompilerFlags.strict(TornadoVMBackendType.CUDA, "--fmad=true"));
+        assertEquals("-O3 -ffp-contract=off", CompilerFlags.strict(TornadoVMBackendType.HIP, "-O3"));
+        assertEquals("-w -cl-fp32-correctly-rounded-divide-sqrt", CompilerFlags.strict(TornadoVMBackendType.OPENCL, OPENCL_DEFAULTS));
+        assertNull(CompilerFlags.strict(TornadoVMBackendType.OPENCL, null));
     }
 }
