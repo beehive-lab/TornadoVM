@@ -98,7 +98,7 @@ public final class PartitionView {
 
     private Tile load1D(int blockX, boolean masked) {
         checkRank(1);
-        Tile tile = Tile.allocate(view.getDType(), tileShape);
+        var tile = Tile.allocate(view.getDType(), tileShape);
         int base = blockX * tileShape[0];
         int extent = view.getExtent(0);
         for (int i = 0; i < tileShape[0]; i++) {
@@ -152,9 +152,58 @@ public final class PartitionView {
         store3D(tile, blockX, blockY, blockZ, true);
     }
 
+    /** Loads one tile from a rank-4 view, for example a 3-D complex volume. */
+    public Tile load(int block0, int block1, int block2, int block3) {
+        return loadAny(new int[] { block0, block1, block2, block3 }, false);
+    }
+
+    public Tile loadMasked(int block0, int block1, int block2, int block3) {
+        return loadAny(new int[] { block0, block1, block2, block3 }, true);
+    }
+
+    public void store(Tile tile, int block0, int block1, int block2, int block3) {
+        storeAny(tile, new int[] { block0, block1, block2, block3 }, false);
+    }
+
+    public void storeMasked(Tile tile, int block0, int block1, int block2, int block3) {
+        storeAny(tile, new int[] { block0, block1, block2, block3 }, true);
+    }
+
+    /** Row-major position {@code element} of the tile, as per-axis indices. */
+    private int[] within(int element) {
+        var index = new int[tileShape.length];
+        for (int axis = tileShape.length - 1; axis >= 0; axis--) {
+            index[axis] = element % tileShape[axis];
+            element /= tileShape[axis];
+        }
+        return index;
+    }
+
+    private Tile loadAny(int[] blocks, boolean masked) {
+        checkRank(blocks.length);
+        var tile = Tile.allocate(view.getDType(), tileShape);
+        for (int element = 0; element < tile.getElementCount(); element++) {
+            int linear = linearIndex(blocks, within(element), masked);
+            if (linear >= 0) {
+                tile.getData()[element] = view.readLinear(linear);
+            }
+        }
+        return tile;
+    }
+
+    private void storeAny(Tile tile, int[] blocks, boolean masked) {
+        checkRank(blocks.length);
+        for (int element = 0; element < tile.getElementCount(); element++) {
+            int linear = linearIndex(blocks, within(element), masked);
+            if (linear >= 0) {
+                view.writeLinear(linear, tile.getData()[element]);
+            }
+        }
+    }
+
     private Tile load3D(int blockX, int blockY, int blockZ, boolean masked) {
         checkRank(3);
-        Tile tile = Tile.allocate(view.getDType(), tileShape);
+        var tile = Tile.allocate(view.getDType(), tileShape);
         int[] blocks = { blockX, blockY, blockZ };
         for (int i = 0; i < tileShape[0]; i++) {
             for (int j = 0; j < tileShape[1]; j++) {
@@ -213,7 +262,7 @@ public final class PartitionView {
 
     private Tile load2D(int blockX, int blockY, boolean masked) {
         checkRank(2);
-        Tile tile = Tile.allocate(view.getDType(), tileShape);
+        var tile = Tile.allocate(view.getDType(), tileShape);
         int rows = tileShape[0];
         int columns = tileShape[1];
         int extentRows = view.getExtent(0);
@@ -415,7 +464,7 @@ public final class PartitionView {
 
     private void apply(Tile tile, int[] blockIndices, AtomicOp operation) {
         // JVM fallback: single threaded, so a plain read-modify-write is the same thing.
-        int[] shape = tileShape;
+        var shape = tileShape;
         if (shape.length == 1) {
             int base = blockIndices[0] * shape[0];
             for (int i = 0; i < shape[0]; i++) {

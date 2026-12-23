@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.tornado;
@@ -27,7 +24,9 @@ import java.util.Map;
  * object field by field to the byte offsets the JVM uses for it; a reference field holds the offset of
  * the referenced object's device copy relative to the referencing object, divided by 8 (compressed
  * references). Primitive fields are read in place; a reference field {@code r} of object {@code o} is
- * {@code o + 8 * (u32 at o + offset(r))}.
+ * {@code o + 8 * (u32 at o + offset(r))}. A field holding an array (a Java array or a TornadoVM native
+ * array) also carries the array's element count, as an {@code i64} {@link #ARRAY_LENGTH_OFFSET} bytes
+ * after the reference: the array's own device buffer holds the elements only.
  *
  * @param className the simple class name, as in {@code obj<Name>}
  * @param offsets byte offset of each field, by name (superclass fields included)
@@ -37,4 +36,10 @@ public record ObjectLayout(String className, Map<String, Integer> offsets, Map<S
 
     /** Bytes a compressed reference is scaled by. */
     public static final int REFERENCE_SCALE = 8;
+
+    /** Bytes a field holding an array takes: the reference, then the array's {@code i64} element count. 8-aligned. */
+    public static final int ARRAY_FIELD_BYTES = 16;
+
+    /** Bytes from an array field's reference to the array's {@code i64} element count. */
+    public static final int ARRAY_LENGTH_OFFSET = 8;
 }

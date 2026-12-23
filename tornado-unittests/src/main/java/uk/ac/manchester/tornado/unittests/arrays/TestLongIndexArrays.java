@@ -50,7 +50,6 @@ import uk.ac.manchester.tornado.api.types.arrays.Int8Array;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.unittests.tools.Exceptions.UnsupportedConfigurationException;
 
@@ -431,9 +430,11 @@ public class TestLongIndexArrays extends TornadoTestBase {
     }
 
     @Test
-    public void testHeaderStoresLongSize() {
+    public void testSegmentHoldsOnlyTheElements() {
         IntArray array = new IntArray(1000);
-        assertEquals(1000L, array.getSegmentWithHeader().get(ValueLayout.JAVA_LONG, 0));
+        array.set(0, 42);
+        assertEquals(1000L * Integer.BYTES, array.getSegment().byteSize());
+        assertEquals(42, array.getSegment().get(ValueLayout.JAVA_INT, 0));
     }
 
     @Test
@@ -443,28 +444,29 @@ public class TestLongIndexArrays extends TornadoTestBase {
     }
 
     /**
-     * A shallow array over a segment that reports more than {@link Integer#MAX_VALUE} elements. The segment maps a sparse file and only the header is written, so
-     * almost nothing is backed by memory or disk. Mapping a file avoids {@code MemorySegment.reinterpret}, a restricted method that JDK 21 rejects without
+     * An array wrapping a segment of more than {@link Integer#MAX_VALUE} elements. The segment maps a sparse file and nothing is written to it, so almost nothing
+     * is backed by memory or disk. Mapping a file avoids {@code MemorySegment.reinterpret}, a restricted method that JDK 21 rejects without
      * {@code --enable-native-access} for this module.
      */
     @Test
     public void testSizeBeyondIntRange() throws IOException {
         long elements = (1L << 32) + 1;
-        long byteSize = TornadoNativeArray.ARRAY_HEADER + elements * Short.BYTES;
+        long byteSize = elements * Short.BYTES;
         Path file = Files.createTempFile("tornado-long-index", ".bin");
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE);
                 Arena arena = Arena.ofConfined()) {
             MemorySegment segment = channel.map(FileChannel.MapMode.READ_WRITE, 0, byteSize, arena);
-            HalfFloatArray array = HalfFloatArray.fromSegmentShallow(segment);
+            HalfFloatArray array = HalfFloatArray.wrap(segment);
             assertEquals(elements, array.getSizeLong());
-            assertEquals(elements, segment.get(ValueLayout.JAVA_LONG, 0));
+            // Wrapping writes nothing: the length is not stored in the segment.
+            assertEquals(0L, segment.get(ValueLayout.JAVA_LONG, 0));
             assertThrows(IllegalStateException.class, array::getSize);
         }
     }
 
     @Test
     public void testByteArrayBeyondIntRange() throws TornadoExecutionPlanException {
-        requireDeviceMemory(LARGE_SIZE + TornadoNativeArray.ARRAY_HEADER);
+        requireDeviceMemory(LARGE_SIZE);
         ByteArray data = new ByteArray(LARGE_SIZE);
         for (long i = LARGE_BASE; i < LARGE_SIZE; i++) {
             data.set(i, (byte) (i & 0x3F));
@@ -486,7 +488,7 @@ public class TestLongIndexArrays extends TornadoTestBase {
 
     @Test
     public void testFloatArrayBeyondIntRange() throws TornadoExecutionPlanException {
-        long bytes = LARGE_SIZE * Float.BYTES + TornadoNativeArray.ARRAY_HEADER;
+        long bytes = LARGE_SIZE * Float.BYTES;
         requireDeviceMemory(bytes);
         FloatArray data;
         try {

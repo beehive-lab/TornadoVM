@@ -4,26 +4,29 @@
  *
  * Copyright (c) 2013-2020, 2023 APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.runtime.graph;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -42,10 +45,32 @@ public class TornadoGraph {
     private BitSet valid;
     private int nextNode;
 
+    // For each device index: the device indexes whose work it reads, so has to wait for.
+    private final Map<Integer, Set<Integer>> deviceDependencies = new HashMap<>();
+
     TornadoGraph() {
         nodes = new AbstractNode[INITIAL_SIZE];
         valid = new BitSet(INITIAL_SIZE);
         nextNode = 0;
+    }
+
+    /**
+     * Records that the work on device {@code readerDeviceIndex} reads data written by the work on
+     * device {@code writerDeviceIndex}. The indexes are those of {@code TornadoExecutionContext#getDevices()}.
+     */
+    void addDeviceDependency(int writerDeviceIndex, int readerDeviceIndex) {
+        deviceDependencies.computeIfAbsent(readerDeviceIndex, k -> new HashSet<>()).add(writerDeviceIndex);
+    }
+
+    /**
+     * @return the device indexes whose work has to finish before the work on {@code deviceIndex} starts.
+     */
+    public Set<Integer> getDevicesToWaitFor(int deviceIndex) {
+        return deviceDependencies.getOrDefault(deviceIndex, Collections.emptySet());
+    }
+
+    public boolean hasDeviceDependencies() {
+        return !deviceDependencies.isEmpty();
     }
 
     public AbstractNode getNode(int index) {

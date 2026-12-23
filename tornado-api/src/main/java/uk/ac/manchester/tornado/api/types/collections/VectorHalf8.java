@@ -74,7 +74,7 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
     }
 
     private Half8 loadFromArray(final HalfFloatArray array, int index) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         result.setS0(array.get(index));
         result.setS1(array.get(index + 1));
         result.setS2(array.get(index + 2));
@@ -119,7 +119,7 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
      * @param values
      */
     public void set(HalfFloatArray values) {
-        VectorHalf8 vector = new VectorHalf8(values);
+        var vector = new VectorHalf8(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -137,7 +137,7 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
      * @return vector
      */
     public VectorHalf8 duplicate() {
-        VectorHalf8 vector = new VectorHalf8(numElements);
+        var vector = new VectorHalf8(numElements);
         vector.set(this);
         return vector;
     }
@@ -146,7 +146,7 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorHalf8 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -154,7 +154,7 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
     }
 
     public Half8 sum() {
-        Half8 result = new Half8();
+        var result = new Half8();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -194,18 +194,8 @@ public final class VectorHalf8 implements TornadoCollectionInterface<ShortBuffer
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

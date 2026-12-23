@@ -38,6 +38,11 @@
         </dependency>
         <dependency>
             <groupId>${project.groupId}</groupId>
+            <artifactId>tornado-clblast</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>${project.groupId}</groupId>
             <artifactId>tornado-curand</artifactId>
             <version>${project.version}</version>
             <scope>compile</scope>
@@ -68,6 +73,12 @@
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>tornado-cudf</artifactId>
+            <version>${project.version}</version>
+            <scope>compile</scope>
+        </dependency>
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>tornado-portable</artifactId>
             <version>${project.version}</version>
             <scope>compile</scope>
         </dependency>
@@ -137,10 +148,7 @@
                         <argument>-XX:-UseCompressedClassPointers</argument>
                         <argument>--enable-preview</argument>
                         <argument>-Djava.library.path=${env.TORNADOVM_HOME}/lib</argument>
-                        <argument>--module-path=.:${env.TORNADOVM_HOME}/share/java/tornado</argument>
-                        <argument>-Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph</argument>
-                        <argument>-Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime</argument>
-                        <argument>-Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado</argument>
+                        <argument>--module-path=.:${env.TORNADOVM_HOME}/share/java/tornado:${env.TORNADOVM_HOME}/share/java/tornado-misc</argument>
                         <argument>@${tornado.sdk}/etc/exportLists/common-exports</argument>
                         <argument>@${tornado.sdk}/etc/exportLists/opencl-exports</argument>
                         <argument>--add-modules</argument>

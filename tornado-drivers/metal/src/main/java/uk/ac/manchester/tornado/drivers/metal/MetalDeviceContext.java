@@ -4,27 +4,23 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.metal;
 
 import static uk.ac.manchester.tornado.drivers.metal.MetalCommandQueue.EMPTY_EVENT;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.EVENT_WINDOW;
 
 import java.nio.ByteOrder;
 import java.util.Collections;
@@ -37,21 +33,24 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
-import uk.ac.manchester.tornado.drivers.metal.enums.MetalDeviceType;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalAPI;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalMemoryManager;
 import uk.ac.manchester.tornado.drivers.metal.power.MetalEmptyPowerMetricHandler;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalBufferProvider;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalTornadoDevice;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class MetalDeviceContext implements MetalDeviceContextInterface {
+public class MetalDeviceContext implements MetalDeviceContextInterface, DeviceBufferOperations {
+
+    /** Events kept per command queue before the oldest are reused. */
+    private static final int EVENT_WINDOW = 1024;
 
     private final MetalTargetDevice device;
 
@@ -134,6 +133,14 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
         return bufferProvider;
     }
 
+    /** CPU address of the given position in the buffer, which is in shared storage. */
+    @Override
+    public long getLibraryAddress(long bufferId, long offset) {
+        // A library may read this address on the CPU: pending kernels that bind the buffer must finish first.
+        MetalObjects.awaitBuffer(bufferId);
+        return MetalAPI.bufferContents(bufferId) + offset;
+    }
+
     @Override
     public void sync(long executionPlanId) {
         MetalCommandQueue commandQueue = getCommandQueue(executionPlanId);
@@ -144,9 +151,6 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
             // many small graphs spends most of its time.
             commandQueue.flush();
             return;
-        }
-        if (TornadoOptions.USE_SYNC_FLUSH) {
-            commandQueue.flush();
         }
         commandQueue.finish();
     }
@@ -162,6 +166,21 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
         long metalEvent = commandQueue.enqueueBarrier();
         MetalEventPool eventPool = getMetalEventPool(executionPlanId);
         return (commandQueue.getOpenclVersion() < 120) ? -1 : eventPool.registerEvent(metalEvent, EventDescriptor.DESC_SYNC_BARRIER, commandQueue);
+    }
+
+    /** A point in a command queue's work: reached once its shared event has the value. */
+    public record Fence(long queue, long value) {
+    }
+
+    /** Records a fence after the work the calling thread has encoded for the plan, committing it. */
+    public Fence recordFence(long executionPlanId) {
+        long queue = getCommandQueue(executionPlanId).getCommandQueuePtr();
+        return new Fence(queue, MetalObjects.markFence(queue));
+    }
+
+    /** Blocks the calling thread until the work before the fence has finished. */
+    public static void awaitFence(Fence fence) {
+        MetalObjects.awaitFence(fence.queue(), fence.value());
     }
 
     @Override
@@ -604,6 +623,12 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
     }
 
     @Override
+    public void finishDeviceViewWork(long executionPlanId) {
+        // Queues are per thread: this finds the queue of the thread that launched the work.
+        MetalObjects.awaitBorrowedBuffers(getCommandQueue(executionPlanId).getCommandQueuePtr());
+    }
+
+    @Override
     public void flushEvents(long executionPlanId) {
         MetalCommandQueue commandQueue = getCommandQueue(executionPlanId);
         commandQueue.flushEvents();
@@ -663,7 +688,7 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
     /* ---- Native interop (external libraries, e.g. Apple MLX) ---- */
 
     /** -Dtornado.mlx.async=true: commit the batch before a library task without waiting for it. */
-    private static final boolean ASYNC_LIBRARY_DISPATCH = Boolean.getBoolean("tornado.mlx.async");
+    private static final boolean ASYNC_LIBRARY_DISPATCH = LibraryFlags.MLX_ASYNC.get();
 
     @Override
     public long getNativeStream(long executionPlanId) {

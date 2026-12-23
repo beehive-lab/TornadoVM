@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.ir;
@@ -107,6 +104,7 @@ public final class IrPrinter {
             case Opcode.FieldLoad(var field) -> sb.append(mnemonic).append(' ').append(ref(inst.operand(0))).append(", ").append(quote(field));
             case Opcode.FieldStore(var field) -> sb.append(mnemonic).append(' ').append(ref(inst.operand(0))).append(", ").append(quote(field)).append(", ").append(ref(inst.operand(1)));
             case Opcode.PointerOffset _p -> sb.append(mnemonic).append(' ').append(operands(inst));
+            case Opcode.PointerIndex(var element) -> sb.append(mnemonic).append(' ').append(element.text()).append(' ').append(ref(inst.operand(0))).append('[').append(ref(inst.operand(1))).append(']');
             case Opcode.Load _l -> sb.append(mnemonic).append(' ').append(operands(inst));
             case Opcode.Store _s -> sb.append(mnemonic).append(' ').append(operands(inst));
             case Opcode.Alloca(var space, var element, var count) -> sb.append(mnemonic).append(' ').append(element.text()).append('[').append(count).append(']');
@@ -166,10 +164,17 @@ public final class IrPrinter {
         }
     }
 
-    /** The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). */
+    /**
+     * The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). A NaN
+     * other than the canonical one prints with its bits, {@code nan(0x...)} (those of the double that
+     * carries the constant), so that its sign and payload survive a round trip through text.
+     */
+    private static final long CANONICAL_NAN = Double.doubleToRawLongBits(Double.NaN);
+
     public static String floatText(double value, Type type) {
         if (Double.isNaN(value)) {
-            return "nan";
+            long bits = Double.doubleToRawLongBits(value);
+            return bits == CANONICAL_NAN ? "nan" : String.format("nan(0x%016x)", bits);
         }
         if (Double.isInfinite(value)) {
             return value > 0 ? "inf" : "-inf";

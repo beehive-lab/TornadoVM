@@ -87,7 +87,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     }
 
     public Matrix3DDouble duplicate() {
-        Matrix3DDouble matrix = new Matrix3DDouble(ROWS, COLUMNS, DEPTH);
+        var matrix = new Matrix3DDouble(ROWS, COLUMNS, DEPTH);
         matrix.set(this);
         return matrix;
     }
@@ -99,7 +99,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 for (int k = 0; k < DEPTH; k++) {
@@ -113,7 +113,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
 
     @Override
     public String toString() {
-        String result = String.format("Matrix3DDouble <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
+        var result = String.format("Matrix3DDouble <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
         if (ROWS < 16 && COLUMNS < 16 && DEPTH < 16) {
             result += "\n" + toString(DoubleOps.FMT);
         }
@@ -141,18 +141,8 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
-
-    }
 }

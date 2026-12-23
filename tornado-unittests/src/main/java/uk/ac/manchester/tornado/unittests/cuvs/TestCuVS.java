@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.cuvs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.foreign.Arena;
@@ -43,9 +44,11 @@ import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsAlgo;
 import uk.ac.manchester.tornado.cuvs.CuVSAllNeighborsOptions;
 import uk.ac.manchester.tornado.cuvs.CuVSDistance;
 import uk.ac.manchester.tornado.cuvs.provider.CuVSLibraryProvider;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.unittests.common.LibraryStreamPerThread;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
+import uk.ac.manchester.tornado.unittests.common.TornadoVMHIPNotSupported;
 
 /**
  * <p>
@@ -61,21 +64,27 @@ public class TestCuVS extends TornadoTestBase {
     private static final double OVERLAP_BATCHED = 0.8;
 
     /**
-     * cuVS library tasks require the CUDA backend and the cuVS C library (libcuvs_c). Unavailable configurations
+     * cuVS library tasks require the CUDA backend and the cuVS C library (libcuvs_c), or the HIP backend and hipVS. Unavailable configurations
      * throw the typed *NotSupported exceptions that the TornadoTestRunner counts as [UNSUPPORTED].
      */
     @BeforeEach
     public void cuVSMustBeAvailable() {
         TornadoVMBackendType backendType = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
-        if (backendType != TornadoVMBackendType.CUDA) {
-            String message = "cuVS library tasks require the CUDA backend (default device is " + backendType + ")";
+        // hipVS serves HIP devices, cuVS CUDA devices
+        TornadoVMBackendType libraryBackend = CuVSLibraryProvider.isHipvs() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
+        if (backendType != libraryBackend) {
+            String message = "cuVS library tasks require the " + libraryBackend + " backend for this library (default device is " + backendType + ")";
             switch (backendType) {
                 case OPENCL, METAL -> assertNotBackend(backendType, message);
+                case HIP -> throw new TornadoVMHIPNotSupported(message);
                 default -> throw new TornadoVMCUDANotSupported(message);
             }
         }
         if (!CuVSLibraryProvider.isAvailable()) {
             throw new TornadoVMCUDANotSupported("cuVS (libcuvs_c) is not available on this host");
+        }
+        if (getTornadoRuntime().getDefaultDevice() instanceof TornadoNativeStreamSupport stream && !CuVSLibraryProvider.runsOnArchitecture(stream.getNativeArchitecture())) {
+            throw new TornadoVMHIPNotSupported("hipVS has no code for " + stream.getNativeArchitecture());
         }
     }
 
@@ -256,6 +265,38 @@ public class TestCuVS extends TornadoTestBase {
         assertTrue(overlap(exact, neighbors, k) >= 0.9, "NN-Descent k-NN graph overlap with the exact CPU result");
     }
 
+    private static void invalidHostGraph(MemorySegment input, long rows, int dim, int k, MemorySegment ids, MemorySegment distances) {
+        assertThrows(IllegalArgumentException.class, () -> CuVS.allNeighborsOnHost(input, rows, dim, k, CuVSAllNeighborsAlgo.BRUTE_FORCE, CuVSDistance.L2_EXPANDED, ids, distances, null));
+    }
+
+    @Test
+    public void testAllNeighborsOnHostChecksBuffers() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment data = arena.allocate(16 * Float.BYTES, 8);
+            MemorySegment ids = arena.allocate(8 * Long.BYTES, 8);
+            MemorySegment dists = arena.allocate(8 * Float.BYTES, 8);
+            invalidHostGraph(data, 0, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, -1, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 0, ids, dists);
+            invalidHostGraph(data, 4, 4, 5, ids, dists);
+            invalidHostGraph(data, 1L << 62, 4, 2, ids, dists);
+            invalidHostGraph(data.asSlice(4), 4, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 2, ids.asSlice(8), dists);
+            invalidHostGraph(data, 4, 4, 2, ids, dists.asSlice(4));
+            invalidHostGraph(MemorySegment.ofArray(new float[16]), 4, 4, 2, ids, dists);
+            invalidHostGraph(data, 4, 4, 2, ids.asReadOnly(), dists);
+            invalidHostGraph(data, 4, 4, 2, ids, dists.asReadOnly());
+            invalidHostGraph(data, 4, 4, 2, ids, ids.asSlice(8));
+            invalidHostGraph(data, 4, 4, 2, ids, data.asSlice(8));
+            invalidHostGraph(arena.allocate(80, 8).asSlice(1), 4, 4, 2, ids, dists);
+            MemorySegment closed;
+            try (Arena temporary = Arena.ofConfined()) {
+                closed = temporary.allocate(16 * Float.BYTES, 8);
+            }
+            invalidHostGraph(closed, 4, 4, 2, ids, dists);
+        }
+    }
+
     @Test
     public void testAllNeighborsOnHostBatched() {
         final int nRows = 4096;
@@ -269,7 +310,7 @@ public class TestCuVS extends TornadoTestBase {
             MemorySegment ids = arena.allocate((long) nRows * k * Long.BYTES, 64);
             MemorySegment dists = arena.allocate((long) nRows * k * Float.BYTES, 64);
             CuVSAllNeighborsOptions options = new CuVSAllNeighborsOptions().withClusters(4, 2);
-            CuVS.allNeighborsOnHost(data, nRows, dim, k, CuVSAllNeighborsAlgo.NN_DESCENT, CuVSDistance.L2_EXPANDED, ids, dists, options);
+            CuVS.allNeighborsOnHost(data.asReadOnly(), nRows, dim, k, CuVSAllNeighborsAlgo.NN_DESCENT, CuVSDistance.L2_EXPANDED, ids, dists, options);
 
             LongArray neighbors = new LongArray(nRows * k);
             MemorySegment.copy(ids, 0, neighbors.getSegment(), 0, ids.byteSize());

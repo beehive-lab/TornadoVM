@@ -21,11 +21,8 @@
             <directory>../</directory>
             <!-- License file in root directory -->
             <includes>
-                <include>LICENSE_APACHE2</include>
-                <include>LICENSE_GPLv2CE</include>
-                <include>LICENSE_GPLv2</include>
-                <include>LICENSE_MIT</include>
-                <include>THIRD_PARTY_NOTICES</include>
+                <include>LICENSE</include>
+                <include>NOTICE</include>
             </includes>
             <outputDirectory>./</outputDirectory>
             <fileMode>0444</fileMode>
@@ -126,15 +123,6 @@
                 <include>*.dll</include>
             </includes>
         </fileSet>
-        <fileSet>
-            <directory>src/examples</directory>
-            <!-- Tornado full examples copied into examples directory -->
-            <outputDirectory>examples</outputDirectory>
-            <includes>
-                <include>**/*</include>
-            </includes>
-            <fileMode>0666</fileMode>
-        </fileSet>
     </fileSets>
     <moduleSets>
         <moduleSet>
@@ -148,9 +136,8 @@
                 <include>io.github.beehive-lab:tornado-drivers-common</include>
                 <include>io.github.beehive-lab:tornado-drivers-opencl</include>
                 <include>io.github.beehive-lab:tornado-drivers-metal</include>
-                <include>io.github.beehive-lab:tornado-examples</include>
-                <include>io.github.beehive-lab:tornado-unittests</include>
                 <include>io.github.beehive-lab:tornado-cublas</include>
+                <include>io.github.beehive-lab:tornado-clblast</include>
                 <include>io.github.beehive-lab:tornado-curand</include>
                 <include>io.github.beehive-lab:tornado-cufft</include>
                 <include>io.github.beehive-lab:tornado-cudnn</include>
@@ -161,11 +148,66 @@
                 <include>io.github.beehive-lab:tornado-mlx</include>
                 <include>io.github.beehive-lab:tornado-coreml</include>
                 <include>io.github.beehive-lab:tornado-nccl</include>
+                <include>io.github.beehive-lab:tornado-portable</include>
+                <include>io.github.beehive-lab:tornado-portable-parquet</include>
                 <include>io.github.beehive-lab:tc-selftest</include>
             </includes>
             <binaries>
                 <outputDirectory>share/java/tornado</outputDirectory>
                 <unpack>false</unpack>
+                <dependencySets>
+                    <dependencySet>
+                        <!-- Dependencies come from tornado-assembly's own, which include the test and example modules and
+                             JUnit: those go to share/java/tornado-misc (next module set) -->
+                        <outputDirectory>share/java/tornado</outputDirectory>
+                        <excludes>
+                            <exclude>io.github.beehive-lab:tornado-examples</exclude>
+                            <exclude>io.github.beehive-lab:tornado-unittests</exclude>
+                            <exclude>org.junit.jupiter:*</exclude>
+                            <exclude>org.junit.platform:*</exclude>
+                            <exclude>org.opentest4j:*</exclude>
+                            <exclude>org.opentest4j.reporting:*</exclude>
+                            <!-- JUnit's optional annotation dependencies: not needed to run the tests -->
+                            <exclude>org.apiguardian:*</exclude>
+                            <exclude>org.jspecify:*</exclude>
+                            <!-- parquet-java and its libraries are shaded into tornado-portable-parquet, Hadoop is compile-time only -->
+                            <exclude>org.apache.parquet:*</exclude>
+                            <exclude>org.apache.hadoop:*</exclude>
+                            <exclude>io.airlift:aircompressor</exclude>
+                            <exclude>commons-pool:commons-pool</exclude>
+                            <exclude>org.slf4j:slf4j-api</exclude>
+                            <exclude>org.locationtech.jts:jts-core</exclude>
+                            <exclude>javax.annotation:javax.annotation-api</exclude>
+                        </excludes>
+                    </dependencySet>
+                </dependencySets>
+            </binaries>
+        </moduleSet>
+        <moduleSet>
+            <!-- The test and example modules stay off the runtime module path (share/java/tornado): tornado.unittests
+                 provides a TornadoLibraryProvider, so service binding from tornado.runtime would resolve it, JUnit and
+                 jdk.incubator.vector in every application's boot layer (which also stops a JDK AOT cache from archiving
+                 the module graph). bin/tornado adds share/java/tornado-misc only when the command runs one of them. -->
+            <useAllReactorProjects>true</useAllReactorProjects>
+            <includes>
+                <include>io.github.beehive-lab:tornado-examples</include>
+                <include>io.github.beehive-lab:tornado-unittests</include>
+            </includes>
+            <binaries>
+                <outputDirectory>share/java/tornado-misc</outputDirectory>
+                <unpack>false</unpack>
+                <dependencySets>
+                    <dependencySet>
+                        <!-- Only JUnit and its dependencies: the TornadoVM modules are in share/java/tornado -->
+                        <outputDirectory>share/java/tornado-misc</outputDirectory>
+                        <includes>
+                            <include>org.junit.jupiter:*</include>
+                            <include>org.junit.platform:*</include>
+                            <include>org.opentest4j:*</include>
+                            <include>org.opentest4j.reporting:*</include>
+                        </includes>
+                    </dependencySet>
+                </dependencySets>
             </binaries>
         </moduleSet>
     </moduleSets>
@@ -192,6 +234,8 @@
                 <include>io.github.beehive-lab:tornado-drivers-cudf-jni:jar:libs</include>
                 <include>io.github.beehive-lab:tornado-drivers-cusparse-jni:jar:libs</include>
                 <include>io.github.beehive-lab:tornado-drivers-cutlass-jni:jar:libs</include>
+                <include>io.github.beehive-lab:tornado-drivers-ck-hip:jar:libs</include>
+                <include>io.github.beehive-lab:tornado-drivers-cudf-hip:jar:libs</include>
             </includes>
         </dependencySet>
     </dependencySets>

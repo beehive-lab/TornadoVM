@@ -152,7 +152,7 @@ public final class VectorFloat implements TornadoCollectionInterface<FloatBuffer
      *     number of elements
      */
     public VectorFloat subVector(int start, int length) {
-        final VectorFloat v = new VectorFloat(length);
+        final var v = new VectorFloat(length);
         for (int i = 0; i < length; i++) {
             v.storage.set(i, storage.get(i + start));
         }
@@ -164,7 +164,7 @@ public final class VectorFloat implements TornadoCollectionInterface<FloatBuffer
      *
      */
     public VectorFloat duplicate() {
-        FloatArray cp = new FloatArray(storage.getSize());
+        var cp = new FloatArray(storage.getSize());
         for (int i = 0; i < cp.getSize(); i++) {
             cp.set(i, storage.get(i));
         }
@@ -190,7 +190,7 @@ public final class VectorFloat implements TornadoCollectionInterface<FloatBuffer
      * @return String
      */
     public String toString(String fmt) {
-        StringBuilder sb = new StringBuilder("[");
+        var sb = new StringBuilder("[");
         sb.append("[ ");
         for (int i = 0; i < numElements; i++) {
             sb.append(String.format(fmt, get(i)) + " ");
@@ -200,7 +200,7 @@ public final class VectorFloat implements TornadoCollectionInterface<FloatBuffer
     }
 
     public String toString() {
-        String str = String.format("VectorFloat <%d>", numElements);
+        var str = String.format("VectorFloat <%d>", numElements);
         if (numElements < 32) {
             str += toString(FloatOps.FMT);
         }
@@ -236,17 +236,8 @@ public final class VectorFloat implements TornadoCollectionInterface<FloatBuffer
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

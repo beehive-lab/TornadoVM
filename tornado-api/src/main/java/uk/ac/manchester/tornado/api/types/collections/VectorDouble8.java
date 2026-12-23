@@ -86,7 +86,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
     }
 
     private Double8 loadFromArray(final DoubleArray array, int index) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < ELEMENT_SIZE; i++) {
             result.set(i, array.get(index + i));
         }
@@ -126,7 +126,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
      * @param values
      */
     public void set(DoubleArray values) {
-        VectorDouble8 vector = new VectorDouble8(values);
+        var vector = new VectorDouble8(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -144,7 +144,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
      * @return
      */
     public VectorDouble8 duplicate() {
-        VectorDouble8 vector = new VectorDouble8(numElements);
+        var vector = new VectorDouble8(numElements);
         vector.set(this);
         return vector;
     }
@@ -153,7 +153,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorDouble8 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -161,7 +161,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double8 sum() {
-        Double8 result = new Double8();
+        var result = new Double8();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -169,7 +169,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double8 min() {
-        Double8 result = new Double8();
+        var result = new Double8();
         for (int i = 0; i < numElements; i++) {
             result = Double8.min(result, get(i));
         }
@@ -177,7 +177,7 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double8 max() {
-        Double8 result = new Double8();
+        var result = new Double8();
         for (int i = 0; i < numElements; i++) {
             result = Double8.max(result, get(i));
         }
@@ -221,18 +221,8 @@ public final class VectorDouble8 implements TornadoCollectionInterface<DoubleBuf
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

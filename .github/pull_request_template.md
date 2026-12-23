@@ -8,11 +8,23 @@ At first, **please check our code style and guidelines** for contributing to the
 
 All PRs must be open to merge into the `develop` branch of TornadoVM. Please, do not push the PR into `master`.
 
+The code must pass Checkstyle (the CI checks it on every PR):
+
+```bash
+$ make checkstyle
+```
+
 All unittests must pass. Note that some unittests may fail depending on the driver and runtime used. 
 They are listed in a white-list in the `tornado-test` script. 
 
 ```bash
-$ make tests
+$ make tests          ## or `make fast-tests` for a quicker pass
+```
+
+If the changes touch the TC compiler, `tornado-api` or `tornado-runtime`, also run the tests that need no GPU:
+
+```bash
+$ make test-nogpu
 ```
 
 TornadoVM supports multiple backends. When possible, please check that the new changes do not break any backend.
@@ -25,12 +37,32 @@ $ make tests
 ## If the changes are also applicable to the CUDA backend: 
 ## Pass unittests using the CUDA backend
 $ make BACKEND=cuda
-$ make tests 
-
-## If the changes are also applicable to the CUDA backend:
-## Pass unittests using the CUDA backend
-$ make BACKEND=cuda
 $ make tests
+
+## If the changes are also applicable to the HIP backend (AMD GPUs): 
+$ make BACKEND=hip
+$ make tests
+
+## If the changes are also applicable to the Metal backend (Apple Silicon): 
+$ make BACKEND=metal,opencl
+$ make tests
+```
+
+TornadoVM builds two SDKs: `jdk21` (JDK 21, with `--enable-preview`) and `jdk22plus` (JDK 22 and newer).
+A plain `make` picks one from `JAVA_HOME`. If the changes use JDK APIs or language features that differ between them, please build and test both.
+
+If the changes touch start-up, class loading, reflection, service loading (`ServiceLoader`), resources or FFM downcalls, please check that a
+Project Leyden AOT cache (JDK 25+) and a GraalVM native image still work. CI does not test these modes.
+See [LEYDEN_GRAALVM_NATIVE_IMAGE.md](https://github.com/beehive-lab/TornadoVM/blob/master/LEYDEN_GRAALVM_NATIVE_IMAGE.md):
+
+```bash
+## Leyden AOT cache (JDK 25+): the first run trains and writes the cache, the second starts from it
+$ tornado --aotCache app.aot --classpath app.jar com.example.Main
+$ tornado --aotCache app.aot --classpath app.jar com.example.Main
+
+## GraalVM native image (GraalVM for JDK 25+, jdk22plus SDK)
+$ tornado-native-image -cp app.jar -o app com.example.Main
+$ ./app
 ```
 
 Once all unit-tests pass, please fill the following template for the Pull Request:
@@ -53,6 +85,7 @@ Mark the backends affected by this PR.
 
 - [ ] OpenCL
 - [ ] CUDA
+- [ ] HIP
 - [ ] Metal
 
 #### OS tested
@@ -60,8 +93,23 @@ Mark the backends affected by this PR.
 Mark the OS where this PR is tested.
 
 - [ ] Linux
-- [ ] OSx
+- [ ] macOS
 - [ ] Windows
+
+#### JDK/s tested
+
+Mark the SDKs where this PR is tested.
+
+- [ ] `jdk21` (JDK 21)
+- [ ] `jdk22plus` (JDK 22+)
+
+#### Start-up modes tested
+
+Mark the modes where this PR is tested, if it affects them (see above).
+
+- [ ] JVM (default)
+- [ ] Leyden AOT cache (`tornado --aotCache`, JDK 25+)
+- [ ] GraalVM native image (`tornado-native-image`)
 
 #### How to test the new patch?
 

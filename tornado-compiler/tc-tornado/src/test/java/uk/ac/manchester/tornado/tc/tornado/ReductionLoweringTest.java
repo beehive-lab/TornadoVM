@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.tornado;
@@ -78,6 +75,48 @@ public class ReductionLoweringTest {
         assertTrue(text.contains("tornado.group_id<dim = 0>()"), text);
         assertTrue(!text.contains("parallel<iv = 0>"), text);
         assertEquals(List.of(new ParallelLoopLowering.Domain(0, 0, 1, 4096)), ParallelLoopLowering.domain(function));
+    }
+
+    /**
+     * The initial value stored before the loop ({@code out[0] = 0}) is sequential code: run by every thread it was a
+     * write-write race on {@code out[0]} (SentryWard: conflicting accesses with no required ordering, on every
+     * {@code @Reduce} kernel with such a store). It runs on global thread 0 only.
+     */
+    @Test
+    public void initialValueIsStoredByOneThread() {
+        var function = IrParser.parseFunction(SUM);
+        assertTrue(ReductionLowering.run(function, List.of(false, true), 256).isEmpty());
+        assertTrue(Verifier.verify(function).isEmpty(), Verifier.verify(function).toString());
+        var text = new IrPrinter(false).printFunction(function);
+        String initBlock = block(text, "^entry.init:");
+        assertTrue(initBlock.contains("array.store %out[%zero], %fzero"), text);
+        String entry = block(text, "^entry:");
+        assertTrue(entry.contains("tornado.thread_id.global<dim = 0>()") && entry.contains("icmp.eq"), entry);
+        assertTrue(entry.contains("cond_br") && entry.contains("^entry.init") && entry.contains("^entry.after_init"), entry);
+        assertTrue(!entry.contains("array.store %out"), entry);
+    }
+
+    /** The printed block whose label line is {@code label}, up to the next label. */
+    private static String block(String text, String label) {
+        int start = text.indexOf("\n" + label);
+        assertTrue(start >= 0, label + " in\n" + text);
+        int end = text.indexOf("\n^", start + 1);
+        return text.substring(start, end < 0 ? text.length() : end);
+    }
+
+    /** Read back outside the loop, the array keeps the store on every thread: one writer would race with the readers. */
+    @Test
+    public void initialValueReadBackIsNotGuarded() {
+        var readBack = SUM.replace("""
+                ^exit:
+                  ret""", """
+                ^exit:
+                  %r = array.load %out[%zero] : f32
+                  ret""");
+        var function = IrParser.parseFunction(readBack);
+        assertTrue(ReductionLowering.run(function, List.of(false, true), 256).isEmpty());
+        assertTrue(Verifier.verify(function).isEmpty(), Verifier.verify(function).toString());
+        assertTrue(!new IrPrinter(false).printFunction(function).contains("^entry.init:"));
     }
 
     @Test

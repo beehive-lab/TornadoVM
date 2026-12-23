@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.opt;
@@ -79,49 +76,48 @@ public final class CfgSimplify implements Pass {
     /** Merges B into P when P ends with {@code br B(args)} and P is B's only predecessor. */
     private static boolean mergeStraightLines(Function function) {
         boolean changed = false;
-        var preds = function.predecessors();
-        for (var p : List.copyOf(function.blocks())) {
-            if (!function.blocks().contains(p)) {
-                continue;
-            }
-            var term = p.terminator().orElse(null);
-            if (term == null || !(term.opcode() instanceof Opcode.Branch)) {
-                continue;
-            }
-            var b = term.successors().get(0).target();
-            if (b == p || b == function.entry() || preds.get(b).size() != 1 || countEdges(function, b) != 1) {
-                continue;
-            }
-            var args = List.copyOf(term.successors().get(0).args());
-            term.erase();
-            for (int i = 0; i < b.args().size(); i++) {
-                b.args().get(i).replaceAllUsesWith(args.get(i));
-            }
-            for (var inst : List.copyOf(b.insts())) {
-                inst.moveToEnd(p);
-            }
-            for (var arg : List.copyOf(b.args())) {
-                b.removeArg(arg);
-            }
-            // b's block attributes are not carried over: they describe b (a loop header's
-            // arguments, say), and a block with a single predecessor heads no loop.
-            function.removeBlock(b);
-            preds = function.predecessors();
-            changed = true;
-        }
-        return changed;
-    }
-
-    private static int countEdges(Function function, Block target) {
-        int n = 0;
+        // Edges into each block. A merge moves B's terminator, with its edges, to P and removes the
+        // only edge into B, so the counts of the other blocks stay valid.
+        var edges = new IdentityHashMap<Block, Integer>();
         for (var block : function.blocks()) {
             for (var s : block.successors()) {
-                if (s == target) {
-                    n++;
-                }
+                edges.merge(s, 1, Integer::sum);
             }
         }
-        return n;
+        var merged = Collections.newSetFromMap(new IdentityHashMap<Block, Boolean>());
+        for (var p : List.copyOf(function.blocks())) {
+            if (merged.contains(p)) {
+                continue;
+            }
+            // P takes in a whole chain of such blocks.
+            while (true) {
+                var term = p.terminator().orElse(null);
+                if (term == null || !(term.opcode() instanceof Opcode.Branch)) {
+                    break;
+                }
+                var b = term.successors().get(0).target();
+                if (b == p || b == function.entry() || edges.getOrDefault(b, 0) != 1) {
+                    break;
+                }
+                var args = List.copyOf(term.successors().get(0).args());
+                term.erase();
+                for (int i = 0; i < b.args().size(); i++) {
+                    b.args().get(i).replaceAllUsesWith(args.get(i));
+                }
+                for (var inst : List.copyOf(b.insts())) {
+                    inst.moveToEnd(p);
+                }
+                for (var arg : List.copyOf(b.args())) {
+                    b.removeArg(arg);
+                }
+                // b's block attributes are not carried over: they describe b (a loop header's
+                // arguments, say), and a block with a single predecessor heads no loop.
+                function.removeBlock(b);
+                merged.add(b);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     static boolean removeUnreachable(Function function) {

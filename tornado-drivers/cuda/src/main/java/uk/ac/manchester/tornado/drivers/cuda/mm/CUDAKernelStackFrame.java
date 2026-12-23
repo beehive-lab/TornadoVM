@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2022-2023 APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda.mm;
@@ -80,12 +77,12 @@ public class CUDAKernelStackFrame extends CUDAByteBuffer implements KernelStackF
         super(device, bufferId, 0, FRAME_BYTES);
         this.callArguments = new ArrayList<>(numArgs);
         CUDAContext platformContext = device.getPlatformContext();
-        this.hostPointer = platformContext.allocateOffHeapMemory(FRAME_BYTES, HOST_BUFFER_ALIGNMENT);
+        // pinned for asynchronous uploads; the buffer of a freed frame is reused (see acquirePinnedFrame)
+        this.hostPointer = platformContext.acquirePinnedFrame(FRAME_BYTES, HOST_BUFFER_ALIGNMENT);
         if (hostPointer != 0) {
             ByteBuffer direct = platformContext.asByteBuffer(hostPointer, FRAME_BYTES);
             direct.order(device.getByteOrder());
             buffer = direct;
-            platformContext.registerPinnedMemory(hostPointer, FRAME_BYTES);
         }
         buffer.clear();
         this.isValid = true;
@@ -111,10 +108,8 @@ public class CUDAKernelStackFrame extends CUDAByteBuffer implements KernelStackF
         isValid = false;
         deviceSlotsValid = false;
         if (hostPointer != 0) {
-            // Unregister (native side synchronises the context first) BEFORE freeing, so
-            // no stale pin can survive the host buffer.
-            deviceContext.getPlatformContext().unregisterPinnedMemory(hostPointer);
-            deviceContext.getPlatformContext().freeOffHeapMemory(hostPointer);
+            // the pinned buffer goes back to the context for the next frame, still pinned
+            deviceContext.getPlatformContext().releasePinnedFrame(hostPointer, FRAME_BYTES, deviceContext.getDeviceIndex());
             hostPointer = 0;
         }
         deviceContext.getPlatformContext().releaseBuffer(deviceContext.getDeviceIndex(), toBuffer());

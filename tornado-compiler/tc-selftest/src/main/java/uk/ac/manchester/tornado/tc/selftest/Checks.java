@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.selftest;
@@ -78,11 +75,11 @@ final class Checks {
                 // ---- strict floating point
                 Check.of("strict-fp", "ieee-edges", "withStrictFloatingPoint(): denormals, NaN and signed zeros as on the JVM", Checks::ieeeEdges),
                 // ---- device features
-                new Check("device", "warp-sum", "32-lane warp reduction (KernelContext.simdSum)", caps -> caps.warpSize() == 32, "32-lane warps", Checks::warpSum),
+                new Check("device", "warp-sum", "32-lane warp reduction (KernelContext.simdSum)", TargetCaps::warps32, "32-lane warps", Checks::warpSum),
                 new Check("device", "device-launch", "a kernel launching a kernel (KernelContext.launch)", TargetCaps::deviceLaunch, "device-side launches (CUDA dynamic parallelism)",
                         Checks::deviceLaunch),
-                new Check("tensor-cores", "mma-f16", "F16 tensor-core GEMM (mma.sync m16n8k16)", TargetCaps::mma, "tensor cores (CUDA sm_80+)", Checks::mmaF16),
-                new Check("tensor-cores", "mma-fp8", "FP8 e4m3 tensor-core GEMM (mma.sync m16n8k32)", TargetCaps::fp8Mma, "FP8 tensor cores (CUDA sm_89+, NVRTC 12.4+)",
+                new Check("tensor-cores", "mma-f16", "F16 tensor-core GEMM (mma.sync m16n8k16)", TargetCaps::mma, "tensor cores (CUDA sm_80+, or AMD MFMA/WMMA)", Checks::mmaF16),
+                new Check("tensor-cores", "mma-fp8", "FP8 e4m3 tensor-core GEMM (mma.sync m16n8k32)", TargetCaps::fp8Mma, "FP8 tensor cores (CUDA sm_89+ with NVRTC 12.4+, or AMD MFMA/WMMA)",
                         Checks::mmaFp8)));
         return checks;
     }
@@ -121,6 +118,28 @@ final class Checks {
     static void close(float expected, float actual, float relative, String where) {
         if (!(Math.abs(expected - actual) <= relative * Math.max(1f, Math.abs(expected)))) {
             throw new AssertionError(where + ": expected " + expected + ", got " + actual);
+        }
+    }
+
+    /**
+     * The relative error an MMA result may have, against the sum of the magnitudes of its products, on matrix
+     * instructions that do not accumulate exactly: gfx11 (RDNA3/3.5) WMMA can be one or two float ulps off even when
+     * every product and partial sum is exact, and the gfx1250 FP8 WMMA keeps about 14 to 16 bits while summing its
+     * products. Zero elsewhere, where the result must be bit-exact.
+     */
+    static double mmaTolerance(TargetCaps caps, boolean fp8) {
+        return switch (caps.matrixCores()) {
+            case WMMA_GFX11 -> 1e-6;
+            case WMMA_GFX1250 -> fp8 ? 1e-4 : 0;
+            default -> 0;
+        };
+    }
+
+    static void mmaResult(float expected, float actual, double magnitude, double tolerance, String where) {
+        if (tolerance == 0) {
+            same(expected, actual, where);
+        } else if (!(Math.abs((double) actual - expected) <= tolerance * magnitude)) {
+            throw new AssertionError(where + ": expected " + expected + ", got " + actual + " (relative error over " + tolerance + ")");
         }
     }
 
@@ -386,11 +405,19 @@ final class Checks {
         var expected = new FloatArray(4 * EDGES.length);
         Kernels.ieeeEdges(in, expected);
         String[] ops = { "0 + x", "x - x", "x * 0", "x / x" };
+        // Apple GPUs flush float subnormals to zero even without fast math, and say so.
+        boolean flushesSubnormals = !device.getPhysicalDevice().isDeviceSingleFPDenormSupported();
+        int compared = 0;
         for (int i = 0; i < out.getSize(); i++) {
+            float x = EDGES[i / 4];
+            if (flushesSubnormals && x != 0.0f && Math.abs(x) < Float.MIN_NORMAL) {
+                continue;
+            }
             // Java fixes which results are NaN, not the bits of a NaN arithmetic produces.
-            same(expected.get(i), out.get(i), ops[i % 4] + " for x = " + EDGES[i / 4]);
+            same(expected.get(i), out.get(i), ops[i % 4] + " for x = " + x);
+            compared++;
         }
-        return EDGES.length + " edge values x 4 operations";
+        return compared / 4 + " edge values x 4 operations" + (flushesSubnormals ? " (subnormals skipped: the device flushes them)" : "");
     }
 
     // ---------------------------------------------------------------- device features
@@ -453,11 +480,14 @@ final class Checks {
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < n; j++) {
                 float expected = 0;
+                double magnitude = 0;
                 for (int p = 0; p < k; p++) {
-                    expected += a.get(i * k + p).getFloat32() * b.get(p * n + j).getFloat32();
+                    float product = a.get(i * k + p).getFloat32() * b.get(p * n + j).getFloat32();
+                    expected += product;
+                    magnitude += Math.abs(product);
                 }
                 // Small integers and halves: exact in f32 whatever the order.
-                same(expected, c.get(i * n + j), "c[" + i + "][" + j + "]");
+                mmaResult(expected, c.get(i * n + j), magnitude, mmaTolerance(caps, false), "c[" + i + "][" + j + "]");
             }
         }
         return m + "x" + n + "x" + k;
@@ -483,10 +513,13 @@ final class Checks {
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < n; j++) {
                 float expected = 0;
+                double magnitude = 0;
                 for (int p = 0; p < k; p++) {
-                    expected += FP8.e4m3ToFloat(a.get(i * k + p)) * FP8.e4m3ToFloat(b.get(p * n + j));
+                    float product = FP8.e4m3ToFloat(a.get(i * k + p)) * FP8.e4m3ToFloat(b.get(p * n + j));
+                    expected += product;
+                    magnitude += Math.abs(product);
                 }
-                same(expected, c.get(i * n + j), "c[" + i + "][" + j + "]");
+                mmaResult(expected, c.get(i * n + j), magnitude, mmaTolerance(caps, true), "c[" + i + "][" + j + "]");
             }
         }
         return m + "x" + n + "x" + k;

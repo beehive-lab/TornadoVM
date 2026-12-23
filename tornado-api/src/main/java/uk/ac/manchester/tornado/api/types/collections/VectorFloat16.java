@@ -53,7 +53,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     private Float16 loadFromArray(FloatArray array, int index) {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < ELEMENT_SIZE; ++i) {
             result.set(i, array.get(index + i));
         }
@@ -77,7 +77,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public void set(FloatArray values) {
-        VectorFloat16 vector = new VectorFloat16(values);
+        var vector = new VectorFloat16(values);
         for (int i = 0; i < numElements; ++i) {
             set(i, vector.get(i));
         }
@@ -90,7 +90,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public VectorFloat16 duplicate() {
-        VectorFloat16 vector = new VectorFloat16(numElements);
+        var vector = new VectorFloat16(numElements);
         vector.set(this);
         return vector;
     }
@@ -99,7 +99,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
         if (numElements > ELEMENT_SIZE) {
             return String.format("VectorFloat16 <%d>", numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; ++i) {
             tempString.append(" ").append(get(i).toString());
         }
@@ -107,7 +107,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public Float16 sum() {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < numElements; ++i) {
             result = Float16.add(result, get(i));
         }
@@ -115,7 +115,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public Float16 min() {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < numElements; ++i) {
             result = Float16.min(result, get(i));
         }
@@ -123,7 +123,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public Float16 max() {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < numElements; ++i) {
             result = Float16.max(result, get(i));
         }
@@ -167,17 +167,8 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

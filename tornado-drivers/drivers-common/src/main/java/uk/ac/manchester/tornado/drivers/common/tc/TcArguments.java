@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.common.tc;
@@ -28,8 +25,10 @@ import java.util.Map;
 
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.annotations.Reduce;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
+import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
@@ -39,6 +38,14 @@ import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
  * layouts of it and the objects it references, read from the host objects by reflection).
  */
 final class TcArguments {
+
+    static {
+        // The runtime writes object copies with FieldLayout; kernels read them with ObjectLayout's constants.
+        if (FieldLayout.ARRAY_LENGTH_OFFSET != ObjectLayout.ARRAY_LENGTH_OFFSET || FieldLayout.ARRAY_FIELD_BYTES != ObjectLayout.ARRAY_FIELD_BYTES
+                || FieldLayout.REFERENCE_SCALE != ObjectLayout.REFERENCE_SCALE) {
+            throw new ExceptionInInitializerError("FieldLayout and ObjectLayout disagree on the device layout of reference fields");
+        }
+    }
 
     private TcArguments() {
     }
@@ -57,17 +64,23 @@ final class TcArguments {
             var argument = arguments[i];
             boolean reduced = i < annotations.length && java.util.Arrays.stream(annotations[i]).anyMatch(Reduce.class::isInstance);
             if (reduced && argument instanceof TornadoNativeArray array) {
+                if (array.isDeviceView()) {
+                    // Reduction rewriting swaps in a TornadoVM array of partial results, which a view cannot be.
+                    throw new TornadoRuntimeException("A device view cannot be the @Reduce parameter of " + method.getName() + ": reduction needs a TornadoVM array");
+                }
                 // The runtime has already swapped in the per-work-group partial-results array.
                 facts.add(new ValueSpecialisation.Fact.Reduce(array.getSizeLong()));
             } else if (reduced && argument != null && argument.getClass().isArray() && argument.getClass().getComponentType().isPrimitive()) {
                 // The same for a Java array (float[], int[], ...).
                 facts.add(new ValueSpecialisation.Fact.Reduce(java.lang.reflect.Array.getLength(argument)));
-            } else if (argument instanceof TornadoNativeArray array) {
-                // In a batch each device buffer holds one chunk of batchThreads elements (with its
-                // header): lengths and indices are per chunk.
-                facts.add(new ValueSpecialisation.Fact.Length(batchThreads > 0 ? batchThreads : array.getSizeLong()));
-            } else if (batchThreads > 0 && argument != null && argument.getClass().isArray()) {
-                facts.add(new ValueSpecialisation.Fact.Length(batchThreads)); // a Java array chunk, as for native arrays
+            } else if (argument instanceof TornadoNativeArray array && array.isDeviceView()) {
+                // A view of memory another library owns: its length is folded in only
+                // when the view asked for it -- otherwise rebinding it to a new row count would key a
+                // fresh compilation for every batch.
+                facts.add(new ValueSpecialisation.Fact.DeviceView(array.deviceViewBinding().isLengthVisibleToKernel() ? KernelArrayLength.of(array, batchThreads) : -1));
+            } else if (argument instanceof TornadoNativeArray || argument != null && argument.getClass().isArray()) {
+                // The same rule as a hidden length, so a folded and a passed length always agree.
+                facts.add(new ValueSpecialisation.Fact.Length(KernelArrayLength.of(argument, batchThreads)));
             } else if (isInstance(argument) && i < declared.length) {
                 facts.add(instanceFact(argument, declared[i]));
             } else {
@@ -77,6 +90,7 @@ final class TcArguments {
         if (batchIndexOffset > 0) {
             facts.add(new ValueSpecialisation.Fact.IndexOffset(batchIndexOffset));
         }
+        noAlias(arguments).ifPresent(facts::add);
         return facts;
     }
 
@@ -197,5 +211,32 @@ final class TcArguments {
     /** Native arrays are serialised without superclass fields (as the runtime's field buffers do). */
     private static boolean isChildOfNativeArray(Class<?> cls) {
         return TornadoNativeArray.class.isAssignableFrom(cls);
+    }
+
+    /**
+     * The TornadoVM-array arguments whose memory overlaps no other array argument's (two arrays, or one
+     * array passed twice, or two views of one allocation, overlap): empty when fewer than two arrays
+     * qualify, since a single array cannot alias another. Also empty when any argument is a device view:
+     * a view wraps another array's device buffer, which host addresses cannot see.
+     */
+    private static java.util.Optional<ValueSpecialisation.Fact> noAlias(Object[] arguments) {
+        var ranges = new java.util.ArrayList<long[]>();
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] instanceof TornadoNativeArray array && array.isDeviceView()) {
+                return java.util.Optional.empty();
+            }
+            if (arguments[i] instanceof TornadoNativeArray array) {
+                var segment = array.getSegment();
+                ranges.add(new long[] { i, segment.address(), segment.address() + segment.byteSize() });
+            }
+        }
+        var disjoint = new java.util.ArrayList<Integer>();
+        for (var r : ranges) {
+            boolean overlaps = ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
+            if (!overlaps) {
+                disjoint.add((int) r[0]);
+            }
+        }
+        return disjoint.size() >= 2 ? java.util.Optional.of(new ValueSpecialisation.Fact.NoAlias(java.util.List.copyOf(disjoint))) : java.util.Optional.empty();
     }
 }

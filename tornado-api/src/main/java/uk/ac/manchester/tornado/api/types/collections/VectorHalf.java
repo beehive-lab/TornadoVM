@@ -62,7 +62,7 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
      * @return dot-product value
      */
     public static HalfFloat dot(VectorHalf a, VectorHalf b) {
-        HalfFloat sum = new HalfFloat(0);
+        var sum = new HalfFloat(0);
         for (int i = 0; i < a.size(); i++) {
             sum = HalfFloat.add(sum, HalfFloat.mult(a.get(i), b.get(i)));
         }
@@ -137,7 +137,7 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
      *     number of elements
      */
     public VectorHalf subVector(int start, int length) {
-        final VectorHalf v = new VectorHalf(length);
+        final var v = new VectorHalf(length);
         for (int i = 0; i < length; i++) {
             v.storage.set(i, storage.get(i + start));
         }
@@ -149,7 +149,7 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
      *
      */
     public VectorHalf duplicate() {
-        HalfFloatArray cp = new HalfFloatArray(storage.getSize());
+        var cp = new HalfFloatArray(storage.getSize());
         for (int i = 0; i < cp.getSize(); i++) {
             cp.set(i, storage.get(i));
         }
@@ -175,7 +175,7 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
      * @return String
      */
     public String toString(String fmt) {
-        StringBuilder sb = new StringBuilder("[");
+        var sb = new StringBuilder("[");
         sb.append("[ ");
         for (int i = 0; i < numElements; i++) {
             sb.append(String.format(fmt, get(i).getFloat32()) + " ");
@@ -185,7 +185,7 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
     }
 
     public String toString() {
-        String str = String.format("VectorHalf <%d>", numElements);
+        var str = String.format("VectorHalf <%d>", numElements);
         if (numElements < 32) {
             str += toString(FloatOps.FMT);
         }
@@ -221,18 +221,8 @@ public final class VectorHalf implements TornadoCollectionInterface<ShortBuffer>
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

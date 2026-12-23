@@ -999,6 +999,74 @@ public class TaskGraph implements TaskGraphInterface {
     }
 
     /**
+     * Uses objects directly from the device buffers of a task-graph of another execution plan, which
+     * persisted them ({@link #persistOnDevice(Object...)}) and has executed at least once: nothing is
+     * copied through the host. The objects are the same Java objects the producer uses. Both plans
+     * run on the same device.
+     *
+     * <p>
+     * Every execution of this graph reads what the producer's latest execution left in those
+     * buffers. The producer owns them: closing this plan leaves them allocated, and the producer's
+     * plan must stay open while this one runs.
+     * </p>
+     *
+     * @param producer
+     *     The task-graph, of another plan, that persisted the objects.
+     * @param objects
+     *     List of Java objects (usually arrays) to be consumed from the producer's device buffers.
+     * @return {@link TaskGraph}
+     */
+    @Override
+    public TaskGraph consumeFromDevice(ImmutableTaskGraph producer, Object... objects) {
+        taskGraphImpl.consumeFromDevice(producer.getTaskGraphImplementation(), objects);
+        return this;
+    }
+
+    /**
+     * Consumes existing native-array storage in place on a device that shares memory with the host,
+     * without allocating a device buffer or copying the contents. Unlike
+     * {@link #consumeFromDevice(Object...)}, no producing task graph is required. Use
+     * {@link TornadoDevice#isUnifiedMemorySupported()} to choose between this declaration and an
+     * ordinary transfer, and {@link TornadoDevice#isOnUnifiedMemory(Object)} to check a single array.
+     *
+     * <p>Use this declaration for eligible host-backed arrays. Device views of foreign buffers use
+     * {@link TornadoExecutionPlan#bindDeviceBuffer(uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray, long, long)}
+     * instead, including shared Metal buffers that the CPU can access. Device views are excluded
+     * from consumption by this API contract, not by the physical location of their buffers.
+     *
+     * <p>Storage requirements, checked when the plan compiles:
+     * <ul>
+     * <li>each object is a {@code TornadoNativeArray} that every task only reads;</li>
+     * <li>its memory is owned by {@code Arena.ofAuto()}, so it cannot be freed while a device uses it;
+     * closeable arenas and foreign or global segments are refused;</li>
+     * <li>on Metal, the memory is a mapped file, or it starts on a page boundary and contains whole
+     * pages.</li>
+     * </ul>
+     *
+     * <p>The storage must stay unchanged until every consuming plan is
+     * closed. CPU reads are allowed; the caller must prevent writes through other aliases. Plan
+     * closure releases the device binding, never the storage.
+     *
+     * <p>Within a plan, transfers, device writes and overlapping ordinary buffers conflict with this
+     * declaration. The overlap check only covers host storage: a device view exposes no host
+     * {@code MemorySegment} to compare, so the caller must ensure that the device buffer bound to a
+     * view does not overlap consumed storage, including when it uses shared Metal storage.
+     * Memory chunking, reductions, execution-graph capture, intra-plan concurrency and
+     * per-task device selection are not supported. Every failure raises an error; TornadoVM never
+     * falls back to copying or to sequential Java. A device or storage that cannot be consumed raises
+     * {@code TornadoUnifiedMemoryNotSupported}, naming the requirement that is not met.
+     *
+     * @param objects
+     *     native arrays whose existing storage is consumed
+     * @return this task graph
+     */
+    @Override
+    public TaskGraph consumeFromUnifiedMemory(Object... objects) {
+        taskGraphImpl.consumeFromUnifiedMemory(objects);
+        return this;
+    }
+
+    /**
      * Tag a set of objects (Java objects) to be transferred from the device to the
      * host after the execution completes. There are two modes:
      *
@@ -1091,6 +1159,19 @@ public class TaskGraph implements TaskGraphInterface {
 
     void execute(ExecutorFrame executionPackage) {
         taskGraphImpl.execute(executionPackage).waitOn();
+    }
+
+    /**
+     * Runs the graph, possibly without waiting for the device; the caller waits with
+     * {@link TornadoTaskGraphInterface#waitOn()} on the returned graph.
+     */
+    TornadoTaskGraphInterface executeWithoutWaiting(ExecutorFrame executionPackage) {
+        return taskGraphImpl.executeDeferringWait(executionPackage);
+    }
+
+    /** Waits for the device work of this graph's last execution. */
+    void waitOn() {
+        taskGraphImpl.waitOn();
     }
 
     void withPreCompilation(ExecutorFrame executionPackage) {
@@ -1254,6 +1335,10 @@ public class TaskGraph implements TaskGraphInterface {
 
     void withStrictFloatingPoint() {
         taskGraphImpl.withStrictFloatingPoint();
+    }
+
+    void withDynamicShapes() {
+        taskGraphImpl.withDynamicShapes();
     }
 
     void withGridScheduler(GridScheduler gridScheduler) {

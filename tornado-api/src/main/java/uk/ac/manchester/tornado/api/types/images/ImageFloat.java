@@ -148,7 +148,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public ImageFloat duplicate() {
-        final ImageFloat matrix = new ImageFloat(X, Y);
+        final var matrix = new ImageFloat(X, Y);
         matrix.set(this);
         return matrix;
     }
@@ -158,7 +158,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
                 str.append(String.format(fmt, get(j, i))).append(" ");
@@ -169,7 +169,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString() {
-        String result = String.format("ImageFloat <%d x %d>", X, Y);
+        var result = String.format("ImageFloat <%d x %d>", X, Y);
         if (Y < 16 && X < 16) {
             result += "\n" + toString(FloatOps.FMT);
         }
@@ -263,17 +263,8 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

@@ -10,10 +10,12 @@ name: 4 - Deploy Maven Central [auto]
 #
 # The deployed modules are portable pure-Java: tornado-api (including the
 # cuTile TileContext API), tornado-runtime, tornado-matrices, the CUDA backend
-# tornado-drivers-cuda (which compiles cuTile kernels) with its parent and
-# tornado-drivers-common, the CUDA library bindings tornado-cublas/-cudnn/
-# -cufft/-curand/-cusparse/-cudf/-cutlass/-cuvs/-nccl, and the Apple MLX bindings
-# tornado-mlx. The bindings load the NVIDIA (or Apple MLX) libraries
+# tornado-drivers-cuda (which compiles cuTile kernels), the OpenCL, Metal and
+# HIP backends tornado-drivers-opencl/-metal/-hip, their parent and
+# tornado-drivers-common, and the library bindings under tornado-native-libs/: the
+# CUDA ones tornado-cublas/-cudnn/-cufft/-curand/-cusparse/-cudf/-cutlass/-cuvs/-nccl,
+# the OpenCL CLBlast bindings tornado-clblast, and the Apple MLX bindings tornado-mlx.
+# The bindings load the NVIDIA, CLBlast, or Apple MLX libraries
 # through java.lang.foreign at run time; the native *-jni shims some of them use
 # are built per platform and ship only in the SDK. Each module is still deployed once PER JDK PROFILE
 # under 2 distinct Maven Central coordinates (X.Y.Z-jdk21/-jdk22plus) — the
@@ -40,6 +42,11 @@ on:
         required: false
         type: boolean
         default: false
+      jdks:
+        description: 'JSON list of JDK profiles to deploy (e.g. ["jdk21"] to redo one leg whose coordinates are not on Central yet).'
+        required: false
+        type: string
+        default: '["jdk21", "jdk22plus"]'
 
 jobs:
   deploy:
@@ -53,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jdk: [jdk21, jdk22plus]
+        jdk: ${{ fromJSON(inputs.jdks || '["jdk21", "jdk22plus"]') }}
     env:
       MAVEN_HOME: /opt/maven
     steps:
@@ -135,17 +142,39 @@ jobs:
       - name: Import GPG key
         run: |
           echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+          # Let gpg-agent grow its secure-memory pool instead of failing concurrent signings
+          # with "Cannot allocate memory" (belt and braces alongside the serial deploy below).
+          mkdir -p ~/.gnupg && chmod 700 ~/.gnupg
+          grep -qx 'auto-expand-secmem' ~/.gnupg/gpg-agent.conf 2>/dev/null || echo 'auto-expand-secmem' >> ~/.gnupg/gpg-agent.conf
+          gpgconf --kill gpg-agent || true
         env:
           GPG_TTY: $(tty)
 
       - name: Deploy to Maven Central
         if: ${{ inputs.draft_release_test != true }}
         run: |
-          # cuda-backend only puts tornado-drivers/cuda in the reactor; -pl keeps the native
-          # *-jni shims (CMake, need the CUDA toolkit) out, and they stay in the SDK.
+          # opencl-backend, metal-backend and hip-backend put tornado-drivers/opencl,
+          # tornado-drivers/metal and tornado-drivers/hip in the reactor. Like the CUDA driver they
+          # bind their native libraries (OpenCL ICD, Metal, ROCm's libamdhip64/libhiprtc) through
+          # java.lang.foreign, so the jars alone are a usable runtime with no SDK installed.
+          # hip-backend also puts the ROCm CMake modules tornado-native-libs/ck-hip and cudf-hip in
+          # the reactor; like the CUDA *-jni shims, -pl keeps them out and they ship only in the SDK.
+          # cuda-backend puts tornado-drivers/cuda and the native tornado-native-libs/*-jni shims
+          # in the reactor; -pl keeps the shims (CMake, need the CUDA toolkit) out, and they stay
+          # in the SDK. The tornado-native-libs aggregator pom is not listed either: no module
+          # inherits from it, so -am does not pull it in and it is never published.
+          # The deploy must run on Maven's single-threaded builder, so .mvn/maven.config's -T1.5C
+          # is dropped for this checkout only (never committed). A parallel build has ~11 modules
+          # reach maven-gpg-plugin at once, and gpg-agent fails some with "signing failed: Cannot
+          # allocate memory". Passing -T 1 is not enough: it still schedules modules as their
+          # dependencies finish rather than in reactor order, while central-publishing uploads
+          # the bundle when it reaches the last module in reactor order (tornado-mlx). 8.0.0 was
+          # uploaded that way before the tc-* modules, tornado-drivers-common and
+          # tornado-drivers-cuda were built, and those nine never reached Central.
+          sed -i '/^-T/d' .mvn/maven.config
           mvn clean deploy \
-            -P${{ matrix.jdk }},cuda-backend,release \
-            -pl tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-cublas,tornado-cudnn,tornado-cufft,tornado-curand,tornado-cusparse,tornado-cudf,tornado-cutlass,tornado-cuvs,tornado-nccl,tornado-mlx \
+            -P${{ matrix.jdk }},cuda-backend,opencl-backend,metal-backend,hip-backend,release \
+            -pl tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-drivers/opencl,tornado-drivers/metal,tornado-drivers/hip,tornado-native-libs/tornado-cublas,tornado-native-libs/tornado-clblast,tornado-native-libs/tornado-cudnn,tornado-native-libs/tornado-cufft,tornado-native-libs/tornado-curand,tornado-native-libs/tornado-cusparse,tornado-native-libs/tornado-cudf,tornado-native-libs/tornado-cutlass,tornado-native-libs/tornado-cuvs,tornado-native-libs/tornado-nccl,tornado-native-libs/tornado-mlx \
             -am \
             -DskipTests \
             --batch-mode
@@ -154,6 +183,26 @@ jobs:
           MAVEN_PASSWORD: ${{ secrets.OSSRH_TOKEN }}
           GPG_KEYNAME: ${{ secrets.GPG_KEYNAME }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+      - name: Check every staged module was in the uploaded bundle
+        # central-publishing stages each module under target/central-staging and uploads
+        # target/central-publishing/central-bundle.zip once. A module staged after the upload is
+        # never published, yet Maven still reports BUILD SUCCESS. Failing here keeps the SDKMAN
+        # dispatch below from running on a partial release.
+        if: ${{ inputs.draft_release_test != true }}
+        run: |
+          set -euo pipefail
+          staging=target/central-staging/io/github/beehive-lab
+          bundle=target/central-publishing/central-bundle.zip
+          staged=$(find "$staging" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+          bundled=$(python3 -c 'import sys, zipfile; print("\n".join(sorted({n.split("/")[3] for n in zipfile.ZipFile(sys.argv[1]).namelist() if n.count("/") >= 4})))' "$bundle")
+          missing=$(comm -23 <(echo "$staged") <(echo "$bundled"))
+          if [ -n "$missing" ]; then
+            echo "::error::Staged but not in the uploaded bundle, so not published to Maven Central:"
+            echo "$missing" | sed 's/^/  /'
+            exit 1
+          fi
+          echo "All $(echo "$staged" | wc -l) staged modules are in the uploaded bundle."
 
       - name: Draft release (test) - Maven Central
         if: ${{ inputs.draft_release_test == true }}

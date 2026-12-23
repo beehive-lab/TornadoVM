@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.codegen;
@@ -37,7 +34,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect;
  * <p>Methods that spell a type or a conversion record the {@link Feature}s it needs, so the preamble
  * comes from what was used, never from scanning the emitted text.</p>
  */
-sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
+sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipDialect {
 
     /** Something the preamble must provide. */
     enum Feature {
@@ -51,6 +48,12 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
         FP8,
         /** CUDA Tile C++. */
         TILES,
+        /** CUDA Tile C++ calling cuSolverDx through MathDx Tile ({@code cusolverdx_tile.hpp}, the cusolverdx tilelib). */
+        MATHDX_CUSOLVERDX,
+        /** CUDA Tile C++ calling cuBLASDx through MathDx Tile ({@code cublasdx_tile.hpp}, the cublasdx tilelib). */
+        MATHDX_CUBLASDX,
+        /** CUDA Tile C++ calling cuFFTDx through MathDx Tile ({@code cufftdx_tile.hpp}, the cufftdx tilelib). */
+        MATHDX_CUFFTDX,
         /** Reinterpreting half bits where the dialect has no built-in for it (OpenCL without full cl_khr_fp16). */
         HALF_BITS,
         /** Four-lane half vectors where the dialect has no built-in type (CUDA: a struct). */
@@ -66,6 +69,7 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
             case CUDA -> new CudaDialect();
             case OPENCL -> new OpenClDialect();
             case METAL -> new MetalDialect();
+            case HIP -> new HipDialect();
         };
     }
 
@@ -122,6 +126,15 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
         return Optional.empty();
     }
 
+    /**
+     * Under {@link Feature#NO_CONTRACT}, the function for a {@code float} ({@code dbl} false) or
+     * {@code double} multiply that the device compiler must not contract into an fma, or empty when the
+     * preamble already forbids contraction for the whole source (a pragma) and the operator is printed.
+     */
+    default Optional<String> strictMultiply(boolean dbl) {
+        return Optional.empty();
+    }
+
     default boolean printf() {
         return true;
     }
@@ -134,9 +147,31 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
         return false;
     }
 
+    /** A NaN test of a float value of the given type that the target's fast math keeps, as an expression that needs no parentheses. */
+    default String isNaN(String value, Type type) {
+        return "isnan(" + value + ")";
+    }
+
     /** Whether the language has {@code goto}; without it the emitter leaves loops through a jump flag. */
     default boolean gotos() {
         return true;
+    }
+
+    /**
+     * Whether a loop that stores into private memory at an address depending on a variable is
+     * marked {@code #pragma unroll}. NVIDIA's OpenCL compiler can refuse such a kernel with
+     * "unsupported operation" (beehive-lab/TornadoVM#1297); unrolled, the addresses are constants.
+     */
+    default boolean unrollPrivateStoreLoops() {
+        return false;
+    }
+
+    /**
+     * Whether a loop TC marked {@code [unroll]} (a constant trip count, too large for TC's own
+     * unroller) is written with {@code #pragma unroll}, so the target compiler unrolls it fully.
+     */
+    default boolean unrollHints() {
+        return false;
     }
 
     /** The same regions as arguments, passed on by a device launch. */
@@ -148,11 +183,62 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect {
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
+    /** Alignment, in bytes, required for local (work-group shared) arrays by this dialect. */
+    int LOCAL_ARRAY_ALIGNMENT = 16;
+
+    /**
+     * The attribute that follows the declarator of an array in {@code space}. Dialects that align every
+     * local array use {@link #LOCAL_ARRAY_ALIGNMENT} bytes because 16-byte asynchronous copies and
+     * tensor-core fragment loads read whole chunks. OpenCL aligns only local arrays read by
+     * {@code loadLocalFloat4}; that intrinsic's supported local array type is {@code float[]} (as in the
+     * KernelContext API). Reinterpreting a narrower local element type for this load is unsupported: NVIDIA
+     * OpenCL rejects some aligned local {@code short} declarations.
+     *
+     * @param wideAccess whether the kernel reads this array with a 16-byte access (see
+     *            {@link #alignsEveryLocalArray()})
+     */
+    default String arrayAlignment(AddressSpace space, boolean wideAccess) {
+        return space == AddressSpace.SHARED && (wideAccess || alignsEveryLocalArray()) ? " __attribute__((aligned(" + LOCAL_ARRAY_ALIGNMENT + ")))" : "";
+    }
+
+    /**
+     * Whether every local array is aligned, or only those read with a 16-byte access. CUDA, HIP and Metal
+     * align them all (their asynchronous copies and fragment loads go through helpers that take any local
+     * pointer). OpenCL's only 16-byte local access is {@code tornado.local.load_float4}, and NVIDIA's OpenCL
+     * compiler rejects some kernels with an aligned local {@code short} array ("unsupported operation":
+     * HAT's flashAttentionF16 through the Babylon frontend), so it aligns only the arrays such a load reads.
+     */
+    default boolean alignsEveryLocalArray() {
+        return true;
+    }
+
     /**
      * The pointee of a pointer to {@code element} (an already spelled type) in {@code space}, with any
      * address-space qualifier: {@code float} on CUDA; the core adds the {@code *}.
      */
     String pointee(AddressSpace space, String element);
+
+    /**
+     * How a read-only table of constants ({@code tc.table}) is declared inside the function, before
+     * its element type: {@code static const } on CUDA. Empty where the dialect cannot declare one there.
+     */
+    default Optional<String> tableQualifier() {
+        return Optional.empty();
+    }
+
+    /**
+     * The declaration of one dynamic shared-memory buffer of bytes named {@code name}, aligned to
+     * {@code alignment} bytes and sized by the runtime at launch, for kernels whose local arrays exceed the
+     * static shared-memory limit; empty when the dialect has none (the arrays then stay static).
+     */
+    default Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.empty();
+    }
+
+    /** A local array of {@code element} named {@code name} placed {@code offset} bytes into the dynamic buffer {@code buffer}. */
+    default String dynamicSharedArray(String element, String name, String buffer, long offset) {
+        return element + " *" + name + " = (" + element + " *) (" + buffer + " + " + offset + ");";
+    }
 
     /** A type the C core does not spell itself (half, bfloat16, vectors); empty if unsupported. */
     Optional<String> typeName(Type type, Set<Feature> features);

@@ -138,6 +138,9 @@ __TEST_THE_WORLD__ = [
     ## TornadoVM standard test-suite
     TestEntry("uk.ac.manchester.tornado.unittests.TestHello"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrays"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayInit"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLengths"),
+    TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestArrayLayout"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestNativeArrayVectorLoads"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestLongIndexArrays"),
     TestEntry("uk.ac.manchester.tornado.unittests.arrays.TestByteArrayWordAccess"),
@@ -183,19 +186,28 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileStridedViews"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileRecurrence"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileOpLevel"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileGatherScatter"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileFP8Arithmetic"),
     TestEntry("uk.ac.manchester.tornado.unittests.tile.TestTileRawBuffers"),
+    TestEntry("uk.ac.manchester.tornado.unittests.clblast.TestCLBlast"),
     TestEntry("uk.ac.manchester.tornado.unittests.cublas.TestCuBlas"),
     TestEntry("uk.ac.manchester.tornado.unittests.cublas.TestCuBlasLt"),
     TestEntry("uk.ac.manchester.tornado.unittests.cuvs.TestCuVS"),
     TestEntry("uk.ac.manchester.tornado.unittests.cufft.TestCuFft"),
     TestEntry("uk.ac.manchester.tornado.unittests.nccl.TestNccl"),
     TestEntry("uk.ac.manchester.tornado.unittests.nccl.TestNcclMultiProcess"),
-    TestEntry("uk.ac.manchester.tornado.unittests.cudnn.TestCuDnn"),
+    TestEntry("uk.ac.manchester.tornado.unittests.dnn.TestCuDnn"),
+    TestEntry("uk.ac.manchester.tornado.unittests.dnn.TestMIOpen"),
     TestEntry("uk.ac.manchester.tornado.unittests.nvtx.TestNvtx"),
     TestEntry("uk.ac.manchester.tornado.unittests.cusparse.TestCusparse"),
+    TestEntry("uk.ac.manchester.tornado.unittests.deviceview.TestDeviceView"),
     TestEntry("uk.ac.manchester.tornado.unittests.cudf.TestCudf"),
     TestEntry("uk.ac.manchester.tornado.unittests.cudf.TestCudfColumns"),
+    TestEntry("uk.ac.manchester.tornado.unittests.portable.TestPortableCudf"),
+    TestEntry("uk.ac.manchester.tornado.unittests.portable.TestPortableCuVS"),
+    TestEntry("uk.ac.manchester.tornado.unittests.portable.TestPortableVsNative"),
+    TestEntry("uk.ac.manchester.tornado.unittests.portable.TestPortableParquet"),
+    TestEntry("uk.ac.manchester.tornado.unittests.portable.TestPortableCudfTasks"),
     TestEntry("uk.ac.manchester.tornado.unittests.cutlass.TestCutlass"),
     TestEntry("uk.ac.manchester.tornado.unittests.curand.TestCuRand"),
     TestEntry("uk.ac.manchester.tornado.unittests.mlx.TestMlx"),
@@ -235,9 +247,13 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.branching.TestConditionals"),
     TestEntry("uk.ac.manchester.tornado.unittests.branching.TestLoopConditions"),
     TestEntry("uk.ac.manchester.tornado.unittests.loops.TestLoops"),
+    TestEntry("uk.ac.manchester.tornado.unittests.loops.TestLoopBreakValue"),
     TestEntry("uk.ac.manchester.tornado.unittests.loops.TestParallelDimensions"),
     TestEntry("uk.ac.manchester.tornado.unittests.loops.TestGridStrideOverflow"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcCompilerBugs"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcDynamicShapes"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestBoundsChecks",
+              testParameters=["-Dtornado.tc.bounds.check=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIntegers"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsFloats"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIterationCounts"),
@@ -253,11 +269,15 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestHistogram"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestWorkEfficientScan"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestWarpShuffleScan"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestWarpShuffleIndex"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestHistogramHalfFloat"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestReductionOptimizationLadder"),
     TestEntry("uk.ac.manchester.tornado.unittests.instances.TestInstances"),
     TestEntry("uk.ac.manchester.tornado.unittests.matrices.TestMatrixTypes"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestAPI"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestArrayFactories"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestUnderDemandTransfers"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestInitializeDeviceAsync"),
     TestEntry("uk.ac.manchester.tornado.unittests.warmup.TestWarmUp"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestInitDataTypes"),
     TestEntry("uk.ac.manchester.tornado.unittests.memory.TestMemoryLimit"),
@@ -279,6 +299,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.Grids"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestLaunchFailureReporting"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestCombinedTaskGraph"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestSchedulingBarrier"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestDependentLaunches"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestVectorAdditionKernelContext"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.KernelContextWorkGroupTests"),
@@ -299,6 +320,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestWarpVote"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.api.TestHalfFloatLocalArray"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.local.memory.TestSwizzledLocalArrays"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.local.memory.TestDynamicSharedMemory"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationKernelContext"),
     TestEntry("uk.ac.manchester.tornado.unittests.codegen.TestSharedMemoryStaging"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMA"),
@@ -306,12 +328,18 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMAInt8FragmentElementRead"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMAFP8"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMACpAsync"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.local.memory.TestLocalVectorAccess"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMABF16"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationMMATF32"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMASwizzledAndPairedLoads"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMAGlobalFragmentLoad"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMMARegisterFragments"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupMatrix"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupTiledMatrix"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupMatrixPrimitives"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixFragment"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupMatrixHalf"),
+    TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestSimdgroupMatrixBranchMerge"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestReductionsIntegersKernelContext"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestReductionsFloatsKernelContext"),
     TestEntry("uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestReductionsDoublesKernelContext"),
@@ -373,6 +401,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestSliceAliasing"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestBuildFromByteBuffers"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestSharedBuffers"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestCrossPlanConsume"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestCrossPlanOrdering"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestFreeSelectedGraphs"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestChainedGraphsTypeChange"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestChainOfGridSchedulers"),
@@ -388,6 +418,8 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.runtime.TestNativeContextPerDevice"),
     TestEntry("uk.ac.manchester.tornado.unittests.pointers.TestCopyDevicePointers"),
     TestEntry("uk.ac.manchester.tornado.unittests.memory.MemoryConsumptionTest"),
+    TestEntry("uk.ac.manchester.tornado.unittests.memory.TestDroppedPlans"),
+    TestEntry("uk.ac.manchester.tornado.unittests.memory.TestConsumeFromUnifiedMemory"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestByteArrayTypedAccess"),
     TestEntry("uk.ac.manchester.tornado.unittests.streams.TestCUDAStreams"),
 
@@ -396,28 +428,16 @@ __TEST_THE_WORLD__ = [
               testParameters=[
                   "-XX:CompileCommand=dontinline,uk/ac/manchester/tornado/unittests/tasks/TestMultipleFunctions.*"]),
 
-    ## Tests for Virtual Devices
-    TestEntry(testName="uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel",
-              testMethods=["testVirtualDeviceKernel"],
-              testParameters=[
-                  "-Dtornado.device.desc=" + os.environ["TORNADOVM_HOME"] + "/examples/virtual-device-GPU.json",
-                  "-Dtornado.printKernel=True",
-                  "-Dtornado.virtual.device=True",
-                  "-Dtornado.print.kernel.dir=" + os.environ["TORNADOVM_HOME"] + "/virtualKernelOut.out"]),
-    TestEntry(testName="uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceFeatureExtraction",
-              testMethods=["testVirtualDeviceFeatures"],
-              testParameters=[
-                  "-Dtornado.device.desc=" + os.environ["TORNADOVM_HOME"] + "/examples/virtual-device-GPU.json",
-                  "-Dtornado.virtual.device=True",
-                  "-Dtornado.feature.extraction=True",
-                  "-Dtornado.features.dump.dir=" + os.environ["TORNADOVM_HOME"] + "/virtualFeaturesOut.out"]),
-
     ## Tests for Multi-Thread and Memory
     TestEntry(testName="uk.ac.manchester.tornado.unittests.multithreaded.TestConcurrentSketches"),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.multithreaded.TestMultiThreadedExecutionPlans",
               testParameters=["-Dtornado.device.memory=4GB"]),
 
     TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestReclaimReleasedBuffers",
+              testParameters=["-Dtornado.device.memory=1GB"]),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestRetryAfterOutOfMemory",
+              testParameters=["-Dtornado.device.memory=1GB"]),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestRepeatedOutOfMemory",
               testParameters=["-Dtornado.device.memory=1GB"]),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestStressDeviceMemory",
               testParameters=[
@@ -441,12 +461,6 @@ __TORNADO_TESTS_WHITE_LIST__ = [
     "uk.ac.manchester.tornado.unittests.math.TestMath#testMathTanh",
     "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanh",
     "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanhDouble",
-
-    ## Virtual devices are only available for OpenCL.
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel#testVirtualDeviceKernelGPU",
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceKernel#testVirtualDeviceKernelCPU",
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceFeatureExtraction#testVirtualDeviceFeaturesCPU",
-    "uk.ac.manchester.tornado.unittests.virtual.TestVirtualDeviceFeatureExtraction#testVirtualDeviceFeaturesGPU",
 
     ## Atomics are only available for OpenCL
     "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic12",
@@ -568,14 +582,19 @@ __MAIN_TORNADO_JUNIT_MODULE__ = " org.junit.platform.console/"
 __MAIN_TORNADO_JUNIT__ = "org.junit.platform.console.ConsoleLauncher "
 ## The ConsoleLauncher module does not require the tests, so resolve their module explicitly
 __JUNIT_ADD_TESTS_MODULE__ = "--add-modules tornado.unittests "
-__PRINT_OPENCL_KERNEL__ = "-Dtornado.printKernel=True "
+__PRINT_OPENCL_KERNEL__ = "-Dtornado.print.kernel=True "
 __DEBUG_TORNADO__ = "-Dtornado.debug=True "
-__TORNADOVM_FULLDEBUG__ = __DEBUG_TORNADO__ + "-Dtornado.fullDebug=True "
-__THREAD_INFO__ = "-Dtornado.threadInfo=True "
+__TORNADOVM_FULLDEBUG__ = __DEBUG_TORNADO__ + "-Dtornado.debug.full=True "
+__THREAD_INFO__ = "-Dtornado.thread.info=True "
 __UNCOMPRESSED_POINTERS__ = "-XX:-UseCompressedOops -XX:-UseCompressedClassPointers "
-__PRINT_EXECUTION_TIMER__ = "-Dtornado.debug.executionTime=True "
+__PRINT_EXECUTION_TIMER__ = "-Dtornado.profiler=True "
 __GC__ = "-Xmx6g "
-__BASE_OPTIONS__ = "-Dtornado.recover.bailout=False "
+# --enable-native-access for the test module, because some tests reach libcuda or Metal directly through
+# the FFM API to stand in for a library that owns its own device memory. Without it the lookup
+# throws IllegalCallerException, the tests guard on that with assumeTrue, and a skipped test is
+# reported by this runner exactly like a passing one -- so a whole suite can report green while
+# never executing. Granting it here makes those tests run, or fail loudly if they cannot.
+__BASE_OPTIONS__ = "-Dtornado.recover.bailout=False --enable-native-access=tornado.unittests "
 __VERBOSE_OPTION__ = "-Dtornado.unittests.verbose="
 __TORNADOVM_PRINT_BC__ = "-Dtornado.print.bytecodes=True "
 __TORNADOVM_ENABLE_PROFILER_SILENT__ = " -Dtornado.profiler=True -Dtornado.log.profiler=True "
@@ -589,7 +608,7 @@ else:
 
 ENABLE_ASSERTIONS = "-ea "
 
-__VERSION__ = "7.3.2-dev"
+__VERSION__ = "8.3.2-dev"
 
 try:
     javaHome = os.environ["JAVA_HOME"]
@@ -650,7 +669,7 @@ def composeAllOptions(args):
         options = options + __PRINT_OPENCL_KERNEL__
 
     if (args.device != None):
-        options = options + args.device
+        options = options + _deviceOption(args.device)
 
     if (args.printExecution):
         options = options + __PRINT_EXECUTION_TIMER__
@@ -658,8 +677,11 @@ def composeAllOptions(args):
     if (args.printBytecodes):
         options = options + __TORNADOVM_PRINT_BC__
 
+    if (args.printBytecodesStyle != None):
+        options = options + "-Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
+
     if (args.jvmFlags != None):
-        options = options + args.jvmFlags
+        options = options + args.jvmFlags + " "
 
     if (args.enable_profiler != None):
         if (args.enable_profiler == "silent"):
@@ -671,6 +693,20 @@ def composeAllOptions(args):
             sys.exit(0)
 
     return options
+
+
+def _deviceOption(device):
+    """
+    The JVM option for --device: `B:D` selects the unit tests' device (-Dtornado.unittests.device=B:D);
+    a property such as `s0.t0.device=0:1` or a full `-D...` option is passed as given. Always ends in a
+    space, so the options that follow stay separate.
+    """
+    device = device.strip()
+    if device.startswith("-D"):
+        return device + " "
+    if "=" in device:
+        return "-D" + device + " "
+    return "-Dtornado.unittests.device=" + device + " "
 
 
 def _psutil():
@@ -1145,6 +1181,29 @@ def runTestTheWorldWithJunit(args):
             checkSystemStatus(os.system(command + " --params \"" + junitSelector(t.testName) + "\""), t.testName, junit=True)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(description='Tool to execute tests in Tornado')
@@ -1163,7 +1222,9 @@ def parseArguments():
     parser.add_argument('--junit', action="store_true", dest="junit", default=False,
                         help="Run with the JUnit Platform ConsoleLauncher")
     parser.add_argument('--printBytecodes', "-pbc", action="store_true", dest="printBytecodes", default=False,
-                        help="Print TornadoVM internal bytecodes")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--debug', "-d", action="store_true", dest="debugTornado", default=False,
                         help="Enable the Debug mode in Tornado")
     parser.add_argument('--fullDebug', action="store_true", dest="fullDebug", default=False,
@@ -1176,7 +1237,7 @@ def parseArguments():
                         help="Run only the Apple MLX library-task tests (Metal backend with MLX installed)")
     parser.add_argument('--coreml', action="store_true", dest="coreml", default=False,
                         help="Run only the Apple Core ML library-task tests (Metal backend, macOS 13 or newer)")
-    parser.add_argument('--device', dest="device", default=None, help="Set an specific device. E.g `s0.t0.device=0:1`")
+    parser.add_argument('--device', dest="device", default=None, help="Device for the unit tests, as `<backend>:<device>` from `tornado --devices` (e.g. `1:0`); a property such as `s0.t0.device=0:1` is passed as -Ds0.t0.device=0:1")
     parser.add_argument('--printExec', dest="printExecution", action="store_true", default=False,
                         help="Print OpenCL Kernel Execution Time")
     parser.add_argument('--jvm', "-J", dest="jvmFlags", required=False, default=None,
@@ -1185,7 +1246,8 @@ def parseArguments():
                         help="Enable the profiler {silent|console}")
     parser.add_argument("--monitorClass", action="store", dest="monitorClass", default=None,
                         help="Monitor class to monitor the JVM process. Options: outOfMemoryMonitor")
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 

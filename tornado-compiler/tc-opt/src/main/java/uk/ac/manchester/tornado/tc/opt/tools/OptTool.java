@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.opt.tools;
@@ -41,12 +38,17 @@ import uk.ac.manchester.tornado.tc.opt.NativeHalfArithmetic;
 import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.MathPeepholes;
 import uk.ac.manchester.tornado.tc.opt.Pass;
+import uk.ac.manchester.tornado.tc.opt.PassEquivalence;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
+import uk.ac.manchester.tornado.tc.opt.UnrollHints;
 
 /**
  * The {@code tc-opt} tool: runs passes on TC-SSA and prints the result, verifying after every pass.
  * {@code tc-opt [--passes=canonicalize,cfg-simplify,dce,gvn,licm,unroll | -O] [--stage=post-abi]
- * [--pass-limit=N] [--no-loc] <file | ->}.
+ * [--pass-limit=N] [--check-semantics] [--no-loc] <file | ->}.
+ *
+ * <p>{@code --check-semantics} also interprets each function before and after every pass that changes
+ * it and fails with TC-E9004 when a result or an argument array differs ({@link PassEquivalence}).</p>
  */
 public final class OptTool {
 
@@ -71,6 +73,7 @@ public final class OptTool {
         boolean standard = false;
         boolean locations = true;
         int limit = Integer.MAX_VALUE;
+        boolean semantics = false;
         String file = null;
         for (var arg : args) {
             if (arg.startsWith("--passes=")) {
@@ -81,6 +84,8 @@ public final class OptTool {
                 stage = Verifier.Stage.POST_ABI;
             } else if (arg.startsWith("--pass-limit=")) {
                 limit = Integer.parseInt(arg.substring("--pass-limit=".length()));
+            } else if (arg.equals("--check-semantics")) {
+                semantics = true;
             } else if (arg.equals("--no-loc")) {
                 locations = false;
             } else if (arg.startsWith("-") && !arg.equals("-")) {
@@ -107,6 +112,9 @@ public final class OptTool {
                         pm.add(pass(name));
                     }
                 }
+                if (semantics) {
+                    pm.checkSemantics(new PassEquivalence());
+                }
                 pm.passLimit(limit).run(function);
             }
             return new Result(0, new IrPrinter(locations).printModule(module), "");
@@ -127,6 +135,7 @@ public final class OptTool {
             case "gvn" -> new GlobalValueNumbering();
             case "licm" -> new LoopInvariantCodeMotion();
             case "unroll" -> new FullLoopUnroll();
+            case "unroll-hints" -> new UnrollHints();
             case "math-peepholes" -> new MathPeepholes();
             case "fma-remat" -> new FmaRematerialization();
             case "float-narrowing" -> new FloatNarrowing();

@@ -165,7 +165,7 @@ public final class VectorInt implements TornadoCollectionInterface<IntBuffer> {
      * @return {@link VectorInt}
      */
     public VectorInt subVector(int start, int length) {
-        final VectorInt v = new VectorInt(length);
+        final var v = new VectorInt(length);
         for (int i = 0; i < length; i++) {
             v.storage.set(i, storage.get(i + start));
         }
@@ -179,7 +179,7 @@ public final class VectorInt implements TornadoCollectionInterface<IntBuffer> {
      * @return {@link VectorInt}
      */
     public VectorInt duplicate() {
-        IntArray cp = new IntArray(storage.getSize());
+        var cp = new IntArray(storage.getSize());
         for (int i = 0; i < cp.getSize(); i++) {
             cp.set(i, storage.get(i));
         }
@@ -205,7 +205,7 @@ public final class VectorInt implements TornadoCollectionInterface<IntBuffer> {
      * @return String
      */
     public String toString(String fmt) {
-        StringBuilder sb = new StringBuilder("[");
+        var sb = new StringBuilder("[");
         sb.append("[ ");
         for (int i = 0; i < numElements; i++) {
             sb.append(String.format(fmt, get(i)) + " ");
@@ -215,7 +215,7 @@ public final class VectorInt implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public String toString() {
-        String str = String.format("VectorInt <%d>", numElements);
+        var str = String.format("VectorInt <%d>", numElements);
         if (numElements < 32) {
             str += toString(IntOps.FMT);
         }
@@ -251,17 +251,8 @@ public final class VectorInt implements TornadoCollectionInterface<IntBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

@@ -87,7 +87,7 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
     }
 
     public Matrix3DInt duplicate() {
-        Matrix3DInt matrix = new Matrix3DInt(ROWS, COLUMNS, DEPTH);
+        var matrix = new Matrix3DInt(ROWS, COLUMNS, DEPTH);
         matrix.set(this);
         return matrix;
     }
@@ -99,7 +99,7 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 for (int k = 0; k < DEPTH; k++) {
@@ -113,7 +113,7 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
 
     @Override
     public String toString() {
-        String result = String.format("Matrix3DInt <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
+        var result = String.format("Matrix3DInt <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
         if (ROWS < 16 && COLUMNS < 16 && DEPTH < 16) {
             result += "\n" + toString(IntOps.FMT);
         }
@@ -141,18 +141,8 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
-
-    }
 }

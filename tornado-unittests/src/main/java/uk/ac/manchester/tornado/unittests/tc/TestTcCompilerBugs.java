@@ -28,7 +28,6 @@ import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
-import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
@@ -453,8 +452,9 @@ public class TestTcCompilerBugs extends TornadoTestBase {
     /**
      * S-1: under withStrictFloatingPoint() the backends build without fast math: denormals, NaNs and
      * signed zeros come out as Java computes them. Apple GPUs flush float subnormals to zero even
-     * then (M3 Pro: 0.0f + Float.MIN_VALUE is +0.0), so on Metal the subnormal inputs are not
-     * compared; NaNs, infinities and signed zeros still are.
+     * then (M3 Pro: 0.0f + Float.MIN_VALUE is +0.0, through Metal and OpenCL alike), so on devices
+     * that do not report denormal support the subnormal inputs are not compared; NaNs, infinities
+     * and signed zeros still are.
      */
     @Test
     public void testStrictFloatingPointKeepsIeeeEdgeCases() throws TornadoExecutionPlanException {
@@ -469,7 +469,7 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         }
         FloatArray expected = new FloatArray(out.getSize());
         ieeeEdges(a, expected);
-        boolean flushesSubnormals = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend() == TornadoVMBackendType.METAL;
+        boolean flushesSubnormals = !getTornadoRuntime().getDefaultDevice().getPhysicalDevice().isDeviceSingleFPDenormSupported();
         for (int i = 0; i < out.getSize(); i++) {
             float input = a.get(i / 4);
             if (flushesSubnormals && input != 0.0f && Math.abs(input) < Float.MIN_NORMAL) {
@@ -509,6 +509,98 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         }
         for (int i = 0; i < N; i++) {
             assertEquals(Double.doubleToRawLongBits(a.get(i) / b.get(i)), Double.doubleToRawLongBits(out.get(i)), "index " + i);
+        }
+    }
+
+    public static void divideByPowerOfTwoThenAdd(FloatArray x, FloatArray y, FloatArray out) {
+        for (@Parallel int i = 0; i < x.getSize(); i++) {
+            out.set(3 * i, x.get(i) / 0.5f + y.get(i));
+            out.set(3 * i + 1, -(x.get(i) / 0.25f + y.get(i)));
+            out.set(3 * i + 2, x.get(i) / -4.0f - y.get(i));
+        }
+    }
+
+    /** Nonzero and below {@link Float#MIN_NORMAL} in magnitude. */
+    private static boolean subnormal(float v) {
+        return v != 0.0f && Math.abs(v) < Float.MIN_NORMAL;
+    }
+
+    /**
+     * S-1: a division by a power of two followed by an add is not fused under a strict plan. The NVIDIA
+     * OpenCL compiler (driver 610.57) turns {@code x / 0.5f} into {@code x * 2.0f} and fuses that with
+     * the add even under {@code FP_CONTRACT OFF}, so {@code -Float.MAX_VALUE / 0.5f + Infinity}, which
+     * is {@code -Infinity + Infinity}, came out as Infinity instead of NaN (tornado-fuzz seed 401571).
+     */
+    @Test
+    public void testStrictFloatingPointDivisionByPowerOfTwoIsNotFused() throws TornadoExecutionPlanException {
+        float[] xs = { -Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, 3.0e38f, 1.5f, -7.25f, Float.MIN_NORMAL, 1.0e-30f };
+        float[] ys = { Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE, -Float.MAX_VALUE, 0.1f, 3.0f, -1.0e-38f, 1.0e-37f };
+        FloatArray x = FloatArray.fromArray(xs);
+        FloatArray y = FloatArray.fromArray(ys);
+        FloatArray out = new FloatArray(3 * xs.length);
+        TaskGraph graph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y) //
+                .task("t0", TestTcCompilerBugs::divideByPowerOfTwoThenAdd, x, y, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withStrictFloatingPoint().execute();
+        }
+        FloatArray expected = new FloatArray(out.getSize());
+        divideByPowerOfTwoThenAdd(x, y, expected);
+        boolean flushesSubnormals = !getTornadoRuntime().getDefaultDevice().getPhysicalDevice().isDeviceSingleFPDenormSupported();
+        float[] divisors = { 0.5f, 0.25f, -4.0f };
+        for (int i = 0; i < out.getSize(); i++) {
+            float e = expected.get(i);
+            // A device that flushes subnormals flushes them wherever they appear: in the result, in an input
+            // (-1.0e-38f, on Apple GPUs), or in the quotient (Float.MIN_NORMAL / -4.0f).
+            float xi = xs[i / 3];
+            if (flushesSubnormals && (subnormal(e) || subnormal(xi) || subnormal(ys[i / 3]) || subnormal(xi / divisors[i % 3]))) {
+                continue;
+            }
+            if (Float.isNaN(e)) {
+                assertTrue(Float.isNaN(out.get(i)), "index " + i + ": " + out.get(i));
+            } else {
+                assertEquals(Integer.toHexString(Float.floatToRawIntBits(e)), Integer.toHexString(Float.floatToRawIntBits(out.get(i))), "index " + i);
+            }
+        }
+    }
+
+    public static void strictMath(DoubleArray a, DoubleArray out) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            double x = a.get(i);
+            out.set(4 * i, StrictMath.sin(x));
+            out.set(4 * i + 1, StrictMath.exp(x));
+            out.set(4 * i + 2, StrictMath.pow(x, 1.37));
+            out.set(4 * i + 3, StrictMath.atan2(x, 0.3));
+        }
+    }
+
+    /**
+     * StrictMath called directly gives the JVM's bits under the default plan too: TC compiles its FdLibm
+     * body with strict floating point. Before, fused multiply-adds changed the last bits (RTX 4090,
+     * 65536 inputs: sin differed on 355 under CUDA and 12927 under OpenCL).
+     */
+    @Test
+    public void testStrictMathIsExactWithoutStrictPlan() throws TornadoExecutionPlanException {
+        final int n = 8192;
+        DoubleArray a = new DoubleArray(n);
+        java.util.Random random = new java.util.Random(42);
+        for (int i = 0; i < n; i++) {
+            a.set(i, (random.nextDouble() - 0.3) * 40);
+        }
+        DoubleArray out = new DoubleArray(4 * n);
+        TaskGraph graph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a) //
+                .task("t0", TestTcCompilerBugs::strictMath, a, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+        }
+        DoubleArray expected = new DoubleArray(4 * n);
+        strictMath(a, expected);
+        String[] names = { "sin", "exp", "pow", "atan2" };
+        for (int i = 0; i < 4 * n; i++) {
+            assertEquals(Double.doubleToRawLongBits(expected.get(i)), Double.doubleToRawLongBits(out.get(i)), names[i % 4] + "(" + a.get(i / 4) + ")");
         }
     }
 }

@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.tornado;
@@ -37,11 +34,15 @@ import uk.ac.manchester.tornado.tc.ir.Value;
  * key.
  *
  * <ul>
- * <li>{@link Fact.Length}: {@code array.length} of that parameter becomes a constant. Required for
- * correctness, not just speed: on the device, the header of an array that is not copied in is not
- * initialised.</li>
+ * <li>{@link Fact.Length}: {@code array.length} of that parameter becomes a constant. A length that
+ * does not fold reaches the kernel as a hidden argument ({@link AbiLowering}), which costs a parameter
+ * and keeps the launch domain from being a constant.</li>
  * <li>{@link Fact.Scalar}: uses of a primitive parameter become the constant; the parameter stays in
  * the signature, as on the Graal path.</li>
+ * <li>{@link Fact.DeviceView}: the parameter is a {@code deviceView} bound to foreign device memory.
+ * Its length folds like {@link Fact.Length} only when the view asked for that; otherwise it stays out
+ * of the fact, so that rebinding the view to a different number of rows reuses the same compiled
+ * kernel, and a kernel that reads it gets it as a hidden argument.</li>
  * </ul>
  */
 public final class ValueSpecialisation {
@@ -52,6 +53,14 @@ public final class ValueSpecialisation {
         }
 
         record Length(long elements) implements Fact {
+        }
+
+        /**
+         * A {@code deviceView} parameter. {@code elements} is the logical length to fold {@code getSize()}
+         * to, or -1 to leave it to the launch -- which is the default, because a view rebound per batch
+         * would otherwise key a new compilation per row count.
+         */
+        record DeviceView(long elements) implements Fact {
         }
 
         /**
@@ -68,6 +77,15 @@ public final class ValueSpecialisation {
          * their bounds may be values only the device knows (array contents). Given after the argument facts.
          */
         record WorkerGrid() implements Fact {
+        }
+
+        /**
+         * Not an argument: the array arguments at these positions occupy memory no other argument of
+         * the task overlaps, so a kernel may declare them non-aliasing ({@code __restrict__}). Given
+         * after the argument facts; part of the kernel's key, so a task passing one array twice gets
+         * its own kernel.
+         */
+        record NoAlias(java.util.List<Integer> parameters) implements Fact {
         }
 
         /** A {@code @Reduce} array: the runtime gives the kernel one partial-result slot per work-group (see {@link ReductionLowering}). */
@@ -99,7 +117,6 @@ public final class ValueSpecialisation {
                 case Byte b -> new Scalar(b.intValue());
                 case Character c -> new Scalar((int) c.charValue());
                 case Boolean b -> new Scalar(b ? 1 : 0);
-                // Java arrays: like native arrays, the device copy of the header is not initialised.
                 case Object o when o.getClass().isArray() -> new Length(java.lang.reflect.Array.getLength(o));
                 default -> new Unknown();
             };
@@ -117,14 +134,16 @@ public final class ValueSpecialisation {
 
     /**
      * The length of an array chosen at run time ({@code x = c ? a : b}, a loop-carried array) folds
-     * when every array that can reach it has the same known length: the device header of an array the
-     * kernel only writes is not initialised, so a length read there would be garbage.
+     * when every array that can reach it has the same known length; otherwise it travels with the array
+     * as a hidden length ({@link AbiLowering}).
      */
     private static int foldMergedLengths(Function function, List<Fact> facts) {
         var lengths = new java.util.IdentityHashMap<Value, Long>();
         var params = function.params();
         for (int i = 0; i < Math.min(params.size(), facts.size()); i++) {
             if (facts.get(i) instanceof Fact.Length(var elements)) {
+                lengths.put(params.get(i), elements);
+            } else if (facts.get(i) instanceof Fact.DeviceView(var elements) && elements >= 0) {
                 lengths.put(params.get(i), elements);
             }
         }
@@ -189,18 +208,8 @@ public final class ValueSpecialisation {
         for (int i = 0; i < Math.min(params.size(), facts.size()); i++) {
             var param = params.get(i);
             switch (facts.get(i)) {
-                case Fact.Length(var elements) when param.type() instanceof Type.ArrayType -> {
-                    for (var user : List.copyOf(param.users())) {
-                        // getSize() is i32 and throws beyond Integer.MAX_VALUE in Java: only getSizeLong() folds then.
-                        if (user.opcode() instanceof Opcode.ArrayLength && (user.type().equals(Type.I64) || elements <= Integer.MAX_VALUE)) {
-                            var constant = IrBuilder.insertingBefore(user).constInt(user.type(), elements);
-                            constant.setName(user.name());
-                            user.replaceAllUsesWith(constant);
-                            user.erase();
-                            folded++;
-                        }
-                    }
-                }
+                case Fact.Length(var elements) when param.type() instanceof Type.ArrayType -> folded += foldLength(param, elements);
+                case Fact.DeviceView(var elements) when elements >= 0 && param.type() instanceof Type.ArrayType -> folded += foldLength(param, elements);
                 case Fact.Instance(var finals, var layouts, var lengths) when param.type() instanceof Type.ObjectType -> {
                     // Lengths of native arrays held in fields (output.getSize() in an instance-method task).
                     for (var user : List.copyOf(param.users())) {
@@ -245,6 +254,40 @@ public final class ValueSpecialisation {
             }
         }
         return folded;
+    }
+
+    /** Folds {@code array.length} of {@code param} to {@code elements}; returns how many uses folded. */
+    private static int foldLength(Value param, long elements) {
+        int folded = 0;
+        for (var user : List.copyOf(param.users())) {
+            // getSize() is i32 and throws beyond Integer.MAX_VALUE in Java: only getSizeLong() folds then.
+            if (user.opcode() instanceof Opcode.ArrayLength && (user.type().equals(Type.I64) || elements <= Integer.MAX_VALUE)) {
+                var constant = IrBuilder.insertingBefore(user).constInt(user.type(), elements);
+                constant.setName(user.name());
+                user.replaceAllUsesWith(constant);
+                user.erase();
+                folded++;
+            }
+        }
+        return folded;
+    }
+
+    /**
+     * The array lengths the facts give, by parameter position: what {@link AbiLowering} uses for a
+     * length that specialisation could not fold (an {@code int} length beyond {@link Integer#MAX_VALUE},
+     * or an array merged with others of different lengths).
+     */
+    public static java.util.Map<Integer, Long> knownLengths(List<Fact> facts) {
+        var known = new java.util.HashMap<Integer, Long>();
+        for (int i = 0; i < facts.size(); i++) {
+            switch (facts.get(i)) {
+                case Fact.Length(var elements) -> known.put(i, elements);
+                case Fact.DeviceView(var elements) when elements >= 0 -> known.put(i, elements);
+                default -> {
+                }
+            }
+        }
+        return known;
     }
 
     /** All facts unknown: no specialisation. */

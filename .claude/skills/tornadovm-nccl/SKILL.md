@@ -6,8 +6,8 @@ description: Use NVIDIA NCCL from TornadoVM (tornado-nccl module) — multi-GPU 
 # NCCL with TornadoVM
 
 `tornado-nccl` runs NCCL operations as **library tasks** on TornadoVM device buffers, so a multi-GPU
-step (kernel → collective → kernel) stays on the GPUs. Read `tornado-nccl/ARCHITECTURE.md` for the
-design and full API, and `tornado-nccl/README.md` for a short tour. This skill is the working recipe.
+step (kernel → collective → kernel) stays on the GPUs. Read `tornado-native-libs/tornado-nccl/ARCHITECTURE.md` for the
+design and full API, and `tornado-native-libs/tornado-nccl/README.md` for a short tour. This skill is the working recipe.
 
 ## The model in four rules
 
@@ -92,7 +92,8 @@ Types: `FloatArray`, `DoubleArray`, `HalfFloatArray`, `BFloat16Array`, `IntArray
 - **Hang without failure** (unmatched send/recv): `withStepTimeout(Duration)` aborts the step and
   throws, naming the unfinished ranks.
 - **Several processes:**
-  - Rank 0 runs `NcclUniqueId.create()` and publishes `toBase64()`.
+  - Rank 0 runs `NcclUniqueId.create(gpu)` and publishes `toBase64()`. `create()` without a device
+    starts no backend and takes NCCL when it loads, else RCCL (`-Dtornado.nccl.library` overrides).
   - Every process calls `NcclCommunicator.create(id, worldSize, firstRank, localGpus...)` and runs
     an `NcclPlanGroup` over its own plans.
   - The id creator must stay alive until all ranks join; a helper that exits early gives
@@ -121,11 +122,11 @@ tornado -m tornado.nccl/uk.ac.manchester.tornado.nccl.tests.BenchmarkNcclSendRec
 tornado -m tornado.nccl/uk.ac.manchester.tornado.nccl.tests.BenchmarkNcclGroup [buffers] [elements,...] [iterations]
 ```
 
-- Add `--jvm="-Dtornado.nccl.benchmark.cudaGraph=true"` to a benchmark to run every plan as a graph.
+- Pass `--cuda-graph` to a benchmark (before the sizes) to run every plan as a graph.
 - **Compare against nccl-tests** (`all_reduce_perf`, `sendrecv_perf`) on the same host as the
   control. At large sizes bus bandwidth should match it; if it does not, the host is the problem
   before TornadoVM is.
-- **Small-step overhead is mostly the thread handoff.** Tune it with `-Dtornado.nccl.spinWaitMicros`
+- **Small-step overhead is mostly the thread handoff.** Tune it with `-Dtornado.nccl.spin.wait.micros`
   (default 1000; 0 parks at once and saves CPU but adds latency). Use `nsys profile --trace=cuda,nvtx`;
   NCCL tasks show as `nvidia/nccl/<function>` NVTX ranges.
 - `NCCL_DEBUG=INFO` shows the transport (SHM / P2P / NET) and the rings.
@@ -146,4 +147,4 @@ tornado -m tornado.nccl/uk.ac.manchester.tornado.nccl.tests.BenchmarkNcclGroup [
 - Anything that can block in NCCL needs thought about abort: `ncclCommAbort` cannot run on a thread
   that is still capturing, and blocks while an instantiated graph uses the communicator.
 - Register new tests in `tornado-assembly/src/bin/tornado-test`, and update `README.md`,
-  `ARCHITECTURE.md` and `HYBRID_API_GUIDE.md` §3.9.
+  `ARCHITECTURE.md` and `tornado-native-libs/HYBRID_API_GUIDE.md` §3.9.

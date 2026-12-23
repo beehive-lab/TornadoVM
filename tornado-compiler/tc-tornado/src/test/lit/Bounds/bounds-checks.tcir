@@ -1,0 +1,78 @@
+; Java's array bounds checks (-Dtornado.tc.bounds.check=true). An access is guarded by index <u length unless a
+; dominating branch proves index < length of the same array and the index is never negative.
+; RUN: tc-tornado --bounds %s | FileCheck %s
+
+; A grid-stride loop over c (after @Parallel lowering): c[i] is proven, a[i] (another array) is checked.
+; CHECK: ; @grid: 1 checked, 1 proven in range
+kernel @grid(%a: array<f32>, %c: array<f32>) -> void {
+^entry:
+  %z = const 0 : i32
+  %g = tornado.thread_id.global<dim = 0>() : i32
+  %i0 = add %z, %g : i32 [nsw]
+  br ^head(%i0)
+^head(%i: i32):
+  %n = array.length %c : i32
+  %done = icmp.sge %i, %n : i1
+  cond_br %done, ^exit, ^body
+^body:
+  %x = array.load %a[%i] : f32
+  array.store %c[%i], %x
+  %s = tornado.global_size<dim = 0>() : i32
+  %ws = sext %s : i64
+  %wi = sext %i : i64
+  %next = add %wi, %ws : i64 [nsw]
+  %max = const 2147483647 : i64
+  %over = icmp.sgt %next, %max : i1
+  %clamped = select %over, %max, %next : i64
+  %i2 = trunc %clamped : i32
+  br ^head(%i2)
+^exit:
+  ret
+}
+
+; KernelContext style: if (gid < a.length) a[gid] is proven; b[gid] is not (b is another array).
+; CHECK: ; @guarded: 1 checked, 1 proven in range
+kernel @guarded(%a: array<i32>, %b: array<i32>) -> void {
+^entry:
+  %gid = tornado.thread_id.global<dim = 0>() : i32
+  %n = array.length %a : i32
+  %in = icmp.slt %gid, %n : i1
+  cond_br %in, ^then, ^done
+^then:
+  %v = array.load %a[%gid] : i32
+  array.store %b[%gid], %v
+  br ^done
+^done:
+  ret
+}
+
+; A signed guard proves nothing for an index that may be negative: k < length(a) with k = -1.
+; CHECK: ; @negative: 1 checked, 0 proven in range
+; CHECK-LABEL: kernel @negative({{.*}}bounds_check<slot = 0>, bounds_site<at = "unknown location", id = 1>] {
+; CHECK:       ^then:
+; CHECK-NEXT:    %[[LEN:[0-9]+]] = array.length %a : i32
+; CHECK-NEXT:    %[[OUT:[0-9]+]] = icmp.uge %k, %[[LEN]] : i1
+; CHECK-NEXT:    cond_br %[[OUT]], ^then.oob_1, ^then.access_1
+; CHECK:       ^then.inbounds_1(%v: i32):
+; CHECK-NEXT:    ret %v
+; CHECK:       ^then.access_1:
+; CHECK-NEXT:    %v.1 = array.load %a[%k] : i32
+; CHECK-NEXT:    br ^then.inbounds_1(%v.1)
+; CHECK:       ^then.oob_1:
+; CHECK:         %[[N:[0-9]+]] = tornado.atomic_int.get_add(
+; CHECK:         cond_br %{{[0-9]+}}, ^then.oob_first_1, ^then.inbounds_1(
+; CHECK:       ^then.oob_first_1:
+; CHECK:         tornado.atomic_int.set(%{{[0-9]+}}, %k) : i32
+; CHECK:         tornado.atomic_int.set(%{{[0-9]+}}, %[[LEN]]) : i32
+kernel @negative(%a: array<i32>, %k: i32) -> i32 {
+^entry:
+  %n = array.length %a : i32
+  %in = icmp.slt %k, %n : i1
+  cond_br %in, ^then, ^done
+^then:
+  %v = array.load %a[%k] : i32
+  ret %v
+^done:
+  %z = const 0 : i32
+  ret %z
+}

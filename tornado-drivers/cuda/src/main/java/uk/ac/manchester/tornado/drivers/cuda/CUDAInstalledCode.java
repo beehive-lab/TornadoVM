@@ -4,35 +4,25 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.COPY_IN_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TASK_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_COPY_IN_SIZE_BYTES;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_KERNEL_TIME;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.isBoxedPrimitive;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -40,17 +30,19 @@ import java.util.List;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAKernelStackFrame;
 import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDATornadoDevice;
 import uk.ac.manchester.tornado.drivers.cuda.scheduler.CUDAKernelScheduler;
 import uk.ac.manchester.tornado.drivers.cuda.scheduler.CUDAScheduler;
 import uk.ac.manchester.tornado.drivers.cuda.scheduler.CUDATileScheduler;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 /**
@@ -89,6 +81,8 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     private final int[] frameWritten = new int[1];
     /** Grid and block size of a single-thread launch. */
     private final long[] oneThread = { 1 };
+    /** Whether the kernel uses matrix fragments, whose launches need whole 32-thread fragment groups. */
+    private final boolean usesFragments;
 
     public CUDAInstalledCode(String entryPoint, byte[] code, CUDADeviceContext deviceContext, CUDAProgram program, CUDAKernel kernel, boolean isSPIRVBinary) {
         this(entryPoint, code, deviceContext, program, kernel, isSPIRVBinary, false);
@@ -97,6 +91,7 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     public CUDAInstalledCode(String entryPoint, byte[] code, CUDADeviceContext deviceContext, CUDAProgram program, CUDAKernel kernel, boolean isSPIRVBinary, boolean isTileKernel) {
         this.name = entryPoint;
         this.code = code;
+        this.usesFragments = uk.ac.manchester.tornado.drivers.common.tc.TcKernels.usesFragments(code);
         this.deviceContext = deviceContext;
         this.program = program;
         this.kernel = kernel;
@@ -128,6 +123,11 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
         return kernel;
     }
 
+    @Override
+    public int maxThreadsPerBlock() {
+        return kernel != null ? kernel.maxThreadsPerBlock() : Integer.MAX_VALUE;
+    }
+
     public void setDeviceLaunchTree(List<String> tree) {
         deviceLaunchTree = List.copyOf(tree);
     }
@@ -135,6 +135,19 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     @Override
     public List<String> getDeviceLaunchTree() {
         return deviceLaunchTree;
+    }
+
+    /** See {@link TornadoInstalledCode#getLengthArguments()}. */
+    private int[] lengthArguments = new int[0];
+
+    @Override
+    public int[] getLengthArguments() {
+        return lengthArguments;
+    }
+
+    @Override
+    public void setLengthArguments(int[] positions) {
+        this.lengthArguments = positions.clone();
     }
 
     @Override
@@ -237,12 +250,15 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
                 ? enqueue(executionPlanId, oneThread, oneThread, null)
                 : enqueue(executionPlanId, global, meta.getLocalWork(), null);
         // Waiting on an event recorded during a graph capture is illegal and invalidates the capture.
-        if (TornadoOptions.isProfilerEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
-            recordKernelTime(executionPlanId, kernelEvent, meta);
+        if (ProfilerActivation.isEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, kernelEvent));
         }
     }
 
     private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents) {
+        if (usesFragments) {
+            uk.ac.manchester.tornado.drivers.common.tc.TcKernels.checkFragmentWorkGroup(name, local);
+        }
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 
@@ -301,7 +317,7 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     }
 
     private void logSubmission() {
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.info("kernel submitted: id=0x%x, method = %s, device =%s", kernel.getOclKernelID(), kernel.getName(), deviceContext.getDevice().getDeviceName());
         }
     }
@@ -315,24 +331,9 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
     }
 
     private void recordFrameWrite(long executionPlanId, int eventId, TaskDataContext meta, CUDAKernelStackFrame frame) {
-        if (!TornadoOptions.isProfilerEnabled()) {
+        if (!ProfilerActivation.isEnabled()) {
             return;
         }
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        var profiler = meta.getProfiler();
-        profiler.setTimer(COPY_IN_TIME, profiler.getTimer(COPY_IN_TIME) + event.getElapsedTime());
-        profiler.addValueToMetric(TOTAL_COPY_IN_SIZE_BYTES, meta.getId(), frame.getSize());
-        profiler.setTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME, profiler.getTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME) + event.getDriverDispatchTime());
-    }
-
-    private void recordKernelTime(long executionPlanId, int eventId, TaskDataContext meta) {
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        long elapsed = event.getElapsedTime();
-        var profiler = meta.getProfiler();
-        profiler.setTimer(TOTAL_KERNEL_TIME, profiler.getTimer(TOTAL_KERNEL_TIME) + elapsed);
-        profiler.setTaskTimer(TASK_KERNEL_TIME, meta.getId(), elapsed);
-        profiler.setTimer(TOTAL_DISPATCH_KERNEL_TIME, profiler.getTimer(TOTAL_DISPATCH_KERNEL_TIME) + event.getDriverDispatchTime());
+        KernelProfiling.recordFrameWrite(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, eventId), frame.getSize());
     }
 }

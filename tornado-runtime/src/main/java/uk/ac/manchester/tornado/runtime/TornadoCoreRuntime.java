@@ -4,57 +4,76 @@
  *
  * Copyright (c) 2013-2021, 2024, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.ServiceLoader;
-import java.util.stream.StreamSupport;
-
 
 import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
-import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.internal.options.OptionDiagnostic;
+import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
+import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
-import uk.ac.manchester.tornado.runtime.common.enums.TornadoBackends;
 
 public final class TornadoCoreRuntime implements TornadoRuntime {
 
     private static final TornadoCoreRuntime runtime = new TornadoCoreRuntime();
     private static final JVMMapping JVM = new JVMMapping();
-    private static final int DEFAULT_DRIVER = 0;
-
-    private static final int DEFAULT_BACKEND = 0;
 
     private final TornadoVMConfigAccess vmConfig;
-    private final TornadoAcceleratorBackend[] tornadoVMBackends;
-    private int backendCount;
+    private final Backends backends;
 
     private TornadoCoreRuntime() {
+        reportOptionProblems();
         vmConfig = new TornadoVMConfigAccess();
-        tornadoVMBackends = loadBackends();
+        List<TornadoBackendProvider> installed = ServiceLoader.load(TornadoBackendProvider.class).stream().map(ServiceLoader.Provider::get).toList();
+        backends = new Backends(installed, RuntimeFlags.ENABLED_BACKENDS.get(), this::createBackend);
+    }
+
+    /**
+     * Warns about every {@code -Dtornado.*} option that is unknown (with the closest existing one), removed,
+     * deprecated, or set under both its names; then parses every option that is set, so that a value its type
+     * does not accept is reported here rather than when the option is first read. Such a value is ignored and the
+     * option takes its default, as before options were typed, so a mistyped flag of a backend that is not even
+     * loaded does not stop TornadoVM.
+     */
+    private static void reportOptionProblems() {
+        OptionResolver resolver = OptionResolver.global();
+        OptionRegistry registry = OptionRegistry.catalog();
+        List<String> allowed = RuntimeFlags.OPTIONS_ALLOW.find().map(list -> List.of(list.split(","))).orElse(List.of());
+        for (OptionDiagnostic diagnostic : registry.diagnose(resolver.source(), allowed)) {
+            // The resolver warns about a deprecated key when it reads it; report each once.
+            resolver.reportOnce(diagnostic.key(), diagnostic.message());
+        }
+        registry.validate(resolver.source()).forEach(resolver::reportInvalid);
+    }
+
+    private TornadoAcceleratorBackend createBackend(TornadoBackendProvider provider) {
+        if (DebugFlags.FULL_DEBUG.get()) {
+            System.out.println("[INFO] TornadoVM Loading Backend: " + provider.getName());
+        }
+        return provider.createBackend(vmConfig);
     }
 
     public static TornadoCoreRuntime getTornadoRuntime() {
@@ -65,93 +84,49 @@ public final class TornadoCoreRuntime implements TornadoRuntime {
         return runtime.vmConfig;
     }
 
-    private TornadoAcceleratorBackend[] loadBackends() {
-        ServiceLoader<TornadoBackendProvider> loader = ServiceLoader.load(TornadoBackendProvider.class);
-        List<TornadoBackendProvider> installed = StreamSupport.stream(loader.spliterator(), false).sorted().toList();
-        List<TornadoBackendProvider> providerList = installed.stream().filter(TornadoCoreRuntime::isEnabled).toList();
-        if (providerList.isEmpty() && !installed.isEmpty()) {
-            throw new TornadoBackendNotFound("tornado.enabled.backends=" + TornadoOptions.ENABLED_BACKENDS + " selects none of the installed backends: " + installed.stream()
-                    .map(p -> p.getDevicePriority().name().toLowerCase(Locale.ROOT)).toList());
-        }
-        TornadoAcceleratorBackend[] tornadoAcceleratorBackends = new TornadoAcceleratorBackend[TornadoBackends.values().length];
-        int index = 0;
-        for (TornadoBackendProvider provider : providerList) {
-            if (TornadoOptions.FULL_DEBUG) {
-                System.out.println("[INFO] TornadoVM Loading Backend: " + provider.getName());
-            }
-            TornadoAcceleratorBackend backend = provider.createBackend(vmConfig);
-            if (backend != null) {
-                tornadoAcceleratorBackends[index] = backend;
-                index++;
-            }
-        }
-        backendCount = index;
-        return tornadoAcceleratorBackends;
-    }
-
-    private static boolean isEnabled(TornadoBackendProvider provider) {
-        String enabled = TornadoOptions.ENABLED_BACKENDS;
-        if (enabled.isBlank()) {
-            return true;
-        }
-        String name = provider.getDevicePriority().name();
-        return Arrays.stream(enabled.split(",")).map(String::trim).anyMatch(name::equalsIgnoreCase);
-    }
-
     @Override
     public <D extends TornadoBackend> int getBackendIndex(Class<D> backendClass) {
-        for (int backendIndex = 0; backendIndex < tornadoVMBackends.length; backendIndex++) {
-            if (tornadoVMBackends[backendIndex] != null && tornadoVMBackends[backendIndex].getClass() == backendClass) {
-                return backendIndex;
-            }
+        int index = backends.indexOf(backendClass);
+        if (index < 0) {
+            throw shouldNotReachHere("Could not find index for backend: " + backendClass);
         }
-        throw shouldNotReachHere("Could not find index for backend: " + backendClass);
+        return index;
     }
 
     @Override
     public boolean isProfilerEnabled() {
-        return TornadoOptions.PROFILER_LOGS_ACCUMULATE() && TornadoOptions.isProfilerEnabled();
+        return ProfilerActivation.keepsReport() && ProfilerActivation.isEnabled();
     }
 
     @Override
     public TornadoAcceleratorBackend getBackend(int index) {
-        if (index > tornadoVMBackends.length) {
-            throw new TornadoBackendNotFound("Tornado Backend Not Found");
-        }
-        return tornadoVMBackends[index];
+        return backends.get(index);
     }
 
     @Override
     public void setDefaultBackend(int index) {
-        TornadoAcceleratorBackend tmp = tornadoVMBackends[0];
-        tornadoVMBackends[0] = tornadoVMBackends[index];
-        tornadoVMBackends[index] = tmp;
+        backends.makeDefault(index);
     }
 
-    @SuppressWarnings("unchecked")
     @Override
     public <D extends TornadoBackend> D getBackend(Class<D> type) {
-        for (TornadoAcceleratorBackend backend : tornadoVMBackends) {
-            if (backend.getClass() == type) {
-                return (D) backend;
-            }
-        }
-        return null;
+        int index = backends.indexOf(type);
+        return index < 0 ? null : type.cast(backends.get(index));
     }
 
     @Override
     public TornadoVMBackendType getBackendType(int index) {
-        return tornadoVMBackends[index].getBackendType();
+        return backends.get(index).getBackendType();
     }
 
     @Override
     public int getNumBackends() {
-        return backendCount;
+        return backends.count();
     }
 
     @Override
     public TornadoXPUDevice getDefaultDevice() {
-        return (tornadoVMBackends == null || tornadoVMBackends[DEFAULT_BACKEND] == null) ? JVM : (TornadoXPUDevice) tornadoVMBackends[DEFAULT_BACKEND].getDefaultDevice();
+        return backends.count() == 0 ? JVM : (TornadoXPUDevice) backends.get(0).getDefaultDevice();
     }
 
 }

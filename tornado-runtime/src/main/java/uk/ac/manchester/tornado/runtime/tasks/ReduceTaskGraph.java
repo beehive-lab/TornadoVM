@@ -6,21 +6,18 @@
  * School of Engineering, The University of Manchester. All rights reserved.
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime.tasks;
@@ -33,13 +30,13 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
-
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
-import uk.ac.manchester.tornado.api.KernelContext;
-import uk.ac.manchester.tornado.api.tile.TileContext;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.TornadoExecutionResult;
@@ -59,7 +56,6 @@ import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceTasks;
 import uk.ac.manchester.tornado.runtime.analyzer.ReduceCodeAnalysis.REDUCE_OPERATION;
 import uk.ac.manchester.tornado.runtime.analyzer.TaskUtils;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils;
 import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.BackendSelectionContainer;
 
@@ -72,8 +68,8 @@ class ReduceTaskGraph {
     private static final int DEFAULT_GPU_WORK_GROUP = 256;
     // The device a task runs on when nothing names one (tornado.backend / tornado.device): the
     // generated reduction tasks must follow the same default as the tasks they finish.
-    private static final int DEFAULT_BACKEND_INDEX = TornadoOptions.DEFAULT_BACKEND_INDEX;
-    private static final int DEFAULT_DEVICE_INDEX = TornadoOptions.DEFAULT_DEVICE_INDEX;
+    private static final int DEFAULT_BACKEND_INDEX = RuntimeFlags.BACKEND_INDEX.get();
+    private static final int DEFAULT_DEVICE_INDEX = RuntimeFlags.DEVICE_INDEX.get();
     private static AtomicInteger counterName = new AtomicInteger(0);
     private static AtomicInteger counterSeqName = new AtomicInteger(0);
     private final List<StreamingObject> inputModeObjects;
@@ -168,13 +164,13 @@ class ReduceTaskGraph {
 
     private BackendSelectionContainer changeDriverAndDeviceIfNeeded(String taskScheduleName, String graphName, String taskName) {
         String idTaskGraph = graphName + "." + taskName;
-        boolean isDeviceDefined = MetaDataUtils.getProperty(idTaskGraph + ".device") != null;
+        Optional<String> device = TaskFlags.DEVICE.lookup(idTaskGraph);
 
-        if (isDeviceDefined) {
-            BackendSelectionContainer info = MetaDataUtils.resolveDriverDeviceIndexes(MetaDataUtils.getProperty(idTaskGraph + ".device"));
+        if (device.isPresent()) {
+            BackendSelectionContainer info = MetaDataUtils.resolveDriverDeviceIndexes(device.get());
             int backendIndex = info.backendIndex();
             int deviceNumber = info.deviceIndex();
-            TornadoRuntimeProvider.setProperty(taskScheduleName + "." + taskName + ".device", backendIndex + ":" + deviceNumber);
+            TornadoRuntimeProvider.setProperty(TaskFlags.DEVICE.taskKey(taskScheduleName + "." + taskName), backendIndex + ":" + deviceNumber);
             return info;
         }
         return null;
@@ -529,7 +525,7 @@ class ReduceTaskGraph {
                     for (REDUCE_OPERATION operation : operations) {
                         final String newTaskSequentialName = SEQUENTIAL_TASK_REDUCE_NAME + counterSeqName.get();
                         String fullName = rewrittenTaskGraph.getTaskGraphName() + "." + newTaskSequentialName;
-                        TornadoRuntimeProvider.setProperty(fullName + ".device", backendToRun + ":" + deviceToRun);
+                        TornadoRuntimeProvider.setProperty(TaskFlags.DEVICE.taskKey(fullName), backendToRun + ":" + deviceToRun);
 
                         switch (operation) {
                             case SUM -> ReduceFactory.handleAdd(newArray, rewrittenTaskGraph, sizeReduceArray, newTaskSequentialName);
@@ -590,11 +586,9 @@ class ReduceTaskGraph {
             // A lambda task's first element is the lambda (the computation); a method task has none.
             for (int i = argOffset(task); i < (taskParameters.length - 1); i++) {
                 Object parameter = taskParameters[i];
-                // TileContext is host-side only for the same reason KernelContext is: it exists
-                // to be intrinsified and is never transferred. This check is separate from the
-                // one in TornadoTaskGraph, so a graph that mixes a tile task with a reduction
-                // reaches this one instead and needs the same exemption.
-                if (parameter instanceof Number || parameter instanceof KernelContext || parameter instanceof TileContext) {
+                // The same exemptions as TornadoTaskGraph's check: a graph with a reduction reaches
+                // this one instead, and an intermediate array between its tasks need not be transferred.
+                if (TornadoTaskGraph.isArgumentIgnorable(parameter)) {
                     continue;
                 }
                 if (!rewrittenTaskGraph.getArgumentsLookup().contains(parameter)) {
@@ -630,10 +624,7 @@ class ReduceTaskGraph {
             executionPlan.withoutThreadInfo();
         }
 
-        // check parameter list
-        if (TornadoOptions.FORCE_CHECK_PARAMETERS) {
-            checkAllArgumentsPerTask();
-        }
+        checkAllArgumentsPerTask();
 
         setNeutralElement();
         if (hybridMode && !hybridInitialized) {

@@ -20,11 +20,14 @@ package uk.ac.manchester.tornado.api.types.arrays;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.internal.annotations.SegmentElementSize;
 
+import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
+
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 import java.util.Arrays;
 
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
+import static java.lang.foreign.ValueLayout.JAVA_DOUBLE;
 
 /**
  * This class represents an array of doubles stored in native memory. The double data is stored in a {@link MemorySegment}, which represents a contiguous region of off-heap memory. The class also
@@ -35,10 +38,6 @@ public final class DoubleArray extends TornadoNativeArray {
     private static final int DOUBLE_BYTES = 8;
     private TornadoMemorySegment segment;
     private long numberOfElements;
-
-    private int arrayHeaderSize;
-
-    private int baseIndex;
 
     private long segmentByteSize;
 
@@ -61,31 +60,23 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public DoubleArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        assert arrayHeaderSize >= 8;
-        baseIndex = arrayHeaderSize / DOUBLE_BYTES;
-        segmentByteSize = (long) numberOfElements * DOUBLE_BYTES + arrayHeaderSize;
-        segment = new TornadoMemorySegment(segmentByteSize, numberOfElements);
+        segmentByteSize = (long) numberOfElements * DOUBLE_BYTES;
+        segment = new TornadoMemorySegment(segmentByteSize);
     }
 
     /**
      * Constructs a new instance of the {@link DoubleArray} by wrapping an existing {@link MemorySegment} without copying its contents.
      *
      * @param existingSegment
-     *         The {@link MemorySegment} containing *both* the off-heap double *header* and *data*.
+     *         The {@link MemorySegment} holding the elements, element 0 at offset 0.
      */
     private DoubleArray(MemorySegment existingSegment) {
-        this.arrayHeaderSize = (int) TornadoNativeArray.ARRAY_HEADER;
-        this.baseIndex = arrayHeaderSize / DOUBLE_BYTES;
-
         // Calculate number of elements from segment size
-        long dataSize = existingSegment.byteSize() - arrayHeaderSize;
+        long dataSize = existingSegment.byteSize();
         this.numberOfElements = toNumElements(dataSize, DOUBLE_BYTES);
-
-        // Set up the segment and initialize header
+        // The segment holds the elements only, and is not written to
         this.segmentByteSize = existingSegment.byteSize();
         this.segment = new TornadoMemorySegment(existingSegment);
-        this.segment.getSegment().setAtIndex(JAVA_LONG, 0, numberOfElements);
     }
 
     /**
@@ -106,10 +97,9 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return A new {@link DoubleArray} instance, initialized with values of the on-heap double array.
      */
     private static DoubleArray createSegment(double[] values) {
-        DoubleArray array = new DoubleArray(values.length);
-        for (int i = 0; i < values.length; i++) {
-            array.set(i, values[i]);
-        }
+        var array = new DoubleArray(values.length);
+        // one bulk copy rather than a bounds-checked store per element
+        MemorySegment.copy(values, 0, array.getSegment(), JAVA_DOUBLE, 0, values.length);
         return array;
     }
 
@@ -145,20 +135,21 @@ public final class DoubleArray extends TornadoNativeArray {
     public static DoubleArray fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, DOUBLE_BYTES);
-        DoubleArray doubleArray = new DoubleArray(numElements);
-        MemorySegment.copy(segment, 0, doubleArray.segment.getSegment(), (long) doubleArray.baseIndex * DOUBLE_BYTES, byteSize);
+        var doubleArray = new DoubleArray(numElements);
+        MemorySegment.copy(segment, 0, doubleArray.segment.getSegment(), 0, byteSize);
         return doubleArray;
     }
 
     /**
-     * Creates a new instance of the {@link DoubleArray} class by wrapping an existing {@link MemorySegment} without copying its contents.
+     * Wraps {@code segment} without copying it or writing to it: element 0 is byte 0, and the length is the
+     * segment's size in elements. The segment must outlive the array.
      *
-     * @param segment
-     *         The {@link MemorySegment} containing *both* the off-heap double *header* and *data*.
-     * @return A new {@link DoubleArray} instance that wraps the given segment.
+     * @throws IllegalArgumentException
+     *         if the segment is not native, is not aligned to the element size, or is not a whole number of
+     *         elements
      */
-    public static DoubleArray fromSegmentShallow(MemorySegment segment) {
-        return new DoubleArray(segment);
+    public static DoubleArray wrap(MemorySegment segment) {
+        return new DoubleArray(checkWrappable(segment, DOUBLE_BYTES));
     }
 
     /**
@@ -170,7 +161,7 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public static DoubleArray fromDoubleBuffer(DoubleBuffer buffer) {
         int numElements = buffer.remaining();
-        DoubleArray doubleArray = new DoubleArray(numElements);
+        var doubleArray = new DoubleArray(numElements);
         doubleArray.getSegment().copyFrom(MemorySegment.ofBuffer(buffer));
         return doubleArray;
     }
@@ -198,9 +189,9 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public static DoubleArray concat(DoubleArray... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(DoubleArray::getSizeLong).sum());
-        DoubleArray concatArray = new DoubleArray(newSize);
+        var concatArray = new DoubleArray(newSize);
         long currentPositionBytes = 0;
-        for (DoubleArray array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -213,10 +204,9 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return A new on-heap double array, initialized with the values stored in the {@link DoubleArray} instance.
      */
     public double[] toHeapArray() {
-        double[] outputArray = new double[getSize()];
-        for (int i = 0; i < getSize(); i++) {
-            outputArray[i] = get(i);
-        }
+        var outputArray = new double[getSize()];
+        // one bulk copy rather than a bounds-checked load per element
+        MemorySegment.copy(getSegment(), JAVA_DOUBLE, 0, outputArray, 0, outputArray.length);
         return outputArray;
     }
 
@@ -229,7 +219,7 @@ public final class DoubleArray extends TornadoNativeArray {
      *         The double value to store at the specified index.
      */
     public void set(int index, double value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -241,7 +231,7 @@ public final class DoubleArray extends TornadoNativeArray {
      *         The double value to store at the specified index.
      */
     public void set(long index, double value) {
-        segment.setAtIndex(index, value, baseIndex);
+        segment.setAtIndex(index, value);
     }
 
     /**
@@ -252,7 +242,7 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return
      */
     public double get(int index) {
-        return segment.getDoubleAtIndex(index, baseIndex);
+        return segment.getDoubleAtIndex(index);
     }
 
     /**
@@ -263,7 +253,7 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return
      */
     public double get(long index) {
-        return segment.getDoubleAtIndex(index, baseIndex);
+        return segment.getDoubleAtIndex(index);
     }
 
     /**
@@ -286,8 +276,11 @@ public final class DoubleArray extends TornadoNativeArray {
      *         The double value to initialize the {@link DoubleArray} instance with.
      */
     public void init(double value) {
-        for (long i = 0; i < numberOfElements; i++) {
-            segment.setAtIndex(i, value, baseIndex);
+        if (Double.doubleToRawLongBits(value) == 0L) {
+            segment.fill(numberOfElements, DOUBLE_BYTES, (byte) 0);
+        } else if (numberOfElements > 0) {
+            segment.setAtIndex(0L, value);
+            segment.replicateFirstElement(numberOfElements, DOUBLE_BYTES);
         }
     }
 
@@ -296,14 +289,66 @@ public final class DoubleArray extends TornadoNativeArray {
      *
      * @return
      */
+    /**
+     * Constructs a {@link DoubleArray} that is a device view: no host memory is allocated, and the
+     * array stands for a device allocation somebody else owns, bound later with
+     * {@code bindDeviceBuffer}.
+     */
+    private DoubleArray(DeviceViewBinding binding) {
+        this.numberOfElements = binding.capacityElements();
+        this.segmentByteSize = 0;
+        this.segment = null;
+        markAsDeviceView(binding);
+    }
+
+    /**
+     * Creates a device-only view that can address up to {@code capacityElements} elements of
+     * foreign device memory. Unlike {@code new DoubleArray(n)} this allocates nothing, on the host or
+     * on the device, and element {@code i} is at
+     * {@code i * 8} bytes from the start of the binding. Bind a device buffer with
+     * {@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#bindDeviceBuffer} before
+     * executing a plan that uses it. Host accessors are not available on a view, and the buffer
+     * stays the caller's to free. {@link DeviceViewBinding} states the contract in full.
+     *
+     * @param capacityElements
+     *         the largest number of elements any binding of this view may hold.
+     * @return A detached {@link DoubleArray} device view.
+     */
+    public static DoubleArray deviceView(long capacityElements) {
+        return new DoubleArray(new DeviceViewBinding(checkNumElements(capacityElements), DOUBLE_BYTES));
+    }
+
+    /**
+     * Creates a device-only view. See {@link #deviceView(long)}.
+     */
+    public static DoubleArray deviceView(int capacityElements) {
+        return deviceView((long) capacityElements);
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(long)} for code written against the CUDA-only API. The
+     * view can only be bound to a CUDA device address; a view for another backend comes from
+     * {@link #deviceView(long)}.
+     */
+    public static DoubleArray cudaDeviceView(long capacityElements) {
+        return new DoubleArray(new CUDADeviceViewBinding(checkNumElements(capacityElements), DOUBLE_BYTES));
+    }
+
+    /**
+     * Compatibility form of {@link #deviceView(int)}. See {@link #cudaDeviceView(long)}.
+     */
+    public static DoubleArray cudaDeviceView(int capacityElements) {
+        return cudaDeviceView((long) capacityElements);
+    }
+
     @Override
     public int getSize() {
-        return toIntSize(numberOfElements);
+        return toIntSize(getSizeLong());
     }
 
     @Override
     public long getSizeLong() {
-        return numberOfElements;
+        return isDeviceView() ? deviceViewBinding().logicalLength() : numberOfElements;
     }
 
     /**
@@ -313,37 +358,18 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     @Override
     public MemorySegment getSegment() {
-        return segment.getSegment().asSlice(TornadoNativeArray.ARRAY_HEADER);
-    }
-
-    /**
-     * Returns the underlying {@link MemorySegment} of the {@link DoubleArray} instance, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the {@link DoubleArray} instance.
-     */
-    @Override
-    public MemorySegment getSegmentWithHeader() {
+        checkNotDeviceView("getSegment()");
         return segment.getSegment();
     }
 
     /**
-     * Returns the total number of bytes that the {@link MemorySegment}, associated with the {@link DoubleArray} instance, occupies.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    @Override
-    public long getNumBytesOfSegmentWithHeader() {
-        return segmentByteSize;
-    }
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link DoubleArray} instance, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment} that is associated with the {@link DoubleArray} instance.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
     @Override
     public long getNumBytesOfSegment() {
-        return segmentByteSize - TornadoNativeArray.ARRAY_HEADER;
+        return isDeviceView() ? getSizeLong() * DOUBLE_BYTES : segmentByteSize;
     }
 
     /**
@@ -369,10 +395,10 @@ public final class DoubleArray extends TornadoNativeArray {
             throw new IllegalArgumentException("Slice out of bounds");
         }
 
-        long sliceOffsetInBytes = TornadoNativeArray.ARRAY_HEADER + (long) offset * DOUBLE_BYTES;
+        long sliceOffsetInBytes = (long) offset * DOUBLE_BYTES;
         long sliceByteLength = (long) length * DOUBLE_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        DoubleArray slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 }

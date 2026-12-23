@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2013-2020, 2024, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime.tasks;
@@ -41,6 +38,12 @@ public class DataObjectState implements ObjectState {
     private record CachedDeviceState(TornadoXPUDevice device, XPUDeviceBufferState state) {
     }
 
+    /**
+     * Whether the object's device buffers are locked (kept for reuse) on every device: the state of
+     * a device that has none yet starts locked, so locking needs no list of the devices.
+     */
+    private volatile boolean lockedOnEveryDevice;
+
     public DataObjectState() {
         deviceStates = new ConcurrentHashMap<>();
     }
@@ -55,14 +58,28 @@ public class DataObjectState implements ObjectState {
         if (cached != null && cached.device() == device) {
             return cached.state();
         }
-        final XPUDeviceBufferState deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> new XPUDeviceBufferState());
+        final XPUDeviceBufferState deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> {
+            XPUDeviceBufferState state = new XPUDeviceBufferState();
+            state.setLockBuffer(lockedOnEveryDevice);
+            return state;
+        });
         cachedDeviceState = new CachedDeviceState((TornadoXPUDevice) device, deviceState);
         return deviceState;
+    }
+
+    /**
+     * Locks the object's buffer on every device, those it has a state for and those it will: the
+     * runtime is then free to reuse the device space between executions.
+     */
+    public void lockOnEveryDevice() {
+        lockedOnEveryDevice = true;
+        deviceStates.values().forEach(state -> state.setLockBuffer(true));
     }
 
     @Override
     public DataObjectState clone() {
         DataObjectState dataObjectState = new DataObjectState();
+        dataObjectState.lockedOnEveryDevice = lockedOnEveryDevice;
         dataObjectState.deviceStates = new ConcurrentHashMap<>();
         deviceStates.keySet().forEach(device -> {
             XPUDeviceBufferState xpuDeviceBufferState = deviceStates.get(device).createSnapshot();
@@ -74,6 +91,7 @@ public class DataObjectState implements ObjectState {
     @Override
     public void clear() {
         deviceStates.clear();
+        lockedOnEveryDevice = false;
         cachedDeviceState = null;
     }
 

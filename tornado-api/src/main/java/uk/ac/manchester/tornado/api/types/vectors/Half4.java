@@ -91,7 +91,7 @@ public final class Half4 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static HalfFloat dot(Half4 a, Half4 b) {
-        final Half4 m = mult(a, b);
+        final var m = mult(a, b);
         return HalfFloat.add(HalfFloat.add(m.getX(), m.getY()), HalfFloat.add(m.getZ(), m.getW()));
     }
 
@@ -180,7 +180,7 @@ public final class Half4 implements TornadoVectorsInterface<ShortBuffer> {
      * @return {@link Float3}
      */
     public Half4 duplicate() {
-        final Half4 vector = new Half4();
+        final var vector = new Half4();
         vector.set(this);
         return vector;
     }

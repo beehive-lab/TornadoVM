@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.opt;
@@ -60,17 +57,32 @@ public final class GlobalValueNumbering implements Pass {
             ordinal.put(param, ordinal.size());
         }
         boolean changed = false;
-        record Frame(Block block, Map<Key, Inst> scope) {
+        // One table for the dominator-tree walk: a block's keys are removed when its subtree is done,
+        // instead of each block copying its parent's table.
+        var scope = new HashMap<Key, Inst>();
+        final class Frame {
+            final Block block;
+            final List<Key> added = new ArrayList<>();
+            boolean entered;
+
+            Frame(Block block) {
+                this.block = block;
+            }
         }
         var stack = new ArrayDeque<Frame>();
-        stack.push(new Frame(function.entry(), new HashMap<>()));
+        stack.push(new Frame(function.entry()));
         while (!stack.isEmpty()) {
-            var frame = stack.pop();
-            var scope = new HashMap<>(frame.scope());
-            for (var arg : frame.block().args()) {
+            var frame = stack.peek();
+            if (frame.entered) {
+                stack.pop();
+                frame.added.forEach(scope::remove);
+                continue;
+            }
+            frame.entered = true;
+            for (var arg : frame.block.args()) {
                 ordinal.putIfAbsent(arg, ordinal.size());
             }
-            for (var inst : List.copyOf(frame.block().insts())) {
+            for (var inst : List.copyOf(frame.block.insts())) {
                 if (inst.producesValue() && inst.opcode().isPure()) {
                     var key = key(inst, ordinal);
                     var existing = scope.get(key);
@@ -81,12 +93,13 @@ public final class GlobalValueNumbering implements Pass {
                         continue;
                     }
                     scope.put(key, inst);
+                    frame.added.add(key);
                 }
                 ordinal.putIfAbsent(inst, ordinal.size());
             }
-            var children = new ArrayList<>(tree.children(frame.block()));
+            var children = new ArrayList<>(tree.children(frame.block));
             for (int i = children.size() - 1; i >= 0; i--) {
-                stack.push(new Frame(children.get(i), scope));
+                stack.push(new Frame(children.get(i)));
             }
         }
         return changed;

@@ -102,7 +102,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     private Float4 loadFromArray(final FloatArray array, int index) {
-        final Float4 result = new Float4();
+        final var result = new Float4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -135,7 +135,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public ImageFloat4 duplicate() {
-        ImageFloat4 matrix = new ImageFloat4(X, Y);
+        var matrix = new ImageFloat4(X, Y);
         matrix.set(this);
         return matrix;
     }
@@ -147,7 +147,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
 
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
@@ -160,7 +160,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
 
     @Override
     public String toString() {
-        String result = String.format("ImageFloat4 <%d x %d>", X, Y);
+        var result = String.format("ImageFloat4 <%d x %d>", X, Y);
         if (X <= 8 && Y <= 8) {
             result += "\n" + toString(FloatOps.FMT_4);
         }
@@ -168,7 +168,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float4 mean() {
-        Float4 result = new Float4();
+        var result = new Float4();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
                 result = Float4.add(result, get(col, row));
@@ -179,7 +179,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float4 min() {
-        Float4 result = new Float4(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
+        var result = new Float4(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -190,7 +190,7 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float4 max() {
-        Float4 result = new Float4(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
+        var result = new Float4(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -201,11 +201,11 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float4 stdDev() {
-        final Float4 mean = mean();
-        Float4 varience = new Float4();
+        final var mean = mean();
+        var varience = new Float4();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                Float4 v = Float4.sub(mean, get(col, row));
+                var v = Float4.sub(mean, get(col, row));
                 v = Float4.mult(v, v);
                 v = Float4.div(v, X);
                 varience = Float4.add(v, varience);
@@ -240,18 +240,8 @@ public final class ImageFloat4 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

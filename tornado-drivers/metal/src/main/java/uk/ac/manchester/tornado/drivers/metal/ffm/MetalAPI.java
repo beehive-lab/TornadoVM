@@ -5,19 +5,18 @@
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.drivers.metal.ffm;
 
@@ -53,6 +52,8 @@ public final class MetalAPI {
     public static final long MTL_RESOURCE_STORAGE_MODE_SHARED = 0L;
     /** {@code MTLResourceStorageModePrivate}, GPU-only, needing a blit to reach. */
     public static final long MTL_RESOURCE_STORAGE_MODE_PRIVATE = 2L << 4;
+    /** {@code MTLStorageModePrivate}, what {@link #bufferStorageMode} answers for a GPU-only buffer. */
+    public static final long MTL_STORAGE_MODE_PRIVATE = 2L;
 
     /** {@code MTLPipelineOptionArgumentInfo}, the reflection bit for pipeline creation. */
     public static final long MTL_PIPELINE_OPTION_ARGUMENT_INFO = 1L;
@@ -189,6 +190,15 @@ public final class MetalAPI {
     }
 
     /**
+     * {@code -[MTLDevice newBufferWithBytesNoCopy:length:options:deallocator:]} with no deallocator:
+     * the buffer is the caller's memory, which must be page-aligned, a whole number of pages long,
+     * and outlive the buffer. Owned by the caller; returns 0 when Metal refuses the memory.
+     */
+    public static long newBufferWithBytesNoCopy(long device, long pointer, long length, long options) {
+        return ObjCRuntime.send(device, "newBufferWithBytesNoCopy:length:options:deallocator:", pointer, length, options, 0L);
+    }
+
+    /**
      * {@code -[MTLDevice newBufferWithBytes:length:options:]}: Metal copies the bytes, so the
      * source segment does not have to outlive the call.
      */
@@ -203,16 +213,27 @@ public final class MetalAPI {
 
     /**
      * {@code -[MTLBuffer contents]}: the CPU-visible address of a shared-storage buffer, which is
-     * how a transfer becomes a plain memory copy rather than a blit. Returns 0 for a private
-     * buffer, where it is not addressable from the CPU at all.
+     * how a transfer becomes a plain memory copy rather than a blit. The answer for a private buffer
+     * means nothing: it can be non-zero, and the CPU still may not use it. Ask
+     * {@link #bufferStorageMode} rather than testing this value.
      */
     public static long bufferContents(long buffer) {
         return ObjCRuntime.send(buffer, "contents");
     }
 
+    /** {@code -[MTLBuffer storageMode]}. */
+    public static long bufferStorageMode(long buffer) {
+        return ObjCRuntime.send(buffer, "storageMode");
+    }
+
     /** {@code -[MTLBuffer length]}. */
     public static long bufferLength(long buffer) {
         return ObjCRuntime.send(buffer, "length");
+    }
+
+    /** {@code -[MTLBuffer device]}. */
+    public static long bufferDevice(long buffer) {
+        return ObjCRuntime.send(buffer, "device");
     }
 
     /* ---- Libraries, functions, pipelines ---- */

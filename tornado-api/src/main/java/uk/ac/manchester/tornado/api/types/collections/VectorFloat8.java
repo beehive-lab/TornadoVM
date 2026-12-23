@@ -87,7 +87,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
     }
 
     private Float8 loadFromArray(final FloatArray array, int index) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         result.setS0(array.get(index));
         result.setS1(array.get(index + 1));
         result.setS2(array.get(index + 2));
@@ -132,7 +132,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
      * @param values
      */
     public void set(FloatArray values) {
-        VectorFloat8 vector = new VectorFloat8(values);
+        var vector = new VectorFloat8(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -150,7 +150,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
      * @return
      */
     public VectorFloat8 duplicate() {
-        VectorFloat8 vector = new VectorFloat8(numElements);
+        var vector = new VectorFloat8(numElements);
         vector.set(this);
         return vector;
     }
@@ -159,7 +159,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorFloat8 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -167,7 +167,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float8 sum() {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -175,7 +175,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float8 min() {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int i = 0; i < numElements; i++) {
             result = Float8.min(result, get(i));
         }
@@ -183,7 +183,7 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float8 max() {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int i = 0; i < numElements; i++) {
             result = Float8.max(result, get(i));
         }
@@ -223,17 +223,8 @@ public final class VectorFloat8 implements TornadoCollectionInterface<FloatBuffe
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

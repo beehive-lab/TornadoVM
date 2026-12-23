@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.metal;
@@ -31,6 +28,7 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalAPI;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalTornadoDevice;
@@ -140,7 +138,36 @@ public class Metal {
         if (parameters.length != accesses.length) {
             throw new TornadoRuntimeException("[ERROR] Accesses and objects array should match in size");
         }
+        if (!hasDeviceView(parameters)) {
+            launchAndReadBack(executionContextId, tornadoDevice, metalCode, taskMeta, accesses, parameters);
+            return;
+        }
 
+        // Reading back a device view does nothing, so nothing below waits for the kernel on its behalf.
+        // The interpreter finishes its executions the same way.
+        try {
+            launchAndReadBack(executionContextId, tornadoDevice, metalCode, taskMeta, accesses, parameters);
+        } catch (RuntimeException | Error failure) {
+            try {
+                tornadoDevice.finishDeviceViewWork(executionContextId);
+            } catch (RuntimeException | Error cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
+        tornadoDevice.finishDeviceViewWork(executionContextId);
+    }
+
+    private static boolean hasDeviceView(Object... parameters) {
+        for (Object parameter : parameters) {
+            if (parameter instanceof TornadoNativeArray array && array.isDeviceView()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void launchAndReadBack(Long executionContextId, MetalTornadoDevice tornadoDevice, MetalInstalledCode metalCode, TaskDataContext taskMeta, Access[] accesses, Object... parameters) {
         // Copy-in variables
         ArrayList<XPUDeviceBufferState> states = new ArrayList<>();
         for (int i = 0; i < accesses.length; i++) {
@@ -176,7 +203,7 @@ public class Metal {
 
         // Pass arguments to the call callWrapper
         for (int i = 0; i < numArgs; i++) {
-            callWrapper.addCallArgument(states.get(i).getXPUBuffer().toBuffer(), true);
+            callWrapper.addCallArgument(states.get(i).getXPUBuffer().kernelArgument(), true);
         }
 
         // Run the code

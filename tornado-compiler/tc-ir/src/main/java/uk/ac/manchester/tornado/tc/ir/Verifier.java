@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.ir;
@@ -296,6 +293,9 @@ public final class Verifier {
                         // A local array: its element type where the allocation is in sight (through an
                         // inlined helper's parameter the access gives the type).
                         allocaElement(ops.get(0)).ifPresent(e -> resultIs(inst, result.equals(e) || packs(result, e), "the local array element type " + e.text()));
+                    } else if (ops.get(0).type() instanceof PointerType(var space) && space == AddressSpace.CONSTANT) {
+                        // A constant table (tc.table) passed to an inlined helper: read like a local array.
+                        resultIs(inst, !(result instanceof Type.VoidType), "a value type");
                     } else {
                         operandIs(inst, 0, false, "an array");
                     }
@@ -309,6 +309,8 @@ public final class Verifier {
                     } else if (isLocalPointer(ops.get(0).type())) {
                         // As for array.load.
                         allocaElement(ops.get(0)).ifPresent(e -> operandIs(inst, 2, ops.get(2).type().equals(e) || packs(ops.get(2).type(), e), "the local array element type " + e.text()));
+                    } else if (ops.get(0).type() instanceof PointerType(var space) && space == AddressSpace.CONSTANT) {
+                        error(inst, "TC-E2114", "store into a constant table");
                     } else {
                         operandIs(inst, 0, false, "an array");
                     }
@@ -338,6 +340,13 @@ public final class Verifier {
                 if (count(inst, 2)) {
                     operandIs(inst, 0, ops.get(0).type() instanceof PointerType, "a pointer");
                     operandIs(inst, 1, isIndex(ops.get(1).type()), "an i32 or i64 byte offset");
+                    resultIs(inst, result.equals(ops.get(0).type()), "the pointer type " + ops.get(0).type().text());
+                }
+            }
+            case Opcode.PointerIndex(var element) -> {
+                if (count(inst, 2)) {
+                    operandIs(inst, 0, ops.get(0).type() instanceof PointerType, "a pointer");
+                    operandIs(inst, 1, isIndex(ops.get(1).type()), "an i32 or i64 element index");
                     resultIs(inst, result.equals(ops.get(0).type()), "the pointer type " + ops.get(0).type().text());
                 }
             }

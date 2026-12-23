@@ -12,7 +12,7 @@ financial applications, computational photography, natural language processing a
 2. Can I use TornadoVM in a commercial application?
 ---------------------------------------------------
 
-Absolutely yes! TornadoVM employs several licenses as shown `here <https://github.com/beehive-lab/TornadoVM#licenses-per-module>`__. The **Tornado-API** module that your application links against is **Apache 2.0**, and hence it can be freely used in any application. The runtime and drivers are **GPLv2 with Classpath Exception** (the same license as OpenJDK itself), which does not impose copyleft obligations on your application.
+Absolutely yes! TornadoVM is licensed under the `Apache License, Version 2.0 <https://github.com/beehive-lab/TornadoVM#license>`__ — the API, runtime, compiler and drivers alike — so it can be freely used in any application.
 
 3. How can I use it?
 --------------------
@@ -27,8 +27,8 @@ You can be running a TornadoVM example on a GPU in three commands:
    # 2. Verify devices
    $ tornado --devices
 
-   # 3. Run an example
-   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-5.0.0-jdk21.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+   # 3. Run an example (SDKs up to 8.3.0 ship the jar in share/java/tornado)
+   $ java @$TORNADOVM_HOME/tornado-argfile -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.1.jar uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 
 See :ref:`installation` for all install options (SDKMAN!, the official downloads page, Maven Central, or Docker images), or :ref:`build-from-source` if you want to build TornadoVM yourself.
 
@@ -40,6 +40,13 @@ TornadoVM currently supports:
 -  JDK 21 (e.g. OpenJDK 21, Red Hat Mandrel 21, Amazon Corretto 21, Azul Zulu JDK 21), via the ``jdk21`` build profile.
 -  JDK 22 and newer, including JDK 27, via the single ``jdk22plus`` build profile. TornadoVM no longer depends on JVMCI, so this SDK is built once and runs on any JDK from 22 upwards rather than being tied to one release.
 -  Any JDK 21 distribution, GraalVM included, with the ``jdk21`` build profile.
+-  Eclipse OpenJ9 (IBM Semeru Runtimes) 25, with the ``jdk22plus`` build profile. The unit tests pass on
+   CUDA and OpenCL as on HotSpot, and kernels run at the same speed. Two differences to know about:
+   OpenJ9's JIT is slower at per-element ``MemorySegment`` access, which TornadoVM's off-heap types
+   (``FloatArray``, ``VectorFloat4``, ...) use when host code reads or writes them one element at a time,
+   so prefer the bulk operations (``init``, ``fromArray``, ``toHeapArray``) there. HotSpot-only
+   ``-XX:`` options such as ``-XX:AOTCache`` are ignored by OpenJ9; use ``-Xshareclasses`` for faster
+   start-up instead.
 
 Windows
 ~~~~~~~~~~
@@ -67,7 +74,7 @@ e.g. Python, R, Ruby, Javascript, Node.js, use TornadoVM <= 5.2.0).
 5. Is TornadoVM a Domain Specific Language (DSL)?
 --------------------------------------------------------------
 
-No, TornadoVM is not a DSL. It compiles a subset of Java code to OpenCL C, NVIDIA CUDA C, and Apple Metal.
+No, TornadoVM is not a DSL. It compiles a subset of Java code to OpenCL C, NVIDIA CUDA C, AMD HIP C++, and Apple Metal.
 
 To express parallelism, TornadoVM offers three APIs: the :ref:`Loop Parallel API <loop-parallel-api>` (``@Parallel`` and ``@Reduce`` annotations), the lower-level :ref:`KernelContext API <kernel-context-api>` (``KernelContext``, for explicit control over thread IDs, local memory and barriers), and the :ref:`TileContext API <tile-context-api>` (``TileContext``, NVIDIA CUDA backend only, where a tile of a tensor rather than a thread is the unit of work). In addition, TornadoVM offers an API to:
 
@@ -90,7 +97,7 @@ With **Dynamic Reconfiguration** opted into (see :ref:`dynamic_reconfiguration`)
 ----------------------------------------------
 
 No. Currently, TornadoVM supports multiple compiler backends and therefore, it is able to generate OpenCL C, CUDA C
-(compiled to PTX via NVRTC), and Metal code depending on the hardware configuration.
+(compiled to PTX via NVRTC), HIP C++ (compiled with hipRTC), and Metal code depending on the hardware configuration.
 
 9. Why is it called a VM?
 --------------------------
@@ -106,7 +113,7 @@ You can find more information here: `https://dl.acm.org/doi/10.1145/3313808.3313
 --------------------------------------
 
 TornadoVM runs on a standard JDK as a set of Java modules and uses no JDK-internal interfaces.
-At run time its own compiler, TC, reads the bytecode of the task methods and generates OpenCL C, NVIDIA CUDA C and Apple Metal source, which the device driver compiles.
+At run time its own compiler, TC, reads the bytecode of the task methods and generates OpenCL C, NVIDIA CUDA C, AMD HIP C++ and Apple Metal source, which the device driver compiles.
 
 11.  How do I know which parts of my application are suitable for acceleration?
 -------------------------------------------------------------------------------

@@ -4,36 +4,36 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.metal;
 
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoMetalPlatformException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandQueueProperties;
 import uk.ac.manchester.tornado.drivers.metal.exceptions.MetalException;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class MetalContext implements MetalContextInterface {
 
@@ -131,11 +131,11 @@ public class MetalContext implements MetalContextInterface {
 
     public long getProperties() {
         long properties = 0;
-        if (TornadoOptions.ENABLE_METAL_PROFILING) {
+        if (MetalFlags.PROFILING.get()) {
             properties |= MetalCommandQueueProperties.METAL_QUEUE_PROFILING_ENABLE;
         }
 
-        if (TornadoOptions.ENABLE_OOO_EXECUTION) {
+        if (RuntimeFlags.OUT_OF_ORDER_EXECUTION.get()) {
             properties |= MetalCommandQueueProperties.METAL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE;
         }
         return properties;
@@ -158,13 +158,13 @@ public class MetalContext implements MetalContextInterface {
     }
 
     /**
-     * {@code strictFloatingPoint}: fast math off whatever {@code tornado.metal.fastmath} says. Without
+     * {@code strictFloatingPoint}: fast math off whatever {@code tornado.metal.fast.math} says. Without
      * options Metal compiles with its own default, which has fast math on.
      */
     public MetalProgram createProgramWithSource(byte[] source, long[] lengths, MetalDeviceContext deviceContext, boolean strictFloatingPoint) {
         MetalProgram program = null;
 
-        int compileFlags = strictFloatingPoint ? METAL_COMPILE_STRICT : TornadoOptions.METAL_FAST_MATH ? METAL_COMPILE_FAST_MATH : 0;
+        int compileFlags = strictFloatingPoint ? METAL_COMPILE_STRICT : MetalFlags.FAST_MATH.get() ? METAL_COMPILE_FAST_MATH : 0;
         try {
             program = new MetalProgram(metalCreateProgramWithSource(contextID, source, lengths, compileFlags), deviceContext);
         } catch (MetalException e) {
@@ -203,18 +203,12 @@ public class MetalContext implements MetalContextInterface {
 
     public void cleanup() {
 
-        if (TornadoOptions.DUMP_EVENTS) {
-            for (MetalDeviceContext deviceContext : deviceContexts) {
-                deviceContext.dumpEvents();
-            }
-        }
-
         try {
             long t1 = System.nanoTime();
             metalReleaseContext(contextID);
             long t2 = System.nanoTime();
 
-            if (TornadoOptions.FULL_DEBUG) {
+            if (DebugFlags.FULL_DEBUG.get()) {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (MetalException e) {
@@ -250,6 +244,13 @@ public class MetalContext implements MetalContextInterface {
             logger.error(e.getMessage());
         }
         return null;
+    }
+
+    /** Maps the caller's host memory as a Metal buffer without copying it; the memory stays the caller's. */
+    public long mapOnUnifiedMemory(MemorySegment segment) {
+        long buffer = MetalObjects.mapOnUnifiedMemory(contextID, segment);
+        logger.info("unified memory mapped %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(segment.byteSize(), false), buffer);
+        return buffer;
     }
 
     public void releaseBuffer(long bufferId) {

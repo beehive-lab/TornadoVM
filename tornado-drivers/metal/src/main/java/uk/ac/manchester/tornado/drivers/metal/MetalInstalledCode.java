@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.metal;
@@ -26,26 +23,26 @@ package uk.ac.manchester.tornado.drivers.metal;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.isBoxedPrimitive;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
 import java.nio.ByteBuffer;
 
-import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
-import uk.ac.manchester.tornado.api.profiler.ProfilerType;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalByteBuffer;
+import uk.ac.manchester.tornado.drivers.metal.mm.MetalExternalDeviceBuffer.BorrowedBufferArgument;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalKernelStackFrame;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalTornadoDevice;
 import uk.ac.manchester.tornado.drivers.metal.scheduler.MetalAppleGPUScheduler;
 import uk.ac.manchester.tornado.drivers.metal.scheduler.MetalKernelScheduler;
 import uk.ac.manchester.tornado.drivers.metal.scheduler.MetalScheduler;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class MetalInstalledCode implements TornadoInstalledCode {
@@ -82,7 +79,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
         buffer.order(deviceContext.getByteOrder());
         this.isSPIRVBinary = isSPIRVBinary;
         // If native reflection is enabled and debugging requested, print argument info
-        if (kernel != null && TornadoOptions.FULL_DEBUG) {
+        if (kernel != null && DebugFlags.FULL_DEBUG.get()) {
             try {
                 int argc = kernel.getArgCount();
                 logger.debug("kernel reflection: %s args=%d", kernel.getName(), argc);
@@ -106,6 +103,19 @@ public class MetalInstalledCode implements TornadoInstalledCode {
 
     public MetalProgram getProgram() {
         return program;
+    }
+
+    /** See {@link TornadoInstalledCode#getLengthArguments()}. */
+    private int[] lengthArguments = new int[0];
+
+    @Override
+    public int[] getLengthArguments() {
+        return lengthArguments;
+    }
+
+    @Override
+    public void setLengthArguments(int[] positions) {
+        this.lengthArguments = positions.clone();
     }
 
     @Override
@@ -138,7 +148,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
         int index = 0;
 
         // If native reflection is available, print/reflection info in debug mode
-        if (kernel != null && TornadoOptions.FULL_DEBUG) {
+        if (kernel != null && DebugFlags.FULL_DEBUG.get()) {
             try {
                 int argCount = kernel.getArgCount();
                 logger.debug("Native kernel reflection: kernel=%s reflectedArgs=%d", kernel.getName(), argCount);
@@ -148,7 +158,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
         }
 
         // kernel context
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             try {
                 int argCount = (kernel != null) ? kernel.getArgCount() : 0;
                 logger.info("[Metal-reflection] kernel=%s argCount=%d", (kernel != null ? kernel.getName() : "null"), argCount);
@@ -282,8 +292,13 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             // cannot distinguish them. Calling setArgRef on a scalar value crashes with
             // objc_retain on a garbage pointer.
             if (arg.isReferenceType()) {
-                // Device buffer: arg value is a Long containing the native MTLBuffer pointer.
-                kernel.setArgRef(nativeArgIndex, (Long) arg.getValue());
+                // Device buffer: arg value is a Long containing the native MTLBuffer pointer, or the
+                // pointer and the offset to bind it at when the buffer is borrowed.
+                if (arg.getValue() instanceof BorrowedBufferArgument borrowed) {
+                    kernel.setBorrowedArgRef(nativeArgIndex, borrowed.buffer(), borrowed.byteOffset());
+                } else {
+                    kernel.setArgRef(nativeArgIndex, (Long) arg.getValue());
+                }
             } else if (isBoxedPrimitive(arg.getValue()) || arg.getValue().getClass().isPrimitive()) {
                 buffer.clear();
                 PrimitiveSerialiser.put(buffer, arg.getValue());
@@ -305,7 +320,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
     public int submitWithEvents(long executionPlanId, final MetalKernelStackFrame kernelArgs, final XPUBuffer atomicSpace, final TaskDataContext meta, final int[] events, long batchThreads) {
         guarantee(kernel != null, "kernel is null");
 
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.info("kernel submitted: id=0x%x, method = %s, device =%s", kernel.getMetalKernelID(), kernel.getName(), deviceContext.getDevice().getDeviceName());
         }
 
@@ -360,18 +375,8 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             // Ahead Of Time kernel execution
             task = deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, meta.getGlobalWork(), meta.getLocalWork(), null);
         }
-        if (TornadoOptions.isProfilerEnabled()) {
-            Event tornadoKernelEvent = deviceContext.resolveEvent(executionPlanId, task);
-            tornadoKernelEvent.waitForEvents(executionPlanId);
-            long timer = meta.getProfiler().getTimer(ProfilerType.TOTAL_KERNEL_TIME);
-            // Register globalTime
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_KERNEL_TIME, timer + tornadoKernelEvent.getElapsedTime());
-            // Register the time for the task
-            meta.getProfiler().setTaskTimer(ProfilerType.TASK_KERNEL_TIME, meta.getId(), tornadoKernelEvent.getElapsedTime());
-            // Register the dispatch time of the kernel
-            long dispatchValue = meta.getProfiler().getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            dispatchValue += tornadoKernelEvent.getDriverDispatchTime();
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME, dispatchValue);
+        if (ProfilerActivation.isEnabled()) {
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, task));
         }
         return task;
     }
@@ -396,7 +401,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
 
     private void submitWithoutEvents(long executionPlanId, final MetalKernelStackFrame metalKernelStackFrame, final XPUBuffer atomicSpace, final TaskDataContext meta, long batchThreads) {
         checkKernelNotNull();
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.info("kernel submitted: id=0x%x, method = %s, device =%s", kernel.getMetalKernelID(), kernel.getName(), deviceContext.getDevice().getDeviceName());
         }
 

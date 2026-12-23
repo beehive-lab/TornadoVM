@@ -12,8 +12,8 @@
     <packaging>pom</packaging>
     <licenses>
         <license>
-            <name>GNU General Public License, Version 2</name>
-            <url>https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html</url>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
             <distribution>repo</distribution>
         </license>
     </licenses>
@@ -49,9 +49,16 @@
             </activation>
             <modules>
                 <module>cuda</module>
-                <module>cudnn-jni</module>
-                <module>cudf-jni</module>
-                <module>cutlass-jni</module>
+            </modules>
+        </profile>
+
+        <profile>
+            <id>hip-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <modules>
+                <module>hip</module>
             </modules>
         </profile>
     </profiles>

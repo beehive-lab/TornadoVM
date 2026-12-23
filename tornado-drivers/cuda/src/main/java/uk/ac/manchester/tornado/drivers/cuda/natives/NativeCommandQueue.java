@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2025, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda.natives;
@@ -37,17 +34,21 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Device-to-device copy of the payload, skipping the TornadoVM segment header. Returns the
-     * destination pointer on success, or the failing {@code CUresult}.
+     * Device-to-device copy of the source elements from element {@code offset} on into the destination,
+     * clamped to what both buffers hold. Returns the destination pointer on success, or the failing
+     * {@code CUresult}.
      */
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
+        long sourceOffset = offset * sizeDataType;
+        long bytes = Math.min(sizeDest, sizeSource - sourceOffset);
+        if (bytes <= 0) {
+            return destDevicePtr;
+        }
         CUDAHandles.Queue queue = CUDAHandles.resolve(commandQueuePtr, CUDAHandles.Queue.class);
-        long headerBytes = headerSize * sizeDataType;
-        long payloadBytes = Math.max(sizeDest - headerBytes, 0);
         if (queue != null) {
             CUDADriverAPI.cuCtxSetCurrent(queue.context());
         }
-        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr + headerBytes, srcDevicePtr + (offset * sizeDataType) + headerBytes, payloadBytes);
+        int result = CUDADriverAPI.cuMemcpyDtoD(destDevicePtr, srcDevicePtr + sourceOffset, bytes);
         if (result != CUDADriverAPI.CUDA_SUCCESS) {
             return result;
         }

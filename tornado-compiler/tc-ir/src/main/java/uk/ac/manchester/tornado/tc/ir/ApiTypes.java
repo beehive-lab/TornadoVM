@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.ir;
@@ -37,13 +34,30 @@ public final class ApiTypes {
     public static final Type.ObjectType TILE = new Type.ObjectType(API + "tile.Tile");
     public static final Type.ObjectType TENSOR_VIEW = new Type.ObjectType(API + "tile.TensorView");
     public static final Type.ObjectType PARTITION_VIEW = new Type.ObjectType(API + "tile.PartitionView");
+    /**
+     * The results of a MathDx tile routine with several results ({@code TileResults}): a C++ value
+     * declared with {@code auto}, read by {@code tile.lib.get}. Not itself a tile, so tile typing leaves it alone.
+     */
+    public static final Type.ObjectType TILE_RESULTS = new Type.ObjectType(API + "tile.TileResults");
     /** An Apple simdgroup matrix fragment: a value of the dialect's own type (MSL simdgroup_float8x8). */
     public static final Type.ObjectType MATRIX_8X8_FLOAT = new Type.ObjectType(API + "types.matrix.Matrix8x8Float");
     /** The half-precision fragment (MSL simdgroup_half8x8). */
     public static final Type.ObjectType MATRIX_8X8_HALF = new Type.ObjectType(API + "types.matrix.Matrix8x8Half");
+    /** A matrix fragment's A operand (KernelContext fragment* methods): a register value whose layout the dialect chooses. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_A = new Type.ObjectType(API + "types.matrix.MatrixFragmentA");
+    /** A matrix fragment's B operand. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_B = new Type.ObjectType(API + "types.matrix.MatrixFragmentB");
+    /** A matrix fragment accumulator. */
+    public static final Type.ObjectType MATRIX_FRAGMENT_ACC = new Type.ObjectType(API + "types.matrix.MatrixFragmentAcc");
+
+    /** Whether {@code type} is one of the matrix-fragment types. */
+    public static boolean isMatrixFragment(Type type) {
+        return type.equals(MATRIX_FRAGMENT_A) || type.equals(MATRIX_FRAGMENT_B) || type.equals(MATRIX_FRAGMENT_ACC);
+    }
+
     /** Object types that stay values on the device (the dialect names their type), not Java objects. */
     public static boolean isDeviceValue(Type type) {
-        return type.equals(MATRIX_8X8_FLOAT) || type.equals(MATRIX_8X8_HALF);
+        return type.equals(MATRIX_8X8_FLOAT) || type.equals(MATRIX_8X8_HALF) || isMatrixFragment(type) || type.equals(TILE_RESULTS);
     }
 
     public static final Type.ObjectType DEVICE_KERNEL = new Type.ObjectType(API + "DeviceKernel");

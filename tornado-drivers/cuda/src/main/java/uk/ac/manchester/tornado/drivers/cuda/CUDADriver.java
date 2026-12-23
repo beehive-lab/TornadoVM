@@ -4,26 +4,21 @@
  *
  * Copyright (c) 2013-2020, 2023 APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda;
-
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -38,9 +33,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDATornadoDevice;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualDeviceDescriptor;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualJSONParser;
-import uk.ac.manchester.tornado.drivers.cuda.virtual.VirtualCUDAPlatform;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -48,12 +40,6 @@ import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class CUDADriver {
-
-    /**
-     * CUDA exposes a single (driver) platform, addressed by this fixed handle: the OpenCL clone
-     * enumerates one platform and then asks it for its devices.
-     */
-    public static final long CUDA_PLATFORM_HANDLE = 0x1L;
 
     private static boolean initialised = false;
 
@@ -67,57 +53,43 @@ public class CUDADriver {
     public static final int CUDA_SUCCESS = 0;
 
     static {
-        if (VIRTUAL_DEVICE_ENABLED) {
-            initializeVirtualPlatform();
-        } else {
-            // Initialize physical platform. The backend talks to libcuda and NVRTC directly through
-            // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
-            // present is the NVIDIA driver itself.
-            if (!CUDADriverAPI.isAvailable()) {
-                throw new TornadoRuntimeException("[ERROR] CUDA driver library (libcuda) not found");
-            }
-
-            try {
-                initialise();
-            } catch (final TornadoRuntimeException e) {
-                throw new TornadoRuntimeException("[ERROR] Initialization of the CUDADriver platform is not correct");
-            }
-
-            // add a shutdown hook to free-up all CUDADriver resources on VM exit
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                Thread.currentThread().setName("CUDADriver-Cleanup-Thread");
-                CUDADriver.cleanup();
-            }));
+        // The backend talks to libcuda and NVRTC directly through
+        // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
+        // present is the NVIDIA driver itself.
+        if (!CUDADriverAPI.isAvailable()) {
+            throw new TornadoRuntimeException("[ERROR] CUDA driver library (libcuda) not found");
         }
+
+        try {
+            initialise();
+        } catch (final TornadoRuntimeException e) {
+            throw new TornadoRuntimeException("[ERROR] Initialization of the CUDADriver platform is not correct");
+        }
+
+        // add a shutdown hook to free-up all CUDADriver resources on VM exit
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread.currentThread().setName("CUDADriver-Cleanup-Thread");
+            CUDADriver.cleanup();
+        }));
+
     }
 
-    /**
-     * Initialises the CUDA Driver API. The OpenCL clone calls this to install an error callback;
-     * CUDA has no such callback, so this is where {@code cuInit} runs instead.
-     */
-    static boolean registerCallback() {
+    private static boolean initialiseDriverAPI() {
         return CUDADriverAPI.isAvailable() && CUDADriverAPI.cuInit(0) == CUDADriverAPI.CUDA_SUCCESS;
     }
 
-    static int clGetPlatformCount() {
-        if (!registerCallback()) {
-            return 0;
+    /** The driver has no notion of a platform: all its devices together form one. */
+    private static boolean hasDevices() {
+        if (!initialiseDriverAPI()) {
+            return false;
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = FFMSupport.allocateInt(arena);
             if (CUDADriverAPI.cuDeviceGetCount(count) != CUDADriverAPI.CUDA_SUCCESS) {
-                return 0;
+                return false;
             }
-            return count.get(FFMSupport.C_INT, 0) > 0 ? 1 : 0;
+            return count.get(FFMSupport.C_INT, 0) > 0;
         }
-    }
-
-    static int clGetPlatformIDs(long[] platformIds) {
-        if (platformIds.length == 0) {
-            return 0;
-        }
-        platformIds[0] = CUDA_PLATFORM_HANDLE;
-        return 1;
     }
 
     public static void cleanup() {
@@ -134,29 +106,12 @@ public class CUDADriver {
         return platforms.size();
     }
 
-    private static void initializeVirtualPlatform() {
-        if (!initialised) {
-            VirtualDeviceDescriptor info = VirtualJSONParser.getDeviceDescriptor();
-
-            VirtualCUDAPlatform platform = new VirtualCUDAPlatform(info);
-            platforms.add(platform);
-
-            initialised = true;
-        }
-    }
-
     public static void initialise() {
         if (!initialised) {
             try {
-                int numPlatforms = clGetPlatformCount();
-                long[] platformPointers = new long[numPlatforms];
-                clGetPlatformIDs(platformPointers);
-
-                for (int i = 0; i < platformPointers.length; i++) {
-                    CUDAPlatform platform = new CUDAPlatform(i, platformPointers[i]);
-                    platforms.add(platform);
+                if (hasDevices()) {
+                    platforms.add(new CUDAPlatform(0));
                 }
-
                 initialised = true;
             } catch (final Exception e) {
                 throw new TornadoRuntimeException("[ERROR] Problem with CUDADriver bindings");

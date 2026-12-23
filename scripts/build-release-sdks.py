@@ -43,10 +43,13 @@ filename.
 SDKs built per platform (jdk21 + jdk22plus profiles x backend, via sdkman
 Temurin or an explicit --jdk21-home/--jdk22plus-home override):
   - macOS   : opencl, metal
-  - Linux   : opencl, cuda, full
+  - Linux   : opencl, cuda
+  - Linux aarch64 : cuda
   - Windows : opencl, cuda   (--jdk21-home/--jdk22plus-home required)
+  - Linux HIP (--hip) : hip  (needs ROCm, so it runs on its own amd-builder machine)
 
-"full" means opencl+cuda combined into a single archive.
+No combined "full" (opencl+cuda) SDK is released: its name suggested every
+backend, HIP included. BACKEND=opencl,cuda still builds one by hand.
 
 A profile whose JDK home can't be resolved (not installed via sdkman, or an
 invalid --jdkXX-home) is skipped with a warning rather than aborting the
@@ -62,6 +65,9 @@ match the build JDK gpu-ci-platform.yml already pins for reproducibility
 Usage:
   python3 scripts/build-release-sdks.py --version v4.0.0
   python3 scripts/build-release-sdks.py --version v4.0.0 --output-dir /path/to/output
+
+  # HIP SDKs only, on a Linux machine with ROCm (ROCM_PATH set):
+  python3 scripts/build-release-sdks.py --version v4.0.0 --hip
 
   # Windows (JDK paths required up front for both profiles):
   python scripts\\build-release-sdks.py --version v4.0.0 ^
@@ -236,7 +242,11 @@ def resolve_jdk_home(profile, build_major, override):
 # Backends to build per platform.  Each entry becomes BACKEND=<value> in make.
 # On macOS/Linux the Makefile target is:  make sdk BACKEND=<value>
 # On Windows it is:  nmake /f Makefile.mak sdk BACKEND=<value>
-# opencl+cuda is labelled "full" automatically by bin/compile.
+# opencl+cuda would be labelled "full" by bin/compile; it is no longer released.
+# A "<platform>-<arch>" key (arch as in the output dir name) overrides the
+# per-platform entry for that architecture only. A "<platform>-hip" key is used
+# instead of both when --hip is given: the HIP SDKs need ROCm, so they are built
+# on a separate machine (the amd-builder runner) and never with the others.
 BUILDS = {
     "macos": [
         "opencl",
@@ -245,7 +255,12 @@ BUILDS = {
     "linux": [
         "opencl",
         "cuda",
-        "opencl,cuda",
+    ],
+    "linux-aarch64": [
+        "cuda",
+    ],
+    "linux-hip": [
+        "hip",
     ],
     "windows": [
         "opencl",
@@ -467,9 +482,25 @@ def patch_worktree_fix_pyinstaller(worktree_path):
     ok("Patched worktree config_utils.py to fix PyInstaller dist-path check.")
 
 
+def _native_shim_dir(tree, module):
+    """
+    Relative path of a native shim module (e.g. "cutlass-jni") in a source tree.
+
+    The shims moved from tornado-drivers/ to tornado-native-libs/; a worktree checked out from an
+    older tag still has them under tornado-drivers/. Returns the layout found in `tree`, or the
+    current one if neither exists.
+    """
+    for parent in ("tornado-native-libs", "tornado-drivers"):
+        rel = os.path.join(parent, module)
+        if os.path.isdir(os.path.join(tree, rel)):
+            return rel
+    return os.path.join("tornado-native-libs", module)
+
+
 def patch_worktree_fix_cutlass(worktree_path):
     """
-    Patch tornado-drivers/cutlass-jni/src/main/cpp/CMakeLists.txt in the
+    Patch tornado-native-libs/cutlass-jni/src/main/cpp/CMakeLists.txt (tornado-drivers/cutlass-jni
+    on older tags) in the
     worktree so its CUTLASS fetch uses git sparse-checkout instead of a plain
     FetchContent git clone.
 
@@ -500,7 +531,7 @@ def patch_worktree_fix_cutlass(worktree_path):
     touch the repository or the published tag itself.
     """
     cmake_path = os.path.join(
-        worktree_path, "tornado-drivers", "cutlass-jni", "src", "main", "cpp", "CMakeLists.txt"
+        worktree_path, _native_shim_dir(worktree_path, "cutlass-jni"), "src", "main", "cpp", "CMakeLists.txt"
     )
     if not os.path.isfile(cmake_path):
         warn("cutlass-jni/CMakeLists.txt not found in worktree — cannot patch CUTLASS fetch.")
@@ -560,6 +591,79 @@ set(cutlass_SOURCE_DIR "${CUTLASS_SOURCE_DIR}")
     with open(cmake_path, "w", encoding="utf-8") as f:
         f.write(src)
     ok("Patched worktree cutlass-jni/CMakeLists.txt to sparse-checkout CUTLASS (avoids Windows MAX_PATH).")
+
+
+# Native shims that include <stdlib.h> and so, built on glibc >= 2.38, reference __isoc23_strtol.
+_GLIBC_COMPAT_SHIMS = {
+    "cudnn-jni": "tornado-cudnn",
+    "cudf-jni": "tornado-cudf",
+}
+
+
+def patch_worktree_glibc_compat(worktree_path, repo_root):
+    """
+    Add glibc_compat.cpp to the cuDNN and cuDF shims in a worktree whose tag predates it.
+
+    Built on glibc 2.38 or newer, the shims reference __isoc23_strtol and friends, so the SDK fails
+    to load on Ubuntu 22.04 and RHEL 9 (and build-release-sdks.yml's glibc floor check fails the
+    release). glibc_compat.cpp defines those symbols in the shim itself. v8.0.0 and earlier tags do
+    not have it, and published tags are immutable, so as with the CUTLASS patch above the file is
+    copied from this checkout into the throw-away worktree and appended to each shim's target.
+    A tag that already has the file is left alone.
+    """
+    for module, target in _GLIBC_COMPAT_SHIMS.items():
+        # The worktree's tag and this checkout may keep the shims in different directories.
+        cpp_dir = os.path.join(worktree_path, _native_shim_dir(worktree_path, module), "src", "main", "cpp")
+        cmake_path = os.path.join(cpp_dir, "CMakeLists.txt")
+        compat_dst = os.path.join(cpp_dir, "source", "glibc_compat.cpp")
+        if not os.path.isfile(cmake_path):
+            continue
+        if os.path.isfile(compat_dst):
+            continue
+        compat_rel = os.path.join(_native_shim_dir(repo_root, module), "src", "main", "cpp", "source", "glibc_compat.cpp")
+        compat_src = os.path.join(repo_root, compat_rel)
+        if not os.path.isfile(compat_src):
+            warn(f"{compat_rel} not found in {repo_root} — cannot patch {module}; "
+                 f"its shim may need a newer glibc than the release floor.")
+            continue
+        shutil.copy2(compat_src, compat_dst)
+        # Appended at the end: the shim's CMakeLists returns early when its library is missing,
+        # in which case the target does not exist and nothing is added.
+        with open(cmake_path, "a", encoding="utf-8") as f:
+            f.write(f"\nif(TARGET {target} AND CMAKE_SYSTEM_NAME STREQUAL \"Linux\")\n"
+                    f"    target_sources({target} PRIVATE source/glibc_compat.cpp)\n"
+                    f"endif()\n")
+        ok(f"Patched worktree {module} to build glibc_compat.cpp into lib{target}.so.")
+
+
+def patch_worktree_fix_jvm_equivalence_test(worktree_path):
+    """
+    Patch JvmEquivalenceTest.java in the worktree so it finds its test kernels on Windows.
+
+    The v8.3.1 test turns a relative file path into a class name by replacing '/' only. Windows
+    paths use a backslash, so no class loads, the test compares 0 kernels and fails, and Maven stops
+    the SDK build. This replaces File.separatorChar instead. Tags without the test, or with
+    the fix, are left alone.
+    """
+    test_path = os.path.join(
+        worktree_path, "tornado-compiler", "tc-runtime", "src", "test", "java", "uk", "ac", "manchester",
+        "tornado", "tc", "runtime", "JvmEquivalenceTest.java"
+    )
+    if not os.path.isfile(test_path):
+        return
+
+    # newline="" keeps the checkout's line endings.
+    with open(test_path, "r", encoding="utf-8", newline="") as f:
+        src = f.read()
+
+    old = """classes.relativize(f).toString().replace(".class", "").replace('/', '.')"""
+    new = """classes.relativize(f).toString().replace(".class", "").replace(java.io.File.separatorChar, '.')"""
+    if old not in src:
+        return
+
+    with open(test_path, "w", encoding="utf-8", newline="") as f:
+        f.write(src.replace(old, new))
+    ok("Patched worktree JvmEquivalenceTest.java to load its test kernels on Windows.")
 
 
 def patch_worktree_skip_executables(worktree_path):
@@ -819,7 +923,7 @@ def validate_sdk(archive_path, jdk_home, skip_windows_executables=False, test_hy
 
         # Locate the examples JAR (name includes version, e.g. tornado-examples-4.0.0.jar)
         examples_jars = glob.glob(
-            os.path.join(tornado_home, "share", "java", "tornado", "tornado-examples-*.jar")
+            os.path.join(tornado_home, "share", "java", "tornado-misc", "tornado-examples-*.jar")
         )
         if not examples_jars:
             warn(f"  tornado-examples JAR not found in {basename} — skipping")
@@ -913,7 +1017,7 @@ def validate_sdk(archive_path, jdk_home, skip_windows_executables=False, test_hy
         if tornado_test_cmd is not None:
             for test_class in (
                 "uk.ac.manchester.tornado.unittests.cublas.TestCuBlas",
-                "uk.ac.manchester.tornado.unittests.cudnn.TestCuDnn",
+                "uk.ac.manchester.tornado.unittests.dnn.TestCuDnn",
                 "uk.ac.manchester.tornado.unittests.cufft.TestCuFft",
             ):
                 checks.append(
@@ -1033,6 +1137,14 @@ def parse_args():
             "the tornado.exe smoke checks."
         ),
     )
+    parser.add_argument(
+        "--hip",
+        action="store_true",
+        help=(
+            "Build only the HIP SDKs (BUILDS['<platform>-hip']) instead of the "
+            "platform's usual ones. Needs ROCm on the build machine (ROCM_PATH)."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -1117,7 +1229,15 @@ def main():
         error("No JDK homes could be resolved. Nothing to build.")
         sys.exit(1)
 
-    backends_for_platform = BUILDS[current_platform]
+    if args.hip:
+        hip_key = f"{current_platform}-hip"
+        if hip_key not in BUILDS:
+            error(f"--hip: no HIP SDKs are built on {current_platform}.")
+            sys.exit(1)
+        backends_for_platform = BUILDS[hip_key]
+    else:
+        backends_for_platform = BUILDS.get(f"{current_platform}-{arch}", BUILDS[current_platform])
+    info(f"Backends : {', '.join(backends_for_platform)}")
     results = []  # list of (label, success)
 
     repo_root = os.getcwd()
@@ -1132,9 +1252,13 @@ def main():
 
         if current_platform == "windows":
             patch_worktree_fix_cutlass(worktree_path)
+            patch_worktree_fix_jvm_equivalence_test(worktree_path)
 
         if skip_win_exe:
             patch_worktree_skip_executables(worktree_path)
+
+        if current_platform == "linux":
+            patch_worktree_glibc_compat(worktree_path, repo_root)
 
         # None if --jdk21-home wasn't resolved, e.g. a jdk22plus-only run.
         jdk21_home = dict(validated).get("jdk21")

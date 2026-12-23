@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.lower;
@@ -45,8 +42,9 @@ public final class S {
 
     /**
      * One structured kernel or device function. {@code elementTypes} gives, for pointer variables that
-     * are only used to access elements of one type (array data pointers), that element type, so
-     * emitters can declare them typed and print {@code a_data[i]}.
+     * are only used to access elements of one type (array parameters of a kernel, and array
+     * references decoded from fields), that element type, so emitters can declare them typed and
+     * print {@code a_data[i]}.
      */
     public record Kernel(Function source, List<Var> params, List<Var> locals, List<Alloca> allocas, List<Stmt> body, java.util.Map<Var, Type> elementTypes) {
     }
@@ -129,8 +127,15 @@ public final class S {
     public record If(Expr condition, List<Stmt> thenBody, List<Stmt> elseBody) implements Stmt {
     }
 
-    /** An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. */
-    public record Loop(String label, List<Stmt> body) implements Stmt {
+    /**
+     * An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. {@code unroll}:
+     * the loop has a constant trip count and the target compiler should unroll it fully.
+     */
+    public record Loop(String label, List<Stmt> body, boolean unroll) implements Stmt {
+
+        public Loop(String label, List<Stmt> body) {
+            this(label, body, false);
+        }
     }
 
     /** A block whose end is the target of {@link Break}s with its label. */

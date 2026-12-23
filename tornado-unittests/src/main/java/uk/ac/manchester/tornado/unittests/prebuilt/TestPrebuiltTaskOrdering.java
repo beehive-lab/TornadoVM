@@ -34,10 +34,9 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
-import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -59,25 +58,15 @@ public class TestPrebuiltTaskOrdering extends TornadoTestBase {
 
     private static TornadoDevice defaultDevice;
     private static TornadoVMBackendType backendType;
-    private static boolean coops;
 
     @BeforeAll
     public static void init() {
         backendType = TornadoRuntimeProvider.getTornadoRuntime().getBackendType(0);
         defaultDevice = TornadoRuntimeProvider.getTornadoRuntime().getBackend(0).getDevice(0);
-        coops = TornadoNativeArray.ARRAY_HEADER == 16;
     }
 
     private static String addKernelPath() {
-        String basePath = System.getenv("TORNADOVM_HOME") + "/examples/generated/";
-        String fileStem = coops ? "add" : "add_uncompressed";
-        String extension = switch (backendType) {
-            case OPENCL -> ".cl";
-            case METAL -> ".metal";
-            case CUDA -> ".cu";
-            default -> throw new TornadoRuntimeException("Backend not supported");
-        };
-        return basePath + fileStem + extension;
+        return PrebuiltKernels.path("add", backendType);
     }
 
     /** Writes into a buffer the prebuilt kernel does not read. */

@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.stream.IntStream;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -38,10 +37,9 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
-import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -53,15 +51,8 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * </code>
  */
 public class PrebuiltTests extends TornadoTestBase {
-    private static final String TORNADOVM_HOME = "TORNADOVM_HOME";
-    private static boolean coops;
     private TornadoDevice defaultDevice;
     private TornadoVMBackendType backendType;
-
-    @BeforeAll
-    public static void init() {
-        coops = TornadoNativeArray.ARRAY_HEADER == 16;
-    }
 
     /**
      * Resolves the device and backend after {@link TornadoTestBase#before()} has applied
@@ -75,28 +66,7 @@ public class PrebuiltTests extends TornadoTestBase {
     }
 
     private String getPrebuiltKernelPath(String kernelName) {
-        String basePath = System.getenv(TORNADOVM_HOME) + "/examples/generated/";
-        String fileStem = coops ? kernelName : kernelName + "_uncompressed";
-
-        String extension = switch (backendType) {
-            case OPENCL -> ".cl";
-            case METAL  -> ".metal";
-            case CUDA   -> ".cu";
-            default     -> throw new TornadoRuntimeException("Backend not supported");
-        };
-
-        return basePath + fileStem + extension;
-    }
-
-    private String getPrebuiltKernelPath(String kernelName, String extension) {
-        String sdkPath = System.getenv(TORNADOVM_HOME);
-        String basePath = sdkPath + "/examples/generated/";
-        String fileStem = coops ? kernelName : kernelName + "_uncompressed";
-
-        // Ensure the extension starts with a dot
-        String finalExtension = extension.startsWith(".") ? extension : "." + extension;
-
-        return basePath + fileStem + finalExtension;
+        return PrebuiltKernels.path(kernelName, backendType);
     }
 
     @Test
@@ -153,6 +123,7 @@ public class PrebuiltTests extends TornadoTestBase {
     public void testPrebuiltDynamicParallelism() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.HIP, "HIP kernels cannot launch kernels");
 
         final int numElements = 1024;
         IntArray a = new IntArray(numElements);
@@ -230,6 +201,5 @@ public class PrebuiltTests extends TornadoTestBase {
         }
 
     }
-
 
 }

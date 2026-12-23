@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import install_python_modules as tornadoReq
 tornadoReq.check_python_dependencies()
@@ -173,14 +174,37 @@ def verify_jdk_matches_java_home(jdk):
     print("[OK]")
 
 
+def provision_maven(attempts=3, delay_seconds=10):
+    """
+    Makes the Maven wrapper download its Maven distribution, if it is not there yet. The wrapper itself does not
+    retry, so without this one failed download ends the build.
+    """
+    command = [get_mvn_command(), "-v"]
+    environment = dict(os.environ)
+    for attempt in range(1, attempts + 1):
+        if subprocess.run(command, stdout=subprocess.DEVNULL, env=environment, shell=is_win_or_bat()).returncode == 0:
+            return
+        if attempt < attempts:
+            print(f"[WARNING] The Maven wrapper failed (attempt {attempt} of {attempts}); retrying in {delay_seconds} s", flush=True)
+            time.sleep(delay_seconds)
+            delay_seconds *= 3
+            # by default the wrapper hides why a download failed
+            environment["MVNW_VERBOSE"] = "true"
+    print(f"[ERROR] The Maven wrapper failed {attempts} times: see its messages above. It needs to download Maven from the "
+          "URL in .mvn/wrapper/maven-wrapper.properties, or from the repository in MVNW_REPOURL.")
+    sys.exit(-1)
+
+
 def maven_cleanup():
     mvn_cmd = get_mvn_command()
-    print("mvnw -Popencl-backend,cuda-backend clean")
+    print("mvnw -Popencl-backend,cuda-backend,hip-backend clean")
 
-    subprocess.run(
-        [mvn_cmd, "-Popencl-backend,cuda-backend", "clean"],
-        stdout=subprocess.PIPE, shell=is_win_or_bat()
+    result = subprocess.run(
+        [mvn_cmd, "-Popencl-backend,cuda-backend,hip-backend", "clean"],
+        stdout=subprocess.PIPE, shell=is_win_or_bat(), universal_newlines=True
     )
+    if result.returncode != 0:
+        print(f"{result.stdout}\n[WARNING] 'mvnw clean' failed with exit code {result.returncode}; the build continues with the old files")
 
 
 def process_backends_as_mvn_profiles(selected_backends):
@@ -290,21 +314,28 @@ def build_tornadovm(args, backend_profiles):
         process.append("install")
         print(' '.join(process))
 
+        # The HIP backend's native kernels (ck-hip) are well over a hundred CK translation units;
+        # the CMake builds Maven starts are serial unless told otherwise. One job per physical
+        # core (psutil, when installed, tells them from logical CPUs): each unit is compiled for
+        # several GPU targets and is memory-hungry.
+        if "hip" in backend_list and "CMAKE_BUILD_PARALLEL_LEVEL" not in os.environ:
+            try:
+                import psutil
+
+                cores = psutil.cpu_count(logical=False)
+            except ImportError:
+                cores = None
+            os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = os.environ.get("MAX_JOBS") or str(cores or os.cpu_count() or 1)
+
         result = subprocess.run(
             process,
             check=True,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
             shell=is_win_or_bat(),
         )
 
-        if result.returncode == 0:
-            print("Maven build succeeded")
-        else:
-            print("Maven clean failed. Error output:")
-            print(result.stderr)
+        print("Maven build succeeded")
     except subprocess.CalledProcessError as e:
-        print(f"Error running 'mvn clean': {e}")
+        print(f"[ERROR] The Maven build failed with exit code {e.returncode}; the cause is in the output above. Command: {' '.join(process)}")
         sys.exit(-1)
 
     return result
@@ -366,6 +397,34 @@ export PATH="$TORNADOVM_HOME/bin:$PATH"
         print(f"   [Unix-env]: {setvars_sh_path}")
 
 
+def check_runtime_module_path(tornado_home):
+    """
+    Fails the build when share/java/tornado, the module path of every TornadoVM application, holds
+    the test or example modules or JUnit: those belong in share/java/tornado-misc (see
+    tornado-assembly/assembly.xml).
+
+    A module there is resolved in every application. tornado.unittests, for example, provides a
+    TornadoLibraryProvider, so service binding pulled it, JUnit and jdk.incubator.vector into every run.
+
+    Args:
+        tornado_home (str): The SDK directory (TORNADOVM_HOME).
+    """
+    runtime_dir = os.path.join(tornado_home, "share", "java", "tornado")
+    if not os.path.isdir(runtime_dir):
+        return
+    # The test and example modules and JUnit's jars. A runtime dependency stays in share/java/tornado.
+    test_only = ("tornado-unittests-", "tornado-examples-", "junit-", "opentest4j-", "apiguardian-", "jspecify-")
+    misplaced = sorted(
+        jar for jar in os.listdir(runtime_dir)
+        if jar.endswith(".jar") and jar.startswith(test_only))
+    if misplaced:
+        print(f"[ERROR] {runtime_dir} is the runtime module path and must not hold test or example jars.")
+        print("[ERROR] Move these jars to share/java/tornado-misc in tornado-assembly/assembly.xml:")
+        for jar in misplaced:
+            print(f"[ERROR]   {jar}")
+        sys.exit(-1)
+
+
 def post_installation_actions(backend_profiles, mvn_build_result, args):
     """
     Performs post-installation actions.
@@ -386,6 +445,7 @@ def post_installation_actions(backend_profiles, mvn_build_result, args):
         # Create tornado.backend file in the extracted SDK
         # Maven filtering should handle this, but as a fallback (especially on Windows), ensure it exists
         tornado_home = os.environ.get('TORNADOVM_HOME')
+        check_runtime_module_path(tornado_home)
         backend_file_path = os.path.join(f"{tornado_home}", "etc", "tornado.backend")
         os.makedirs(os.path.dirname(backend_file_path), exist_ok=True)
         with open(backend_file_path, "w") as backend_file:
@@ -428,7 +488,7 @@ def parse_args():
     parser.add_argument(
         "--jdk", help="JDK profile (jdk21, jdk22plus)"
     )
-    parser.add_argument("--backend", help="e.g., opencl,cuda,metal")
+    parser.add_argument("--backend", help="e.g., opencl,cuda,metal,hip")
     parser.add_argument(
         "--mvn_single_threaded",
         action="store_true",
@@ -621,6 +681,25 @@ def package_sdk_archives():
         warn(f"To generate the tornado-argfile, run: tornado --generate-argfile")
     print()
 
+    # Top-level SDK subdirectories that hold runtime state rather than build output: "var" is
+    # TornadoVM's own cache (e.g. var/cuda-codecache, populated the moment any program or test
+    # runs against this SDK). Packaging it is wrong even when it works -- it makes the archive
+    # depend on whatever happened to run locally -- and it is also a source of exactly the crash
+    # this guards against: a test run left cache files being written or evicted concurrently with
+    # packaging, and tarfile's recursive walk stats every file it lists before deciding whether to
+    # keep it, so one that disappears between the two raises FileNotFoundError and aborts the
+    # whole build. Skipping the directory outright avoids the race instead of just tolerating it.
+    RUNTIME_STATE_DIRS = {"var"}
+
+    def exclude_runtime_state(tarinfo):
+        # filter() runs on a directory's own TarInfo before tarfile recurses into it (see
+        # tarfile.TarFile.add), so returning None here for "sdk_name/var" skips listing and
+        # stat-ing its contents entirely, rather than merely omitting them after the fact.
+        parts = Path(tarinfo.name).parts
+        if len(parts) >= 2 and parts[1] in RUNTIME_STATE_DIRS:
+            return None
+        return tarinfo
+
     # Change to the dist directory to create archives with correct structure
     original_dir = os.getcwd()
     os.chdir(dist_dir)
@@ -634,7 +713,7 @@ def package_sdk_archives():
         tar_filename = f"{outer_dir_name}.tar.gz"
         with tarfile.open(tar_filename, "w:gz") as tar:
             # Add from outer_dir/sdk_name, archive as sdk_name/
-            tar.add(os.path.join(outer_dir_name, sdk_name), arcname=sdk_name)
+            tar.add(os.path.join(outer_dir_name, sdk_name), arcname=sdk_name, filter=exclude_runtime_state)
         ok(f"Created {tar_filename}")
 
         # ZIP
@@ -642,6 +721,10 @@ def package_sdk_archives():
         with zipfile.ZipFile(zip_filename, 'w', zipfile.ZIP_DEFLATED) as zipf:
             sdk_dir_to_archive = os.path.join(outer_dir_name, sdk_name)
             for root, dirs, files in os.walk(sdk_dir_to_archive):
+                if root == sdk_dir_to_archive:
+                    # Prune before os.walk descends, so these subtrees are never listed or
+                    # stat-ed at all -- same reasoning as exclude_runtime_state above.
+                    dirs[:] = [d for d in dirs if d not in RUNTIME_STATE_DIRS]
                 for file in files:
                     file_path = os.path.join(root, file)
                     # Calculate relative path from outer_dir_name/sdk_name to archive as sdk_name/
@@ -661,9 +744,14 @@ def package_sdk_archives():
 
 
 def main():
+    # when the output is not a terminal, keep the messages in order with those of the commands that run in between
+    sys.stdout.reconfigure(line_buffering=True)
+
     args = parse_args()
 
     verify_jdk_matches_java_home(args.jdk)
+
+    provision_maven()
 
     maven_cleanup()
 

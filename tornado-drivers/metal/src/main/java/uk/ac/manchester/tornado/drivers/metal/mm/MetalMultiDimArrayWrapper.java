@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * School of Engineering, The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.metal.mm;
@@ -31,24 +28,26 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class MetalMultiDimArrayWrapper<T, E> extends MetalArrayWrapper<T> {
+public class MetalMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<MetalDeviceContext, ? extends MetalArrayWrapper<E>> innerWrapperFactory;
-    private final MetalLongArrayWrapper tableWrapper;
+    private final Function<MetalDeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private MetalArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final MetalDeviceContext deviceContext;
     private Access access;
 
-    public MetalMultiDimArrayWrapper(MetalDeviceContext device, Function<MetalDeviceContext, ? extends MetalArrayWrapper<E>> factory, long batchSize, Access access) {
+    public MetalMultiDimArrayWrapper(MetalDeviceContext device, Function<MetalDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
         super(device, JavaKind.Object, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new MetalLongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -72,7 +71,7 @@ public class MetalMultiDimArrayWrapper<T, E> extends MetalArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new MetalArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }

@@ -5,22 +5,23 @@
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.drivers.cuda.ffm;
 
+import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import java.io.File;
 import java.lang.foreign.Arena;
@@ -28,6 +29,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -278,6 +280,12 @@ public final class CUDACompiler {
     }
 
     /**
+     * CUDA 12.0 as NVRTC encodes it (major * 1000 + minor): the first NVRTC that knows the CDP2 launch
+     * streams (cudaStreamTailLaunch, cudaStreamFireAndForget) that device launches use.
+     */
+    public static final int CDP2_VERSION_MIN = 12000;
+
+    /**
      * Whether the source launches a kernel from device code. The CUDA backend emits a device-side
      * launch as a triple-chevron call, which appears nowhere else in generated code; checking the
      * source rather than a compiler flag also covers hand-written (pre-built) CUDA C.
@@ -372,9 +380,9 @@ public final class CUDACompiler {
      * first toolkit root that has it. {@code null} when there is none.
      */
     static String deviceRuntimeLibrary() {
-        String override = System.getProperty("tornado.cuda.devrt.path");
-        if (override != null && !override.isBlank()) {
-            return new File(override).isFile() ? override : null;
+        Optional<String> override = CudaFlags.DEVICE_RUNTIME_PATH.find().filter(path -> !path.isBlank());
+        if (override.isPresent()) {
+            return new File(override.get()).isFile() ? override.get() : null;
         }
         String[] subdirectories = { "lib64", "lib", "lib" + File.separator + "x64", "targets" + File.separator + "x86_64-linux" + File.separator + "lib",
                 "targets" + File.separator + "sbsa-linux" + File.separator + "lib", "lib" + File.separator + "x86_64-linux-gnu", "lib" + File.separator + "aarch64-linux-gnu" };
@@ -395,28 +403,27 @@ public final class CUDACompiler {
     private static final Map<Long, Long> PENDING_LAUNCH_COUNT = new ConcurrentHashMap<>();
 
     /**
-     * Applies {@code -Dtornado.cuda.dp.pendingLaunchCount} to the context before the first module
+     * Applies {@code -Dtornado.cuda.dp.pending.launch.count} to the context before the first module
      * that launches kernels from the device is loaded, unless a plan already set the limit with
      * {@code withCUDAPendingLaunchCount}. Left unset, the driver default applies.
      */
     private static void applyPendingLaunchLimit(CUDAHandles.Program program) {
-        String value = System.getProperty("tornado.cuda.dp.pendingLaunchCount");
-        if (value == null || value.isBlank() || program.context == 0 || PENDING_LAUNCH_COUNT.containsKey(program.context)) {
+        if (program.context == 0 || PENDING_LAUNCH_COUNT.containsKey(program.context)) {
             return;
         }
-        long count;
+        Optional<Long> count;
         try {
-            count = Long.parseLong(value.trim());
-        } catch (NumberFormatException e) {
-            System.out.println(LOG_PREFIX + "WARNING: ignoring -Dtornado.cuda.dp.pendingLaunchCount=" + value + ": not a number.");
+            count = CudaFlags.PENDING_LAUNCH_COUNT.find();
+        } catch (InvalidOptionValueException e) {
+            System.out.println(LOG_PREFIX + "WARNING: " + e.getMessage() + "; ignoring it.");
             return;
         }
-        setLimit(program.context, count);
+        count.ifPresent(limit -> setLimit(program.context, limit));
     }
 
     /**
      * Sets {@code CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT} on a context, as requested by a plan.
-     * Takes precedence over {@code -Dtornado.cuda.dp.pendingLaunchCount}; the driver is only called
+     * Takes precedence over {@code -Dtornado.cuda.dp.pending.launch.count}; the driver is only called
      * when the value changes.
      *
      * @param contextHandle

@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.opencl.enums;
@@ -45,15 +42,21 @@ public enum OCLDeviceType {
         return value;
     }
 
+    /**
+     * The type of a device from its {@code CL_DEVICE_TYPE}, a bitfield. A device may set several bits:
+     * Oclgrind, the OpenCL simulator, reports {@code GPU | ACCELERATOR | CPU | DEFAULT}, and some drivers
+     * add {@code DEFAULT} to the device they prefer. Such a device takes its most specific bit (GPU, then
+     * accelerator, CPU, custom, default) instead of {@link #Unknown}, which made the runtime drop it.
+     */
     public static OCLDeviceType toDeviceType(final long v) {
-        return switch ((int) v) {
-            case 1 -> OCLDeviceType.CL_DEVICE_TYPE_DEFAULT;
-            case 1 << 1 -> OCLDeviceType.CL_DEVICE_TYPE_CPU;
-            case 1 << 2 -> OCLDeviceType.CL_DEVICE_TYPE_GPU;
-            case 1 << 3 -> OCLDeviceType.CL_DEVICE_TYPE_ACCELERATOR;
-            case 1 << 4 -> OCLDeviceType.CL_DEVICE_TYPE_CUSTOM;
-            case 0xFFFFFFFF -> OCLDeviceType.CL_DEVICE_TYPE_ALL;
-            default -> OCLDeviceType.Unknown;
-        };
+        if ((v & 0xFFFFFFFFL) == 0xFFFFFFFFL) {
+            return OCLDeviceType.CL_DEVICE_TYPE_ALL;
+        }
+        for (var type : new OCLDeviceType[] { CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_ACCELERATOR, CL_DEVICE_TYPE_CPU, CL_DEVICE_TYPE_CUSTOM, CL_DEVICE_TYPE_DEFAULT }) {
+            if ((v & type.value) != 0) {
+                return type;
+            }
+        }
+        return OCLDeviceType.Unknown;
     }
 }

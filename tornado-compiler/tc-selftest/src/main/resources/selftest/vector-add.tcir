@@ -1,7 +1,6 @@
 ; tornado-selftest backend/ir-vector-add: a @Parallel loop over FloatArrays, written in TC's IR as
 ; javac would give it (i = 0; i < n; i++); TC lowers it to a grid-stride loop over the launch.
-; The bound is the length of an input array (the header of a write-only output is not copied to the
-; device, so its length cannot be read there).
+; The bound is the length of an input array.
 kernel @VectorAdd.add(%a: array<f32>, %b: array<f32>, %c: array<f32>) -> void {
 ^entry:
   %n = array.length %a : i32                   loc("VectorAdd.java":20)

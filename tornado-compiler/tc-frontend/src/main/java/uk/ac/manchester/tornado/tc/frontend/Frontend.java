@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.frontend;
@@ -25,7 +22,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.zip.ZipFile;
 
@@ -53,6 +53,11 @@ public final class Frontend {
     public interface BytecodeSource {
         Optional<byte[]> classBytes(String internalName);
 
+        /** The parsed class file; a source over loaded classes parses each class once. */
+        default Optional<ClassFile> classFile(String internalName) {
+            return classBytes(internalName).map(ClassFile::parse);
+        }
+
         /**
          * The static method a {@code static final DeviceKernel} field names (the child of
          * {@code KernelContext.launch}). Only a source backed by the host's loaded classes knows:
@@ -76,10 +81,82 @@ public final class Frontend {
          * The value of a primitive {@code static final} field that is not a compile-time constant
          * (javac inlines those): one the class initialiser computes, such as
          * {@code static final double TO_RADIANS = Math.PI / 180}. A kernel reads it as a constant.
-         * Only a source backed by the host's classes knows it; booleans and chars come as ints.
+         * Booleans and chars come as ints. A source backed by the host's classes reads it directly;
+         * failing that, and for a source that is only class bytes, it is worked out from the class
+         * initialiser ({@link ConstantTables#scalar}), which is the only way to reach the JDK's own
+         * (reflection cannot: {@code java.base} does not open {@code java.lang}).
          */
         default Optional<Number> staticFinal(String ownerInternalName, String field) {
-            return Optional.empty();
+            return classFile(ownerInternalName).flatMap(cf -> ConstantTables.scalar(cf, field));
+        }
+
+        /**
+         * The contents of a {@code static final} primitive array a kernel reads as a constant table,
+         * taken from the class initialiser's bytecode ({@link ConstantTables}). Only the JDK's FdLibm
+         * classes qualify: their tables are never written after initialisation, which TC cannot prove
+         * of an arbitrary class (any code may store into a final array).
+         */
+        default Optional<ConstantTables.Table> staticFinalArray(String ownerInternalName, String field) {
+            if (!ConstantTables.trusted(ownerInternalName)) {
+                return Optional.empty();
+            }
+            return classFile(ownerInternalName).flatMap(cf -> ConstantTables.read(cf, field));
+        }
+
+        /**
+         * Java-exact math ({@code TcOptions.withJavaMath}): the functions {@code StrictMath} specifies
+         * are inlined from the JDK's FdLibm code instead of being bound to the device library.
+         */
+        default boolean javaMath() {
+            return false;
+        }
+
+        /** This source, with {@link #javaMath} on; everything else is forwarded. */
+        static BytecodeSource withJavaMath(BytecodeSource source) {
+            if (source.javaMath()) {
+                return source;
+            }
+            return new BytecodeSource() {
+                @Override
+                public Optional<byte[]> classBytes(String internalName) {
+                    return source.classBytes(internalName);
+                }
+
+                @Override
+                public Optional<ClassFile> classFile(String internalName) {
+                    return source.classFile(internalName);
+                }
+
+                @Override
+                public Optional<MethodRef> deviceKernel(String ownerInternalName, String field) {
+                    return source.deviceKernel(ownerInternalName, field);
+                }
+
+                @Override
+                public Optional<ClassLoader> loader() {
+                    return source.loader();
+                }
+
+                @Override
+                public Optional<EnumInfo> enumInfo(String internalName) {
+                    return source.enumInfo(internalName);
+                }
+
+                @Override
+                public Optional<Number> staticFinal(String ownerInternalName, String field) {
+                    return source.staticFinal(ownerInternalName, field);
+                }
+
+                @Override
+                public Optional<ConstantTables.Table> staticFinalArray(String ownerInternalName, String field) {
+                    return source.staticFinalArray(ownerInternalName, field);
+                }
+
+                @Override
+                public boolean javaMath() {
+                    return true;
+                }
+            };
         }
 
         /** Class files on a path of directories and jars, separated by the platform path separator. */
@@ -150,6 +227,21 @@ public final class Frontend {
                 }
 
                 @Override
+                public Optional<ClassFile> classFile(String internalName) {
+                    // A loaded class does not change; every compilation of a kernel and its callees read it again.
+                    Map<String, Optional<ClassFile>> parsed;
+                    synchronized (PARSED) {
+                        parsed = PARSED.computeIfAbsent(loader, l -> new ConcurrentHashMap<>());
+                    }
+                    var cached = parsed.get(internalName);
+                    if (cached == null) {
+                        cached = classBytes(internalName).map(ClassFile::parse);
+                        parsed.put(internalName, cached);
+                    }
+                    return cached;
+                }
+
+                @Override
                 public Optional<MethodRef> deviceKernel(String ownerInternalName, String field) {
                     return DeviceKernels.resolve(loader, ownerInternalName, field);
                 }
@@ -173,14 +265,19 @@ public final class Frontend {
                         var f = Class.forName(ownerInternalName.replace('/', '.'), true, loader).getDeclaredField(field);
                         int m = f.getModifiers();
                         if (!java.lang.reflect.Modifier.isStatic(m) || !java.lang.reflect.Modifier.isFinal(m) || !f.getType().isPrimitive()) {
-                            return Optional.empty();
+                            return fromBytecode(field, ownerInternalName);
                         }
                         f.setAccessible(true);
                         var v = f.get(null);
                         return Optional.of(v instanceof Boolean bool ? (bool ? 1 : 0) : v instanceof Character ch ? (int) ch : (Number) v);
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                        return Optional.empty();
+                        // A field of java.base, say: the module is not open to setAccessible, so read the bytecode.
+                        return fromBytecode(field, ownerInternalName);
                     }
+                }
+
+                private Optional<Number> fromBytecode(String field, String ownerInternalName) {
+                    return classFile(ownerInternalName).flatMap(cf -> ConstantTables.scalar(cf, field));
                 }
             };
         }
@@ -242,6 +339,12 @@ public final class Frontend {
         }
     }
 
+    /** Parsed class files per class loader ({@link BytecodeSource#classLoader}). */
+    private static final Map<ClassLoader, Map<String, Optional<ClassFile>>> PARSED = new WeakHashMap<>();
+
+    /** The most distinct methods a kernel's call graph may reach (TC-E1009 beyond). */
+    private static final int MAX_CALLEES = 256;
+
     private Frontend() {
     }
 
@@ -250,30 +353,42 @@ public final class Frontend {
      * name unless {@code descriptor} is given).
      */
     public static Result translate(BytecodeSource source, String className, String methodName, String descriptor) {
+        return translateKernel(source, className, methodName, descriptor).result();
+    }
+
+    /** A kernel's translation: the result, and the function with its callees when it succeeded. */
+    private record Kernel(Result result, Optional<Translator.Translated> translated) {
+        Kernel(Result failure) {
+            this(failure, Optional.empty());
+        }
+    }
+
+    private static Kernel translateKernel(BytecodeSource source, String className, String methodName, String descriptor) {
         var internal = className.replace('.', '/');
-        var bytes = source.classBytes(internal);
-        if (bytes.isEmpty()) {
-            return failure("TC-E1007", "class " + className + " not found");
-        }
-        ClassFile classFile;
+        Optional<ClassFile> parsed;
         try {
-            classFile = ClassFile.parse(bytes.get());
+            parsed = source.classFile(internal);
         } catch (ClassFormatException e) {
-            return failure("TC-E1008", "malformed class file " + className + ": " + e.getMessage());
+            return new Kernel(failure("TC-E1008", "malformed class file " + className + ": " + e.getMessage()));
         }
+        if (parsed.isEmpty()) {
+            return new Kernel(failure("TC-E1007", "class " + className + " not found"));
+        }
+        var classFile = parsed.get();
         var method = classFile.method(methodName, descriptor);
         if (method.isEmpty()) {
-            return failure("TC-E1007", "method " + methodName + (descriptor == null ? "" : descriptor) + " not found in " + className);
+            return new Kernel(failure("TC-E1007", "method " + methodName + (descriptor == null ? "" : descriptor) + " not found in " + className));
         }
         if (method.get().code().isEmpty()) {
             // An abstract or native task method: a task built from an interface method reference (k::apply).
-            return failure("TC-E1003", "task method " + className + "." + methodName + " has no bytecode (abstract or native): give the task a method with a body");
+            return new Kernel(failure("TC-E1003", "task method " + className + "." + methodName + " has no bytecode (abstract or native): give the task a method with a body"));
         }
         Supplier<String> listing = () -> Disassembler.print(classFile, method.get());
         try {
-            return new Result(Optional.of(Translator.translate(source, classFile, method.get())), List.of(), listing);
+            var translated = Translator.translate(source, classFile, method.get(), Function.Kind.KERNEL);
+            return new Kernel(new Result(Optional.of(translated.function()), List.of(), listing), Optional.of(translated));
         } catch (Translator.FrontendError e) {
-            return new Result(Optional.empty(), List.of(e.diagnostic), listing);
+            return new Kernel(new Result(Optional.empty(), List.of(e.diagnostic), listing));
         }
     }
 
@@ -348,6 +463,22 @@ public final class Frontend {
         };
     }
 
+    /**
+     * The Java body of a {@code StrictMath} function that the running JDK declares {@code native}.
+     * OpenJ9's class library keeps sixteen of them ({@code sin}, {@code cos}, {@code log1p}, ...) as
+     * natives over its C fdlibm, where OpenJDK implements them in Java. Both JDKs ship the same
+     * algorithms as {@code java.lang.FdLibm$<Name>.compute}, and {@code StrictMath} specifies the
+     * fdlibm results, so translating that method gives the bits the native returns. Empty for any
+     * other method, or when the JDK has no such class.
+     */
+    static Optional<Map.Entry<ClassFile, ClassFile.Method>> strictMathBody(BytecodeSource source, String owner, String name, String descriptor) {
+        if (!owner.equals("java/lang/StrictMath") || name.isEmpty()) {
+            return Optional.empty();
+        }
+        var fdLibm = "java/lang/FdLibm$" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        return source.classFile(fdLibm).flatMap(cf -> cf.method("compute", descriptor).filter(m -> m.code().isPresent()).map(m -> Map.entry(cf, m)));
+    }
+
     public static String calleeName(String owner, String name, String descriptor) {
         return Translator.calleeName(owner, name, descriptor);
     }
@@ -357,12 +488,19 @@ public final class Frontend {
      * for a model frontend's calls into code that has no model.
      */
     public static ModuleResult translateCallee(BytecodeSource source, String owner, String methodName, String descriptor, String name) {
-        var bytes = source.classBytes(owner);
-        if (bytes.isEmpty()) {
+        var parsed = source.classFile(owner);
+        if (parsed.isEmpty()) {
             return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1007", "class " + owner.replace('/', '.') + " not found", "", Loc.UNKNOWN)), () -> "");
         }
-        var classFile = ClassFile.parse(bytes.get());
+        var classFile = parsed.get();
         var method = classFile.method(methodName, descriptor);
+        if (method.isEmpty() || method.get().code().isEmpty()) {
+            var body = strictMathBody(source, owner, methodName, descriptor);
+            if (body.isPresent()) {
+                classFile = body.get().getKey();
+                method = Optional.of(body.get().getValue());
+            }
+        }
         if (method.isEmpty() || method.get().code().isEmpty()) {
             return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1003", "called method " + owner.replace('/', '.') + "." + methodName + descriptor + " has no bytecode", "", Loc.UNKNOWN)), () -> "");
         }
@@ -384,6 +522,45 @@ public final class Frontend {
         return new ModuleResult(Optional.of(module), List.of(), () -> "");
     }
 
+    /**
+     * How a method compiled as a device function for {@code cudf::transform} sees nulls and failures.
+     *
+     * <ul>
+     * <li>{@code nullAware}: boxed values ({@code Integer}, {@code Long}, {@code Double}, ...) are
+     * SQL values that may be null. Each is a two-lane vector, lane 0 its validity (1 or 0) and lane 1
+     * its value, so it flows through locals, branches and helper calls like any value; the device
+     * function's entry gets the two lanes as two parameters. Unboxing a null fails the row (a
+     * {@code NullPointerException} in Java).</li>
+     * <li>{@code errors}: an {@code ArithmeticException} -- {@code Math.*Exact} overflow, integer
+     * {@code /} or {@code %} by zero, or one the method throws itself -- fails the row with cudf's
+     * error code instead of being refused.</li>
+     * </ul>
+     *
+     * A failure is the intrinsic {@code tc.udf.fail}, which the device function prints as
+     * {@code if (cond) return code;}.
+     */
+    public record DeviceFunctionModes(boolean nullAware, boolean errors) {
+        public static final DeviceFunctionModes NONE = new DeviceFunctionModes(false, false);
+    }
+
+    private static final ThreadLocal<DeviceFunctionModes> MODES = ThreadLocal.withInitial(() -> DeviceFunctionModes.NONE);
+
+    /** Runs {@code work} (a translation) with {@code modes} in force on this thread. */
+    public static <T> T withDeviceFunctionModes(DeviceFunctionModes modes, Supplier<T> work) {
+        var previous = MODES.get();
+        MODES.set(modes);
+        try {
+            return work.get();
+        } finally {
+            MODES.set(previous);
+        }
+    }
+
+    /** The modes of the translation running on this thread ({@link DeviceFunctionModes#NONE} for a kernel). */
+    static DeviceFunctionModes deviceFunctionModes() {
+        return MODES.get();
+    }
+
     /** A kernel and every static method it calls, transitively: the kernel is the first function. */
     public record ModuleResult(Optional<uk.ac.manchester.tornado.tc.ir.IrModule> module, List<Diagnostic> diagnostics, Supplier<String> listing) {
         public String bytecode() {
@@ -402,22 +579,13 @@ public final class Frontend {
                 return result.get();
             }
         }
-        var kernel = translate(source, className, methodName, descriptor);
-        if (kernel.function().isEmpty()) {
-            return new ModuleResult(Optional.empty(), kernel.diagnostics(), kernel.listing());
+        var kernel = translateKernel(source, className, methodName, descriptor);
+        if (kernel.translated().isEmpty()) {
+            return new ModuleResult(Optional.empty(), kernel.result().diagnostics(), kernel.result().listing());
         }
         var module = new uk.ac.manchester.tornado.tc.ir.IrModule();
         var work = new java.util.ArrayDeque<java.util.Map.Entry<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef>>();
-        // Re-translate the kernel to learn its callees (translate() does not expose them).
-        var internal = className.replace('.', '/');
-        var classFile = ClassFile.parse(source.classBytes(internal).orElseThrow());
-        var method = classFile.method(methodName, descriptor).orElseThrow();
-        Translator.Translated root;
-        try {
-            root = Translator.translate(source, classFile, method, Function.Kind.KERNEL);
-        } catch (Translator.FrontendError e) {
-            return new ModuleResult(Optional.empty(), List.of(e.diagnostic), kernel.listing());
-        }
+        var root = kernel.translated().get();
         module.add(root.function());
         work.addAll(root.callees().entrySet());
         var seen = new java.util.HashSet<String>();
@@ -427,39 +595,48 @@ public final class Frontend {
                 continue;
             }
             var ref = entry.getValue();
-            var bytes = source.classBytes(ref.owner());
-            if (bytes.isEmpty()) {
+            var parsed = source.classFile(ref.owner());
+            if (parsed.isEmpty()) {
                 var why = "class " + ref.owner().replace('/', '.') + " of called method " + ref.name() + " not found";
-                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1007", why, "", Loc.UNKNOWN)), kernel.listing());
+                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1007", why, "", Loc.UNKNOWN)), kernel.result().listing());
             }
-            var calleeClass = ClassFile.parse(bytes.get());
+            var calleeClass = parsed.get();
             var calleeMethod = calleeClass.method(ref.name(), ref.descriptor());
             // An inherited instance method is declared in a superclass.
             while (calleeMethod.isEmpty() && calleeClass.superName().isPresent()) {
-                var superBytes = source.classBytes(calleeClass.superName().get());
-                if (superBytes.isEmpty()) {
+                var superClass = source.classFile(calleeClass.superName().get());
+                if (superClass.isEmpty()) {
                     break;
                 }
-                calleeClass = ClassFile.parse(superBytes.get());
+                calleeClass = superClass.get();
                 calleeMethod = calleeClass.method(ref.name(), ref.descriptor());
             }
             if (calleeMethod.isEmpty() || calleeMethod.get().code().isEmpty()) {
+                var body = strictMathBody(source, ref.owner(), ref.name(), ref.descriptor());
+                if (body.isPresent()) {
+                    calleeClass = body.get().getKey();
+                    calleeMethod = Optional.of(body.get().getValue());
+                }
+            }
+            if (calleeMethod.isEmpty() || calleeMethod.get().code().isEmpty()) {
                 var why = "called method " + ref.owner().replace('/', '.') + "." + ref.name() + ref.descriptor() + " has no bytecode";
-                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1003", why, "", Loc.UNKNOWN)), kernel.listing());
+                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1003", why, "", Loc.UNKNOWN)), kernel.result().listing());
             }
             try {
                 var translated = Translator.translateDevice(source, calleeClass, calleeMethod.get(), entry.getKey());
                 module.add(translated.function());
                 work.addAll(translated.callees().entrySet());
             } catch (Translator.FrontendError e) {
-                return new ModuleResult(Optional.empty(), List.of(e.diagnostic), kernel.listing());
+                return new ModuleResult(Optional.empty(), List.of(e.diagnostic), kernel.result().listing());
             }
-            if (seen.size() > 64) {
-                var why = "more than 64 distinct callees: recursion or an unbounded call graph";
-                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1009", why, "", Loc.UNKNOWN)), kernel.listing());
+            // A bound on the call graph's size. 64 was too few for a kernel using a dozen of FdLibm's functions
+            // (Java-exact math), which share some helpers but bring their own: about 70 in all.
+            if (seen.size() > MAX_CALLEES) {
+                var why = "more than " + MAX_CALLEES + " distinct callees: recursion or an unbounded call graph";
+                return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1009", why, "", Loc.UNKNOWN)), kernel.result().listing());
             }
         }
-        return new ModuleResult(Optional.of(module), List.of(), kernel.listing());
+        return new ModuleResult(Optional.of(module), List.of(), kernel.result().listing());
     }
 
     private static Result failure(String code, String message) {

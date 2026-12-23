@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.selftest;
@@ -37,6 +34,7 @@ import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 import uk.ac.manchester.tornado.tc.runtime.TcOptions;
+import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
 /**
  * Backend checks: kernels written in TC's IR ({@code /selftest/*.tcir}) are compiled for the device's
@@ -62,8 +60,19 @@ final class BackendChecks {
     private record Compiled(String entry, Path file) {
     }
 
-    private static Compiled compile(String name, TargetCaps caps) throws IOException {
-        var c = TcCompiler.compile(IrParser.parseFunction(resource("/selftest/" + name + ".tcir")), caps, TcOptions.DEFAULTS);
+    /**
+     * {@code lengths}: the number of elements of each array parameter, in order. A prebuilt task passes only
+     * its own arguments, so the lengths are compiled in, as the runtime does for a Java task; without them
+     * TC appends a hidden length parameter per array, which the launch leaves unset (CL_INVALID_KERNEL_ARGS).
+     */
+    private static Compiled compile(String name, TargetCaps caps, long... lengths) throws IOException {
+        var function = IrParser.parseFunction(resource("/selftest/" + name + ".tcir"));
+        var facts = new java.util.ArrayList<ValueSpecialisation.Fact>();
+        for (long length : lengths) {
+            facts.add(new ValueSpecialisation.Fact.Length(length));
+        }
+        ValueSpecialisation.run(function, facts);
+        var c = TcCompiler.compile(function, caps, TcOptions.DEFAULTS);
         if (!c.succeeded()) {
             throw new AssertionError("TC refused the kernel: " + c.diagnostics());
         }
@@ -71,6 +80,7 @@ final class BackendChecks {
             case CUDA -> ".cu";
             case OPENCL -> ".cl";
             case METAL -> ".metal";
+            case HIP -> ".hip";
         };
         var file = Files.createTempFile("tornado-selftest-" + name + "-", extension);
         file.toFile().deleteOnExit();
@@ -92,7 +102,7 @@ final class BackendChecks {
     }
 
     private static String vectorAdd(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("vector-add", caps);
+        var kernel = compile("vector-add", caps, N, N, N);
         var a = new FloatArray(N);
         var b = new FloatArray(N);
         var c = new FloatArray(N);
@@ -109,7 +119,7 @@ final class BackendChecks {
     }
 
     private static String branches(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("branches", caps);
+        var kernel = compile("branches", caps, N, N);
         var in = new FloatArray(N);
         var out = new FloatArray(N);
         for (int i = 0; i < N; i++) {
@@ -124,7 +134,7 @@ final class BackendChecks {
     }
 
     private static String blockSum(TornadoDevice device, TargetCaps caps) throws Exception {
-        var kernel = compile("local-memory", caps);
+        var kernel = compile("local-memory", caps, N, N / BLOCK);
         var in = new FloatArray(N);
         var out = new FloatArray(N / BLOCK);
         for (int i = 0; i < N; i++) {

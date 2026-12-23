@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime.library.spi;
@@ -28,8 +25,8 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 /**
  * A single library-task call with its arguments already resolved by the
  * TornadoVM interpreter: reference arguments (off-heap arrays/tensors) carry
- * the address of their first data element in the TornadoVM-managed buffer
- * (past the array header), plus the native buffer object and the element's
+ * the address of their first data element in the TornadoVM-managed buffer,
+ * plus the native buffer object and the element's
  * byte offset inside it; primitive arguments carry their boxed value.
  */
 public final class LibraryInvocation {
@@ -72,7 +69,7 @@ public final class LibraryInvocation {
     }
 
     /**
-     * The address of the first data element (past the TornadoVM array header) of
+     * The address of the first data element of
      * a reference argument: a device pointer on CUDA, and a CPU address of the
      * shared-storage buffer on Metal. See {@code XPUBuffer.libraryAddress()}.
      */
@@ -82,9 +79,10 @@ public final class LibraryInvocation {
 
     /**
      * The backend's native buffer object for a reference argument: the device
-     * allocation on CUDA, the MTLBuffer on Metal. Providers that bind buffers
+     * allocation on CUDA, the MTLBuffer on Metal, or cl_mem on OpenCL. Providers that bind buffers
      * rather than raw addresses (e.g. Metal compute encoders) combine it with
-     * {@link #getNativeOffset(int)}.
+     * {@link #getNativeOffset(int)}. OpenCL providers must use this handle rather
+     * than adding an offset to {@link #getDevicePointer(int)}; cl_mem is opaque.
      */
     public long getNativeBuffer(int index) {
         return nativeBuffers[index];

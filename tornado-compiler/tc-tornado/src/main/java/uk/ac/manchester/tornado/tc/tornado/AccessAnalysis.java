@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.tornado;
@@ -38,7 +35,7 @@ import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
  * on the Java-level IR after inlining, before any lowering. The rules follow the TornadoVM contract:
  * only object parameters (arrays, objects, vectors) have an access; an access through a field or a
  * nested reference counts for the parameter it was reached from; a field write also reads the
- * object (its device copy is written back whole); reading an array's length reads its header;
+ * object (its device copy is written back whole); reading an array's length counts as a read;
  * atomics read and write; and a store that runs only
  * on some paths through the kernel also reads, because the elements it does not overwrite must keep
  * their values (the copy-in). Results are bit sets: {@link #READ} | {@link #WRITE}.
@@ -73,7 +70,7 @@ public final class AccessAnalysis {
             for (var inst : block.insts()) {
                 switch (inst.opcode()) {
                     case Opcode.ArrayLoad l when derived.contains(inst.operand(0)) -> bits |= READ;
-                    // The length is in the array's header: reading it reads the device copy.
+                    // Counted as a read so that data movement is unchanged; the length itself is not in device memory.
                     case Opcode.ArrayLength l when derived.contains(inst.operand(0)) -> bits |= READ;
                     case Opcode.ArrayStore s when derived.contains(inst.operand(0)) -> {
                         bits |= WRITE;
@@ -108,6 +105,10 @@ public final class AccessAnalysis {
     /** What an intrinsic does to an array or object among its operands. */
     private static int intrinsicAccess(String name) {
         if (name.contains("atomic") || name.equals("tornado.device_launch")) {
+            return READ | WRITE;
+        }
+        if (name.startsWith("tile.scatter")) {
+            // Writes the elements its indices name and keeps the rest: the array is copied in as well.
             return READ | WRITE;
         }
         if (name.contains("store")) {

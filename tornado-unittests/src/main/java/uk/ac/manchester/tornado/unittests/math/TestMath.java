@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
+import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
@@ -795,7 +796,7 @@ public class TestMath extends TornadoTestBase {
             executionPlan.execute();
         }
 
-        boolean fmaEnabled = Boolean.parseBoolean(System.getProperty("tornado.enable.fma", "true"));
+        boolean fmaEnabled = TcFlags.ENABLE_FMA.get();
         if (fmaEnabled) {
             boolean anyFused = false;
             for (int i = 0; i < size && !anyFused; i++) {
@@ -853,12 +854,12 @@ public class TestMath extends TornadoTestBase {
     @Test
     public void testStrictFloatingPointIsPerPlan() throws TornadoExecutionPlanException {
         TornadoVMBackendType backendType = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
-        if (backendType != TornadoVMBackendType.CUDA) {
-            // Implemented for CUDA; elsewhere the call is accepted and does nothing, and asserting
+        if (backendType != TornadoVMBackendType.CUDA && backendType != TornadoVMBackendType.HIP) {
+            // Implemented for CUDA and HIP; elsewhere the call is accepted and does nothing, and asserting
             // a guarantee the backend does not make would be asserting a lie.
             return;
         }
-        boolean fmaEnabledGlobally = Boolean.parseBoolean(System.getProperty("tornado.enable.fma", "true"));
+        boolean fmaEnabledGlobally = TcFlags.ENABLE_FMA.get();
         if (!fmaEnabledGlobally) {
             // Nothing to distinguish: the JVM-wide option already removed the phase, so both arms
             // are strict and agreeing tells us nothing about the switch.
@@ -1065,7 +1066,6 @@ public class TestMath extends TornadoTestBase {
 
     @Test
     public void testMathSignumFloatNaN() throws TornadoExecutionPlanException {
-        assertNotBackend(TornadoVMBackendType.OPENCL);
 
         final int size = 128;
         FloatArray a = new FloatArray(size);
@@ -1122,7 +1122,6 @@ public class TestMath extends TornadoTestBase {
 
     @Test
     public void testMathSignumDoubleNaN() throws TornadoExecutionPlanException {
-        assertNotBackend(TornadoVMBackendType.OPENCL);
 
         final int size = 128;
         DoubleArray a = new DoubleArray(size);
@@ -1309,7 +1308,6 @@ public class TestMath extends TornadoTestBase {
 
     @Test
     public void testFloatIsNaN() throws TornadoExecutionPlanException {
-        assertNotBackend(TornadoVMBackendType.OPENCL);
         // Float.isNaN is not registered as an InvocationPlugin on any backend, so it lowers to
         // its Java bytecode form, `v != v`. MSL compiles with fast-math enabled by default, which
         // permits assuming no NaNs are present, and the self-comparison folds to a constant

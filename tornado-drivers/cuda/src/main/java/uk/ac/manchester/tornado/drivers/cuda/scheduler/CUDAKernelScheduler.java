@@ -4,42 +4,35 @@
  *
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.drivers.cuda.scheduler;
 
-import java.util.Arrays;
-
 import uk.ac.manchester.tornado.api.WorkerGrid;
-import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
+import uk.ac.manchester.tornado.drivers.common.LocalWorkLimits;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
-import uk.ac.manchester.tornado.drivers.cuda.CUDAGridInfo;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAKernel;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public abstract class CUDAKernelScheduler {
 
     protected final CUDADeviceContext deviceContext;
-
-    protected double min;
-    protected double max;
 
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM CUDA] Warning: TornadoVM changed the user-defined local size to null. Now, the CUDADriver driver will select the best configuration.";
 
@@ -53,10 +46,6 @@ public abstract class CUDAKernelScheduler {
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
 
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
-
     public int submit(long executionPlanId, final CUDAKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, null, batchThreads);
     }
@@ -64,21 +53,11 @@ public abstract class CUDAKernelScheduler {
     private void updateProfiler(long executionPlanId, final int taskEvent, final TaskDataContext meta) {
         // Skipped while capturing into a CUDA graph: waiting on (or querying) an event that was
         // recorded into a capturing stream is illegal and invalidates the capture.
-        if (TornadoOptions.isProfilerEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
+        if (ProfilerActivation.isEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
             // Metrics captured before blocking
             meta.getProfiler().setTaskPowerUsage(ProfilerType.POWER_USAGE_mW, meta.getId(), deviceContext.getPowerUsage());
 
-            Event tornadoKernelEvent = deviceContext.resolveEvent(executionPlanId, taskEvent);
-            tornadoKernelEvent.waitForEvents(executionPlanId);
-            long timer = meta.getProfiler().getTimer(ProfilerType.TOTAL_KERNEL_TIME);
-            // Register globalTime
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_KERNEL_TIME, timer + tornadoKernelEvent.getElapsedTime());
-            // Register the time for the task
-            meta.getProfiler().setTaskTimer(ProfilerType.TASK_KERNEL_TIME, meta.getId(), tornadoKernelEvent.getElapsedTime());
-            // Register the dispatch time of the kernel
-            long dispatchValue = meta.getProfiler().getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            dispatchValue += tornadoKernelEvent.getDriverDispatchTime();
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME, dispatchValue);
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, taskEvent));
         }
     }
 
@@ -108,14 +87,10 @@ public abstract class CUDAKernelScheduler {
     private void checkLocalWorkGroupFitsOnDevice(final TaskDataContext meta) {
         WorkerGrid grid = meta.getWorkerGrid(meta.getId());
         long[] local = grid.getLocalWork();
-        if (local != null) {
-            CUDAGridInfo gridInfo = new CUDAGridInfo(deviceContext, local);
-            boolean checkedDimensions = gridInfo.checkGridDimensions();
-            if (!checkedDimensions) {
-                System.out.println(WARNING_THREAD_LOCAL);
-                grid.setLocalWorkToNull();
-                grid.setNumberOfWorkgroupsToNull();
-            }
+        if (local != null && !LocalWorkLimits.fitsOnDevice(deviceContext.getDevice(), local)) {
+            System.out.println(WARNING_THREAD_LOCAL);
+            grid.setLocalWorkToNull();
+            grid.setNumberOfWorkgroupsToNull();
         }
     }
 

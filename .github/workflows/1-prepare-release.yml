@@ -114,27 +114,46 @@ jobs:
           # Central coordinates are still deployed per-JDK (4.0.1-jdk21, -jdk25, -jdk26,
           # -jdk27 — see deploy-maven-central.yml), so this only updates the base
           # version number; any -jdkNN suffix shown in README examples is preserved.
-          sed -i -E 's|(<version>)[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+)?(</version>)|\1${{ env.VERSION }}\2\3|g' README.md
+          # [a-z]* keeps -jdk22plus: a bare -jdk[0-9]+ stops at "22", the closing tag then fails
+          # to match, and the coordinate is silently never bumped.
+          sed -i -E 's|(<version>)[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+[a-z]*)?(</version>)|\1${{ env.VERSION }}\2\3|g' README.md
+
+          # JBang //DEPS coordinates in the "Use TornadoVM in your project" snippet.
+          sed -i -E 's|(//DEPS io\.github\.beehive-lab:[a-z-]+:)[0-9]+\.[0-9]+\.[0-9]+|\1${{ env.VERSION }}|g' README.md
 
           # Update the SDKMAN! per-backend candidate versions in the install table
           # (e.g. `5.2.0-opencl`). The table lists one row per backend without a JDK
           # token, so match `<version>-<backend>` and bump only the leading version,
           # preserving the "-backend" suffix (captured as \1).
-          sed -i -E 's/`[0-9]+\.[0-9]+\.[0-9]+(-(opencl|cuda|metal|full))`/`${{ env.VERSION }}\1`/g' README.md
+          sed -i -E 's/`[0-9]+\.[0-9]+\.[0-9]+(-(opencl|cuda|metal|hip|full))`/`${{ env.VERSION }}\1`/g' README.md
 
-          # Update the tornado-examples jar version in the "Run your first program" snippet
-          sed -i 's/tornado-examples-[0-9]\+\.[0-9]\+\.[0-9]\+\.jar/tornado-examples-${{ env.VERSION }}.jar/g' README.md
+          # Update the tornado-examples jar in the "Run your first program" snippet.
+          # Release SDKs ship it in share/java/tornado-misc (it moved out of share/java/tornado,
+          # the runtime module path), so rewrite the directory as well as the version. The
+          # version pattern also matches an older name with a suffix (tornado-examples-5.0.0-jdk21.jar).
+          sed -i -E 's#(share[/\\]java[/\\])tornado([/\\]tornado-examples-)#\1tornado-misc\2#g' README.md
+          sed -i -E 's/tornado-examples-[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)*\.jar/tornado-examples-${{ env.VERSION }}.jar/g' README.md
 
           echo "✅ Updated README.md"
 
       - name: Update docs/source/conf.py
         run: |
           if [ -f docs/source/conf.py ]; then
-            # conf.py uses "vX.Y.Z" format with double quotes
-            sed -i 's|release = "v[0-9]\+\.[0-9]\+\.[0-9]\+"|release = "v${{ env.VERSION }}"|' docs/source/conf.py
-            sed -i 's|version = "v[0-9]\+\.[0-9]\+\.[0-9]\+"|version = "v${{ env.VERSION }}"|' docs/source/conf.py
+            # conf.py uses "vX.Y.Z" format with double quotes. Replace whatever the
+            # current value is, not only a bare "vX.Y.Z": the 5.2.0 release left
+            # "v5.2.0-jdk21" behind, which a strict X.Y.Z pattern never matched, so
+            # every later release silently kept the stale docs version.
+            sed -i -E 's|^release = "[^"]*"|release = "v${{ env.VERSION }}"|' docs/source/conf.py
+            sed -i -E 's|^version = "[^"]*"|version = "v${{ env.VERSION }}"|' docs/source/conf.py
+            for key in release version; do
+              if ! grep -qx "${key} = \"v${VERSION}\"" docs/source/conf.py; then
+                echo "❌ docs/source/conf.py: '${key}' was not set to v${VERSION}"
+                grep -E "^(version|release) =" docs/source/conf.py
+                exit 1
+              fi
+            done
             echo "✅ Updated docs/source/conf.py"
-            grep -E "(version|release) =" docs/source/conf.py
+            grep -E "^(version|release) =" docs/source/conf.py
           fi
 
       - name: Update docs/source/installation.rst
@@ -144,16 +163,27 @@ jobs:
             # here are per-JDK (<version>5.2.0-jdk21</version>, etc. — see
             # deploy-maven-central.yml), so preserve the existing -jdkNN suffix
             # (captured as \1) and only bump the leading version number.
-            sed -i -E 's|(<version>)[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+)?(</version>)|\1${{ env.VERSION }}\2\3|g' docs/source/installation.rst
+            sed -i -E 's|(<version>)[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+[a-z]*)?(</version>)|\1${{ env.VERSION }}\2\3|g' docs/source/installation.rst
+            sed -i -E 's|(//DEPS io\.github\.beehive-lab:[a-z-]+:)[0-9]+\.[0-9]+\.[0-9]+|\1${{ env.VERSION }}|g' docs/source/installation.rst
 
             # Update the SDKMAN `sdk install tornadovm X.Y.Z-jdkNN-backend` examples,
             # preserving the existing -jdkNN-backend suffix the same way.
-            sed -i -E 's/(sdk install tornadovm )[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+-(opencl|cuda|metal|full))/\1${{ env.VERSION }}\2/g' docs/source/installation.rst
+            sed -i -E 's/(sdk install tornadovm )[0-9]+\.[0-9]+\.[0-9]+(-jdk[0-9]+[a-z]*-(opencl|cuda|metal|hip|full))/\1${{ env.VERSION }}\2/g' docs/source/installation.rst
 
             # Add new version to "Versions available" list (insert before previous version)
             sed -i "/^\* ${{ env.PREV_VERSION }}$/i\\ * ${{ env.VERSION }}" docs/source/installation.rst
 
             echo "✅ Updated docs/source/installation.rst"
+          fi
+
+      - name: Update the tornado-examples jar in the docs
+        run: |
+          # Same rewrite as in README.md, for every docs page that names the examples jar.
+          files=$(grep -rlE 'tornado-examples-[0-9]+\.[0-9]+\.[0-9]+' docs/source --include='*.rst' --exclude=CHANGELOG.rst || true)
+          if [ -n "$files" ]; then
+            sed -i -E 's#(share[/\\]java[/\\])tornado([/\\]tornado-examples-)#\1tornado-misc\2#g' $files
+            sed -i -E 's/tornado-examples-[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)*\.jar/tornado-examples-${{ env.VERSION }}.jar/g' $files
+            echo "✅ Updated the tornado-examples jar in:" $files
           fi
 
       # ============================================

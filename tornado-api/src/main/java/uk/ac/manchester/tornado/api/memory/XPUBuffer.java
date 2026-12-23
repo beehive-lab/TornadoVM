@@ -22,7 +22,6 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 public interface XPUBuffer {
 
@@ -44,13 +43,12 @@ public interface XPUBuffer {
 
     /**
      * Address of the first data element, as handed to native library providers
-     * ({@code LibraryInvocation.getDevicePointer}). The default is the buffer handle plus the
-     * array header, which is the device pointer past the header on backends whose handle is a
-     * device address (CUDA). Backends whose handle is an object (Metal: an MTLBuffer) override
-     * this to return a usable address.
+     * ({@code LibraryInvocation.getDevicePointer}). The default is the buffer handle, which is the
+     * address of element 0 on backends whose handle is a device address (CUDA). Backends whose handle
+     * is an object (Metal: an MTLBuffer) override this to return a usable address.
      */
     default long libraryAddress() {
-        return toBuffer() + TornadoNativeArray.ARRAY_HEADER;
+        return toBuffer();
     }
 
     /**
@@ -59,7 +57,16 @@ public interface XPUBuffer {
      * the buffer object itself, e.g. {@code setBuffer(encoder, buffer, offset, index)} on Metal.
      */
     default long libraryOffset() {
-        return getBufferOffset() + TornadoNativeArray.ARRAY_HEADER;
+        return getBufferOffset();
+    }
+
+    /**
+     * What a kernel launch binds for this buffer, read on every launch: by default the
+     * {@link #toBuffer()} handle. A buffer whose kernel argument is more than a handle returns a value
+     * its backend's launch understands.
+     */
+    default Object kernelArgument() {
+        return toBuffer();
     }
 
     void read(long executionPlanId, Object reference);
@@ -89,6 +96,11 @@ public interface XPUBuffer {
     void markAsFreeBuffer() throws TornadoMemoryException;
 
     long size();
+
+    /** Runtime-owned allocation bytes; excludes caller-owned imported storage. */
+    default long getAllocatedSize() {
+        return size();
+    }
 
     void setSizeSubRegion(long batchSize);
 

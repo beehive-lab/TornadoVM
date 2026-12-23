@@ -1,24 +1,23 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.codegen;
+
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +36,11 @@ final class CudaDialect implements CDialect {
     @Override
     public Dialect id() {
         return Dialect.CUDA;
+    }
+
+    @Override
+    public boolean unrollHints() {
+        return true;
     }
 
     @Override
@@ -86,9 +90,21 @@ final class CudaDialect implements CDialect {
         return "__device__ static ";
     }
 
+    /** Above 48 KB per block, local arrays need dynamic shared memory (up to the device's opt-in limit). */
+    @Override
+    public Optional<String> dynamicSharedBuffer(String name, int alignment) {
+        return Optional.of("extern __shared__ __align__(" + alignment + ") unsigned char " + name + "[];");
+    }
+
     @Override
     public String arrayQualifier(AddressSpace space) {
         return space == AddressSpace.SHARED ? "__shared__ " : "";
+    }
+
+    /** A function-scope static: initialised once with the module, not per thread. */
+    @Override
+    public Optional<String> tableQualifier() {
+        return Optional.of("static const ");
     }
 
     @Override
@@ -99,6 +115,9 @@ final class CudaDialect implements CDialect {
     @Override
     public Optional<String> typeName(Type type, Set<Feature> features) {
         return switch (type) {
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_A) -> Optional.of("tc_frag_a");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_B) -> Optional.of("tc_frag_b");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_ACC) -> Optional.of("tc_frag_acc");
             case Type.FloatType f when f.kind() == Type.FloatType.Kind.F16 -> {
                 features.add(Feature.HALF);
                 yield Optional.of("half");
@@ -219,6 +238,7 @@ final class CudaDialect implements CDialect {
         var lines = new ArrayList<String>();
         if (features.contains(Feature.TILES)) {
             lines.add(TileSpellings.PRELUDE.strip());
+            lines.addAll(MathDxSpellings.prelude(features));
         }
         // cuda_fp8.h builds on cuda_fp16.h.
         if (features.contains(Feature.HALF) || features.contains(Feature.FP8)) {
@@ -237,13 +257,38 @@ final class CudaDialect implements CDialect {
         return lines;
     }
 
+    /**
+     * NVRTC contracts {@code a * b + c} unless it is given {@code --fmad=false}, and has no pragma to
+     * forbid it in the source. The runtime adds the flag for a strict plan, but source printed by
+     * {@code tc emit} is compiled by whoever takes it (cudf's JIT, say) with their own flags, so the
+     * source has to be strict by itself: the {@code _rn} multiplies are never contracted.
+     */
+    @Override
+    public Optional<String> strictMultiply(boolean dbl) {
+        return Optional.of(dbl ? "__dmul_rn" : "__fmul_rn");
+    }
+
+    /**
+     * As for {@code float}, a half product may be contracted with an add into {@code __hfma} unless
+     * the plan is strict: {@code __hadd}, {@code __hsub} and {@code __hmul} let nvcc fuse them
+     * (cuda_fp16.h), the {@code _rn} forms used under {@link Feature#NO_CONTRACT} never do, so a strict
+     * plan rounds after every operation as Java's HalfFloat does.
+     */
     @Override
     public Optional<String> halfArithmetic(String op, Set<Feature> features) {
-        // The _rn forms: correctly rounded, and never contracted into __hfma (cuda_fp16.h).
-        return Optional.of(switch (op) {
+        return Optional.of(features.contains(Feature.NO_CONTRACT) ? roundedHalfArithmetic(op) : switch (op) {
+            case "+" -> "__hadd";
+            case "-" -> "__hsub";
+            default -> "__hmul";
+        });
+    }
+
+    /** The {@code _rn} form of a half {@code +}, {@code -} or {@code *}: correctly rounded, never contracted into {@code __hfma}. */
+    static String roundedHalfArithmetic(String op) {
+        return switch (op) {
             case "+" -> "__hadd_rn";
             case "-" -> "__hsub_rn";
             default -> "__hmul_rn";
-        });
+        };
     }
 }

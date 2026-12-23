@@ -6,28 +6,24 @@
  * School of Engineering, The University of Manchester. All rights reserved.
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDABuildStatus.CL_BUILD_SUCCESS;
-import static uk.ac.manchester.tornado.runtime.common.Tornado.getProperty;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -46,33 +42,36 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDABuildStatus;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDADeviceType;
+import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDACompiler;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
+import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
+import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 
 public class CUDACodeCache {
 
-    private static final String FALSE = "False";
-    private static final String TRUE = "True";
     private static final String CUBIN_SUFFIX = ".cubin";
     private static final int SPIRV_MAGIC_NUMBER = 119734787;
     private static final String OPENCL_SOURCE_SUFFIX = ".cl";
-    private final boolean OPENCL_CACHE_ENABLE = Boolean.parseBoolean(getProperty("tornado.opencl.codecache.enable", FALSE));
-    private final boolean OPENCL_DUMP_BINS = Boolean.parseBoolean(getProperty("tornado.opencl.codecache.dump", FALSE));
-    private final boolean OPENCL_DUMP_SOURCE = Boolean.parseBoolean(getProperty("tornado.opencl.source.dump", FALSE));
-    private final String OPENCL_CACHE_DIR = getProperty("tornado.opencl.codecache.dir", "/var/opencl-codecache");
-    private final String OPENCL_SOURCE_DIR = getProperty("tornado.opencl.source.dir", "/var/opencl-compiler");
-    private final String OPENCL_LOG_DIR = getProperty("tornado.opencl.log.dir", "/var/opencl-logs");
+    private final boolean OPENCL_CACHE_ENABLE = OpenCLFlags.CODE_CACHE.get();
+    private final boolean OPENCL_DUMP_BINS = OpenCLFlags.CODE_CACHE_DUMP.get();
+    private final boolean OPENCL_DUMP_SOURCE = OpenCLFlags.SOURCE_DUMP.get();
+    private final String OPENCL_CACHE_DIR = OpenCLFlags.CODE_CACHE_DIR.get();
+    private final String OPENCL_SOURCE_DIR = OpenCLFlags.SOURCE_DIR.get();
+    private final String OPENCL_LOG_DIR = OpenCLFlags.LOG_DIR.get();
 
     /**
      * Persist compiled module images and reload them on the next run, so that a kernel is only handed to
      * NVRTC once per (source, device, flags, toolkit). Without it every process pays full NVRTC
      * compilation again, which dominates start-up for applications with many kernels.
      */
-    private final boolean CUDA_CODE_CACHE_ENABLE = Boolean.parseBoolean(getProperty("tornado.cuda.codecache.enable", TRUE));
-    private final String CUDA_CODE_CACHE_DIR = getProperty("tornado.cuda.codecache.dir", "/var/cuda-codecache");
+    private final boolean CUDA_CODE_CACHE_ENABLE = CudaFlags.CODE_CACHE.get();
+    private final String CUDA_CODE_CACHE_DIR = CudaFlags.CODE_CACHE_DIR.get();
 
     private final ConcurrentHashMap<String, CUDAInstalledCode> cache;
     private final CUDADeviceContextInterface deviceContext;
@@ -98,7 +97,7 @@ public class CUDACodeCache {
     }
 
     private Path resolveDirectory(String dir) {
-        final String tornadoRoot = System.getenv("TORNADOVM_HOME");
+        final String tornadoRoot = Tornado.getTornadoHome();
         final String deviceDir = String.format("device-%d-%d", deviceContext.getPlatformContext().getPlatformIndex(), deviceContext.getDevice().getIndex());
         final Path outDir = Paths.get(tornadoRoot + "/" + dir + "/" + deviceDir);
         createOrReuseDirectory(outDir);
@@ -129,6 +128,7 @@ public class CUDACodeCache {
                     .append(device.getDriverVersion()).append('|') //
                     .append(CUDAProgram.getNvrtcVersion()).append('|') //
                     .append(isTileSource ? "tile:" + CUDATileCompiler.toolchainIdentity() : "simt").append('|') //
+                    .append(isTileSource && !CUDAMathDxTile.libraries(source).isEmpty() ? "mathdx:" + CUDAMathDxTile.identity() : "").append('|') //
                     .append(compilerFlags == null ? "" : compilerFlags);
             digest.update(identity.toString().getBytes(StandardCharsets.UTF_8));
             final byte[] hash = digest.digest();
@@ -264,8 +264,7 @@ public class CUDACodeCache {
         final boolean loadedFromCache = program != null;
         if (program == null) {
             if (isTileSource) {
-                // Compute capability comes from the concrete device: CUDATargetDevice is also
-                // implemented by the virtual device, which has no capability to report.
+                // Compute capability comes from the concrete device.
                 if (!(deviceContext.getDevice() instanceof CUDADevice tileDevice)) {
                     throw new TornadoDeviceTileNotSupported("A CUDA Tile kernel needs a physical CUDA device to select "
                             + "its target architecture, but this context reports "
@@ -308,12 +307,24 @@ public class CUDACodeCache {
                 // the configuration cannot run it, which is not a compiler error.
                 throw new TornadoDeviceDynamicParallelismNotSupported(log);
             }
+            int nvrtc = CUDAProgram.getNvrtcVersion();
+            if (nvrtc >= 0 && nvrtc < CUDACompiler.CDP2_VERSION_MIN && CUDACompiler.usesDeviceLaunch(new String(source, StandardCharsets.UTF_8))) {
+                // A CUDA 11 NVRTC does not know the CDP2 launch streams (cudaStreamTailLaunch,
+                // cudaStreamFireAndForget): a kernel that launches from the device, generated by TC
+                // or prebuilt, cannot run on this configuration.
+                throw new TornadoDeviceDynamicParallelismNotSupported("Launching kernels from the device needs CUDA 12.0 or newer (CUDA Dynamic Parallelism 2); the NVRTC in use is "
+                        + (nvrtc / 1000) + "." + (nvrtc % 1000) + ".\n" + log);
+            }
             throw new TornadoBailoutRuntimeException("Error during code compilation with the CUDADriver driver:\n" + log);
         }
 
         CUDAKernel kernel = null;
         if (status == CL_BUILD_SUCCESS) {
             kernel = program.clCreateKernel(entryPoint);
+            int dynamicSharedMemory = DynamicSharedMemory.requestedBytes(source, entryPoint);
+            if (dynamicSharedMemory > 0) {
+                kernel.setDynamicSharedMemory(dynamicSharedMemory);
+            }
             kernelAvailable = true;
         }
 

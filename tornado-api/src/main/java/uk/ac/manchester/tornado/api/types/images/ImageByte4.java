@@ -103,7 +103,7 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     private Byte4 loadFromArray(final ByteArray array, int index) {
-        final Byte4 result = new Byte4();
+        final var result = new Byte4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -136,7 +136,7 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public ImageByte4 duplicate() {
-        final ImageByte4 matrix = new ImageByte4(X, Y);
+        final var matrix = new ImageByte4(X, Y);
         matrix.set(this);
         return matrix;
     }
@@ -148,11 +148,11 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public Float4 mean() {
-        Float4 result = new Float4();
+        var result = new Float4();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                final Byte4 value = get(col, row);
-                final Float4 cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
+                final var value = get(col, row);
+                final var cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
                 result = Float4.add(cast, result);
 
             }
@@ -161,12 +161,12 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public Float4 min() {
-        Float4 result = new Float4(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
+        var result = new Float4(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                final Byte4 value = get(col, row);
-                final Float4 cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
+                final var value = get(col, row);
+                final var cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
                 result = Float4.min(cast, result);
             }
         }
@@ -175,12 +175,12 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public Float4 max() {
-        Float4 result = new Float4(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
+        var result = new Float4(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                final Byte4 value = get(col, row);
-                final Float4 cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
+                final var value = get(col, row);
+                final var cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
                 result = Float4.max(cast, result);
             }
         }
@@ -189,14 +189,14 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public Float4 stdDev() {
-        final Float4 mean = mean();
-        Float4 varience = new Float4();
+        final var mean = mean();
+        var varience = new Float4();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                final Byte4 value = get(col, row);
-                final Float4 cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
+                final var value = get(col, row);
+                final var cast = new Float4(value.getX(), value.getY(), value.getZ(), value.getW());
 
-                Float4 v = Float4.sub(mean, cast);
+                var v = Float4.sub(mean, cast);
                 v = Float4.mult(v, v);
                 v = Float4.div(v, (X * Y));
                 varience = Float4.add(v, varience);
@@ -236,7 +236,7 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
 
     @Override
     public String toString() {
-        String result = String.format("ImageByte4 <%d x %d>", X, Y);
+        var result = String.format("ImageByte4 <%d x %d>", X, Y);
         if (X <= 8 && Y <= 8) {
             result += "\n" + toString(ByteOps.FMT_4);
         }
@@ -268,17 +268,8 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

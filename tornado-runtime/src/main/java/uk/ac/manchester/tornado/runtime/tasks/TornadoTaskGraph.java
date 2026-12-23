@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2013-2020, 2023-2024, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime.tasks;
@@ -27,9 +24,7 @@ import static uk.ac.manchester.tornado.api.profiler.ProfilerType.ALLOCATION_BYTE
 import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_COPY_IN_SIZE_BYTES;
 import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES;
 import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_KERNEL_TIME;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
-import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -43,21 +38,29 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
+import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
+import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.api.options.ProfilerFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.memory.HostMemory;
+import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
-import uk.ac.manchester.tornado.api.TornadoBackend;
-import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.TornadoTaskGraphInterface;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.Event;
@@ -96,7 +99,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoTaskRuntimeException;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
 import uk.ac.manchester.tornado.api.runtime.ExecutorFrame;
-import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -104,17 +106,22 @@ import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.collections.TornadoCollectionInterface;
+import uk.ac.manchester.tornado.api.types.images.TornadoImagesInterface;
+import uk.ac.manchester.tornado.api.types.matrix.TornadoMatrixInterface;
+import uk.ac.manchester.tornado.api.types.volumes.TornadoVolumesInterface;
 import uk.ac.manchester.tornado.runtime.TornadoVM;
 import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.ReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.TaskUtils;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
+import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
 import uk.ac.manchester.tornado.runtime.common.KernelAccess;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
-import uk.ac.manchester.tornado.runtime.common.TornadoVMClient;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -144,6 +151,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private static boolean appleOpenCLProfilerWarningShown = false;
 
     private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
+    private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
+    private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
+    /** Task-graph runs that left the device running for the execution plan to wait once ({@link #getDeferredWaitRunCount()}). */
+    private static final AtomicLong DEFERRED_WAIT_RUNS = new AtomicLong();
     private static final CompileInfo COMPILE_ONLY = new CompileInfo(true, false);
     private static final CompileInfo COMPILE_AND_UPDATE = new CompileInfo(true, true);
     private static final CompileInfo NOT_COMPILE_UPDATE = new CompileInfo(false, false);
@@ -163,6 +174,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private Event event;
     private String taskGraphName;
     private List<TaskPackage> taskPackages;
+    /** Whether the {@code <graph>.<task>.*} keys of this task graph were checked; done once, at its first compilation. */
+    private boolean taskKeysChecked;
     private List<Object> streamOutObjects;
     private List<Object> streamInObjects;
     private Map<TornadoTaskGraph, List<Object>> taskToPersistentObjectMap;
@@ -170,7 +183,28 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     /** The other task-graphs of the same execution plan, used to resolve named producers. */
     private List<TornadoTaskGraphInterface> planTaskGraphs;
+    /** Producers in other execution plans, from consumeFromDevice(producer, ...). */
+    private List<TornadoTaskGraphInterface> externalProducers = new ArrayList<>();
+    /**
+     * Objects whose device buffers this graph shares with a graph of another execution plan: the
+     * ones it consumes from an external producer, and the ones an external consumer takes from it.
+     * Their device work is ordered through {@link SharedBufferFences}.
+     */
+    private Set<Object> crossPlanObjects = Collections.newSetFromMap(Collections.synchronizedMap(new IdentityHashMap<>()));
+    /**
+     * Objects whose device buffer this graph bound from a producer in another execution plan. The
+     * producer owns those buffers, so releasing this graph's resources detaches them instead of
+     * freeing them.
+     */
+    private final Set<Object> boundFromOtherPlans = Collections.newSetFromMap(Collections.synchronizedMap(new IdentityHashMap<>()));
+    /**
+     * Held while the graph runs or frees its buffers, and by a graph of another plan while it
+     * binds this graph's buffers, so it never sees a buffer half allocated or already released.
+     */
+    private final Object executionLock = new Object();
     private Set<Object> argumentsLookUp;
+    /** Set by consumeFromUnifiedMemory; keeps its checks off every graph that never declared it. */
+    private boolean unifiedMemoryDeclared;
     private List<StreamingObject> inputModesObjects; // List of objects with its data transfer mode (IN)
     private List<StreamingObject> outputModeObjects; // List of objects with its data transfer mode (OUT)
     private StringBuilder bufferLogProfiler = new StringBuilder();
@@ -182,6 +216,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
     private TornadoProfiler timeProfiler;
+    /**
+     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
+     * running a first execute at once cannot race on its initialisation.
+     */
+    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
     private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -336,6 +375,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         newTaskGraph.taskToPersistentObjectMap = Collections.unmodifiableMap(this.taskToPersistentObjectMap);
 
         newTaskGraph.lastExecutedTaskGraph = this.lastExecutedTaskGraph;
+        newTaskGraph.externalProducers = List.copyOf(this.externalProducers);
+        newTaskGraph.crossPlanObjects.addAll(this.crossPlanObjects);
 
         newTaskGraph.streamOutObjects = Collections.unmodifiableList(this.streamOutObjects);
         newTaskGraph.hlBuffer = this.hlBuffer;
@@ -344,6 +385,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         newTaskGraph.taskPackages = Collections.unmodifiableList(this.taskPackages);
         newTaskGraph.argumentsLookUp = Collections.unmodifiableSet(this.argumentsLookUp);
+        newTaskGraph.unifiedMemoryDeclared = this.unifiedMemoryDeclared;
 
         newTaskGraph.reduceTaskGraph = this.reduceTaskGraph;
         newTaskGraph.analysisTaskGraph = this.analysisTaskGraph;
@@ -363,10 +405,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void enableProfiler(ProfilerMode profilerMode) {
         this.profilerMode = profilerMode;
-        TornadoOptions.TORNADO_PROFILER = true;
-        if (profilerMode == ProfilerMode.SILENT) {
-            TornadoOptions.TORNADO_PROFILER_LOG = true;
-        }
+        ProfilerActivation.enableFromApi(profilerMode == ProfilerMode.SILENT);
     }
 
     /**
@@ -401,8 +440,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void disableProfiler() {
-        TornadoOptions.TORNADO_PROFILER = false;
-        TornadoOptions.TORNADO_PROFILER_LOG = false;
+        ProfilerActivation.disableFromApi();
         this.timeProfiler = null;
         this.profilerMode = null;
     }
@@ -465,7 +503,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void withGridScheduler(GridScheduler gridScheduler) {
         this.gridScheduler = gridScheduler;
-        checkGridSchedulerNames();
     }
 
     /** The grid scheduler set on this graph, or null: the reduction rewrite carries it over. */
@@ -492,12 +529,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * the backend compiler contracting the separated multiply and add back together. Either alone
      * leaves the device fusing, so a caller must not be able to ask for one of them.
      */
+    public void withDynamicShapes() {
+        executionContext.meta().setDynamicShapes(true);
+    }
+
     public void withStrictFloatingPoint() {
         executionContext.meta().setStrictFloatingPoint(true);
         String existing = executionContext.meta().getCompilerFlags(TornadoVMBackendType.CUDA);
         if (existing == null || !existing.contains("-fmad")) {
             String combined = (existing == null || existing.isBlank()) ? "--fmad=false" : existing + " --fmad=false";
             executionContext.meta().setCompilerFlags(TornadoVMBackendType.CUDA, combined);
+        }
+        String hip = executionContext.meta().getCompilerFlags(TornadoVMBackendType.HIP);
+        if (hip == null || !hip.contains("-ffp-contract")) {
+            executionContext.meta().setCompilerFlags(TornadoVMBackendType.HIP, (hip == null || hip.isBlank()) ? "-ffp-contract=off" : hip + " -ffp-contract=off");
         }
         // OpenCL: the default options relax IEEE semantics (-cl-fast-relaxed-math lets the compiler
         // reassociate, so (2^52 + x) - 2^52 folds to x) and fuse (-cl-mad-enable). Strict drops both and
@@ -518,12 +563,39 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return strict;
     }
 
+    /**
+     * The flags are added to the backend's JVM-wide defaults -- for CUDA the
+     * {@code tornado.cuda.compile.profile} options, {@code tornado.cuda.compiler.flags}, and the
+     * {@code --fmad=false} that {@code tornado.enable.fma=false} and {@link #withStrictFloatingPoint()}
+     * imply; for OpenCL {@code tornado.opencl.compiler.flags} -- with an option given here replacing
+     * a default of the same name (see {@link CompilerFlags}). Replacing the defaults outright
+     * silently dropped them, and repeating one is an NVRTC error. Each call starts again from the
+     * defaults, so a second call replaces the first.
+     */
     public void withCompilerFlags(TornadoVMBackendType backendType, String compilerFlags) {
-        executionContext.meta().setCompilerFlags(backendType, compilerFlags);
+        boolean strict = executionContext.meta().isStrictFloatingPoint();
+        String merged = CompilerFlags.forPlan(backendType, defaultCompilerFlags(backendType), compilerFlags, strict);
+        if (strict && backendType == TornadoVMBackendType.OPENCL) {
+            // The merge brings the relaxed OpenCL defaults back; a strict plan builds without them.
+            merged = strictOpenCLFlags(merged);
+        }
+        executionContext.meta().setCompilerFlags(backendType, merged);
+    }
+
+    private static String defaultCompilerFlags(TornadoVMBackendType backendType) {
+        return switch (backendType) {
+            case OPENCL -> OpenCLFlags.COMPILER_FLAGS.get();
+            case CUDA -> CompilerFlags.cudaDefaults();
+            case HIP -> CompilerFlags.hipDefaults();
+            case METAL -> MetalFlags.COMPILER_FLAGS.get();
+            default -> "";
+        };
     }
 
     @Override
     public void mapOnDeviceMemoryRegion(Object destArray, Object srcArray, long offset, TornadoTaskGraphInterface taskGraphSrc) {
+        checkNotUnifiedMemory(destArray);
+        ((TornadoTaskGraph) taskGraphSrc).checkNotUnifiedMemory(srcArray);
 
         TornadoTaskGraph graphSrc = (TornadoTaskGraph) taskGraphSrc;
         Access objectAccessSrc = graphSrc.getObjectAccess(srcArray);
@@ -632,10 +704,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void setDevice(TornadoDevice device) {
 
-        TornadoDevice oldDevice = meta().getXPUDevice();
+        Optional<TornadoDevice> oldDevice = currentDeviceHolding(device);
 
         // prevent to set again the same device as it invalidates its state
-        if (oldDevice.equals(device)) {
+        if (oldDevice.filter(device::equals).isPresent()) {
             reuseDeviceBuffersForSameDevice(device);
             return;
         }
@@ -653,15 +725,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
 
-        //Release locked buffers from the old device and lock them on the new one.
-        for (LocalObjectState localState : executionContext.getObjectStates()) {
-            final DataObjectState dataObjectState = localState.getDataObjectState();
-            final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(oldDevice);
-            if (deviceState.isLockedBuffer()) {
-                releaseObjectFromDeviceMemory(localState, oldDevice);
-                reuseDeviceBufferObject(localState, device);
+        oldDevice.ifPresent(old -> {
+            if (hasUnifiedMemory()) {
+                old.sync(executionPlanId);
             }
-        }
+            moveLockedBuffers(old, device);
+        });
 
         // Set Thread-Schedulers to Default Value
         for (int i = 0; i < executionContext.getTaskCount(); i++) {
@@ -669,6 +738,27 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             task.meta().resetThreadBlocks();
         }
 
+    }
+
+    /**
+     * The graph's current device, or empty when it can hold nothing of the graph: a device the graph
+     * has never resolved, on another backend than {@code target}. Resolving it only to compare would
+     * create its backend (OpenCL's platforms and contexts, say, for a graph moved to a CUDA device
+     * before it first runs); on {@code target}'s backend, which exists, resolving it costs nothing.
+     */
+    private Optional<TornadoDevice> currentDeviceHolding(TornadoDevice target) {
+        return meta().isXPUDeviceResolved() || meta().getBackendIndex() == target.getBackendIndex() ? Optional.of(meta().getXPUDevice()) : Optional.empty();
+    }
+
+    /** Releases the buffers locked on {@code from} and locks them on {@code to}. */
+    private void moveLockedBuffers(TornadoDevice from, TornadoDevice to) {
+        for (LocalObjectState localState : executionContext.getObjectStates()) {
+            final XPUDeviceBufferState deviceState = localState.getDataObjectState().getDeviceBufferState(from);
+            if (deviceState.isLockedBuffer()) {
+                releaseObjectFromDeviceMemory(localState, from);
+                reuseDeviceBufferObject(localState, to);
+            }
+        }
     }
 
     private void reuseDeviceBuffersForSameDevice(TornadoDevice device) {
@@ -741,8 +831,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * @return whether at least one object was resolved this way.
      */
     private boolean aliasNamedProducers() {
-        if (planTaskGraphs == null) {
+        if (planTaskGraphs == null && externalProducers.isEmpty()) {
             return false;
+        }
+        List<TornadoTaskGraphInterface> candidates = new ArrayList<>(externalProducers);
+        if (planTaskGraphs != null) {
+            candidates.addAll(planTaskGraphs);
         }
         boolean aliased = false;
         for (Map.Entry<String, List<Object>> entry : executionContext.getPersistedTaskToObjectsMap().entrySet()) {
@@ -751,7 +845,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 continue;
             }
             TornadoTaskGraph producer = null;
-            for (TornadoTaskGraphInterface candidate : planTaskGraphs) {
+            for (TornadoTaskGraphInterface candidate : candidates) {
                 if (candidate instanceof TornadoTaskGraph taskGraph && producerName.equals(taskGraph.taskGraphName)) {
                     producer = taskGraph;
                     break;
@@ -760,11 +854,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (producer == null || producer == this) {
                 continue;
             }
+            if (externalProducers.contains(producer)) {
+                aliased |= importFromExternalProducer(producer, entry.getValue());
+                continue;
+            }
             for (Object objectToSync : entry.getValue()) {
                 aliased |= importDeviceBuffer(producer, objectToSync);
             }
         }
         return aliased;
+    }
+
+    /**
+     * Binds the buffers of a producer from another execution plan. The producer's lock keeps its
+     * thread from allocating or releasing those buffers meanwhile. Without a buffer to bind, the
+     * graph would silently run on a buffer of its own, so that is an error.
+     */
+    private boolean importFromExternalProducer(TornadoTaskGraph producer, List<Object> objects) {
+        synchronized (producer.executionLock) {
+            for (Object object : objects) {
+                if (!importDeviceBuffer(producer, object)) {
+                    throw new TornadoRuntimeException("[ERROR] Task-graph " + taskGraphName + " consumes " + object + " from task-graph " + producer.taskGraphName
+                            + " of another execution plan, which has no device buffer for it: the producer has to persist it, run at least once before, and stay open.");
+                }
+                boundFromOtherPlans.add(object);
+            }
+        }
+        return !objects.isEmpty();
     }
 
     /**
@@ -810,8 +926,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void setDevice(String taskName, TornadoDevice device) {
+        if (hasUnifiedMemory()) {
+            throw new TornadoRuntimeException("consumeFromUnifiedMemory requires one device per task graph; use withDevice(device)");
+        }
 
-        TornadoDevice oldDevice = meta().getXPUDevice();
+        Optional<TornadoDevice> oldDevice = currentDeviceHolding(device);
 
         // Recompile for the new device unless its code is cached.
         for (int i = 0; i < executionContext.getTaskCount(); i++) {
@@ -827,15 +946,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
 
-        // Release locked buffers from the old device and lock them on the new one.
-        for (LocalObjectState localState : executionContext.getObjectStates()) {
-            final DataObjectState dataObjectState = localState.getDataObjectState();
-            final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(oldDevice);
-            if (deviceState.isLockedBuffer()) {
-                releaseObjectFromDeviceMemory(localState, oldDevice);
-                reuseDeviceBufferObject(localState, device);
-            }
-        }
+        oldDevice.ifPresent(old -> moveLockedBuffers(old, device));
 
         // Set Thread-Schedulers to Default Value
         for (int i = 0; i < executionContext.getTaskCount(); i++) {
@@ -922,17 +1033,34 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     /**
+     * Warns about {@code -D<graph>.<task>.<suffix>} keys that no per-task option has, or that name a task the graph
+     * does not have, and fails on a value the option does not accept.
+     */
+    private void checkTaskKeys() {
+        if (taskKeysChecked) {
+            return;
+        }
+        taskKeysChecked = true;
+        OptionResolver resolver = OptionResolver.global();
+        List<String> tasks = taskPackages.stream().map(TaskPackage::getId).toList();
+        OptionRegistry.catalog().diagnoseTaskGraph(resolver.source(), taskGraphName, tasks).forEach(diagnostic -> resolver.reportOnce(diagnostic.key(), diagnostic.message()));
+    }
+
+    /**
      * Compile a {@link TaskGraph} into TornadoVM byte-code.
      *
      * @param setNewDevice:
      *     boolean that specifies if set a new device or not.
      */
     private TornadoVM compileGraphAndBuildVM(boolean setNewDevice) {
+        checkTaskKeys();
         final ByteBuffer buffer = ByteBuffer.wrap(highLevelCode);
         buffer.order(ByteOrder.LITTLE_ENDIAN);
         buffer.limit(hlBuffer.position());
 
         final TornadoGraph tornadoGraph = TornadoGraphBuilder.buildGraph(executionContext, buffer);
+        validateUnifiedMemory();
+        validateDeviceViews();
 
         if (setNewDevice) {
             // setNewDevice does not need to propagate any further as executionContext is
@@ -1038,35 +1166,26 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void updateProfiler() {
-        if (!TornadoOptions.isProfilerEnabled()) {
+        if (!ProfilerActivation.isEnabled()) {
             return;
         }
 
         warnIfAppleOpenCLProfiler();
 
-        if (!TornadoOptions.PROFILER_LOGS_ACCUMULATE()) {
+        if (!ProfilerActivation.keepsReport()) {
             timeProfiler.dumpJson(new StringBuilder(), this.getId());
         } else {
             bufferLogProfiler.append(timeProfiler.createJson(new StringBuilder(), this.getId()));
         }
 
-        if (!TornadoOptions.SOCKET_PORT.isEmpty()) {
-            TornadoVMClient tornadoVMClient = new TornadoVMClient();
-            try {
-                tornadoVMClient.sentLogOverSocket(timeProfiler.createJson(new StringBuilder(), this.getId()));
-            } catch (IOException e) {
-                System.out.println(e);
-            }
-        }
-
-        if (!TornadoOptions.PROFILER_DIRECTORY.isEmpty()) {
+        if (!ProfilerFlags.PROFILER_DUMP_DIR.get().isEmpty()) {
             String jsonFile = timeProfiler.createJson(new StringBuilder(), this.getId());
             RuntimeUtilities.profilerFileWriter(jsonFile);
         }
     }
 
     private void dumpDeoptimisationReason(TornadoBailoutRuntimeException e) {
-        if (!DEBUG) {
+        if (!DebugFlags.DEBUG.get()) {
             System.err.println(RED + "[Bailout] Running the sequential implementation. Enable --debug to see the reason." + RESET);
         } else {
             System.err.println(e.getMessage());
@@ -1077,6 +1196,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void deoptimiseToSequentialJava(TornadoBailoutRuntimeException e) {
+        if (hasUnifiedMemory() || hasDeviceViews()) {
+            throw e;
+        }
         dumpDeoptimisationReason(e);
         runAllTasksJavaSequential();
     }
@@ -1087,6 +1209,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     @Override
     public void transferDataToDevice(ExecutorFrame executionPackage, Object... objects) {
+        for (Object object : objects) {
+            checkNotUnifiedMemory(object);
+        }
         // A plan of many task-graphs asks every one of them to upload, and most of them do not
         // know the object. Answering that question first keeps the whole preparation - profiler,
         // bytecode check, device reset - off the graphs with nothing to do, which is what makes a
@@ -1108,7 +1233,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (!deviceState.hasObjectBuffer()) {
                 // The plan may not have run yet, in which case nothing has allocated for this object.
                 device.allocateObjects(new Object[] { object }, 0L, new XPUDeviceBufferState[] { deviceState }, new Access[] { access });
-                if (TornadoOptions.isReusedBuffersEnabled()) {
+                if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                     deviceState.setLockBuffer(true);
                 }
             }
@@ -1155,10 +1280,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             timeProfiler.stop(ProfilerType.TOTAL_TASK_GRAPH_TIME);
             updateProfiler();
         } catch (TornadoBailoutRuntimeException e) {
-            if (TornadoOptions.RECOVER_BAILOUT) {
+            if (RuntimeFlags.RECOVER_BAILOUT.get()) {
                 deoptimiseToSequentialJava(e);
             } else {
-                if (DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     e.printStackTrace();
                 }
                 throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage());
@@ -1199,7 +1324,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void waitOn() {
-        if ((TornadoOptions.VM_USE_DEPS || executionContext.isIntraPlanConcurrencyEnabled()) && event != null) {
+        if (executionContext.isIntraPlanConcurrencyEnabled() && event != null) {
             event.waitOn();
         } else {
             for (TornadoXPUDevice tornadoXPUDevice : executionContext.getDevices()) {
@@ -1211,8 +1336,129 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     @Override
+    public void consumeFromUnifiedMemory(Object... objects) {
+        if (objects == null) {
+            throw new TornadoRuntimeException("consumeFromUnifiedMemory requires native arrays");
+        }
+        for (Object object : objects) {
+            if (!(object instanceof TornadoNativeArray)) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports TornadoNativeArray inputs");
+            }
+            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object == object)
+                    || outputModeObjects.stream().anyMatch(output -> output.object == object);
+            LocalObjectState state = executionContext.getLocalStateObject(object, Access.READ_ONLY);
+            if (transferred || state.isOnDevice() || executionContext.getPersistedObjects().contains(object)) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory conflicts with transfers and device-buffer sharing");
+            }
+            state.setUnifiedMemory(true);
+            state.getDataObjectState().lockOnEveryDevice();
+            argumentsLookUp.add(object);
+            unifiedMemoryDeclared = true;
+        }
+    }
+
+    private void checkNotUnifiedMemory(Object object) {
+        if (!unifiedMemoryDeclared) {
+            return;
+        }
+        for (LocalObjectState state : executionContext.getObjectStates()) {
+            if (state.getObject() == object && state.isUnifiedMemory()) {
+                throw new TornadoRuntimeException("Transfers and device-buffer sharing are not supported for consumeFromUnifiedMemory inputs");
+            }
+        }
+    }
+
+    private boolean hasUnifiedMemory() {
+        return unifiedMemoryDeclared;
+    }
+
+    @Override
+    public boolean hasDeviceViews() {
+        for (Object object : executionContext.getObjects()) {
+            if (object instanceof TornadoNativeArray array && array.isDeviceView()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Refuses the execution modes that cannot honour a device view's binding, before any bytecode for
+     * them exists. A batch splits an allocation TornadoVM does not own. A captured CUDA graph keeps the
+     * address it was captured with and replays without allocating, so a rebinding would be ignored and
+     * its binding would not be checked again. {@link #withBatch} and {@link #withCUDAGraph} refuse a
+     * graph that has its views by then; this covers views the graph got afterwards.
+     */
+    private void validateDeviceViews() {
+        if (!hasDeviceViews()) {
+            return;
+        }
+        if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_BATCH);
+        }
+        if (executionContext.isExecutionGraphEnabled()) {
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_CUDA_GRAPH);
+        }
+    }
+
+    private void validateUnifiedMemory() {
+        for (LocalObjectState state : executionContext.getObjectStates()) {
+            if (!state.isUnifiedMemory()) {
+                continue;
+            }
+            if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support withBatch memory chunking");
+            }
+            if (executionContext.isExecutionGraphEnabled()) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support execution-graph capture");
+            }
+            if (executionContext.isIntraPlanConcurrencyEnabled()) {
+                throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support intra-plan concurrency");
+            }
+            for (TornadoXPUDevice device : executionContext.getDevices()) {
+                if (device != null && !device.equals(meta().getXPUDevice())) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory requires one device per task graph");
+                }
+            }
+            meta().getXPUDevice().checkOnUnifiedMemory(state.getObject());
+            MemorySegment segment = ((TornadoNativeArray) state.getObject()).getSegment();
+            if (planTaskGraphs == null) {
+                validateUnifiedMemoryAliases(segment);
+            } else {
+                for (TornadoTaskGraphInterface graph : planTaskGraphs) {
+                    ((TornadoTaskGraph) graph).validateUnifiedMemoryAliases(segment);
+                }
+            }
+        }
+    }
+
+    private void validateUnifiedMemoryAliases(MemorySegment imported) {
+        for (LocalObjectState state : executionContext.getObjectStates()) {
+            if (!state.isUnifiedMemory()) {
+                MemorySegment other = switch (state.getObject()) {
+                    // A device view has no host segment to compare. This proves nothing about the
+                    // buffer bound to it, whose overlap with an import is the caller's to rule out.
+                    case TornadoNativeArray array when array.isDeviceView() -> null;
+                    case TornadoNativeArray array -> array.getSegment();
+                    case TornadoCollectionInterface<?> collection -> collection.getSegment();
+                    case TornadoImagesInterface<?> image -> image.getSegment();
+                    case TornadoMatrixInterface<?> matrix -> matrix.getSegment();
+                    case TornadoVolumesInterface<?> volume -> volume.getSegment();
+                    case MemorySegment segment -> segment;
+                    default -> null;
+                };
+                if (other != null && other.isNative() && imported.address() < Math.addExact(other.address(), other.byteSize())
+                        && other.address() < Math.addExact(imported.address(), imported.byteSize())) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory input overlaps an ordinary buffer in task graph " + taskGraphName);
+                }
+            }
+        }
+    }
+
+    @Override
     public void transferToDevice(final int mode, Object... objects) {
         for (Object parameter : objects) {
+            checkNotUnifiedMemory(parameter);
             if (parameter == null) {
                 throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in schedule " + executionContext.getId());
             }
@@ -1241,7 +1487,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             // List of input objects in the processing list for the dynamic reconfiguration
             inputModesObjects.add(new StreamingObject(mode, parameter));
 
-            if (TornadoOptions.isReusedBuffersEnabled()) {
+            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
                     lockObjectsInMemory(parameter);
                 }
@@ -1255,6 +1501,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void consumeFromDevice(String sourceTaskGraphName, Object... objects) {
         for (Object parameter : objects) {
+            checkNotUnifiedMemory(parameter);
             if (parameter == null) {
                 throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in task-graph " + executionContext.getId());
             } else if (parameter instanceof Number) {
@@ -1266,7 +1513,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             executionContext.addPersistedObject(sourceTaskGraphName, parameter);
             executionContext.addPersistedObject(parameter);
 
-            if (TornadoOptions.isReusedBuffersEnabled()) {
+            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
                     lockObjectsInMemory(parameter);
                 }
@@ -1277,8 +1524,55 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     @Override
+    public void consumeFromDevice(TornadoTaskGraphInterface producer, Object... objects) {
+        if (producer == null) {
+            throw new TornadoRuntimeException("[ERROR] null producer task-graph passed into consumeFromDevice() in task-graph " + executionContext.getId());
+        }
+        consumeFromDevice(producer.getTaskGraphName(), objects);
+        if (!externalProducers.contains(producer)) {
+            externalProducers.add(producer);
+        }
+        // Both sides order their device work on these buffers from now on. The producer learns it
+        // here, before its next run, so that run already leaves a fence for this graph to wait on.
+        Collections.addAll(crossPlanObjects, objects);
+        if (producer instanceof TornadoTaskGraph producerGraph) {
+            Collections.addAll(producerGraph.crossPlanObjects, objects);
+        }
+    }
+
+    /**
+     * The device buffers this graph shares with graphs of other execution plans, as currently bound.
+     */
+    private List<XPUBuffer> crossPlanBuffers(TornadoXPUDevice device) {
+        if (crossPlanObjects.isEmpty()) {
+            return List.of();
+        }
+        Object[] objects;
+        synchronized (crossPlanObjects) {
+            objects = crossPlanObjects.toArray();
+        }
+        List<XPUBuffer> buffers = new ArrayList<>(objects.length);
+        for (Object object : objects) {
+            Access access = getObjectAccess(object);
+            if (access == null) {
+                continue;
+            }
+            LocalObjectState state = executionContext.getLocalStateObject(object, access);
+            if (state == null) {
+                continue;
+            }
+            XPUBuffer buffer = state.getDataObjectState().getDeviceBufferState(device).getXPUBuffer();
+            if (buffer != null) {
+                buffers.add(buffer);
+            }
+        }
+        return buffers;
+    }
+
+    @Override
     public void consumeFromDevice(Object... objects) {
         for (Object parameter : objects) {
+            checkNotUnifiedMemory(parameter);
             if (parameter == null) {
                 throw new TornadoRuntimeException("[ERROR] null object passed into streamIn() in task-graph " + executionContext.getId());
             } else if (parameter instanceof Number) {
@@ -1289,7 +1583,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             executionContext.getLocalStateObject(parameter, Access.READ_WRITE).setOnDevice(true);
             executionContext.addPersistedObject(parameter);
 
-            if (TornadoOptions.isReusedBuffersEnabled()) {
+            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
                     lockObjectsInMemory(parameter);
                 }
@@ -1310,6 +1604,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void transferToHost(final int mode, Object... objects) {
         for (Object functionParameter : objects) {
+            checkNotUnifiedMemory(functionParameter);
             if (functionParameter == null) {
                 new TornadoLogger().warn("null object passed into streamIn() in schedule %s", executionContext.getId());
                 continue;
@@ -1318,6 +1613,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (isANumber(functionParameter) && !isAtomic(functionParameter)) {
                 throw new TornadoRuntimeException("[ERROR] Scalar value used as output. Use an array or a vector-type instead");
             }
+            HostMemory.checkWritable(functionParameter);
 
             if (mode != DataTransferMode.UNDER_DEMAND) {
                 streamOutObjects.add(functionParameter);
@@ -1332,7 +1628,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             // List of output objects for the dynamic reconfiguration
             outputModeObjects.add(new StreamingObject(mode, functionParameter));
 
-            if (TornadoOptions.isReusedBuffersEnabled() || mode == DataTransferMode.UNDER_DEMAND) {
+            if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get() || mode == DataTransferMode.UNDER_DEMAND) {
                 if (!argumentsLookUp.contains(functionParameter)) {
                     // We already set function parameter in transferToDevice
                     lockObjectsInMemory(functionParameter);
@@ -1375,7 +1671,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         executionContext.setExecutionPlanId(executionPlanId);
         vm.withPreCompilation();
 
-        if (TornadoOptions.isProfilerEnabled() && !TornadoOptions.PROFILER_LOGS_ACCUMULATE()) {
+        if (ProfilerActivation.isEnabled() && !ProfilerActivation.keepsReport()) {
             timeProfiler.dumpJson(new StringBuilder(), this.getId());
         }
     }
@@ -1438,18 +1734,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void reuseDeviceBufferObject(Object object) {
-        Access objectAccess = getObjectAccess(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        // Since we do not know upfront the device to use, we need to set the lock buffer
-        // for all available devices. This does not allocate any buffer, just annotates
-        // a Java object as pinned, so the TornadoVM runtime is free to reuse the space
-        final TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
-        int numBackends = runtime.getNumBackends();
-        for (int i = 0; i < numBackends; i++) {
-            TornadoBackend backend = runtime.getBackend(i);
-            // For every device from all backends, set the local state to reuse the buffer
-            backend.getAllDevices().forEach(device -> reuseDeviceBufferObject(localState, device));
-        }
+        // Since we do not know upfront the device to use, the buffer is locked on every device. This
+        // does not allocate any buffer, just annotates a Java object as pinned, so the TornadoVM runtime
+        // is free to reuse the space. It needs no list of devices, so it creates no backend.
+        executionContext.getLocalStateObject(object, getObjectAccess(object)).getDataObjectState().lockOnEveryDevice();
     }
 
     private void reuseDeviceBufferObject(final LocalObjectState localState, final TornadoDevice device) {
@@ -1468,6 +1756,15 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void freeIOObjects() {
+        if (hasUnifiedMemory()) {
+            // The caller may close its backing storage immediately after plan closure.
+            meta().getXPUDevice().sync(executionPlanId);
+        }
+        for (LocalObjectState state : executionContext.getObjectStates()) {
+            if (state.isUnifiedMemory()) {
+                releaseObjectFromDeviceMemory(state, meta().getXPUDevice());
+            }
+        }
         for (StreamingObject inputStreamObject : inputModesObjects) {
             if (streamOutObjects.contains(inputStreamObject.object)) {
                 // READ-WRITE
@@ -1488,11 +1785,23 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void free() {
-
-        if (vm == null) {
-            return;
+        // Serialised with execute(): an execution in flight on another thread finishes before its
+        // buffers and queues are released (#1373).
+        synchronized (executionLock) {
+            if (vm == null) {
+                return;
+            }
+            if (!crossPlanObjects.isEmpty()) {
+                // Another plan may still read or write these buffers on the device: wait for its
+                // last use before releasing anything. A later run of that plan finds no buffer to
+                // bind and reports it.
+                SharedBufferFences.retire(crossPlanBuffers(meta().getXPUDevice()));
+            }
+            freeResources();
         }
+    }
 
+    private void freeResources() {
         vm.destroyExecutionGraphs();
         LibraryRegistry.destroyContexts(executionPlanId);
         freeIOObjects();
@@ -1521,6 +1830,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private void freeDeviceMemoryObject(Object object, Access access) {
         final LocalObjectState localState = executionContext.getLocalStateObject(object, access);
+        if (boundFromOtherPlans.contains(object)) {
+            // The producer's plan owns this buffer and may still use it: only drop the binding.
+            XPUDeviceBufferState deviceBufferState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
+            deviceBufferState.setLockBuffer(false);
+            deviceBufferState.setXPUBuffer(null);
+            return;
+        }
         releaseObjectFromDeviceMemory(localState, meta().getXPUDevice());
     }
 
@@ -1545,11 +1861,28 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         updateProfiler();
     }
 
+    /**
+     * The device holding {@code state}'s buffer: the graph's device, or else the device of a task that
+     * ran elsewhere ({@code -D<graph>.<task>.device}). Copies back must come from where the data is.
+     */
+    private TornadoXPUDevice deviceHolding(DataObjectState state) {
+        final TornadoXPUDevice graphDevice = meta().getXPUDevice();
+        if (state.getDeviceBufferState(graphDevice).hasObjectBuffer()) {
+            return graphDevice;
+        }
+        for (TornadoXPUDevice device : executionContext.getDevices()) {
+            if (device != null && state.getDeviceBufferState(device).hasObjectBuffer()) {
+                return device;
+            }
+        }
+        return graphDevice;
+    }
+
     private Event syncObjectInner(Object object) {
         Access objectAccess = getObjectAccess(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = meta().getXPUDevice();
+        final TornadoXPUDevice device = deviceHolding(dataObjectState);
         final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
         if (deviceState.isLockedBuffer()) {
             return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, 0, deviceState, null));
@@ -1561,16 +1894,23 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         Access objectAccess = getObjectAccess(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = meta().getXPUDevice();
+        final TornadoXPUDevice device = deviceHolding(dataObjectState);
         final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
-        deviceState.setPartialCopySize(partialCopySize);
-        if (deviceState.isLockedBuffer()) {
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, offset, deviceState, null));
+        if (!deviceState.isLockedBuffer()) {
+            return null;
         }
-        return null;
+        deviceState.setPartialCopySize(partialCopySize);
+        try {
+            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, offset, deviceState, null));
+        } finally {
+            // The size is for this copy only: left behind, it turned every later copy of the object,
+            // whole ones included, into this partial one.
+            deviceState.setPartialCopySize(0);
+        }
     }
 
     private Event syncObjectInnerLazy(Object object, long hostOffset, long bufferSize) {
+        checkNotUnifiedMemory(object);
         Access objectAccess = getObjectAccess(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
@@ -1631,7 +1971,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         List<Event> events = new ArrayList<>();
         for (Object object : objects) {
-            if (DEBUG) {
+            if (DebugFlags.DEBUG.get()) {
                 if (copyUnderDemand(object)) {
                     new TornadoLogger().debug("Object " + object + " to be copied UNDER_DEMAND");
                 }
@@ -1645,7 +1985,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
 
-        if (TornadoOptions.isProfilerEnabled()) {
+        if (ProfilerActivation.isEnabled()) {
 
             /*
              * Clean the profiler. It avoids the possibility of reporting the `execute`
@@ -1678,7 +2018,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         Event event = null;
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             if (copyUnderDemand(object)) {
                 new TornadoLogger().debug(partialCopySize + " bytes of the object " + object + " to be copied UNDER_DEMAND from offset " + offset);
             }
@@ -1691,7 +2031,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             event = syncParameter(object, offset, partialCopySize);
         }
 
-        if (TornadoOptions.isProfilerEnabled()) {
+        if (ProfilerActivation.isEnabled()) {
             timeProfiler.clean();
             if (event != null) {
                 long value = timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
@@ -1733,6 +2073,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             analysisTaskGraph = ReduceCodeAnalysis.analyzeTaskGraph(taskPackages);
             reduceAnalysis = true;
             if (analysisTaskGraph != null && analysisTaskGraph.isValid()) {
+                if (hasUnifiedMemory()) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support reduction rewriting");
+                }
+                if (hasDeviceViews()) {
+                    // The rewrite can run tasks on host threads and on other devices, which a view cannot follow.
+                    throw new TornadoRuntimeException("Task graphs with device views do not support reduction rewriting");
+                }
                 rewriteTaskForReduceSkeleton(analysisTaskGraph);
                 abstractTaskGraph = this;
             }
@@ -1756,7 +2103,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         isFinished = true;
     }
 
-    private boolean isArgumentIgnorable(Object parameter) {
+    /**
+     * Whether the argument check leaves {@code parameter} alone: scalars, the intrinsified contexts,
+     * and native arrays, which may be intermediates of the graph that are never transferred.
+     */
+    static boolean isArgumentIgnorable(Object parameter) {
         // TileContext, like KernelContext, exists to be intrinsified by the backend: it has no
         // device representation, so it is never transferred and must not be demanded here.
         return parameter instanceof Number || parameter instanceof Boolean || parameter instanceof KernelContext || //
@@ -1813,15 +2164,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void setupProfiler() {
-        if (isProfilerEnabled()) {
-            this.timeProfiler = new TimeProfiler();
-        } else {
-            this.timeProfiler = new EmptyProfiler();
+        if (!isProfilerEnabled()) {
+            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
+            this.timeProfiler = emptyProfiler;
+            executionContext.withProfiler(timeProfiler);
+            return;
         }
+        this.timeProfiler = new TimeProfiler();
         executionContext.withProfiler(timeProfiler);
         for (SchedulableTask task : executionContext.getTasks()) {
             logTaskMethodHandle(task);
         }
+    }
+
+    /**
+     * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
+     * profiler it installed.
+     */
+    TornadoProfiler setupProfilerForTest() {
+        setupProfiler();
+        return timeProfiler;
+    }
+
+    /**
+     * Test probe, package-private: adds a task to the execution context only, without building bytecode.
+     */
+    void addTaskForTest(SchedulableTask task) {
+        executionContext.addTask(task);
     }
 
     private void bailout() {
@@ -1841,8 +2210,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * new.
      */
     private void bailout(Exception cause) {
-        if (!TornadoOptions.RECOVER_BAILOUT) {
+        if (hasUnifiedMemory()) {
+            if (cause instanceof RuntimeException error) {
+                throw error;
+            }
+            throw new TornadoRuntimeException("consumeFromUnifiedMemory does not support sequential fallback");
+        }
+        if (!RuntimeFlags.RECOVER_BAILOUT.get()) {
             throw new TornadoBailoutRuntimeException("[TornadoVM] Error - Recover option disabled", cause);
+        } else if (hasDeviceViews()) {
+            // A view has no host storage for sequential Java to run on.
+            if (cause instanceof RuntimeException error) {
+                throw error;
+            }
+            throw new TornadoRuntimeException("Device views do not support sequential fallback");
         } else {
             runAllTasksJavaSequential();
         }
@@ -1867,8 +2248,29 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         updatePersistedObjectState();
 
+        // free() takes the same lock. Without it, a plan closed on one thread while it executes on
+        // another releases the device buffers and queues the running execution is still issuing
+        // transfers to: a released buffer's address is the -1 sentinel, which reaches
+        // cuMemcpyHtoDAsync as its destination and crashes the JVM inside libcuda (#1373).
+        synchronized (executionLock) {
+            if (crossPlanObjects.isEmpty()) {
+                return executeBoundGraph();
+            }
+            // Buffers shared with another execution plan: wait for that plan's last use of them, run,
+            // then leave a fence that plan's next use waits for. The device does not order two queues.
+            TornadoXPUDevice device = meta().getXPUDevice();
+            SharedBufferFences.acquire(crossPlanBuffers(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
+            TornadoTaskGraphInterface result = executeBoundGraph();
+            // collected again: the first run allocates the buffers it shares
+            SharedBufferFences.publish(crossPlanBuffers(device), device, executionPlanId);
+            return result;
+        }
+    }
+
+    /** Runs the graph once its device buffers are bound. */
+    private TornadoTaskGraphInterface executeBoundGraph() {
         TornadoTaskGraphInterface reduceTaskGraph = null;
-        if (TornadoOptions.EXPERIMENTAL_REDUCE && !(getId().startsWith(GENERATED_TASK_GRAPH_PREFIX))) {
+        if (!getId().startsWith(GENERATED_TASK_GRAPH_PREFIX)) {
             reduceTaskGraph = analyzeSkeletonAndRun();
         }
 
@@ -1876,10 +2278,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             return reduceTaskGraph;
         }
 
-        // check parameter list
-        if (TornadoOptions.FORCE_CHECK_PARAMETERS) {
-            checkAllArgumentsPerTask();
-        }
+        checkAllArgumentsPerTask();
 
         lockInPendingFieldsObjects();
         analysisTaskGraph = null;
@@ -1907,6 +2306,47 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         checkProfilerOn(executorFrame);
         return execute();
 
+    }
+
+    /**
+     * Leaves the device running only for a task-graph replayed as a CUDA graph on one CUDA device,
+     * with the profiler off (neither {@code withProfiler} on the plan nor {@code -Dtornado.profiler}):
+     * its single stream orders the next task-graph of the plan after it, and the profiler's totals
+     * need the device to have finished. The first execution, which compiles and captures the graph,
+     * still waits: its device contexts are only known once it has compiled. Any other task-graph (intra-plan concurrency,
+     * {@code tornado.vm.deps}, several device contexts, another backend) waits for the device before
+     * returning, so that the next task-graph of the plan starts only once its queues and contexts have
+     * finished, as when the plan waited after every task-graph.
+     */
+    /**
+     * Number of task-graph runs in this process that returned with the device still running, for the
+     * execution plan to wait once after its last task-graph. For tests and diagnostics: it shows
+     * whether a plan took that path.
+     */
+    public static long getDeferredWaitRunCount() {
+        return DEFERRED_WAIT_RUNS.get();
+    }
+
+    @Override
+    public TornadoTaskGraphInterface executeDeferringWait(ExecutorFrame executorFrame) {
+        boolean defer = executorFrame.getProfilerMode() == null //
+                && !ProfilerActivation.isEnabled() //
+                && executionContext.isExecutionGraphEnabled() //
+                && !executionContext.isIntraPlanConcurrencyEnabled() //
+                && executionContext.getValidContextSize() == 1 //
+                && getDevice().getTornadoVMBackend() == TornadoVMBackendType.CUDA;
+        if (!defer) {
+            TornadoTaskGraphInterface graph = execute(executorFrame);
+            graph.waitOn();
+            return graph;
+        }
+        DEFERRED_WAIT_RUNS.incrementAndGet();
+        executionContext.setDeviceWaitDeferred(true);
+        try {
+            return execute(executorFrame);
+        } finally {
+            executionContext.setDeviceWaitDeferred(false);
+        }
     }
 
     private boolean isTaskNamePresent(String qualifiedTaskName) {
@@ -2161,7 +2601,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         } catch (TornadoBailoutRuntimeException e) {
             this.bailout = true;
-            if (!DEBUG) {
+            if (!DebugFlags.DEBUG.get()) {
                 System.out.println(WARNING_DEOPT_MESSAGE);
             }
             throw e; // Rethrow the same exception
@@ -2182,12 +2622,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void withBatch(String batchSize) {
+        // A plan that has run does not compile again for this, so validateDeviceViews would be too late.
+        if (hasDeviceViews()) {
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_BATCH);
+        }
         this.batchSizeBytes = parseSizeToBytes(batchSize);
         executionContext.setBatchSize(this.batchSizeBytes);
     }
 
     @Override
     public void withCUDAGraph() {
+        // A plan that has run does not compile again for this, so validateDeviceViews would be too late.
+        if (hasDeviceViews()) {
+            throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_CUDA_GRAPH);
+        }
         executionContext.setExecutionGraphEnabled(true);
     }
 
@@ -2328,7 +2776,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     boolean isProfilerEnabled() {
-        return (getProfilerMode() != null || TornadoOptions.isProfilerEnabled());
+        return (getProfilerMode() != null || ProfilerActivation.isEnabled());
     }
 
     ProfilerMode getProfilerMode() {

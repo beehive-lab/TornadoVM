@@ -25,14 +25,21 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.DataRange;
+import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.TornadoExecutionResult;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
+import uk.ac.manchester.tornado.api.types.arrays.CharArray;
+import uk.ac.manchester.tornado.api.types.arrays.FP8Array;
+import uk.ac.manchester.tornado.api.types.arrays.Int8Array;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
@@ -58,6 +65,43 @@ public class TestFields extends TornadoTestBase {
     public static void setNestedArray(A a, IntArray indexes) {
         for (@Parallel int i = 0; i < indexes.getSize(); i++) {
             a.b.someArray.set(i, a.b.someArray.get(i) + indexes.get(i) + 3);
+        }
+    }
+
+    public static void updateNarrowArrays(KernelContext context, NarrowArrays arrays) {
+        int i = context.globalIdx;
+        arrays.int8.set(i, (byte) (arrays.int8.get(i) - 1));
+        arrays.chars.set(i, (char) (arrays.chars.get(i) + 1));
+        arrays.fp8.set(i, (byte) (arrays.fp8.get(i) + 2));
+    }
+
+    /**
+     * The fields of an object can be of any native array type, also of those for which there is no Java primitive array.
+     */
+    @Test
+    public void testNarrowNativeArrayFields() throws TornadoExecutionPlanException {
+        final int N = 1024;
+        NarrowArrays arrays = new NarrowArrays(N);
+        for (int i = 0; i < N; i++) {
+            arrays.int8.set(i, (byte) (i % 100));
+            arrays.chars.set(i, (char) i);
+            arrays.fp8.set(i, (byte) (i % 50));
+        }
+
+        GridScheduler grid = new GridScheduler("s0.t0", new WorkerGrid1D(N));
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, arrays) //
+                .task("t0", TestFields::updateNarrowArrays, new KernelContext(), arrays) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, arrays);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid).execute();
+        }
+
+        for (int i = 0; i < N; i++) {
+            assertEquals(i % 100 - 1, arrays.int8.get(i));
+            assertEquals(i + 1, arrays.chars.get(i));
+            assertEquals(i % 50 + 2, arrays.fp8.get(i));
         }
     }
 
@@ -255,6 +299,47 @@ public class TestFields extends TornadoTestBase {
         assertEquals(-1, a.b.someField, 0.01f);
     }
 
+    /**
+     * Three array fields whose device copies are not all multiples of 8 bytes long: whatever order they are
+     * laid out in, one of them follows a copy of odd size, and the scaled reference to it must still land on it.
+     */
+    @Test
+    public void testArrayFieldsOfUnalignedSize() throws TornadoExecutionPlanException {
+        final int N = 1024;
+        Unaligned unaligned = new Unaligned(N);
+
+        TaskGraph taskGraph = new TaskGraph("s0");
+        taskGraph.task("t0", unaligned::compute);
+
+        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
+            TornadoExecutionResult executionResult = executionPlan.execute();
+            executionResult.transferToHost(unaligned.output);
+        }
+
+        for (int i = 0; i < N; i++) {
+            assertEquals(unaligned.first.get(i % 3) + unaligned.second.get(i % 5), unaligned.output.get(i));
+        }
+    }
+
+    private static class Unaligned {
+        final ByteArray first;
+        final ByteArray second;
+        final IntArray output;
+
+        Unaligned(int elements) {
+            first = ByteArray.fromElements((byte) 1, (byte) 2, (byte) 3);
+            second = ByteArray.fromElements((byte) 10, (byte) 20, (byte) 30, (byte) 40, (byte) 50);
+            output = new IntArray(elements);
+        }
+
+        public void compute() {
+            for (@Parallel int i = 0; i < output.getSize(); i++) {
+                output.set(i, first.get(i % 3) + second.get(i % 5));
+            }
+        }
+    }
+
     private static class Foo {
         final IntArray output;
         final IntArray a;
@@ -329,6 +414,19 @@ public class TestFields extends TornadoTestBase {
             someOtherField = -1;
         }
     }
+
+    private static class NarrowArrays {
+        final Int8Array int8;
+        final CharArray chars;
+        final FP8Array fp8;
+
+        NarrowArrays(int size) {
+            int8 = new Int8Array(size);
+            chars = new CharArray(size);
+            fp8 = new FP8Array(size);
+        }
+    }
+
     // CHECKSTYLE:ON
 
 }

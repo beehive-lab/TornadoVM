@@ -4,26 +4,22 @@
  *
  * Copyright (c) 2022, 2024, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.drivers.common;
 
-import static uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray.ARRAY_HEADER;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEVICE_AVAILABLE_MEMORY;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,8 +29,8 @@ import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 /**
  * This class implements a cache of allocated buffers on the device and also
@@ -45,6 +41,9 @@ import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
  * to reuse a buffer from the free list of buffers.
  */
 public abstract class TornadoBufferProvider {
+
+    /** The smallest buffer handed out, so that an empty array gets a valid device buffer. */
+    public static final long MIN_BUFFER_BYTES = 16;
 
     protected final TornadoDeviceContext deviceContext;
     protected final HashMap<Access, ArrayList<BufferContainer>> freeBuffers;
@@ -60,7 +59,7 @@ public abstract class TornadoBufferProvider {
         this.deviceContext = deviceContext;
         this.usedBuffers = initializeBufferHashMap();
         this.freeBuffers = initializeBufferHashMap();
-        currentMemoryAvailable = TornadoOptions.DEVICE_AVAILABLE_MEMORY;
+        currentMemoryAvailable = RuntimeFlags.DEVICE_MEMORY.get();
     }
 
     private HashMap<Access, ArrayList<BufferContainer>> initializeBufferHashMap() {
@@ -92,7 +91,7 @@ public abstract class TornadoBufferProvider {
                     return false;
                 }
                 long size = bufferContainer.size;
-                matchFound = (size == batchSize + ARRAY_HEADER);
+                matchFound = (size == batchSize);
                 if (matchFound) {
                     logger.debug("Reuse buffer %s from the used-list for batch processing. Batch Size = %s, Access = %s %n", bufferContainer, batchSize, access);
                 }
@@ -190,14 +189,16 @@ public abstract class TornadoBufferProvider {
      * memory buffer is found, it performs the native buffer allocation on the
      * target device. Otherwise, it throws an exception.
      *
-     * @param sizeInBytes
-     *     Size in bytes for the requested buffer.
+     * @param requestedBytes
+     *     Size in bytes for the requested buffer; an empty request gets {@link #MIN_BUFFER_BYTES}.
      * @return Returns a pointer to the native buffer (JNI).
      *
      * @throws {@link
      *     TornadoOutOfMemoryException}
      */
-    public synchronized long getOrAllocateBufferWithSize(long sizeInBytes, Access access) {
+    public synchronized long getOrAllocateBufferWithSize(long requestedBytes, Access access) {
+        // A zero-length array still needs a buffer to pass to a kernel, and device APIs refuse empty allocations.
+        long sizeInBytes = Math.max(requestedBytes, MIN_BUFFER_BYTES);
         TornadoTargetDevice device = deviceContext.getDevice();
         if (sizeInBytes <= currentMemoryAvailable && sizeInBytes < device.getDeviceMaxAllocationSize()) {
             // Allocate if there is enough device memory.
@@ -249,7 +250,7 @@ public abstract class TornadoBufferProvider {
     }
 
     public synchronized void resetBuffers(Access access) {
-        freeBuffers(DEVICE_AVAILABLE_MEMORY, access);
+        freeBuffers(RuntimeFlags.DEVICE_MEMORY.get(), access);
     }
 
     private record BufferContainer(long buffer, long size, Access access) {

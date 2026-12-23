@@ -4,29 +4,27 @@
  *
  * Copyright (c) 2013-2020, 2023-2024, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
  */
 package uk.ac.manchester.tornado.runtime.tasks.meta;
 
-import static java.lang.Integer.parseInt;
 import static uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.resolveDevice;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
@@ -35,12 +33,16 @@ import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.common.TornadoEvents;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
 import uk.ac.manchester.tornado.api.runtime.TaskContextInterface;
 import uk.ac.manchester.tornado.runtime.TornadoAcceleratorBackend;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
-import uk.ac.manchester.tornado.runtime.common.Tornado;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.BackendSelectionContainer;
 
@@ -77,6 +79,7 @@ public abstract class AbstractRTContext implements TaskContextInterface {
      * cannot even be verified to have taken effect.
      */
     private boolean strictFloatingPoint;
+    private boolean dynamicShapes;
     private boolean resetThreads;
 
     private final boolean isOpenclGpuBlockXDefined;
@@ -87,11 +90,6 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     private final int openclGpuBlock2DY;
 
     private long numThreads;
-
-    private final boolean isMetalThreadgroupSizeDefined;
-    private final int metalThreadsPerThreadgroupX;
-    private final int metalThreadsPerThreadgroupY;
-    private final int metalThreadsPerThreadgroupZ;
 
     private GridScheduler gridScheduler;
 
@@ -107,61 +105,48 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     AbstractRTContext(String id, AbstractRTContext parent) {
         this.id = id;
 
-        isDeviceDefined = getProperty(id + ".device") != null;
+        Optional<String> device = TaskFlags.DEVICE.lookup(id);
+        isDeviceDefined = device.isPresent();
         if (isDeviceDefined) {
-            BackendSelectionContainer backendSelection = MetaDataUtils.resolveDriverDeviceIndexes(getProperty(id + ".device"));
+            BackendSelectionContainer backendSelection = MetaDataUtils.resolveDriverDeviceIndexes(device.get());
             backendIndex = backendSelection.backendIndex();
             deviceIndex = backendSelection.deviceIndex();
         } else if (null != parent) {
             backendIndex = parent.getBackendIndex();
             deviceIndex = parent.getDeviceIndex();
         } else {
-            backendIndex = TornadoOptions.DEFAULT_BACKEND_INDEX;
-            deviceIndex = TornadoOptions.DEFAULT_DEVICE_INDEX;
+            backendIndex = RuntimeFlags.BACKEND_INDEX.get();
+            deviceIndex = RuntimeFlags.DEVICE_INDEX.get();
         }
 
-        threadInfoEnabled = TornadoOptions.THREAD_INFO;
-        printKernel = TornadoOptions.PRINT_KERNEL_SOURCE;
+        threadInfoEnabled = DebugFlags.THREAD_INFO.get();
+        printKernel = DebugFlags.PRINT_KERNEL.get();
 
         compilerOptionsPerBackend = new ConcurrentHashMap<>();
-        compilerOptionsPerBackend.put(TornadoVMBackendType.METAL, TornadoOptions.DEFAULT_METAL_COMPILER_FLAGS);
-        compilerOptionsPerBackend.put(TornadoVMBackendType.OPENCL, TornadoOptions.DEFAULT_OPENCL_COMPILER_FLAGS);
-        compilerOptionsPerBackend.put(TornadoVMBackendType.CUDA, TornadoOptions.DEFAULT_CUDA_COMPILER_FLAGS);
+        compilerOptionsPerBackend.put(TornadoVMBackendType.METAL, MetalFlags.COMPILER_FLAGS.get());
+        compilerOptionsPerBackend.put(TornadoVMBackendType.OPENCL, OpenCLFlags.COMPILER_FLAGS.get());
+        compilerOptionsPerBackend.put(TornadoVMBackendType.CUDA, CompilerFlags.cudaDefaults());
+        compilerOptionsPerBackend.put(TornadoVMBackendType.HIP, CompilerFlags.hipDefaults());
 
         // Thread Configurations
-        openclGpuBlockX = parseInt(getDefault("opencl.gpu.block.x", id, "256"));
-        isOpenclGpuBlockXDefined = getProperty(id + ".opencl.gpu.block.x") != null;
+        openclGpuBlockX = TaskFlags.OPENCL_GPU_BLOCK_X.forTask(id);
+        isOpenclGpuBlockXDefined = TaskFlags.OPENCL_GPU_BLOCK_X.isSetFor(id);
 
-        openclGpuBlock2DX = parseInt(getDefault("opencl.gpu.block2d.x", id, "4"));
-        isOpenclGpuBlock2DXDefined = getProperty(id + ".opencl.gpu.block2d.x") != null;
+        openclGpuBlock2DX = TaskFlags.OPENCL_GPU_BLOCK_2D_X.forTask(id);
+        isOpenclGpuBlock2DXDefined = TaskFlags.OPENCL_GPU_BLOCK_2D_X.isSetFor(id);
 
-        openclGpuBlock2DY = parseInt(getDefault("opencl.gpu.block2d.y", id, "4"));
-        isOpenclGpuBlock2DYDefined = getProperty(id + ".opencl.gpu.block2d.y") != null;
-
-        // Metal thread configuration
-        // Metal Threadgroup Configurations
-        metalThreadsPerThreadgroupX = parseInt(getDefault("metal.threads.per.threadgroup.x", id, "1"));
-        metalThreadsPerThreadgroupY = parseInt(getDefault("metal.threads.per.threadgroup.y", id, "1"));
-        metalThreadsPerThreadgroupZ = parseInt(getDefault("metal.threads.per.threadgroup.z", id, "1"));
-
-        isMetalThreadgroupSizeDefined =
-                getProperty(id + ".metal.threads.per.threadgroup.x") != null ||
-                        getProperty(id + ".metal.threads.per.threadgroup.y") != null ||
-                        getProperty(id + ".metal.threads.per.threadgroup.z") != null;
+        openclGpuBlock2DY = TaskFlags.OPENCL_GPU_BLOCK_2D_Y.forTask(id);
+        isOpenclGpuBlock2DYDefined = TaskFlags.OPENCL_GPU_BLOCK_2D_Y.isSetFor(id);
     }
 
-    private static String getProperty(String key) {
-        return System.getProperty(key);
-    }
-
-    protected static String getDefault(String keySuffix, String id, String defaultValue) {
-        String propertyValue = getProperty(id + "." + keySuffix);
-        return (propertyValue != null) ? propertyValue : Tornado.getProperty("tornado" + "." + keySuffix, defaultValue);
+    /** Whether {@link #getXPUDevice()} has resolved the device, which creates its backend. */
+    public boolean isXPUDeviceResolved() {
+        return device != null;
     }
 
     public TornadoXPUDevice getXPUDevice() {
         if (device == null) {
-            device = resolveDevice(Tornado.getProperty(id + ".device", backendIndex + ":" + deviceIndex));
+            device = resolveDevice(TaskFlags.DEVICE.lookup(id).orElse(backendIndex + ":" + deviceIndex));
         }
         return device;
     }
@@ -229,7 +214,7 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     }
 
     public boolean isDebug() {
-        return TornadoOptions.DEBUG;
+        return DebugFlags.DEBUG.get();
     }
 
     @Override
@@ -240,6 +225,16 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     @Override
     public void setStrictFloatingPoint(boolean strict) {
         this.strictFloatingPoint = strict;
+    }
+
+    @Override
+    public boolean isDynamicShapes() {
+        return dynamicShapes;
+    }
+
+    @Override
+    public void setDynamicShapes(boolean dynamicShapes) {
+        this.dynamicShapes = dynamicShapes;
     }
 
     public String getCompilerFlags(TornadoVMBackendType backendType) {
@@ -285,24 +280,6 @@ public abstract class AbstractRTContext implements TaskContextInterface {
 
     public boolean isOpenclGpuBlock2DYDefined() {
         return isOpenclGpuBlock2DYDefined;
-    }
-
-    // Metal equivalents
-
-    public int getMetalThreadsPerThreadgroupX() {
-        return metalThreadsPerThreadgroupX;
-    }
-
-    public int getMetalThreadsPerThreadgroupY() {
-        return metalThreadsPerThreadgroupY;
-    }
-
-    public int getMetalThreadsPerThreadgroupZ() {
-        return metalThreadsPerThreadgroupZ;
-    }
-
-    public boolean isMetalThreadgroupSizeDefined() {
-        return isMetalThreadgroupSizeDefined;
     }
 
 

@@ -20,13 +20,16 @@ package uk.ac.manchester.tornado.api;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
+import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceViewNotSupported;
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
 import uk.ac.manchester.tornado.api.plan.types.OffConcurrentDevices;
 import uk.ac.manchester.tornado.api.plan.types.OffMemoryLimit;
 import uk.ac.manchester.tornado.api.plan.types.OffPlanResultsHistory;
@@ -43,6 +46,7 @@ import uk.ac.manchester.tornado.api.plan.types.WithStrictFloatingPoint;
 import uk.ac.manchester.tornado.api.plan.types.WithConcurrentDevices;
 import uk.ac.manchester.tornado.api.plan.types.WithDefaultScheduler;
 import uk.ac.manchester.tornado.api.plan.types.WithDevice;
+import uk.ac.manchester.tornado.api.plan.types.WithDynamicShapes;
 import uk.ac.manchester.tornado.api.plan.types.WithFreeDeviceMemory;
 import uk.ac.manchester.tornado.api.plan.types.WithGraph;
 import uk.ac.manchester.tornado.api.plan.types.WithGridScheduler;
@@ -59,6 +63,7 @@ import uk.ac.manchester.tornado.api.plan.types.WithWarmUpIterations;
 import uk.ac.manchester.tornado.api.plan.types.WithWarmUpTime;
 import uk.ac.manchester.tornado.api.runtime.ExecutorFrame;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 /**
  * Class to create and optimize execution plans for running a set of
@@ -71,13 +76,10 @@ import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
  */
 public sealed class TornadoExecutionPlan implements AutoCloseable permits ExecutionPlanType {
 
-    /**
-     * Method to obtain the default device in TornadoVM. The default one corresponds
-     * to the device assigned to the driver (backend) with index 0 and device 0.
-     */
-    public static TornadoDevice DEFAULT_DEVICE = TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice();
-
     private static final AtomicLong globalExecutionPlanCounter = new AtomicLong(0);
+
+    /** The backends whose kernels are built by a compiler that takes flags. */
+    private static final TornadoVMBackendType[] COMPILED_BACKENDS = { TornadoVMBackendType.OPENCL, TornadoVMBackendType.CUDA, TornadoVMBackendType.METAL, TornadoVMBackendType.HIP };
 
     /**
      * The TornadoVM executor is a list of chain of actions to be performed.
@@ -162,6 +164,48 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * The default device of TornadoVM: device 0 of backend 0. A method, not a field, so that a program
+     * that runs on another backend never creates backend 0 (on a machine with OpenCL and CUDA, a CUDA
+     * program does not pay for OpenCL's platforms and contexts).
+     *
+     * @return the default {@link TornadoDevice}
+     */
+    public static TornadoDevice getDefaultDevice() {
+        return TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice();
+    }
+
+    /**
+     * Starts creating backend {@code backendIndex} and initialising its device {@code deviceIndex}
+     * (context, queues and device memory) on a background thread, and returns at once. The work then
+     * overlaps the program's own set-up, such as preparing its data, instead of delaying its first
+     * execution. An execution that reaches the device first waits for it to be ready. (Unlike
+     * {@link #withWarmUpIterations(int)}, it runs nothing: it only prepares the device.)
+     *
+     * @param backendIndex
+     *     the backend, as in {@link #getDevice(int, int)}
+     * @param deviceIndex
+     *     the device within the backend
+     * @return a future that completes with the device once it is ready, or exceptionally with the
+     *     reason it could not be initialised (which its first execution reports too)
+     */
+    public static CompletableFuture<TornadoDevice> initializeDeviceAsync(int backendIndex, int deviceIndex) {
+        return CompletableFuture.supplyAsync(() -> {
+            TornadoDevice device = getDevice(backendIndex, deviceIndex);
+            device.ensureLoaded(0); // a device is initialised once for all plans: no backend uses the plan id here
+            return device;
+        }, task -> Thread.ofPlatform().daemon().name("tornado-device-init").start(task));
+    }
+
+    /**
+     * {@link #initializeDeviceAsync(int, int)} for the default device ({@link #getDefaultDevice()}).
+     *
+     * @return a future that completes with the default device once it is ready
+     */
+    public static CompletableFuture<TornadoDevice> initializeDeviceAsync() {
+        return initializeDeviceAsync(0, 0);
+    }
+
+    /**
      * Method to obtain a specific device using the driver index (backend index) and
      * device index.
      *
@@ -219,6 +263,230 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * Binds an existing device allocation to a {@code deviceView} argument of this plan, for the
+     * executions that follow.
+     *
+     * <p>
+     * Use this method for device buffers owned by another library, including shared Metal buffers
+     * that the CPU can access. Eligible host-backed TornadoVM arrays instead use
+     * {@link TaskGraph#consumeFromUnifiedMemory(Object...)}. These are separate API contracts;
+     * shared physical memory does not make a device view eligible for consumption.
+     * </p>
+     *
+     * <p>
+     * The buffer is <b>borrowed</b>: TornadoVM reads and (for a read-write view) writes through it
+     * and does nothing else to it -- no allocation, no implicit transfer in either direction, no
+     * free. Keeping it alive while the plan may run, freeing it after,
+     * and making another stream's data visible to this one are the caller's. Rebinding between
+     * batches is the expected use; one view belongs to one plan at a time.
+     * </p>
+     *
+     * <p>
+     * CUDA, HIP and Metal backends. A plan that runs on any other backend refuses the binding with
+     * {@link TornadoDeviceViewNotSupported} here, rather than at execution. On CUDA and HIP,
+     * {@code deviceBuffer} is a device address. On Metal, it is an {@code id<MTLBuffer>} of the
+     * plan's device, and {@link #execute()} returns once the task graph's work has finished, because
+     * a plan gives the caller nothing to wait on for the command queue it uses. Work that produces the
+     * buffer's contents must finish before {@link #execute()} on both.
+     * </p>
+     *
+     * <p>
+     * The binding is checked again before every execution. {@link DeviceViewBinding} states the
+     * contract and the execution modes a view does not support.
+     * </p>
+     *
+     * @param view
+     *     An array created by a {@code deviceView} factory, e.g. {@code FloatArray.deviceView(n)}.
+     * @param deviceBuffer
+     *     The device allocation: a CUDA or HIP device address, or a Metal {@code id<MTLBuffer>}.
+     * @param byteLength
+     *     How many bytes are valid from the start of the allocation; must be a whole number of
+     *     elements and must fit in the view's capacity.
+     * @return {@link TornadoExecutionPlan}
+     * @throws TornadoDeviceViewNotSupported
+     *     if this plan does not run on the CUDA, HIP or Metal backend.
+     * @since 8.1.1
+     */
+    public TornadoExecutionPlan bindDeviceBuffer(TornadoNativeArray view, long deviceBuffer, long byteLength) {
+        return bindDeviceBuffer(view, deviceBuffer, byteLength, -1, -1, false);
+    }
+
+    /**
+     * Binds an existing device allocation to a {@code deviceView} argument of this plan, stating the
+     * device it belongs to, how many of its elements hold data, and whether the kernel may write
+     * through it. See {@link #bindDeviceBuffer(TornadoNativeArray, long, long)}.
+     *
+     * @param view
+     *     An array created by a {@code deviceView} factory.
+     * @param deviceBuffer
+     *     The device allocation: a CUDA or HIP device address, or a Metal {@code id<MTLBuffer>}.
+     * @param byteLength
+     *     How many bytes are valid from the start of the allocation.
+     * @param logicalLength
+     *     How many elements of that span hold data, or -1 to derive it from {@code byteLength}. This
+     *     is what {@code getSize()} reports; it is not necessarily a row count (a {@code LIST}
+     *     offsets array holds one more element than there are rows).
+     * @param deviceIndex
+     *     Index of the device the allocation belongs to, or -1 when the caller does not state it.
+     *     When given, it is checked against the device this plan runs on.
+     * @param readOnly
+     *     Whether the kernel may only read through this view.
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.1.1
+     */
+    public TornadoExecutionPlan bindDeviceBuffer(TornadoNativeArray view, long deviceBuffer, long byteLength, long logicalLength, int deviceIndex, boolean readOnly) {
+        return bindDeviceBuffer(view, deviceBuffer, 0, byteLength, logicalLength, deviceIndex, readOnly);
+    }
+
+    /**
+     * Binds part of an existing device allocation to a {@code deviceView} argument of this plan, so
+     * that views can share one allocation. See
+     * {@link #bindDeviceBuffer(TornadoNativeArray, long, long, long, int, boolean)}.
+     *
+     * @param view
+     *     An array created by a {@code deviceView} factory.
+     * @param deviceBuffer
+     *     The device allocation: a CUDA or HIP device address, or a Metal {@code id<MTLBuffer>}.
+     * @param byteOffset
+     *     Where element 0 of the view starts in the allocation; must align to the element size.
+     * @param byteLength
+     *     How many bytes are valid from {@code byteOffset}.
+     * @param logicalLength
+     *     How many elements of that span hold data, or -1 to derive it from {@code byteLength}.
+     * @param deviceIndex
+     *     Index of the device the allocation belongs to, or -1 when the caller does not state it.
+     * @param readOnly
+     *     Whether the kernel may only read through this view.
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.1.1
+     */
+    public TornadoExecutionPlan bindDeviceBuffer(TornadoNativeArray view, long deviceBuffer, long byteOffset, long byteLength, long logicalLength, int deviceIndex, boolean readOnly) {
+        Objects.requireNonNull(view, "view");
+        if (!view.isDeviceView()) {
+            throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device buffer. "
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign buffer would corrupt both.");
+        }
+        TornadoDevice planDevice = tornadoExecutor.getDevice(0);
+        if (planDevice == null) {
+            // What the handle means depends on the backend, and it must not be guessed.
+            throw new TornadoDeviceViewNotSupported("This plan has no device yet, so nothing says which backend the device buffer belongs to");
+        }
+        // Per device, not per build: a single installation may be built with several backends
+        // (make BACKEND=opencl,cuda), so what matters is the backend this plan runs on.
+        TornadoVMBackendType backend = planDevice.getTornadoVMBackend();
+        if (backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP && backend != TornadoVMBackendType.METAL) {
+            throw new TornadoDeviceViewNotSupported("Device views are implemented for the CUDA, HIP and Metal backends, and this plan runs on " + backend + ". Use an ordinary array instead.");
+        }
+        checkBoundDevice(planDevice, deviceIndex);
+        view.deviceViewBinding().bind(backend, deviceBuffer, byteOffset, byteLength, logicalLength, deviceIndex, readOnly, rootNode.executionFrame);
+        return this;
+    }
+
+    private static void checkBoundDevice(TornadoDevice planDevice, int deviceIndex) {
+        if (deviceIndex >= 0) {
+            TornadoDeviceContext planContext = planDevice == null ? null : planDevice.getDeviceContext();
+            if (planContext != null && planContext.getDeviceIndex() != deviceIndex) {
+                throw new IllegalArgumentException("The buffer belongs to device " + deviceIndex + " but this plan runs on device " + planContext.getDeviceIndex()
+                        + "; a device buffer is only valid on its own device.");
+            }
+        }
+    }
+
+    /**
+     * Releases the binding of a {@code deviceView} argument made with
+     * {@link #bindDeviceBuffer(TornadoNativeArray, long, long)}. The device memory is the caller's
+     * and is not freed. A view must be unbound before another plan may bind it.
+     *
+     * @param view
+     *     The device view to unbind.
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.1.1
+     */
+    public TornadoExecutionPlan unbindDeviceBuffer(TornadoNativeArray view) {
+        Objects.requireNonNull(view, "view");
+        if (!view.isDeviceView()) {
+            throw new IllegalArgumentException("This array is not a device view, so it has no external binding to release");
+        }
+        view.deviceViewBinding().unbind(rootNode.executionFrame);
+        return this;
+    }
+
+    /**
+     * Binds a CUDA device address to a device view of this plan: the CUDA-only compatibility form of
+     * {@link #bindDeviceBuffer(TornadoNativeArray, long, long)}, whose address is never taken for
+     * another backend's handle.
+     *
+     * @param view
+     *     An array created by a {@code deviceView} or {@code cudaDeviceView} factory.
+     * @param devicePointer
+     *     Device address of the first element.
+     * @param byteLength
+     *     How many bytes are valid at that address; must be a whole number of elements and must fit
+     *     in the view's capacity.
+     * @return {@link TornadoExecutionPlan}
+     * @throws TornadoDeviceViewNotSupported
+     *     if this plan does not run on the CUDA backend.
+     * @since 8.0.1
+     */
+    public TornadoExecutionPlan bindCUDADeviceBuffer(TornadoNativeArray view, long devicePointer, long byteLength) {
+        return bindCUDADeviceBuffer(view, devicePointer, byteLength, -1, -1, false);
+    }
+
+    /**
+     * Binds a CUDA device address to a device view of this plan: the CUDA-only compatibility form of
+     * {@link #bindDeviceBuffer(TornadoNativeArray, long, long, long, int, boolean)}.
+     *
+     * @param view
+     *     An array created by a {@code deviceView} or {@code cudaDeviceView} factory.
+     * @param devicePointer
+     *     Device address of the first element.
+     * @param byteLength
+     *     How many bytes are valid at that address.
+     * @param logicalLength
+     *     How many elements of that span hold data, or -1 to derive it from {@code byteLength}.
+     * @param deviceIndex
+     *     Index of the device the address belongs to, or -1 when the caller does not state it.
+     * @param readOnly
+     *     Whether the kernel may only read through this view.
+     * @return {@link TornadoExecutionPlan}
+     * @throws TornadoDeviceViewNotSupported
+     *     if this plan does not run on the CUDA backend.
+     * @since 8.0.1
+     */
+    public TornadoExecutionPlan bindCUDADeviceBuffer(TornadoNativeArray view, long devicePointer, long byteLength, long logicalLength, int deviceIndex, boolean readOnly) {
+        Objects.requireNonNull(view, "view");
+        if (!view.isDeviceView()) {
+            throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device address. "
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign pointer would corrupt both.");
+        }
+        TornadoDevice planDevice = tornadoExecutor.getDevice(0);
+        if (planDevice != null && planDevice.getTornadoVMBackend() != TornadoVMBackendType.CUDA) {
+            throw new TornadoDeviceViewNotSupported("bindCUDADeviceBuffer binds a CUDA device address, and this plan runs on " + planDevice.getTornadoVMBackend()
+                    + ". Use bindDeviceBuffer for a handle of that backend, or an ordinary array.");
+        }
+        checkBoundDevice(planDevice, deviceIndex);
+        DeviceViewBinding binding = view.deviceViewBinding();
+        if (devicePointer % binding.elementSize() != 0) {
+            throw new IllegalArgumentException("The device address 0x" + Long.toHexString(devicePointer) + " is not aligned to the " + binding.elementSize() + "-byte element size");
+        }
+        binding.bind(TornadoVMBackendType.CUDA, devicePointer, 0, byteLength, logicalLength, deviceIndex, readOnly, rootNode.executionFrame);
+        return this;
+    }
+
+    /**
+     * Releases a binding made with {@link #bindCUDADeviceBuffer(TornadoNativeArray, long, long)}: the
+     * compatibility form of {@link #unbindDeviceBuffer(TornadoNativeArray)}.
+     *
+     * @param view
+     *     The device view to unbind.
+     * @return {@link TornadoExecutionPlan}
+     * @since 8.0.1
+     */
+    public TornadoExecutionPlan unbindCUDADeviceBuffer(TornadoNativeArray view) {
+        return unbindDeviceBuffer(view);
+    }
+
+    /**
      * Select a graph from the {@link TornadoExecutionPlan} to execute.
      * This method allows developers to select a specific graph from the
      * execution plan to launch. Developers can choose which graph from
@@ -232,7 +500,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     public TornadoExecutionPlan withGraph(int graphIndex) {
         tornadoExecutor.selectGraph(graphIndex);
         if (executionFrame.getGridScheduler() != null) {
-            tornadoExecutor.withGridScheduler(executionFrame.getGridScheduler());
+            // withGridScheduler() validated the task names when the plan registered the scheduler:
+            // only attach it to the selected graph, without checking the names again.
+            tornadoExecutor.attachGridScheduler(executionFrame.getGridScheduler());
         }
         return new WithGraph(this, graphIndex);
     }
@@ -596,8 +866,28 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
-     * Set compiler flags for each backend.
-     * 
+     * Add compiler flags for one backend to the flags this plan's kernels are built with.
+     *
+     * <p>
+     * The flags are merged into the backend's defaults rather than replacing them: an option given
+     * here replaces a default option of the same name ({@code --fmad=true} replaces
+     * {@code --fmad=false}, {@code -cl-std=CL3.0} replaces {@code -cl-std=CL2.0}), and every other
+     * default is kept. The defaults are, for {@link TornadoVMBackendType#CUDA}, the
+     * {@code -Dtornado.cuda.compile.profile} options, {@code -Dtornado.cuda.compiler.flags}, and
+     * the {@code --fmad=false} implied by {@code -Dtornado.enable.fma=false} or
+     * {@link #withStrictFloatingPoint()}; for {@link TornadoVMBackendType#OPENCL},
+     * {@code -Dtornado.opencl.compiler.flags} ({@code -cl-mad-enable -cl-fast-relaxed-math -w}
+     * unless set); for {@link TornadoVMBackendType#HIP}, the {@code -Dtornado.hip.compile.profile}
+     * options, {@code -Dtornado.hip.compiler.flags}, and the {@code -ffp-contract=off} implied by
+     * {@code -Dtornado.enable.fma=false} or {@link #withStrictFloatingPoint()}. To build OpenCL kernels without one of those defaults, change
+     * {@code -Dtornado.opencl.compiler.flags}. {@link TornadoVMBackendType#METAL} compiles through
+     * {@code MTLCompileOptions}, which takes no option string, so its flags are kept but not used.
+     * </p>
+     *
+     * <p>
+     * A later call for the same backend replaces an earlier one.
+     * </p>
+     *
      * @param backend
      *     {@link TornadoVMBackendType}
      * @param compilerFlags
@@ -607,6 +897,28 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      */
     public TornadoExecutionPlan withCompilerFlags(TornadoVMBackendType backend, String compilerFlags) {
         tornadoExecutor.withCompilerFlags(backend, compilerFlags);
+        return new WithCompilerFlags(this, compilerFlags);
+    }
+
+    /**
+     * Add compiler flags for whichever backend this plan's kernels are compiled by, merged into that
+     * backend's defaults as {@link #withCompilerFlags(TornadoVMBackendType, String)} does.
+     *
+     * <p>
+     * The flags are passed as they are to the backend's compiler, so they must be ones it accepts:
+     * NVRTC options for a plan on a CUDA device, OpenCL build options for an OpenCL device. A plan
+     * whose task-graphs run on devices of different backends should name the backend instead.
+     * </p>
+     *
+     * @param compilerFlags
+     *     {@link String}
+     * @since 7.3.2
+     * @return {@link TornadoExecutionPlan}
+     */
+    public TornadoExecutionPlan withCompilerFlags(String compilerFlags) {
+        for (TornadoVMBackendType backend : COMPILED_BACKENDS) {
+            tornadoExecutor.withCompilerFlags(backend, compilerFlags);
+        }
         return new WithCompilerFlags(this, compilerFlags);
     }
 
@@ -636,6 +948,29 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * Lets the plan run with array sizes that change between executions without compiling every
+     * kernel again for each new size. A kernel that never reads the length of an array argument
+     * (sizes passed as scalars) is compiled once and shared by all tasks over arrays of other
+     * lengths; scalar arguments that keep changing become runtime values.
+     *
+     * <p>
+     * Shared code is less specialised: it can need more registers and run slower than code
+     * compiled for one size, so use it only for workloads whose shapes change, such as model
+     * serving with changing batch or sequence sizes. {@code -Dtornado.tc.dynamic.shapes=true}
+     * turns it on for every plan.
+     *
+     * <p>
+     * Applies to kernels compiled by TC; elsewhere the call is accepted and has no effect.
+     *
+     * @since 8.0.1
+     * @return {@link TornadoExecutionPlan}
+     */
+    public TornadoExecutionPlan withDynamicShapes() {
+        tornadoExecutor.withDynamicShapes();
+        return new WithDynamicShapes(this);
+    }
+
+    /**
      * @since 1.0.4
      * 
      * @throws {@link
@@ -647,7 +982,8 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
-     * It returns the current memory usage on the device in bytes.
+     * Returns the bytes of runtime-owned device buffers in the current execution. Storage consumed
+     * from unified memory belongs to the caller and is not counted.
      * 
      * @return long
      *     Number of bytes used.
@@ -806,7 +1142,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * It sets {@code CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT} on the device's CUDA context before
      * the plan runs, so it holds for everything that runs on that device from then on. Without it,
-     * {@code -Dtornado.cuda.dp.pendingLaunchCount} applies, or else the driver's default (2048).
+     * {@code -Dtornado.cuda.dp.pending.launch.count} applies, or else the driver's default (2048).
      * CUDA backend only; a no-op on other backends.
      * </p>
      *

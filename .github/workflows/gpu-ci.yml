@@ -1,69 +1,91 @@
-name: "GPU CI [build each SDK once, test on JDK 21-27]"
+name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
 
-# Build once per backend, then run that ONE artifact on every supported JDK.
+# Build once per backend, then run that ONE artifact on the JDKs it supports.
 #
 # This replaces the old "build+test per (backend, JDK)" matrix. That shape could never prove
 # what we now claim -- that an SDK built once runs on any JDK from its floor upwards -- because
 # every leg rebuilt under the JDK it then tested on, so it only ever verified "built on N, runs
-# on N". Here the build jobs publish an SDK artifact and the test jobs consume it unchanged.
+# on N". Here each leg builds an SDK with a pinned build JDK and then tests that same SDK,
+# unchanged, on a separately resolved runtime JDK (see gpu-ci-platform.yml).
 #
 # Two SDKs exist, and they are not interchangeable:
 #   jdk21      compiled with enable-preview (FFM was a preview API before 22), which pins the
 #              class files to JDK 21 exactly. Tested on 21 only.
-#   jdk22plus  compiled at release 22 with no preview. One artifact for 22, 23, 24, 25, 26, 27
-#              and later; the build JDK is an implementation detail and is pinned below.
+#   jdk22plus  compiled at release 22 with no preview. One artifact for 22 and later; it is
+#              tested on JDK 25, the current LTS. The build JDK is pinned in gpu-ci-platform.yml.
 # Each SDK records its own contract in etc/tornado.jdk, and bin/tornado enforces it.
 
 # Scope per event (see the plan job, which computes all of it):
-#   pull request            Linux: floor and newest JDK, both backends, full device tests
-#                           macOS: BUILDS ONLY -- one runner cannot serve ten jobs per run
-#                           sample apps: once per (platform, backend, SDK), on each SDK's newest JDK
-#   push to develop         same subset: a merge is not a reason to occupy both machines for an
-#                           hour, and the weekly sweep covers the rest
-#   + ci-full-jdk-sweep     label on the PR -> every JDK, macOS tests, apps on every leg
-#   schedule (weekly)       everything, Saturday 22:00 UTC
-#   workflow_dispatch       everything unless full_jdk_sweep is set to false
+#   pull request to develop   fast tests (--quickPass) on the default device, Linux and macOS,
+#                             all backends, jdk21 SDK on JDK 21 and jdk22plus SDK on JDK 25.
+#                             HIP runs too, on the amd-builder runner: whenever that runner is
+#                             online, and always for pull requests from forks (see the plan job).
+#                             Skipped when the change touches documentation or non-CI workflows only.
+#   schedule (nightly)        the same legs against develop, but the full test suite on EVERY
+#                             device each backend reports. 00:00 UTC.
+#   workflow_dispatch         fast or full (the `full` input) against the chosen branch.
 #
-# The subset exists because this is three self-hosted runners taking one job at a time, not an
-# elastic pool: what a wider matrix buys in coverage it pays for in queue, and the queue is
-# shared with every other open pull request.
+# Merges into develop and master run no tests: the pull request already did, and the nightly
+# run covers whatever landed since.
 on:
   pull_request:
     branches: [develop]
-    # `labeled` is here so adding a label starts a run immediately with the PR's current labels
-    # (e.g. ci-full-jdk-sweep). Re-running an existing run would not do: a re-run replays the
-    # original event payload, which predates the label.
-    types: [opened, synchronize, reopened, labeled]
-  push:
-    # Merges into develop are verified, but with the same subset a pull request gets: the full
-    # sweep is reserved for the weekly run and for explicit requests.
-    branches: [develop]
+    # No `labeled`/`unlabeled`: a label change says nothing about the code, and every run is
+    # about an hour of the self-hosted runners.
+    types: [opened, synchronize, reopened]
+    # A change to documentation or to the non-CI workflows only cannot break a build or a test,
+    # so it does not occupy the runners. Keep this list in step with no-gpu-tests.yml. *.txt is
+    # deliberately absent: CMakeLists.txt and bin/*.txt are build inputs.
+    # `paths` rather than `paths-ignore` so the CI's own workflows can be re-included: in a
+    # `paths` list a later pattern overrides an earlier one.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!**/*.rst'
+      - '!docs/**'
+      - '!.claude/**'
+      - '!**/LICENSE*'
+      - '!**/NOTICE*'
+      # Images (README logos, docs figures): nothing a build or test reads.
+      - '!**/*.png'
+      - '!**/*.svg'
+      # Release/publishing workflows, issue and PR templates: nothing a build or test reads.
+      - '!.github/**'
+      # ...except the workflows that make up this CI, so a change to them is exercised.
+      - '.github/workflows/gpu-ci.yml'
+      - '.github/workflows/gpu-ci-platform.yml'
+      - '.github/workflows/no-gpu-tests.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
     inputs:
-      full_jdk_sweep:
-        description: "Run the jdk22plus SDK on every JDK (22-27) instead of just the floor and the newest"
+      full:
+        description: "Run the nightly scope: full test suite on every device, instead of the fast tests on the default device"
         type: boolean
         default: true
   schedule:
-    # Full sweep once a week, Saturday night, when the runners are otherwise idle.
-    - cron: "0 22 * * 6"
+    # Nightly, when the runners are otherwise idle. GitHub reads this only from the workflow
+    # file on the default branch (master), but the run tests develop: see `ref` below.
+    - cron: "0 0 * * *"
 
-# One live run per branch. Without this every push to a pull request left its predecessor in the
-# queue, and the queue is the whole cost here: this workflow is 21 jobs on three self-hosted
+# One live run per pull request. Without this every push to a pull request left its predecessor
+# in the queue, and the queue is the whole cost here: this workflow is 18 jobs on three self-hosted
 # runners that take one job at a time, so a superseded run does not just linger, it delays every
 # other pull request behind it. On 2026-09-18 the repository held 32 unfinished runs and 212
 # unfinished jobs, five of those runs being five different pushes to one branch; jobs sat queued
 # for hours and one leg of #1094 waited 43 hours before it was cancelled by hand, never having
 # been given a runner. None of that showed as a failure -- the checks simply never resolved.
-#
-# Pull requests cancel; pushes to develop do not. A merge is a commit whose result someone will
-# want to look up later, and there is only ever one run in flight per merge anyway.
 concurrency:
   # Non-PR runs stay independent, since cancel-in-progress: false still replaces pending runs
   # in a shared group.
   group: >-
     ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Scheduled runs always check out the default branch (master); the nightly run is for develop.
+  # Empty means actions/checkout's own default: the pull request's merge commit, or the
+  # dispatched branch.
+  CHECKOUT_REF: ${{ github.event_name == 'schedule' && 'develop' || '' }}
 
 jobs:
   code-quality:
@@ -72,141 +94,183 @@ jobs:
     env:
       JAVA_HOME: /opt/jenkins/jdks/graal-23.1.0/jdk-21.0.3
       MAVEN_HOME: /opt/maven
-    timeout-minutes: 5
+    # Checkstyle itself takes seconds, but on the runners' congested uplink the runner's report
+    # that the job finished has taken over five minutes to reach GitHub, which then cancelled a
+    # job whose steps had all passed and skipped every GPU leg behind it.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
       - name: Run Checkstyle
         run: |
           export PATH=$JAVA_HOME/bin:$MAVEN_HOME/bin:$PATH
           ./mvnw checkstyle:check
 
   # Both matrices are computed here rather than written inline, because they are not a plain
-  # cross product: the jdk21 SDK is paired with JDK 21 alone, while the jdk22plus SDK fans out
-  # across every JDK from the floor up. A full sweep is 6 legs per backend and the runners
-  # serialise on one GPU each, so pull requests get the two ends of the supported range (the
-  # class-file floor and the newest JDK) and the weekly run gets everything.
+  # cross product: the jdk21 SDK is paired with JDK 21 alone, while the jdk22plus SDK is paired
+  # with JDK 25.
   plan:
     if: github.repository == 'beehive-lab/TornadoVM'
     runs-on: [self-hosted, Linux, x64]
     timeout-minutes: 2
     outputs:
-      build_linux: ${{ steps.matrices.outputs.build_linux }}
-      test_linux: ${{ steps.matrices.outputs.test_linux }}
-      build_macos: ${{ steps.matrices.outputs.build_macos }}
-      test_macos: ${{ steps.matrices.outputs.test_macos }}
-      test_macos_enabled: ${{ steps.matrices.outputs.test_macos_enabled }}
+      legs_linux: ${{ steps.matrices.outputs.legs_linux }}
+      legs_macos: ${{ steps.matrices.outputs.legs_macos }}
+      legs_linux_hip: ${{ steps.matrices.outputs.legs_linux_hip }}
+      hip: ${{ steps.amd-builder.outputs.online }}
+      test_scope: ${{ steps.matrices.outputs.test_scope }}
+      ref: ${{ steps.matrices.outputs.ref }}
     steps:
+      - name: Check for an online amd-builder runner
+        # The HIP legs need ROCm and an AMD GPU, which only the runner labelled amd-builder has, and
+        # that is a single machine that is not always on. A job whose runs-on matches no online
+        # runner sits queued for up to 24 hours instead of failing, which would leave the checks
+        # of every pull request unresolved; so the HIP chain is planned only when the runner is
+        # online now, and otherwise skipped with a warning.
+        # GITHUB_TOKEN cannot list runners: RUNNER_STATUS_TOKEN (the secret the HIP release build
+        # uses) must be able to read this repository's or the organisation's self-hosted runners.
+        # Secrets are not passed to pull requests from forks, so there the lookup cannot run. Those
+        # pull requests plan the HIP chain anyway rather than skip it, since most pull requests come
+        # from forks and amd-builder is a dedicated CI machine that is normally online. The cost:
+        # if it is offline, that pull request's HIP checks stay queued until it returns (GitHub
+        # cancels a job left queued for 24 hours), and a new push cancels them with the rest of
+        # the run.
+        id: amd-builder
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -uo pipefail
+          ONLINE=false
+          if [ "$FROM_FORK" = "true" ]; then
+            echo "::notice::A pull request from a fork gets no secrets, so the amd-builder runner cannot be looked up. Planning the HIP legs anyway; they wait for amd-builder if it is offline."
+            ONLINE=true
+          elif [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RUNNER_STATUS_TOKEN is not available to this run, so the amd-builder runner cannot be looked up. Skipping the HIP legs."
+          else
+            query='.runners[] | select(.status == "online") | select(any(.labels[]; .name == "amd-builder")) | .name'
+            # `gh api` writes the error body of a refused lookup to stdout and -q does not filter it,
+            # so a lookup's output counts only when gh succeeded; otherwise "Bad credentials" would
+            # read as a runner name. An empty result means "none online".
+            # gh's own message (e.g. "HTTP 403: Resource not accessible by personal access token") is
+            # logged, so a token without permission to list runners can be told from an offline runner.
+            # The repository lookup is the one that must work, so its refusal is also a warning; the
+            # organisation one is refused for any token scoped to the repository alone.
+            lookup() {
+              local out err
+              err=$(mktemp)
+              if out=$(gh api "$1" --paginate -q "$query" 2>"$err"); then
+                printf '%s\n' "$out"
+              else
+                msg="runner lookup $1 was refused or failed: $(head -c 300 "$err" | tr '\n' ' ')"
+                if [ "${2:-}" = "required" ]; then echo "::warning::$msg" >&2; else echo "$msg" >&2; fi
+              fi
+              rm -f "$err"
+            }
+            online=$( { lookup "repos/${{ github.repository }}/actions/runners" required
+                        lookup "orgs/${{ github.repository_owner }}/actions/runners"; } | sed '/^$/d' | sort -u )
+            if [ -n "$online" ]; then
+              echo "amd-builder runner(s) online: $(echo $online)"
+              ONLINE=true
+            else
+              echo "::warning::No amd-builder runner is online. Skipping the HIP legs."
+            fi
+          fi
+          echo "online=$ONLINE" >> "$GITHUB_OUTPUT"
+
       - id: matrices
         env:
-          FULL_SWEEP: ${{ inputs.full_jdk_sweep }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          FULL: ${{ inputs.full }}
+          REF: ${{ env.CHECKOUT_REF }}
+          HIP: ${{ steps.amd-builder.outputs.online }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os
 
-          # The CUDA legs are pinned to one machine, and both the build and the test of a chain
-          # take their runner from the same entry here, so they cannot land on different boxes.
-          # The CUDA backend itself no longer constrains this: it reaches libcuda and NVRTC through
-          # java.lang.foreign and resolves the NVRTC soname at run time, so its class files are
-          # toolkit-independent. What still is: the library-task modules (cublas/cufft/cudnn/
-          # cusparse/cutlass) are JNI and link the toolkit that built them, so a SDK built against
-          # one toolkit will not load them on a runner with another.
+          # The CUDA legs are pinned to one machine. A leg builds and tests in one job, so its SDK
+          # never leaves the box it was built on; the pin decides which box that is. The CUDA
+          # backend itself does not need it: it reaches libcuda and NVRTC through java.lang.foreign
+          # and resolves the NVRTC soname at run time. The library-task modules (cublas/cufft/
+          # cudnn/cusparse/cutlass) do: they are JNI, link the toolkit that builds them, and
+          # CUTLASS needs a newer toolkit than some boxes have.
           #
           # The label used is sdk-builder, carried today only by the runner named cyclone, which is
           # also the box with the newer toolkit (12.0 vs thunder's 11.5, too old for CUTLASS). NOTE
-          # that this is a ROLE label rather than a machine one: the pin holds only while exactly
-          # one runner carries it, and would silently stop co-locating if a second sdk-builder were
-          # added. A machine-unique label would state the intent directly.
+          # that this is a ROLE label rather than a machine one: a second sdk-builder would also
+          # receive CUDA legs, so it must have a toolkit new enough for CUTLASS.
           #
           # OpenCL and Metal need no pin -- they link the stable libOpenCL.so.1 ICD soname --
-          # though it does mean an OpenCL leg may land on either Linux box, so its pass counts
-          # vary with the GPU it happens to get.
+          # so an OpenCL leg may land on either Linux box, and its pass counts vary with the GPU
+          # it happens to get.
+          #
+          # HIP runs on the amd-builder runner, which is its own chain (linux-hip): it shares no GPU
+          # with the other Linux boxes, so it must not wait behind their jobs. It asks for that label
+          # ALONE, so CI does not depend on the release label (sdk-builder) that runner also carries
+          # for the HIP release build. It is registered with --no-default-labels, so neither a
+          # [self-hosted, Linux, x64] job nor the CUDA legs' [..., sdk-builder] can land on it, and
+          # the CUDA pin above still holds. It must never be given the default labels. Its host is not
+          # provisioned like the Jenkins boxes (no /opt/jenkins), which `host` tells
+          # gpu-ci-platform.yml.
+          #
+          # (chain, OS, backend, runner labels, host)
           targets = [
-              ("linux", "opencl", ["self-hosted", "Linux", "x64"]),
-              ("linux", "cuda",   ["self-hosted", "Linux", "x64", "sdk-builder"]),
-              ("macos", "opencl", ["self-hosted", "macOS", "arm64"]),
-              ("macos", "metal",  ["self-hosted", "macOS", "arm64"]),
+              ("linux",     "linux", "opencl", ["self-hosted", "Linux", "x64"], "jenkins"),
+              ("linux",     "linux", "cuda",   ["self-hosted", "Linux", "x64", "sdk-builder"], "jenkins"),
+              ("macos",     "macos", "opencl", ["self-hosted", "macOS", "arm64"], "jenkins"),
+              ("macos",     "macos", "metal",  ["self-hosted", "macOS", "arm64"], "jenkins"),
+              ("linux_hip", "linux", "hip",    ["amd-builder"], "amd-builder"),
           ]
-          # The full sweep is opt-in or scheduled, never automatic: a manual dispatch decides for
-          # itself, the weekly run always takes it, and a pull request can ask for it by carrying the
-          # ci-full-jdk-sweep label -- which is how to get full coverage on the run before a merge.
-          # Everything else, including merges into develop, runs the subset; 28 legs across two
-          # serialising GPU machines is roughly an hour each, too much to spend on every merge.
-          # PR_LABELS is the JSON literal "null" on every non-pull-request event, so normalise to
-          # a list before testing membership.
-          try:
-              labels = json.loads(os.environ.get("PR_LABELS") or "[]")
-          except ValueError:
-              labels = []
-          if not isinstance(labels, list):
-              labels = []
-          sweep = os.environ.get("FULL_SWEEP", "")
-          if sweep in ("true", "false"):
-              full = sweep == "true"
+          if os.environ.get("HIP") != "true":
+              targets = [t for t in targets if t[2] != "hip"]
+          # The nightly run takes the full scope; a manual dispatch decides for itself; a pull
+          # request gets the fast tests. The legs are the same either way -- what changes is the
+          # suite and the devices it runs on (see the test step in gpu-ci-platform.yml).
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if event == "workflow_dispatch":
+              full = os.environ.get("FULL") == "true"
           else:
-              full = (os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch")
-                      or "ci-full-jdk-sweep" in labels)
-          # PR subset is 25 and 27, not 22 and 27, on purpose and temporarily: the sample apps'
-          # poms activate their legacy profile on <jdk>[21,25)</jdk>, so on JDK 22, 23 and 24 they
-          # compile at release 21 WITH enable-preview and javac refuses ("invalid source release 21
-          # with --enable-preview"). That is a defect in those apps, not here, and it makes a 22 leg
-          # permanently red until they are fixed. 25 and 27 keep the two shapes that matter on a
-          # pull request -- a released JDK and the newest early-access one -- and the
-          # weekly sweep still covers 22-24 so the app fix shows up the moment it lands. Restore
-          # "jdk22" as the low end once the sample apps handle it.
-          jdk22plus_runtimes = ["jdk22", "jdk23", "jdk24", "jdk25", "jdk26", "jdk27"] if full \
-                               else ["jdk25", "jdk27"]
+              full = event == "schedule"
 
-          # Emitted per platform so each one's tests can start behind its own builds only.
-          build = {"linux": [], "macos": []}
-          test = {"linux": [], "macos": []}
-          for platform, backend, runner in targets:
-              for sdk in ("jdk21", "jdk22plus"):
-                  build[platform].append(dict(platform=platform, backend=backend,
-                                              runner=runner, sdk=sdk))
-              legs = []
-              # jdk21 SDK: preview-compiled, so JDK 21 and nothing else.
-              legs.append(dict(platform=platform, backend=backend, runner=runner,
-                               sdk="jdk21", jdk="jdk21", apps=True))
-              for jdk in jdk22plus_runtimes:
-                  legs.append(dict(platform=platform, backend=backend, runner=runner,
-                                   sdk="jdk22plus", jdk=jdk, apps=full))
-              # Test each distinct SDK artifact: jdk21 on its only supported runtime,
-              # jdk22plus on the newest runtime. A full sweep exercises every runtime.
-              # Sharing one app run across SDKs would leave the preview JDK 21 artifact
-              # without downstream integration coverage.
-              if not full:
-                  legs[-1]["apps"] = True
-              test[platform].extend(legs)
+          # A leg builds and then tests, so its limit is the build's plus the tests'. The HIP
+          # build also compiles the Composable Kernel libraries (ck-hip), for the runner's GPU
+          # only (see gpu-ci-platform.yml), which takes well over the default 40 minutes; the full
+          # suite runs once per device, so a nightly leg's tests take several times a PR's.
+          build_minutes = {"hip": 120}
+          test_minutes = 240 if full else 60
 
-          for platform in ("linux", "macos"):
-              print(f"build_{platform}=" + json.dumps({"include": build[platform]}))
-              print(f"test_{platform}=" + json.dumps({"include": test[platform]}))
-          # macOS has ONE runner for what is ten jobs per run, and it is the binding constraint on
-          # the whole queue: four builds and six tests, strictly serialised, is about fifty minutes
-          # of that machine per run against an arrival rate several times higher. Its tests are
-          # therefore reserved for the weekly sweep and for the ci-full-jdk-sweep label, and a
-          # pull request gets the four macOS BUILDS only -- which is what catches the things a
-          # macOS-blind change breaks in practice: the Metal and OpenCL native compile, the
-          # aarch64 toolchain, and the SDK assembly. Linux keeps its full test matrix on every
-          # pull request, on two runners. Metal device coverage moves to full sweeps.
-          # Put ci-full-jdk-sweep on the pull request to get the macOS tests before you merge.
-          print(f"test_macos_enabled={json.dumps(full)}")
+          # Emitted per chain: each chain is its own machine (or pair of machines), and a chain
+          # with no legs (HIP while amd-builder is offline) is skipped by its caller.
+          chains = ("linux", "macos", "linux_hip")
+          legs = {c: [] for c in chains}
+          for chain, platform, backend, runner, host in targets:
+              for sdk, jdk in (("jdk21", "jdk21"), ("jdk22plus", "jdk25")):
+                  legs[chain].append(dict(platform=platform, backend=backend, runner=runner,
+                                          host=host, sdk=sdk, jdk=jdk,
+                                          timeout=build_minutes.get(backend, 40) + test_minutes))
+
+          # An empty chain still prints a matrix; its caller job is skipped on plan.outputs.hip,
+          # since an empty matrix is an error.
+          for chain in chains:
+              print(f"legs_{chain}=" + json.dumps({"include": legs[chain]}))
+          print("test_scope=" + ("full" if full else "fast"))
+          print("ref=" + os.environ.get("REF", ""))
           EOF
 
-  # ---------------------------------------------------------------------------------------
-  # BUILD: one job per (platform, backend, SDK). No GPU needed, so these may run in parallel.
-  # ---------------------------------------------------------------------------------------
-  # One chain per platform. They run concurrently, and each platform's tests begin as soon as that
-  # platform's builds are done rather than waiting for the other machine.
+  # One chain per platform. They run concurrently, and no chain waits for another machine.
+  #
+  # macOS has ONE runner for its four jobs per run, strictly serialised, so with several pull
+  # requests open its checks queue behind each other. That wait is accepted: Metal and the macOS
+  # OpenCL driver get device coverage on every pull request.
   linux:
     if: github.repository == 'beehive-lab/TornadoVM'
     needs: [code-quality, plan]
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
       platform: linux
-      build_matrix: ${{ needs.plan.outputs.build_linux }}
-      test_matrix: ${{ needs.plan.outputs.test_linux }}
+      matrix: ${{ needs.plan.outputs.legs_linux }}
+      test_scope: ${{ needs.plan.outputs.test_scope }}
+      ref: ${{ needs.plan.outputs.ref }}
 
   macos:
     if: github.repository == 'beehive-lab/TornadoVM'
@@ -214,6 +278,19 @@ jobs:
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
       platform: macos
-      build_matrix: ${{ needs.plan.outputs.build_macos }}
-      test_matrix: ${{ needs.plan.outputs.test_macos }}
-      run_tests: ${{ fromJSON(needs.plan.outputs.test_macos_enabled || 'false') }}
+      matrix: ${{ needs.plan.outputs.legs_macos }}
+      test_scope: ${{ needs.plan.outputs.test_scope }}
+      ref: ${{ needs.plan.outputs.ref }}
+
+  # HIP on the amd-builder runner: a machine of its own, so a chain of its own. Skipped (not
+  # failed) when the plan found that runner offline; never skipped for a pull request from a fork,
+  # which cannot look the runner up (see the plan job).
+  linux-hip:
+    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.hip == 'true'
+    needs: [code-quality, plan]
+    uses: ./.github/workflows/gpu-ci-platform.yml
+    with:
+      platform: linux-hip
+      matrix: ${{ needs.plan.outputs.legs_linux_hip }}
+      test_scope: ${{ needs.plan.outputs.test_scope }}
+      ref: ${{ needs.plan.outputs.ref }}

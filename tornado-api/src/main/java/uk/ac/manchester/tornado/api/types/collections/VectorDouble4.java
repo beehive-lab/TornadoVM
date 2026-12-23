@@ -86,7 +86,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
     }
 
     private Double4 loadFromArray(final DoubleArray array, int index) {
-        final Double4 result = new Double4();
+        final var result = new Double4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -128,7 +128,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
      * @param values
      */
     public void set(DoubleArray values) {
-        VectorDouble4 vector = new VectorDouble4(values);
+        var vector = new VectorDouble4(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -146,7 +146,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
      * @return
      */
     public VectorDouble4 duplicate() {
-        VectorDouble4 vector = new VectorDouble4(numElements);
+        var vector = new VectorDouble4(numElements);
         vector.set(this);
         return vector;
     }
@@ -155,7 +155,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorDouble4 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -163,7 +163,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double4 sum() {
-        Double4 result = new Double4();
+        var result = new Double4();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -171,7 +171,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double4 min() {
-        Double4 result = new Double4();
+        var result = new Double4();
         for (int i = 0; i < numElements; i++) {
             result = Double4.min(result, get(i));
         }
@@ -179,7 +179,7 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double4 max() {
-        Double4 result = new Double4();
+        var result = new Double4();
         for (int i = 0; i < numElements; i++) {
             result = Double4.max(result, get(i));
         }
@@ -223,18 +223,8 @@ public final class VectorDouble4 implements TornadoCollectionInterface<DoubleBuf
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

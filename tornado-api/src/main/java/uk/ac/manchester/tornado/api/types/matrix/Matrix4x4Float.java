@@ -116,7 +116,7 @@ public final class Matrix4x4Float implements TornadoMatrixInterface<FloatBuffer>
     }
 
     private Float4 loadFromArray(final FloatArray array, int index) {
-        final Float4 result = new Float4();
+        final var result = new Float4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -137,7 +137,7 @@ public final class Matrix4x4Float implements TornadoMatrixInterface<FloatBuffer>
     }
 
     public Matrix4x4Float duplicate() {
-        Matrix4x4Float matrix = new Matrix4x4Float();
+        var matrix = new Matrix4x4Float();
         matrix.set(this);
         return matrix;
     }
@@ -157,7 +157,7 @@ public final class Matrix4x4Float implements TornadoMatrixInterface<FloatBuffer>
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
 
         for (int i = 0; i < ROWS; i++) {
             str.append(row(i).toString(fmt) + "\n");
@@ -166,7 +166,7 @@ public final class Matrix4x4Float implements TornadoMatrixInterface<FloatBuffer>
     }
 
     public String toString() {
-        String result = String.format("MatrixFloat <%d x %d>", ROWS, COLUMNS);
+        var result = String.format("MatrixFloat <%d x %d>", ROWS, COLUMNS);
         result += "\n" + toString(FloatOps.FMT_4_M);
         return result;
     }
@@ -241,17 +241,8 @@ public final class Matrix4x4Float implements TornadoMatrixInterface<FloatBuffer>
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
-    }
 }

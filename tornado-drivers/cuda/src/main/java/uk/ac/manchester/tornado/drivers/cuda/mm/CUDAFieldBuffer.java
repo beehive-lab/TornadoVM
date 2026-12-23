@@ -6,21 +6,18 @@
  * School of Engineering, The University of Manchester. All rights reserved.
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.cuda.mm;
@@ -28,7 +25,6 @@ package uk.ac.manchester.tornado.drivers.cuda.mm;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.unimplemented;
 import static uk.ac.manchester.tornado.runtime.TornadoCoreRuntime.getVMConfig;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -42,16 +38,16 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
-import uk.ac.manchester.tornado.api.types.arrays.BFloat16Array;
-import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
-import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
-import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.IntArray;
-import uk.ac.manchester.tornado.api.types.arrays.LongArray;
-import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -79,7 +75,6 @@ public class CUDAFieldBuffer implements XPUBuffer {
         this.logger = new TornadoLogger(this.getClass());
         this.access = access;
 
-
         hubOffset = getVMConfig().hubOffset;
         fieldsOffset = getVMConfig().instanceKlassFieldsOffset();
 
@@ -92,7 +87,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
             final Field reflectedField = fields[index];
             final Class<?> type = reflectedField.getType();
 
-            if (DEBUG) {
+            if (DebugFlags.DEBUG.get()) {
                 logger.trace("field: name=%s, kind=%s, offset=%d", reflectedField.getName(), type.getName(), offsetOf(reflectedField));
             }
 
@@ -100,54 +95,25 @@ public class CUDAFieldBuffer implements XPUBuffer {
             if (type.isArray()) {
                 Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
                 if (type == int[].class) {
-                    wrappedField = new CUDAIntArrayWrapper((int[]) objectFromField, device, 0, access);
+                    wrappedField = new IntArrayWrapper((int[]) objectFromField, device, 0, access);
                 } else if (type == float[].class) {
-                    wrappedField = new CUDAFloatArrayWrapper((float[]) objectFromField, device, 0, access);
+                    wrappedField = new FloatArrayWrapper((float[]) objectFromField, device, 0, access);
                 } else if (type == double[].class) {
-                    wrappedField = new CUDADoubleArrayWrapper((double[]) objectFromField, device, 0, access);
+                    wrappedField = new DoubleArrayWrapper((double[]) objectFromField, device, 0, access);
                 } else if (type == long[].class) {
-                    wrappedField = new CUDALongArrayWrapper((long[]) objectFromField, device, 0, access);
+                    wrappedField = new LongArrayWrapper((long[]) objectFromField, device, 0, access);
                 } else if (type == short[].class) {
-                    wrappedField = new CUDAShortArrayWrapper((short[]) objectFromField, device, 0, access);
+                    wrappedField = new ShortArrayWrapper((short[]) objectFromField, device, 0, access);
                 } else if (type == char[].class) {
-                    wrappedField = new CUDACharArrayWrapper((char[]) objectFromField, device, 0, access);
+                    wrappedField = new CharArrayWrapper((char[]) objectFromField, device, 0, access);
                 } else if (type == byte[].class) {
-                    wrappedField = new CUDAByteArrayWrapper((byte[]) objectFromField, device, 0, access);
+                    wrappedField = new ByteArrayWrapper((byte[]) objectFromField, device, 0, access);
                 } else {
                     logger.warn("cannot wrap field: array type=%s", type.getName());
                 }
-            } else if (type == FloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((FloatArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Float.BYTES);
-            } else if (type == ByteArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ByteArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Byte.BYTES);
-            } else if (type == DoubleArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((DoubleArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Double.BYTES);
-            } else if (type == IntArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((IntArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Integer.BYTES);
-            } else if (type == ShortArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ShortArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
-            } else if (type == LongArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((LongArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Long.BYTES);
-            } else if (type == HalfFloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((HalfFloatArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
-            } else if (type == BFloat16Array.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((BFloat16Array) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
+            } else if (TornadoNativeArray.class.isAssignableFrom(type)) {
+                TornadoNativeArray nativeArray = (TornadoNativeArray) TornadoUtils.getObjectFromField(reflectedField, object);
+                wrappedField = new CUDAMemorySegmentWrapper(nativeArray.getNumBytesOfSegment(), device, 0, access, nativeArray.getElementSize());
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
                 wrappedField = new CUDAVectorWrapper(device, object, 0, access);
             } else if (!type.isPrimitive()) {
@@ -184,7 +150,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.debug("object: object=0x%x, class=%s", reference.hashCode(), reference.getClass().getName());
         }
 
@@ -192,7 +158,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
         this.bufferOffset = 0;
         setBuffer(new XPUBufferWrapper(bufferId, bufferOffset));
 
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.debug("object: object=0x%x @ bufferId 0x%x", reference.hashCode(), bufferId);
         }
     }
@@ -202,8 +168,6 @@ public class CUDAFieldBuffer implements XPUBuffer {
         deviceContext.getBufferProvider().markBufferReleased(this.bufferId, this.access);
         bufferId = -1;
     }
-
-
 
     private static int offsetOf(Field field) {
         return FieldLayout.of(field.getDeclaringClass()).offset(field);
@@ -222,9 +186,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
                 shouldNotReachHere("unable to write primitive to buffer: ", e.getMessage());
             }
         } else if (wrappedFields[index] != null) {
-            // A compressed reference: the field's copy relative to this object's, scaled (see FieldLayout).
-            long relativeOffset = wrappedFields[index].getBufferOffset() - this.bufferOffset;
-            buffer.putInt((int) (relativeOffset / FieldLayout.REFERENCE_SCALE));
+            FieldLayout.putReference(buffer, field, obj, wrappedFields[index].getBufferOffset() - this.bufferOffset);
         } else {
             unimplemented("field type %s", fieldType.getName());
         }
@@ -272,7 +234,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
             buffer.position(offsetOf(fields[0]));
             for (int i = 0; i < fields.length; i++) {
                 Field f = fields[i];
-                if (DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     logger.trace("writing field: name=%s, offset=%d", f.getName(), offsetOf(f));
                 }
 
@@ -290,7 +252,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
 
             for (int i = 0; i < fields.length; i++) {
                 Field f = fields[i];
-                if (DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     logger.trace("reading field: name=%s, offset=%d", f.getName(), offsetOf(f));
                 }
                 buffer.position(offsetOf(f));
@@ -329,6 +291,8 @@ public class CUDAFieldBuffer implements XPUBuffer {
                 continue;
             }
 
+            // Each field's copy starts at a multiple of the reference scale from this object's copy.
+            bufferWrapper.bufferOffset = bufferOffset + FieldLayout.alignToReference(bufferWrapper.bufferOffset - bufferOffset);
             fieldBuffer.setBuffer(bufferWrapper);
         }
     }
@@ -449,7 +413,7 @@ public class CUDAFieldBuffer implements XPUBuffer {
         long size = getObjectSize();
         for (FieldBuffer wrappedField : wrappedFields) {
             if (wrappedField != null) {
-                size += wrappedField.size();
+                size += FieldLayout.alignToReference(wrappedField.size());
             }
         }
         return size;

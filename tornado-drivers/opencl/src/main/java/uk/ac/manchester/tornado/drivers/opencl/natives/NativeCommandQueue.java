@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2025, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.drivers.opencl.natives;
@@ -41,19 +38,14 @@ public class NativeCommandQueue {
     }
 
     /**
-     * Copies the payload of one device buffer into another through host mappings, skipping the
-     * TornadoVM segment header.
+     * Copies elements of one device buffer, from element {@code offset} on, to the start of another,
+     * through host mappings.
      *
      * <p>
-     * {@code offset} and {@code headerSize} are both counts of elements, not bytes: the caller
-     * passes {@code ARRAY_HEADER / sizeof(int)}. The JNI version this replaces mixed the two units,
-     * subtracting the element count {@code headerSize} from the byte count {@code sizeDest} to size
-     * the copy, which made every copy run past the end of the destination mapping -- three floats
-     * for a 16-byte header. Nothing caught it, because C does not bounds-check a mapped pointer.
-     * Here the payload is measured in bytes throughout, and the copy is clamped to what both
-     * mappings actually hold.
+     * {@code offset} counts elements; the sizes are in bytes. The copy is clamped to what both
+     * mappings hold.
      */
-    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long headerSize, long sizeSource, long sizeDest) {
+    public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment status = FFMSupport.allocateInt(arena);
             long source = OpenCLAPI.clEnqueueMapBuffer(commandQueuePtr, srcDevicePtr, OpenCLAPI.CL_TRUE, CL_MAP_READ, 0, sizeSource, 0, MemorySegment.NULL, MemorySegment.NULL, status);
@@ -61,12 +53,11 @@ public class NativeCommandQueue {
             if (source == 0 || destination == 0) {
                 return destDevicePtr;
             }
-            long headerBytes = headerSize * sizeDataType;
-            long sourceOffset = offset * sizeDataType + headerBytes;
-            long payloadBytes = Math.min(sizeDest - headerBytes, sizeSource - sourceOffset);
+            long sourceOffset = offset * sizeDataType;
+            long payloadBytes = Math.min(sizeDest, sizeSource - sourceOffset);
             if (payloadBytes > 0) {
                 MemorySegment from = FFMSupport.asSegment(source, sizeSource).asSlice(sourceOffset, payloadBytes);
-                MemorySegment to = FFMSupport.asSegment(destination, sizeDest).asSlice(headerBytes, payloadBytes);
+                MemorySegment to = FFMSupport.asSegment(destination, sizeDest).asSlice(0, payloadBytes);
                 MemorySegment.copy(from, 0, to, 0, payloadBytes);
             }
             OpenCLAPI.clEnqueueUnmapMemObject(commandQueuePtr, destDevicePtr, destination, 0, MemorySegment.NULL, MemorySegment.NULL);

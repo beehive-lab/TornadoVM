@@ -4,21 +4,18 @@
  *
  * Copyright (c) 2013-2020, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.runtime.graph;
@@ -26,8 +23,12 @@ package uk.ac.manchester.tornado.runtime.graph;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
@@ -90,6 +91,28 @@ public class TornadoGraphBuilder {
         persistNode.addValue((ObjectNode) arg);
     }
 
+    /**
+     * A task reads an object that a task on another device wrote last. The current value exists
+     * only on the writer's device: copy it to the host after the writing task, then upload it to
+     * the reader's device on every execution. The graph records that the reader's device has to
+     * wait for the writer's device, so that the upload reads the copied-out value.
+     */
+    private static void createCrossDeviceTransfer(ContextNode readerContext, TornadoGraph graph, DependentReadNode lastWrite, AbstractNode[] args, int argIndex,
+            AllocateMultipleBuffersNode persistNode, Map<DependentReadNode, Set<Integer>> uploadedTo) {
+        final ContextNode writerContext = lastWrite.getContext();
+        if (!uploadedTo.containsKey(lastWrite)) {
+            final CopyOutNode copyOutNode = new CopyOutNode(writerContext);
+            copyOutNode.setValue(lastWrite);
+            graph.add(copyOutNode);
+            writerContext.addUse(copyOutNode);
+            uploadedTo.put(lastWrite, new HashSet<>());
+        }
+        if (uploadedTo.get(lastWrite).add(readerContext.getDeviceIndex())) {
+            createStreamInNode(readerContext, graph, lastWrite.getValue(), args, argIndex, persistNode);
+        }
+        graph.addDeviceDependency(writerContext.getDeviceIndex(), readerContext.getDeviceIndex());
+    }
+
     private static boolean shouldPerformSharedObjectCopy(AbstractNode arg, ContextNode contextNode) {
         return ((ContextOpNode) arg).getContext().getUses().size() != 1 && contextNode.getDeviceIndex() != ((ContextOpNode) arg).getContext().getDeviceIndex();
     }
@@ -138,6 +161,9 @@ public class TornadoGraphBuilder {
         // The node each object was bound to for its first appearance in the current task's argument list.
         final AbstractNode[] argNodeInTask = new AbstractNode[objects.size()];
 
+        // Objects written on one device and read on another: the devices each one was uploaded to.
+        final Map<DependentReadNode, Set<Integer>> crossDeviceUploads = new HashMap<>();
+
         boolean shouldExit = false;
         while (!shouldExit && buffer.hasRemaining()) {
             final byte op = buffer.get();
@@ -150,6 +176,10 @@ public class TornadoGraphBuilder {
                 Arrays.fill(argNodeInTask, null);
             } else if (op == TornadoGraphBitcodes.LOAD_REF.index()) {
                 final int variableIndex = buffer.getInt();
+
+                if (states.get(variableIndex).isUnifiedMemory() && Objects.requireNonNull(accesses)[argIndex] != Access.READ_ONLY) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports read-only task arguments");
+                }
 
                 // An object this task has already written, passed again to the same task (aliased
                 // arguments): bind it to the node of its first appearance. Its latest access node is
@@ -165,7 +195,9 @@ public class TornadoGraphBuilder {
                     final ObjectNode objectNode = (ObjectNode) arg;
                     final LocalObjectState state = states.get(objectNode.getIndex());
 
-                    if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
+                    if (state.isUnifiedMemory()) {
+                        createAllocateNode(context, graph, arg, args, argIndex, persist);
+                    } else if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
                         createAllocateNode(context, graph, arg, args, argIndex, persist);
                     }  else if (state.isOnDevice()) {
                         createOnDeviceNode(context, graph, arg, args, argIndex, persist);
@@ -183,7 +215,17 @@ public class TornadoGraphBuilder {
                     }
                 } else {
                     if (shouldPerformSharedObjectCopy(arg, context)) {
-                        createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        // The object is already bound on another device: transfer it to this device
+                        // as well. If a task on that device wrote it, the value has to come from that
+                        // device. An EVERY_EXECUTION input must be uploaded on every run, so it gets
+                        // a stream-in, not a run-once copy-in.
+                        if (arg instanceof DependentReadNode lastWrite) {
+                            createCrossDeviceTransfer(context, graph, lastWrite, args, argIndex, persist, crossDeviceUploads);
+                        } else if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
+                            createStreamInNode(context, graph, objectNode, args, argIndex, persist);
+                        } else {
+                            createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        }
                     }
                     args[argIndex] = arg;
                 }
@@ -275,7 +317,8 @@ public class TornadoGraphBuilder {
 
         for (int i = 0; i < states.size(); i++) {
             if (states.get(i).isStreamOut()) {
-                if (objectNodes[i] instanceof DependentReadNode dependentRead) {
+                // Skip a write that is already copied out for a task on another device.
+                if (objectNodes[i] instanceof DependentReadNode dependentRead && !crossDeviceUploads.containsKey(dependentRead)) {
                     final DependentReadNode readNode = dependentRead;
                     context = readNode.getContext();
                     final CopyOutNode copyOutNode = new CopyOutNode(context);

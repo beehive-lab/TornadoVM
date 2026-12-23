@@ -87,7 +87,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     private Int4 loadFromArray(final IntArray array, int index) {
-        final Int4 result = new Int4();
+        final var result = new Int4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -129,7 +129,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt4 vector = new VectorInt4(values);
+        var vector = new VectorInt4(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -147,7 +147,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
      * @return
      */
     public VectorInt4 duplicate() {
-        VectorInt4 vector = new VectorInt4(numElements);
+        var vector = new VectorInt4(numElements);
         vector.set(this);
         return vector;
     }
@@ -156,7 +156,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt4 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -164,7 +164,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int4 sum() {
-        Int4 result = new Int4();
+        var result = new Int4();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -172,7 +172,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int4 min() {
-        Int4 result = new Int4();
+        var result = new Int4();
         for (int i = 0; i < numElements; i++) {
             result = Int4.min(result, get(i));
         }
@@ -180,7 +180,7 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int4 max() {
-        Int4 result = new Int4();
+        var result = new Int4();
         for (int i = 0; i < numElements; i++) {
             result = Int4.max(result, get(i));
         }
@@ -224,18 +224,8 @@ public final class VectorInt4 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

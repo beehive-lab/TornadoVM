@@ -1,21 +1,18 @@
 /*
  * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
- * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
- * This code is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This code is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
- * version 2 for more details (a copy is included in the LICENSE file that
- * accompanied this code).
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU General Public License version
- * 2 along with this work; if not, write to the Free Software Foundation,
- * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
 package uk.ac.manchester.tornado.tc.ir;
@@ -83,6 +80,10 @@ public final class IntrinsicRegistry {
         pure("tornado.group_count", "number of work-groups", "dim");
         // Math (Java semantics; the spelling tables give each dialect's functions).
         pure("math.", "math functions of TornadoMath and java.lang.Math");
+        // A read-only table of constants (a static final primitive array such as FdLibm's two_over_pi):
+        // a pointer to constant memory holding them. elem is the element type, count the length, values
+        // the elements as comma-separated raw bits (Double/Float.doubleToRawLongBits, integers as they are).
+        pure("tc.table", "a pointer to a read-only table of constants", "elem", "count", "values");
         // Vector values.
         pure("tornado.vector.make", "a vector from its lanes");
         pure("tornado.vector.lane", "one lane of a vector", "lane");
@@ -92,11 +93,36 @@ public final class IntrinsicRegistry {
         add("tornado.vector.store_param", EnumSet.of(Effect.WRITES), "writes a changed vector parameter back to its lanes in memory");
         // Synchronisation, warp and tensor-core operations.
         add("tornado.barrier.", EnumSet.of(Effect.CONVERGENT, Effect.READS, Effect.WRITES), "work-group barrier");
+        // A fence for the device compiler's scheduler: memory operations stay on their side of it, and
+        // it is never removed, merged or moved, though it has no operands and no result.
+        add("tornado.sched_barrier", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "device-compiler scheduling fence");
         add("tornado.simd.", EnumSet.of(Effect.CONVERGENT), "warp (SIMD-group) operations");
+        pure("tornado.mma.fragment_a", "a tensor-core A fragment from four registers of packed halves");
+        pure("tornado.mma.fragment_b", "a tensor-core B fragment from two registers of packed halves");
+        pure("tornado.mma.fragment_a_tf32", "a TF32 tensor-core A fragment from four floats, rounded to TF32");
+        pure("tornado.mma.fragment_b_tf32", "a TF32 tensor-core B fragment from two floats, rounded to TF32");
+        pure("tornado.mma.fragment_b_tf32.unrounded", "a TF32 tensor-core B fragment from two floats already rounded to TF32");
+        add("tornado.mma.round_local_tf32", EnumSet.of(Effect.READS, Effect.WRITES), "rounds four floats of a local array to TF32 in place");
+        pure("tornado.mma.pair_low", "the first B fragment of a pair loaded with ldmatrix.x4");
+        pure("tornado.mma.pair_high", "the second B fragment of a pair loaded with ldmatrix.x4");
+        pure("tornado.mma.pair_low_tf32", "the first TF32 B fragment of a pair loaded with ldmatrix.x4");
+        pure("tornado.mma.pair_high_tf32", "the second TF32 B fragment of a pair loaded with ldmatrix.x4");
+        add("tornado.local.load_float4", EnumSet.of(Effect.READS), "four consecutive floats of a local array in one 16-byte load");
         add("tornado.mma.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a tensor-core result fragment");
         add("tornado.mma.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "tensor-core fragments and multiply-accumulate (warp-collective)");
         add("tornado.simdgroup_matrix.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores an Apple simdgroup-matrix fragment");
         add("tornado.simdgroup_matrix.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "Apple simdgroup-matrix fragments and multiply-accumulate (SIMD-group collective)");
+        pure("tornado.fragment.group_size", "lanes in a matrix-fragment group (a constant of the target)");
+        pure("tornado.fragment.group_id", "the thread's matrix-fragment group in its work-group");
+        pure("tornado.fragment.group_lane", "the thread's lane in its matrix-fragment group");
+        pure("tornado.fragment.elements", "accumulator elements per lane (a constant of the target)");
+        pure("tornado.fragment.row_of", "the tile row of one of the lane's accumulator elements");
+        pure("tornado.fragment.col_of", "the tile column of the lane's accumulator elements");
+        pure("tornado.fragment.get", "one of the lane's accumulator elements");
+        pure("tornado.fragment.set", "an accumulator with one of the lane's elements replaced");
+        add("tornado.fragment.store", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator");
+        add("tornado.fragment.store.local", EnumSet.of(Effect.CONVERGENT, Effect.WRITES), "stores a matrix-fragment accumulator to local memory");
+        add("tornado.fragment.", EnumSet.of(Effect.CONVERGENT, Effect.READS), "matrix fragments: zero, fill, loads and multiply-accumulate (fragment-group collective)");
         // Atomics and other effects.
         add("tornado.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "atomic read-modify-write on memory");
         add("tornado.atomic_int.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "AtomicInteger counter in the atomics region");
@@ -115,6 +141,7 @@ public final class IntrinsicRegistry {
         add("tornado.varargs.set", EnumSet.of(Effect.WRITES), "an element of a varargs array", "index");
         add("tornado.dp4a.packed", EnumSet.noneOf(Effect.class), "dot product of packed int8 words");
         add("tornado.dp4a", EnumSet.of(Effect.READS), "dot product of int8 words read from memory");
+        pure("tornado.devfn.string_length", "the byte length of a string row in a device function");
         // CUDA Tile (TileContext): block geometry, views (element type an immediate or a DType operand) and extracts.
         pure("tile.bid", "tile block index", "dim");
         pure("tile.num_blocks", "number of tile blocks", "dim");
@@ -129,9 +156,18 @@ public final class IntrinsicRegistry {
         add("tile.store_masked", EnumSet.of(Effect.WRITES), "masked tile store");
         add("tile.atomic_store", EnumSet.of(Effect.WRITES, Effect.SIDE_EFFECT), "atomic tile store");
         add("tile.atomic.", EnumSet.of(Effect.SIDE_EFFECT, Effect.READS, Effect.WRITES), "tile atomic read-modify-write");
+        add("tile.gather", EnumSet.of(Effect.READS), "tile load from element indices of a tensor view", "rank");
+        add("tile.gather_masked", EnumSet.of(Effect.READS), "masked tile load from element indices", "rank");
+        add("tile.scatter", EnumSet.of(Effect.WRITES), "tile store to element indices of a tensor view", "rank");
+        add("tile.scatter_masked", EnumSet.of(Effect.WRITES), "masked tile store to element indices", "rank");
+        add("tile.hint", EnumSet.of(Effect.SIDE_EFFECT), "a kernel-wide CUDA Tile compiler hint (emitted on the kernel, not as a statement)", "key");
+        pure("tile.lib.", "a MathDx Tile library routine (cuSolverDx, cuBLASDx) linked into the kernel, or one of its results");
         pure("tile.", "tile values, views and arithmetic (CUDA Tile)");
         // Frontend markers that never reach code generation.
         add("tc.vector_param_unchanged", EnumSet.of(Effect.SIDE_EFFECT), "frontend check: a device function must not change a vector argument");
+        // A device function (cudf::transform UDF) that fails the row: returns the error code when its
+        // operand is true. It ends the function, so it may not be moved, merged or dropped.
+        add("tc.udf.fail", EnumSet.of(Effect.SIDE_EFFECT), "device function: return an error code (cudf::errc) when the condition holds", "code");
         // Longest match first, so a specific entry wins over its family.
         DEFS.sort(Comparator.comparingInt((Def d) -> d.name().length()).reversed());
     }
