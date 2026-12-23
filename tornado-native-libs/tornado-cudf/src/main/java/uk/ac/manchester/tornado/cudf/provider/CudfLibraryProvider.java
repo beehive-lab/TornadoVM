@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.cudf.provider;
 
+import java.util.Arrays;
+
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -88,6 +90,12 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         }
         return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && CudfNativeLib.isAvailable()
                 && runsOnArchitecture(stream.getNativeArchitecture());
+    }
+
+    /** The options {@link #canHandle} reads, all dynamic. */
+    @Override
+    public Object selectionState() {
+        return Arrays.asList(LibraryFlags.TIER.get(), LibraryFlags.GPU_TARGET_CHECK.get(), LibraryFlags.CUDF_GPU_TARGETS.find());
     }
 
     @Override

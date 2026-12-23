@@ -102,7 +102,6 @@ final class MlxMetalKernels {
     private MlxMetalKernels() {
     }
 
-    /** Whether MLX's kernel library can be found. */
     /** Where MLX installs its compiled kernel library, next to {@code libmlx.dylib}; null if not found. */
     private static String installedMetallib() {
         for (String candidate : new String[] { "/opt/homebrew/opt/mlx/lib/mlx.metallib", "/usr/local/opt/mlx/lib/mlx.metallib" }) {
@@ -113,8 +112,15 @@ final class MlxMetalKernels {
         return null;
     }
 
+    /**
+     * Asked once: a file-system check here is an {@code access}/{@code stat} system call. Like
+     * {@code -Dtornado.mlx.metallib}, fixed when the class loads: an MLX installed or removed later
+     * takes effect at the next JVM start.
+     */
+    private static final boolean AVAILABLE = LIBOBJC != null && FOUNDATION != null && METALLIB != null && Files.isReadable(Path.of(METALLIB));
+
     static boolean isAvailable() {
-        return LIBOBJC != null && FOUNDATION != null && METALLIB != null && Files.isReadable(Path.of(METALLIB));
+        return AVAILABLE;
     }
 
     /** The MLX element type of a TornadoVM array. */

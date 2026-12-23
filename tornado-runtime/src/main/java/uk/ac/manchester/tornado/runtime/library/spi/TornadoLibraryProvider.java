@@ -65,6 +65,20 @@ public interface TornadoLibraryProvider {
     }
 
     /**
+     * What {@link #canHandle} and {@link #supports} read, besides their argument, that may change while
+     * the program runs: the values of dynamic options and system properties. The registry asks those two
+     * once per (library, function, device) and value of this state, not at every launch, so anything
+     * they depend on that changes later must be part of it. Asked at every launch: keep it cheap, and
+     * do not load native code or touch the file system here.
+     *
+     * @return a value with {@code equals} and {@code hashCode}; null (the default) when the answers do
+     *     not change for a given device and function
+     */
+    default Object selectionState() {
+        return null;
+    }
+
+    /**
      * Creates the native execution context for the given device and execution
      * plan (e.g., creates a cuBLAS handle and binds it to the device's stream).
      */
