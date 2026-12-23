@@ -52,6 +52,7 @@ import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
@@ -59,6 +60,7 @@ import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLBackendImpl;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContextInterface;
@@ -66,11 +68,9 @@ import uk.ac.manchester.tornado.drivers.opencl.OCLTargetDevice;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLAtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLFieldBuffer;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.opencl.mm.OCLVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
@@ -422,9 +422,9 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
             }
         } else if (!type.isPrimitive()) {
             if (object instanceof AtomicInteger) {
-                result = new OCLAtomicsBuffer(new int[] {}, deviceContext, access);
+                result = new AtomicsBuffer(new int[] {}, deviceContext, deviceContext.getMemoryManager(), access);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                result = new OCLVectorWrapper(deviceContext, object, batchSize, access);
+                result = new VectorWrapper(deviceContext, object, batchSize, access);
             } else if (object instanceof MemorySegment) {
                 result = new OCLMemorySegmentWrapper(deviceContext, batchSize, access, 0);
             } else {
@@ -538,7 +538,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
             buffer = newDeviceBufferAllocation(object, batchSize, state, access);
         }
 
-        if (buffer.getClass() == OCLAtomicsBuffer.class) {
+        if (buffer.getClass() == AtomicsBuffer.class) {
             state.setAtomicRegion();
         }
         return state.getXPUBuffer().size();

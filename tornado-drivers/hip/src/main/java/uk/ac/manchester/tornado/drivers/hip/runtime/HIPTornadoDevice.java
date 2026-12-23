@@ -52,6 +52,7 @@ import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
@@ -59,6 +60,7 @@ import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.hip.HIPBackendImpl;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
@@ -73,12 +75,10 @@ import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContextInterface;
 import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPAtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPExternalDeviceBuffer;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPFieldBuffer;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
@@ -436,9 +436,9 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
                 return new HIPExternalDeviceBuffer(deviceContext, nativeArray, access);
             }
             if (object instanceof AtomicInteger) {
-                result = new HIPAtomicsBuffer(new int[] {}, deviceContext, access);
+                result = new AtomicsBuffer(new int[] {}, deviceContext, deviceContext.getMemoryManager(), access);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                result = new HIPVectorWrapper(deviceContext, object, batchSize, access);
+                result = new VectorWrapper(deviceContext, object, batchSize, access);
             } else if (object instanceof MemorySegment) {
                 result = new HIPMemorySegmentWrapper(deviceContext, batchSize, access, 0);
             } else {
@@ -561,7 +561,7 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
             buffer = newDeviceBufferAllocation(object, batchSize, state, access);
         }
 
-        if (buffer.getClass() == HIPAtomicsBuffer.class) {
+        if (buffer.getClass() == AtomicsBuffer.class) {
             state.setAtomicRegion();
         }
         if (buffer instanceof HIPExternalDeviceBuffer) {

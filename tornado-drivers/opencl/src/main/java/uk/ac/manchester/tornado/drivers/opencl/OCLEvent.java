@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl;
 
-import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLCommandExecutionStatus.CL_COMPLETE;
-import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLCommandExecutionStatus.createOCLCommandExecutionStatus;
 import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLEventInfo.CL_EVENT_COMMAND_EXECUTION_STATUS;
 import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLProfilingInfo.CL_PROFILING_COMMAND_END;
 import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLProfilingInfo.CL_PROFILING_COMMAND_QUEUED;
@@ -38,7 +36,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
-import uk.ac.manchester.tornado.drivers.opencl.enums.OCLCommandExecutionStatus;
+import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLProfilingInfo;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
@@ -160,9 +158,9 @@ public class OCLEvent implements Event {
         return readEventTime(CL_PROFILING_COMMAND_END);
     }
 
-    private OCLCommandExecutionStatus getCLStatus() {
+    private CommandExecutionStatus getCLStatus() {
         if (status == 0) {
-            return CL_COMPLETE;
+            return CommandExecutionStatus.COMPLETE;
         }
 
         buffer.clear();
@@ -174,22 +172,21 @@ public class OCLEvent implements Event {
             logger.error(e.getMessage());
         }
 
-        return createOCLCommandExecutionStatus(status);
+        return CommandExecutionStatus.of(status);
     }
 
     @Override
     public void waitOn() {
         switch (getCLStatus()) {
-            case CL_COMPLETE:
+            case COMPLETE:
                 break;
-            case CL_SUBMITTED:
+            case SUBMITTED:
                 queue.flush();
-            case CL_QUEUED:
-            case CL_RUNNING:
+            case QUEUED:
+            case RUNNING:
                 waitOnPassive();
                 break;
-            case CL_ERROR:
-            case CL_UNKNOWN:
+            case ERROR:
                 throw new TornadoRuntimeException("The OpenCL driver reports an error for event " + name);
         }
     }
