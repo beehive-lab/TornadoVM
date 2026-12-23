@@ -782,12 +782,12 @@ public final class CUDADriverAPI {
 
     /** The {@code CUDA_ERROR_*} name for a CUresult, or the bare number when the driver has none. */
     public static String errorName(int result) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var out = FFMSupport.allocatePointer(arena);
             if (cuGetErrorName(result, out) != CUDA_SUCCESS) {
                 return Integer.toString(result);
             }
-            String name = FFMSupport.readCString(out.get(C_POINTER, 0));
+            var name = FFMSupport.readCString(out.get(C_POINTER, 0));
             return name == null ? Integer.toString(result) : name;
         }
     }
@@ -797,8 +797,8 @@ public final class CUDADriverAPI {
      * {@code CUDA_ERROR_*} name and numeric CUresult, and the driver's own description of it.
      */
     public static String describe(String call, int result) {
-        StringBuilder message = new StringBuilder(call).append(" failed: ").append(errorName(result)).append(" (").append(result).append(")");
-        String text = errorString(result);
+        var message = new StringBuilder(call).append(" failed: ").append(errorName(result)).append(" (").append(result).append(")");
+        var text = errorString(result);
         if (text != null) {
             message.append(" - ").append(text);
         }
@@ -807,8 +807,8 @@ public final class CUDADriverAPI {
 
     /** The human-readable description for a CUresult, or {@code null} when the driver has none. */
     public static String errorString(int result) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var out = FFMSupport.allocatePointer(arena);
             if (cuGetErrorString(result, out) != CUDA_SUCCESS) {
                 return null;
             }

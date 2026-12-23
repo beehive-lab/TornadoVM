@@ -27,6 +27,7 @@ import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanRead
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalDeviceType;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalLocalMemType;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
@@ -267,7 +268,7 @@ public class MetalDevice implements MetalTargetDevice {
                 return globalMemorySize;
             }
         } catch (UnsatisfiedLinkError e) {
-            throw new RuntimeException("link error on native");
+            throw new TornadoRuntimeException("link error on native");
             // native library not available, fall through to fallback
         }
 

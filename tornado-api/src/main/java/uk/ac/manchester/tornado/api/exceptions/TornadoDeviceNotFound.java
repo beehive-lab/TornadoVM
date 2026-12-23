@@ -22,4 +22,9 @@ public class TornadoDeviceNotFound extends TornadoRuntimeException {
     public TornadoDeviceNotFound(String msg) {
         super(msg);
     }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.DEVICE_NOT_FOUND.code();
+    }
 }

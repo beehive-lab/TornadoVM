@@ -40,7 +40,7 @@ public class HIPTornadoDriverProvider implements TornadoBackendProvider {
 
     @Override
     public TornadoAcceleratorBackend createBackend(TornadoVMConfigAccess vmConfig) {
-        return new HIPBackendImpl(vmConfig);
+        return new HIPBackendImpl();
     }
 
     @Override

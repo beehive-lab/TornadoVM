@@ -207,13 +207,13 @@ public class HIPCodeCache {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(log.getBytes());
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
         file = new File(outDir + "/" + identifier + OPENCL_SOURCE_SUFFIX);
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(source);
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
 
     }
@@ -268,7 +268,7 @@ public class HIPCodeCache {
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(source);
             } catch (IOException e) {
-                logger.error("unable to dump source: ", e.getMessage());
+                logger.error("unable to dump source: %s", e.getMessage());
             }
         }
 

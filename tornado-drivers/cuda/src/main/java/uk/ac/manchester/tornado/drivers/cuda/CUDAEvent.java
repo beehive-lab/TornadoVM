@@ -34,6 +34,7 @@ import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDACommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo;
@@ -178,7 +179,7 @@ public class CUDAEvent implements Event {
         try {
             clWaitForEvents(new long[] { oclEventID });
         } catch (CUDAException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -228,7 +229,7 @@ public class CUDAEvent implements Event {
                 break;
             case CL_ERROR:
             case CL_UNKNOWN:
-                logger.fatal("error on event: %s", name);
+                throw new TornadoRuntimeException("The CUDA driver reports an error for event " + name);
         }
     }
 
@@ -238,7 +239,7 @@ public class CUDAEvent implements Event {
             internalBuffer[1] = oclEventID;
             clWaitForEvents(internalBuffer);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 

@@ -89,7 +89,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     @Override
     public void allocate(Object value, long batchSize, Access access) {
-        final T hostArray = cast(value);
+        final var hostArray = cast(value);
         if (batchSize <= 0) {
             bufferSize = sizeOf(hostArray);
         } else {
@@ -138,7 +138,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     @Override
     public int enqueueRead(long executionPlanId, final Object value, long hostOffset, final int[] events, boolean useDeps) {
-        final T array = cast(value);
+        final var array = cast(value);
         if (array == null) {
             throw new TornadoRuntimeException("[ERROR] output data is NULL");
         }
@@ -167,7 +167,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     @Override
     public List<Integer> enqueueWrite(long executionPlanId, final Object value, long batchSize, long hostOffset, final int[] events, boolean useDeps) {
-        final T array = cast(value);
+        final var array = cast(value);
         if (array == null) {
             throw new TornadoRuntimeException("ERROR] Data to be copied is NULL");
         }
@@ -223,7 +223,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
      */
     @Override
     public int read(long executionPlanId, final Object value, long hostOffset, long partialReadSize, int[] events, boolean useDeps) {
-        final T array = cast(value);
+        final var array = cast(value);
         if (array == null) {
             throw new TornadoRuntimeException("[ERROR] output data is NULL");
         }
@@ -276,7 +276,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     @Override
     public void write(long executionPlanId, final Object value) {
-        final T array = cast(value);
+        final var array = cast(value);
         if (array == null) {
             throw new TornadoRuntimeException("[ERROR] data is NULL");
         }

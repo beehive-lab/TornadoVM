@@ -32,6 +32,7 @@ import java.nio.ByteBuffer;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalProfilingInfo;
@@ -107,7 +108,7 @@ public class MetalEvent implements Event {
         try {
             metalWaitForEvents(new long[] { metalEventID });
         } catch (MetalException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -157,7 +158,7 @@ public class MetalEvent implements Event {
                 break;
             case METAL_ERROR:
             case METAL_UNKNOWN:
-                logger.fatal("error on event: %s", name);
+                throw new TornadoRuntimeException("The Metal driver reports an error for event " + name);
         }
     }
 
@@ -167,7 +168,7 @@ public class MetalEvent implements Event {
             internalBuffer[1] = metalEventID;
             metalWaitForEvents(internalBuffer);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 

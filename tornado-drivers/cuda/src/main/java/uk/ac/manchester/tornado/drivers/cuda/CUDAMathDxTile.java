@@ -28,7 +28,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
@@ -95,17 +94,17 @@ public final class CUDAMathDxTile {
      * @return the extra nvcc arguments
      */
     public static List<String> flags(List<String> libraries, int toolkitVersion) {
-        Path home = home();
-        String version = version(home);
-        Integer required = REQUIRED_TOOLKIT.get(version.substring(0, version.lastIndexOf('.')));
+        var home = home();
+        var version = version(home);
+        var required = REQUIRED_TOOLKIT.get(version.substring(0, version.lastIndexOf('.')));
         if (required != null && required != toolkitVersion) {
             throw new TornadoDeviceTileNotSupported("MathDx Tile " + version + " (" + home + ") requires CUDA " + (required / 1000) + "." + (required % 1000)
                     + " exactly, but the tile compiler is CUDA " + (toolkitVersion / 1000) + "." + (toolkitVersion % 1000)
                     + ". Point -Dtornado.cuda.nvcc at a matching nvcc (pip install --user \"cuda-toolkit[nvcc,nvrtc]==" + (required / 1000) + "." + (required % 1000) + ".*\").");
         }
         var flags = new ArrayList<>(List.of("--enable-tile", "--tile-preview=simt", "-I" + home.resolve("include")));
-        for (String library : libraries) {
-            Path tilelib = home.resolve("lib").resolve(library + ".tilelib");
+        for (var library : libraries) {
+            var tilelib = home.resolve("lib").resolve(library + ".tilelib");
             if (!Files.isRegularFile(tilelib)) {
                 throw new TornadoDeviceTileNotSupported("The MathDx Tile package at " + home + " has no " + library + ".tilelib (expected " + tilelib + ").");
             }
@@ -121,7 +120,7 @@ public final class CUDAMathDxTile {
      */
     public static synchronized String identity() {
         try {
-            Path home = home();
+            var home = home();
             return home + "|" + version(home);
         } catch (TornadoDeviceTileNotSupported e) {
             return "unavailable";
@@ -134,8 +133,8 @@ public final class CUDAMathDxTile {
         }
         var candidates = new ArrayList<String>();
         CudaFlags.MATHDX_HOME.find().filter(home -> !home.isBlank()).ifPresent(candidates::add);
-        for (String candidate : candidates) {
-            Path home = Paths.get(candidate);
+        for (var candidate : candidates) {
+            var home = Paths.get(candidate);
             if (Files.isRegularFile(home.resolve("include").resolve("cusolverdx_tile.hpp")) && Files.isDirectory(home.resolve("lib"))) {
                 resolvedHome = home;
                 return home;
@@ -148,7 +147,7 @@ public final class CUDAMathDxTile {
 
     /** The package release, from its {@code libmathdx.so.X.Y.Z}; "0.0.0" when it cannot be read. */
     private static String version(Path home) {
-        try (Stream<Path> files = Files.list(home.resolve("lib"))) {
+        try (var files = Files.list(home.resolve("lib"))) {
             return files.map(p -> LIBMATHDX.matcher(p.getFileName().toString())).filter(java.util.regex.Matcher::matches)
                     .map(m -> m.group(1) + "." + m.group(2) + "." + m.group(3)).findFirst().orElse("0.0.0");
         } catch (java.io.IOException e) {

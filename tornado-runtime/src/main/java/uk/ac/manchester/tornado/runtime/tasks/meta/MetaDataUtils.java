@@ -59,9 +59,9 @@ public final class MetaDataUtils {
             }
             listBinaries.deleteCharAt(listBinaries.length() - 1);
         } catch (FileNotFoundException e) {
-            throw new TornadoRuntimeException("File: " + fileName + " not found");
+            throw new TornadoRuntimeException("File: " + fileName + " not found", e);
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Cannot read the list of prebuilt kernels in " + fileName, e);
         }
         return listBinaries.toString().split(",");
     }
