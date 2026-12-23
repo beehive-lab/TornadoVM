@@ -93,7 +93,7 @@ public final class CoreML {
 
     /**
      * Loads a model: an {@code .mlpackage} or {@code .mlmodel} is compiled first, a compiled
-     * {@code .mlmodelc} is loaded as it is. Every input and output must be a multi-array.
+     * {@code .mlmodelc} is loaded as it is. The compiled copy is deleted when the model is closed. Every input and output must be a multi-array.
      */
     public static CoreMLModel load(String path, CoreMLOptions options) {
         return CoreMLRuntime.load(path, options);

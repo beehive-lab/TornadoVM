@@ -72,7 +72,10 @@ public final class CoreMLModel implements AutoCloseable {
         return path;
     }
 
-    /** The compiled model ({@code .mlmodelc}) Core ML loaded. */
+    /**
+     * The compiled model ({@code .mlmodelc}) Core ML loaded. For a model that {@link CoreML#load} compiled,
+     * it is a temporary copy that {@link #close()} deletes; copy it to load it again without compiling.
+     */
     public String getCompiledPath() {
         return compiledPath;
     }
@@ -133,12 +136,12 @@ public final class CoreMLModel implements AutoCloseable {
         return handle == 0;
     }
 
-    /** Releases the {@code MLModel}, after the prediction that is using it, if any. */
+    /** Releases the model, after the prediction that is using it, if any, and deletes its temporary compiled copy. */
     @Override
     public synchronized void close() {
         if (handle != 0) {
             CoreMLRuntime.awaitIdle(this);
-            CoreMLRuntime.release(handle);
+            CoreMLRuntime.unload(this, handle);
             handle = 0;
         }
     }

@@ -19,16 +19,22 @@ package uk.ac.manchester.tornado.unittests.coreml;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -65,6 +71,44 @@ import uk.ac.manchester.tornado.coreml.provider.CoreMLLibraryProvider;
  * </code>
  */
 public class TestCoreML extends CoreMLTestBase {
+
+    /** A model compiled by load leaves nothing behind; a compiled model is the user's and stays. */
+    @Test
+    public void testCompiledCopyIsDeleted() throws IOException {
+        Path kept = Files.createTempDirectory("tornado-coreml").resolve("AddMul.mlmodelc");
+        try {
+            Path compiled;
+            try (CoreMLModel model = CoreML.load(addMulModel())) {
+                compiled = Path.of(model.getCompiledPath());
+                assertTrue(Files.isDirectory(compiled));
+                copy(compiled, kept);
+            }
+            assertFalse(Files.exists(compiled));
+
+            try (CoreMLModel model = CoreML.load(kept.toString())) {
+                assertEquals(2, model.getOutputs().size());
+            }
+            assertTrue(Files.isDirectory(kept));
+        } finally {
+            delete(kept.getParent());
+        }
+    }
+
+    private static void copy(Path from, Path to) throws IOException {
+        try (Stream<Path> files = Files.walk(from)) {
+            for (Path file : files.toList()) {
+                Files.copy(file, to.resolve(from.relativize(file).toString()));
+            }
+        }
+    }
+
+    private static void delete(Path directory) throws IOException {
+        try (Stream<Path> files = Files.walk(directory)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(file);
+            }
+        }
+    }
 
     @Test
     public void testLoadDescribesFeatures() {

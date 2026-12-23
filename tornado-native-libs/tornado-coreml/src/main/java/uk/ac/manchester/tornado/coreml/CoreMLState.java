@@ -45,6 +45,8 @@ public final class CoreMLState implements AutoCloseable {
     /** Sets every state buffer back to zeros, after the prediction that is using it, if any. */
     public void reset() {
         synchronized (model) {
+            // Waiting gives up the monitor, so look at the handle only afterwards
+            CoreMLRuntime.awaitIdle(model);
             long old = nativeHandle();
             handle = CoreMLRuntime.newStateHandle(model);
             CoreMLRuntime.release(old);
