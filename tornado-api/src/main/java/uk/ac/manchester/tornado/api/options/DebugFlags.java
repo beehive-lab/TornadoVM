@@ -36,6 +36,11 @@ public final class DebugFlags {
             .description("Print detailed debug information; more verbose than `tornado.debug`.") //
             .category(CATEGORY).deprecatedKey("tornado.fullDebug", NEXT_RELEASE).build();
 
+    public static final Option<Boolean> PLAN_LEAKS = Option.bool("tornado.debug.plan.leaks") //
+            .defaultValue(false) //
+            .description("Report execution plans that are garbage collected without having been closed, with the stack trace of their creation.") //
+            .category(CATEGORY).build();
+
     public static final Option<Boolean> THREAD_INFO = Option.bool("tornado.thread.info") //
             .defaultValue(false) //
             .description("Print the thread configuration (global and local work sizes) of every kernel launch.") //
