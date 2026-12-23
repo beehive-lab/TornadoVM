@@ -137,6 +137,12 @@ public final class PortableCudfProvider implements TornadoLibraryProvider {
         return FUNCTIONS.contains(functionName);
     }
 
+    /** {@link Capabilities#cudf} asks the native cuDF provider, so what that one reads changes this answer too. */
+    @Override
+    public Object selectionState() {
+        return Arrays.asList(LibraryFlags.TIER.get(), LibraryFlags.GPU_TARGET_CHECK.get(), LibraryFlags.CUDF_GPU_TARGETS.find());
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         return new PortableContext(device);

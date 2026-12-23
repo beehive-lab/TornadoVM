@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.cuvs.provider;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
@@ -139,6 +140,12 @@ public final class CuVSLibraryProvider implements TornadoLibraryProvider {
     /** Whether the library is hipVS, whose tasks run on HIP devices rather than CUDA ones. */
     public static boolean isHipvs() {
         return CuVSNativeLib.isHipvs();
+    }
+
+    /** The options {@link #canHandle} reads, both dynamic. */
+    @Override
+    public Object selectionState() {
+        return Arrays.asList(LibraryFlags.GPU_TARGET_CHECK.get(), LibraryFlags.CUVS_GPU_TARGETS.find());
     }
 
     @Override
