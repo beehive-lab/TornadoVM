@@ -70,6 +70,7 @@ import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMultiDimArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
+import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -80,7 +81,6 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.runtime.tasks.PrebuiltTask;
-import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 
@@ -244,7 +244,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
             var meta = executable.meta();
             var flags = meta.getCompilerFlags(TornadoVMBackendType.OPENCL);
             if (flags != null && new String(source, java.nio.charset.StandardCharsets.UTF_8).contains("#pragma OPENCL FP_CONTRACT OFF")) {
-                meta.setCompilerFlags(TornadoVMBackendType.OPENCL, TornadoTaskGraph.strictOpenCLFlags(flags));
+                meta.setCompilerFlags(TornadoVMBackendType.OPENCL, CompilerFlags.strictOpenCL(flags));
             }
             return deviceContext.installCode(executionPlanId, meta, task.getId(), entry, source);
         });

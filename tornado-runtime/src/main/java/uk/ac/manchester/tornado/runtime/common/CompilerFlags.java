@@ -27,6 +27,8 @@ import java.util.Map;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.HipFlags;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 
 /**
@@ -154,6 +156,54 @@ public final class CompilerFlags {
             merged = merge("-ffp-contract=off", merged);
         }
         return merged;
+    }
+
+    /** The JVM-wide default options of a backend, to which a plan's own options are added. */
+    public static String defaults(TornadoVMBackendType backend) {
+        return switch (backend) {
+            case OPENCL -> OpenCLFlags.COMPILER_FLAGS.get();
+            case CUDA -> cudaDefaults();
+            case HIP -> hipDefaults();
+            case METAL -> MetalFlags.COMPILER_FLAGS.get();
+            default -> "";
+        };
+    }
+
+    /**
+     * {@code flags} with what strict floating point needs of a backend's compiler. An explicit choice already in
+     * {@code flags} wins.
+     *
+     * @param flags
+     *     the options set so far; may be null
+     * @return the options, or null if there were none and the backend needs none
+     */
+    public static String strict(TornadoVMBackendType backend, String flags) {
+        return switch (backend) {
+            case CUDA -> withDefault(flags, "-fmad", "--fmad=false");
+            case HIP -> withDefault(flags, "-ffp-contract", "-ffp-contract=off");
+            // The default options relax IEEE semantics (-cl-fast-relaxed-math lets the compiler
+            // reassociate, so (2^52 + x) - 2^52 folds to x) and fuse (-cl-mad-enable). Strict drops both and
+            // asks for correctly rounded float division and sqrt (OpenCL allows 2.5 and 3 ulp: x / x is then
+            // not always 1).
+            case OPENCL -> flags == null ? null : strictOpenCL(flags);
+            default -> flags;
+        };
+    }
+
+    private static String withDefault(String flags, String name, String option) {
+        if (flags == null || flags.isBlank()) {
+            return option;
+        }
+        return flags.contains(name) ? flags : flags + " " + option;
+    }
+
+    /** OpenCL build options without the IEEE relaxations, with correctly rounded float division and sqrt. */
+    public static String strictOpenCL(String flags) {
+        String strict = flags.replace("-cl-fast-relaxed-math", "").replace("-cl-mad-enable", "").replaceAll("\\s+", " ").trim();
+        if (!strict.contains("-cl-fp32-correctly-rounded-divide-sqrt")) {
+            strict = (strict + " -cl-fp32-correctly-rounded-divide-sqrt").trim();
+        }
+        return strict;
     }
 
     /**

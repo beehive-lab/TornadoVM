@@ -53,8 +53,6 @@ import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.options.MetalFlags;
-import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.ProfilerFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.memory.HostMemory;
@@ -510,6 +508,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     @Override
+    public void withDynamicShapes() {
+        executionContext.meta().setDynamicShapes(true);
+    }
+
     /**
      * Both halves of it, together, which is the reason this exists as one call.
      *
@@ -518,38 +520,16 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * the backend compiler contracting the separated multiply and add back together. Either alone
      * leaves the device fusing, so a caller must not be able to ask for one of them.
      */
-    public void withDynamicShapes() {
-        executionContext.meta().setDynamicShapes(true);
-    }
-
+    @Override
     public void withStrictFloatingPoint() {
-        executionContext.meta().setStrictFloatingPoint(true);
-        String existing = executionContext.meta().getCompilerFlags(TornadoVMBackendType.CUDA);
-        if (existing == null || !existing.contains("-fmad")) {
-            String combined = (existing == null || existing.isBlank()) ? "--fmad=false" : existing + " --fmad=false";
-            executionContext.meta().setCompilerFlags(TornadoVMBackendType.CUDA, combined);
+        ScheduleContext meta = executionContext.meta();
+        meta.setStrictFloatingPoint(true);
+        for (TornadoVMBackendType backend : List.of(TornadoVMBackendType.CUDA, TornadoVMBackendType.HIP, TornadoVMBackendType.OPENCL)) {
+            String flags = CompilerFlags.strict(backend, meta.getCompilerFlags(backend));
+            if (flags != null) {
+                meta.setCompilerFlags(backend, flags);
+            }
         }
-        String hip = executionContext.meta().getCompilerFlags(TornadoVMBackendType.HIP);
-        if (hip == null || !hip.contains("-ffp-contract")) {
-            executionContext.meta().setCompilerFlags(TornadoVMBackendType.HIP, (hip == null || hip.isBlank()) ? "-ffp-contract=off" : hip + " -ffp-contract=off");
-        }
-        // OpenCL: the default options relax IEEE semantics (-cl-fast-relaxed-math lets the compiler
-        // reassociate, so (2^52 + x) - 2^52 folds to x) and fuse (-cl-mad-enable). Strict drops both and
-        // asks for correctly rounded float division and sqrt (OpenCL allows 2.5 and 3 ulp: x / x is then
-        // not always 1).
-        String opencl = executionContext.meta().getCompilerFlags(TornadoVMBackendType.OPENCL);
-        if (opencl != null) {
-            executionContext.meta().setCompilerFlags(TornadoVMBackendType.OPENCL, strictOpenCLFlags(opencl));
-        }
-    }
-
-    /** OpenCL build options without the IEEE relaxations, with correctly rounded float division and sqrt. */
-    public static String strictOpenCLFlags(String flags) {
-        String strict = flags.replace("-cl-fast-relaxed-math", "").replace("-cl-mad-enable", "").replaceAll("\\s+", " ").trim();
-        if (!strict.contains("-cl-fp32-correctly-rounded-divide-sqrt")) {
-            strict = (strict + " -cl-fp32-correctly-rounded-divide-sqrt").trim();
-        }
-        return strict;
     }
 
     /**
@@ -563,22 +543,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     public void withCompilerFlags(TornadoVMBackendType backendType, String compilerFlags) {
         boolean strict = executionContext.meta().isStrictFloatingPoint();
-        String merged = CompilerFlags.forPlan(backendType, defaultCompilerFlags(backendType), compilerFlags, strict);
+        String merged = CompilerFlags.forPlan(backendType, CompilerFlags.defaults(backendType), compilerFlags, strict);
         if (strict && backendType == TornadoVMBackendType.OPENCL) {
             // The merge brings the relaxed OpenCL defaults back; a strict plan builds without them.
-            merged = strictOpenCLFlags(merged);
+            merged = CompilerFlags.strictOpenCL(merged);
         }
         executionContext.meta().setCompilerFlags(backendType, merged);
-    }
-
-    private static String defaultCompilerFlags(TornadoVMBackendType backendType) {
-        return switch (backendType) {
-            case OPENCL -> OpenCLFlags.COMPILER_FLAGS.get();
-            case CUDA -> CompilerFlags.cudaDefaults();
-            case HIP -> CompilerFlags.hipDefaults();
-            case METAL -> MetalFlags.COMPILER_FLAGS.get();
-            default -> "";
-        };
     }
 
     @Override
