@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg: #0b0e15; --panel: #121824; --line: #232c3d; --text: #e8edf7; --dim: #97a3b9; --accent: #5cc8ff; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1100px; padding: 18px 28px; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+h1 { margin: 0 0 12px; font-size: 28px; }
+main { display: flex; gap: 16px; }
+canvas { flex: 1; min-width: 0; max-width: 720px; aspect-ratio: 1; border-radius: 12px; cursor: crosshair; touch-action: none; }
+pre { flex: 1; min-width: 0; max-height: 720px; margin: 0; padding: 14px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+button { margin: 12px 0; padding: 9px 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: inherit; cursor: pointer; }
+#server { padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--dim); }
+#server b { color: var(--accent); }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>__TITLE__</h1>
+<main><canvas id="picture" width="512" height="512" aria-label="Water. Drag to touch it"></canvas><pre id="code" tabindex="0" hidden></pre></main>
+<button id="show" aria-pressed="false">Show the code</button>
+<div id="server" aria-live="polite"><b id="server-name">Connecting</b> <span id="server-facts"></span> <span id="speed"></span></div>
+<script type="module">
+const $ = id => document.getElementById(id), canvas = $('picture'), pen = canvas.getContext('2d');
+let socket;
+function connect() {
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/pond`);
+  socket.binaryType = 'arraybuffer';
+  socket.onmessage = ({data}) => pen.putImageData(new ImageData(new Uint8ClampedArray(data), 512, 512), 0, 0);
+  socket.onclose = () => { $('server-name').textContent = 'Quarkus has stopped'; setTimeout(connect, 1500); };
+}
+connect();
+const touch = e => {
+  const r = canvas.getBoundingClientRect(), at = new Float32Array([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+  if (e.buttons && socket.readyState === WebSocket.OPEN) socket.send(at);
+};
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); touch(e); };
+canvas.onpointermove = touch;
+setInterval(async () => {
+  try {
+    const [s, now] = await Promise.all(['server', 'status'].map(async p => (await fetch(`/api/${p}`)).json())), sec = ms => (ms / 1000).toFixed(2);
+    $('server-name').textContent = `Quarkus ${s.version} is running`;
+    $('server-facts').textContent = `Java ${s.java}, page after ${sec(s.startMillis)} s, ${s.gpuMillis ? `GPU after ${sec(s.gpuMillis)} s` : 'GPU starting'}, ${s.aotCache ? 'with' : 'without'} Leyden AOT cache.`;
+    $('speed').textContent = now.problem ? `It cannot run here: ${now.problem}` : now.millis ? `${now.millis.toFixed(1)} ms a frame on ${now.device}` : '';
+  } catch { /* the socket tells when the server is gone */ }
+}, 1000);
+$('show').onclick = async () => {
+  const on = $('code').hidden;
+  if (on) $('code').textContent = await (await fetch('/api/code')).text();
+  $('code').hidden = !on; $('show').ariaPressed = String(on);
+};
+</script>
+</body>
+</html>
