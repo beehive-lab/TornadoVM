@@ -1190,29 +1190,31 @@ public class TestCuBlas extends TornadoTestBase {
      * {@code -Dtornado.lib.context.pool=false}): each result must still be bit for bit what the plan
      * gives when it runs alone, as with a handle per plan. A call issued on the other plan's stream
      * reads its input before the kernel has written it, and a call that runs in the other plan's
-     * math mode gives other low bits. Eager and replayed as CUDA graphs.
+     * math mode gives other low bits. Eager; replayed as CUDA graphs captured on one thread (both
+     * graphs point at one handle: their runs take turns); and replayed as CUDA graphs captured by
+     * the threads that run them (one handle each: they run at once).
      */
     @Test
     public void testTwoThreadsRunLibraryPlansAtOnce() throws Exception {
         if (getTornadoRuntime().getDefaultDevice().getTornadoVMBackend() == TornadoVMBackendType.HIP) {
             throw new TornadoVMHIPNotSupported("TF32 math mode and pooled handles are CUDA only");
         }
-        for (boolean cudaGraph : new boolean[] { false, true }) {
-            PooledPlan[] plans = { pooledPlan("pooledFp32" + cudaGraph, false, cudaGraph), pooledPlan("pooledTf32" + cudaGraph, true, cudaGraph) };
+        // {cudaGraph, captured by the worker threads}
+        for (boolean[] mode : new boolean[][] { { false, false }, { true, false }, { true, true } }) {
+            final boolean cudaGraph = mode[0];
+            final boolean onWorkers = mode[1];
+            final String label = "cudaGraph=" + cudaGraph + (cudaGraph ? ", captured " + (onWorkers ? "by each worker" : "on one thread") : "");
+            final int before = cublasHandles();
+            PooledPlan[] plans = { pooledPlan("pooledFp32" + cudaGraph + onWorkers, false, cudaGraph), pooledPlan("pooledTf32" + cudaGraph + onWorkers, true, cudaGraph) };
             try {
-                // each plan alone, one value after the other
+                // each plan alone, one value after the other: here, or on its worker thread, one worker after the other
                 float[][][] alone = new float[2][4][];
-                for (int p = 0; p < 2; p++) {
-                    for (int v = 0; v < 4; v++) {
-                        plans[p].value().set(0, pooledValue(v));
-                        plans[p].plan().execute();
-                        alone[p][v] = plans[p].c().toHeapArray();
+                java.util.concurrent.Semaphore[] turn = { new java.util.concurrent.Semaphore(onWorkers ? 1 : 0), new java.util.concurrent.Semaphore(0) };
+                if (!onWorkers) {
+                    for (int p = 0; p < 2; p++) {
+                        runAlone(plans[p], alone[p]);
                     }
                 }
-                for (int v = 0; v < 4; v++) {
-                    assertEquals(false, java.util.Arrays.equals(alone[0][v], alone[1][v]), "TF32 and FP32 must give other bits, or the test cannot see a leaked math mode");
-                }
-                // both at once
                 final int iterations = 60;
                 java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
                 String[] failures = new String[2];
@@ -1221,6 +1223,16 @@ public class TestCuBlas extends TornadoTestBase {
                     final int index = p;
                     threads[p] = new Thread(() -> {
                         try {
+                            if (onWorkers) {
+                                turn[index].acquire();
+                                try {
+                                    runAlone(plans[index], alone[index]);
+                                } finally {
+                                    if (index == 0) {
+                                        turn[1].release();
+                                    }
+                                }
+                            }
                             start.await();
                             for (int it = 0; it < iterations && failures[index] == null; it++) {
                                 plans[index].value().set(0, pooledValue(it));
@@ -1236,6 +1248,7 @@ public class TestCuBlas extends TornadoTestBase {
                             }
                         } catch (Throwable t) {
                             failures[index] = t.toString();
+                            start.reset();
                         }
                     });
                     threads[p].start();
@@ -1243,9 +1256,19 @@ public class TestCuBlas extends TornadoTestBase {
                 for (Thread thread : threads) {
                     thread.join();
                 }
-                System.out.println("testTwoThreadsRunLibraryPlansAtOnce cudaGraph=" + cudaGraph + ": context pools " + uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes());
-                assertEquals(null, failures[0], "cudaGraph=" + cudaGraph);
-                assertEquals(null, failures[1], "cudaGraph=" + cudaGraph);
+                for (int v = 0; v < 4; v++) {
+                    assertEquals(false, java.util.Arrays.equals(alone[0][v], alone[1][v]), "TF32 and FP32 must give other bits, or the test cannot see a leaked math mode");
+                }
+                java.util.Map<String, Integer> pools = uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes();
+                System.out.println("testTwoThreadsRunLibraryPlansAtOnce " + label + ": context pools " + pools);
+                assertEquals(null, failures[0], label);
+                assertEquals(null, failures[1], label);
+                int cublas = cublasHandles();
+                if (Boolean.parseBoolean(System.getProperty("tornado.lib.context.pool", "true"))) {
+                    // pooled handles of plans other tests left open may serve these plans too
+                    int most = before + (cudaGraph && !onWorkers ? 1 : 2);
+                    assertEquals(true, cublas >= (onWorkers ? 2 : 1) && cublas <= most, label + ": one handle per capturing thread or call in flight, " + cublas + " (" + before + " before)");
+                }
             } finally {
                 for (PooledPlan plan : plans) {
                     plan.plan().close();
@@ -1253,5 +1276,17 @@ public class TestCuBlas extends TornadoTestBase {
             }
         }
     }
-}
 
+    private static int cublasHandles() {
+        return uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes().entrySet().stream().filter(e -> e.getKey().startsWith(CuBlas.LIBRARY_NAME + "@"))
+                .mapToInt(java.util.Map.Entry::getValue).sum();
+    }
+
+    private static void runAlone(PooledPlan plan, float[][] results) throws TornadoExecutionPlanException {
+        for (int v = 0; v < results.length; v++) {
+            plan.value().set(0, pooledValue(v));
+            plan.plan().execute();
+            results[v] = plan.c().toHeapArray();
+        }
+    }
+}

@@ -442,6 +442,79 @@ public class LibraryRegistryTest {
         assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).hostWaits());
     }
 
+    /** A graph capture on the given plan, as a run of the plan does it, on a new thread that then ends. */
+    private static LibraryContext captureOnNewThread(Provider provider, FakeDevice device, long plan) throws InterruptedException {
+        AtomicReference<LibraryContext> captured = new AtomicReference<>();
+        Thread thread = new Thread(() -> {
+            LibraryRegistry.beginGraphRun(plan);
+            try {
+                LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device.device, plan, true, false);
+                LibraryRegistry.giveBack(lease, device.device, plan, false);
+                captured.set(lease.context());
+            } finally {
+                LibraryRegistry.endGraphRun(plan);
+            }
+        });
+        thread.start();
+        thread.join();
+        return captured.get();
+    }
+
+    /**
+     * Plans captured on another live thread get another context even when the first thread's is
+     * idle (the threads may run their plans at the same time later); the context of a thread that
+     * has ended goes to the next thread that captures.
+     */
+    @Test
+    public void testGraphContextsFollowTheCapturingThread() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease mine = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(mine, device.device, 1, false);
+        LibraryRegistry.endGraphRun(1);
+        device.completeAll();
+
+        CountDownLatch captured = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<LibraryContext> theirs = new AtomicReference<>();
+        Thread live = new Thread(() -> {
+            LibraryRegistry.beginGraphRun(2);
+            LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, 2, true, false);
+            LibraryRegistry.giveBack(lease, device.device, 2, false);
+            LibraryRegistry.endGraphRun(2);
+            theirs.set(lease.context());
+            captured.countDown();
+            try {
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        live.start();
+        captured.await();
+        assertNotSame(mine.context(), theirs.get(), "another live thread captures with a context of its own");
+        device.completeAll();
+
+        // a plan this thread captures next shares this thread's context
+        LibraryRegistry.beginGraphRun(3);
+        LibraryRegistry.Lease again = LibraryRegistry.borrow(pooled, device.device, 3, true, false);
+        LibraryRegistry.giveBack(again, device.device, 3, false);
+        LibraryRegistry.endGraphRun(3);
+        assertSame(mine.context(), again.context());
+
+        done.countDown();
+        live.join();
+        device.completeAll();
+        // the live thread has ended: its context goes to the next capturing thread, no third context
+        LibraryContext next = captureOnNewThread(pooled, device, 4);
+        assertSame(theirs.get(), next);
+        assertEquals(2, LibraryRegistry.poolOf(pooled, device.device).size());
+    }
+
     /** Two graph plans bound to one context: the second's device work starts after the first's last use. */
     @Test
     public void testGraphPlansBoundToOneContextAreOrderedOnTheDevice() throws Exception {

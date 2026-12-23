@@ -20,6 +20,7 @@
  */
 package uk.ac.manchester.tornado.runtime.library;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,12 +48,15 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
  * <p>
  * A plan replayed as a CUDA graph keeps the context it captured with (its graph points at the
  * context's workspace): it is <em>bound</em> to that context, which eager borrowers then leave
- * alone. Several plans may bind one context; each run of such a plan holds it from the run's
- * start until its work is enqueued, and its device work starts after the context's last device
- * use (a device-side wait, the host does not block). Two plans bound to one context therefore
- * run one after the other only when they run at the same time, which binding by thread affinity
- * (a plan binds the context its thread used last, unless another run holds it) avoids when each
- * thread runs its own plans.
+ * alone. Each run of such a plan holds it from the run's start until its work is enqueued, and
+ * its device work starts after the context's last device use (a device-side wait, the host does
+ * not block). Bound contexts belong to the thread that captured with them: the plans a thread
+ * captures share its context, a plan captured on another live thread gets another context, and a
+ * context whose thread has ended goes to the next thread that captures. Plans that threads run at
+ * the same time therefore hold different contexts, and never wait for each other, as long as a
+ * plan runs on the thread that captured it or on threads that do not run at the same time as that
+ * one. Otherwise the later run waits for the earlier run's enqueue (counted as a host wait) and
+ * its device work follows the earlier run's: correct, but serialised.
  * </p>
  *
  * <p>
@@ -81,6 +85,8 @@ final class ContextPool {
         long streamPlan = NONE;
         long lastPlan = NONE;
         long lastThread = NONE;
+        /** The thread whose captures bind this context while it has binders; null or cleared: none. */
+        WeakReference<Thread> affinity;
 
         Entry(LibraryContext context) {
             this.context = context;
@@ -144,7 +150,7 @@ final class ContextPool {
             if (entry.held) {
                 continue;
             }
-            if (graph ? (entry.runPlan != NONE && entry.runPlan != planId) : (entry.binders > 0 || entry.runPlan != NONE)) {
+            if (graph ? (entry.runPlan != NONE && entry.runPlan != planId) || !mayBind(entry) : (entry.binders > 0 || entry.runPlan != NONE)) {
                 continue;
             }
             boolean ready = isReady(entry, planId, thread);
@@ -152,7 +158,9 @@ final class ContextPool {
                 // an eager call never waits for another plan's device work; a capture cannot
                 continue;
             }
-            int score = (entry.lastThread == thread ? 4 : 0) + (entry.lastPlan == planId ? 2 : 0) + (ready ? 1 : 0);
+            int score = graph //
+                    ? (entry.binders > 0 ? 4 : 0) + (ready ? 1 : 0) // this thread's context first
+                    : (entry.lastThread == thread ? 4 : 0) + (entry.lastPlan == planId ? 2 : 0) + (ready ? 1 : 0);
             if (score > bestScore) {
                 best = entry;
                 bestScore = score;
@@ -256,7 +264,7 @@ final class ContextPool {
         users.remove(planId);
         Entry bound = bindings.remove(planId);
         if (bound != null) {
-            bound.binders--;
+            unbind(bound);
             if (bound.runPlan == planId) {
                 bound.runPlan = NONE;
                 notifyAll();
@@ -315,9 +323,28 @@ final class ContextPool {
     private void bind(Entry entry, long planId, boolean inRun) {
         bindings.put(planId, entry);
         entry.binders++;
+        Thread owner = entry.affinity == null ? null : entry.affinity.get();
+        if (owner != Thread.currentThread()) {
+            entry.affinity = new WeakReference<>(Thread.currentThread());
+        }
         if (inRun) {
             entry.runPlan = planId;
         }
+    }
+
+    private static void unbind(Entry entry) {
+        if (--entry.binders == 0) {
+            entry.affinity = null;
+        }
+    }
+
+    /** Whether a capture on the calling thread may bind {@code entry}: it is this thread's, or no live thread's. */
+    private static boolean mayBind(Entry entry) {
+        if (entry.binders == 0 || entry.affinity == null) {
+            return true;
+        }
+        Thread owner = entry.affinity.get();
+        return owner == null || owner == Thread.currentThread() || !owner.isAlive();
     }
 
     /**
