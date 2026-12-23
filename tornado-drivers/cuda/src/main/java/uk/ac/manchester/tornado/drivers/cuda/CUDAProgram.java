@@ -194,8 +194,7 @@ public class CUDAProgram {
             clGetProgramBuildInfo(programPointer, deviceId, CL_PROGRAM_BUILD_STATUS.getValue(), buffer.array());
             result = CUDABuildStatus.toEnum(buffer.getInt());
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -208,7 +207,7 @@ public class CUDAProgram {
             result = new String(buffer.array(), "ASCII");
         } catch (CUDAException | UnsupportedEncodingException e) {
             logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         result = result.substring(0, result.indexOf('\0'));
         return result;
@@ -219,8 +218,7 @@ public class CUDAProgram {
         try {
             clBuildProgram(programPointer, devices, options);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -229,7 +227,7 @@ public class CUDAProgram {
             kernels.forEach(CUDAKernel::cleanup);
             clReleaseProgram(programPointer);
         } catch (CUDAException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -240,8 +238,7 @@ public class CUDAProgram {
             clGetProgramInfo(programPointer, CL_PROGRAM_NUM_DEVICES.getValue(), buffer.array());
             result = buffer.getInt();
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -256,8 +253,7 @@ public class CUDAProgram {
                 result[i] = buffer.getLong();
             }
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -272,8 +268,7 @@ public class CUDAProgram {
                 result[i] = buffer.getLong();
             }
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -340,7 +335,7 @@ public class CUDAProgram {
 
         } catch (CUDAException e) {
             logger.error("unable to retrieve binary from CUDADriver driver: %s", e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
     }
@@ -363,7 +358,7 @@ public class CUDAProgram {
             kernel = new CUDAKernel(clCreateKernel(programPointer, entryPoint), deviceContext);
             kernels.add(kernel);
         } catch (CUDAException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
         return kernel;

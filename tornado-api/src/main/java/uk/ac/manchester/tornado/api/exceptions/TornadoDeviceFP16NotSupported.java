@@ -17,10 +17,14 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoDeviceFP16NotSupported extends RuntimeException {
+public class TornadoDeviceFP16NotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceFP16NotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.FP16_NOT_SUPPORTED.code();
+    }
 }

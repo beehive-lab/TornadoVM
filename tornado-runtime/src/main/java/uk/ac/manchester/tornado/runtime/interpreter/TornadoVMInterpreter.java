@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
+import uk.ac.manchester.tornado.api.exceptions.TornadoErrorCode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoErrorContext;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.common.Access;
@@ -1087,15 +1089,13 @@ public class TornadoVMInterpreter {
                     task.setBatchNumber(++currentBatch);
                 }
             } catch (TornadoBailoutRuntimeException e) {
-                throw new TornadoBailoutRuntimeException("Unable to compile task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e.getMessage()), e);
+                throw new TornadoBailoutRuntimeException("Unable to compile task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e.getMessage()), e, //
+                        TornadoErrorCode.COMPILATION_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             } catch (TornadoDeviceFP64NotSupported e) {
                 throw e;
             } catch (InternalError e) {
-                // The bailout's constructor takes an Exception: attach the Error with initCause.
-                final TornadoBailoutRuntimeException bailout = new TornadoBailoutRuntimeException("Internal error while compiling task %s for %s: %s".formatted(task.getFullName(),
-                        interpreterDevice, e));
-                bailout.initCause(e);
-                throw bailout;
+                throw new TornadoBailoutRuntimeException("Internal error while compiling task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e), e, //
+                        TornadoErrorCode.COMPILATION_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             }
         }
         return new XPUExecutionFrame(kernelStackFrame, waitList);
@@ -1210,10 +1210,8 @@ public class TornadoVMInterpreter {
                 launched = lastEvent;
 
             } catch (Exception e) {
-                if (DebugFlags.DEBUG.get()) {
-                    e.printStackTrace();
-                }
-                throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e);
+                throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e, //
+                        TornadoErrorCode.KERNEL_LAUNCH_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             }
             // Outside the launch's try: an out-of-bounds access is the task's exception, not a failed launch.
             checkBounds(task, bufferAtomics);

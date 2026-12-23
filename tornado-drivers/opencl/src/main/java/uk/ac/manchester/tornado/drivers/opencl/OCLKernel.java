@@ -27,6 +27,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLKernelInfo;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
@@ -100,16 +101,15 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, buffer.position(), buffer.array());
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
     public void setArgRef(int index, long devicePtr) {
-        System.out.println("Calling the new function");
         try {
             clSetKernelArgRef(oclKernelID, index, devicePtr);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -117,7 +117,7 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, 8, null);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -133,7 +133,7 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, size, null);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set local memory argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -141,7 +141,7 @@ public class OCLKernel {
         try {
             clReleaseKernel(oclKernelID);
         } catch (OCLException e) {
-            e.printStackTrace();
+            logger.warn("Cannot release kernel: %s", e.getMessage());
         }
     }
 
@@ -156,7 +156,7 @@ public class OCLKernel {
             clGetKernelInfo(oclKernelID, OCLKernelInfo.CL_KERNEL_FUNCTION_NAME.getValue(), buffer.array());
             kernelName = new String(buffer.array(), StandardCharsets.US_ASCII);
         } catch (OCLException e) {
-            e.printStackTrace();
+            logger.warn("Cannot query the name of a kernel: %s", e.getMessage());
         }
     }
 

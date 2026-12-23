@@ -19,7 +19,7 @@ package uk.ac.manchester.tornado.api.exceptions;
 
 import java.io.Serial;
 
-public class TornadoFailureException extends RuntimeException {
+public class TornadoFailureException extends RuntimeException implements TornadoError {
 
     @Serial
     private static final long serialVersionUID = -7515308573010965892L;
@@ -32,4 +32,8 @@ public class TornadoFailureException extends RuntimeException {
         super(e);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.INVALID_PLAN_STATE.code();
+    }
 }

@@ -59,7 +59,7 @@ public class HIPAMDPowerMetricHandler implements PowerMetric {
         }
         int status = AMDSMIAPI.amdsmiInit(AMDSMIAPI.AMDSMI_INIT_AMD_GPUS);
         if (status != AMDSMIAPI.AMDSMI_STATUS_SUCCESS) {
-            logger.error("amdsmi_init failed with status " + status);
+            logger.warn("No power readings for this device: amdsmi_init failed with status " + status);
             return;
         }
         int device = deviceContext.getDevice().getIndex();
@@ -76,7 +76,7 @@ public class HIPAMDPowerMetricHandler implements PowerMetric {
             MemorySegment handle = FFMSupport.allocatePointer(arena);
             status = AMDSMIAPI.amdsmiGetProcessorHandleFromBdf(AMDSMIAPI.bdf(address[0], address[1], address[2], 0), handle);
             if (status != AMDSMIAPI.AMDSMI_STATUS_SUCCESS) {
-                logger.error("amdsmi_get_processor_handle_from_bdf failed with status " + status);
+                logger.warn("No power readings for this device: amdsmi_get_processor_handle_from_bdf failed with status " + status);
                 return;
             }
             processor = handle.get(FFMSupport.C_POINTER, 0).address();
@@ -100,7 +100,7 @@ public class HIPAMDPowerMetricHandler implements PowerMetric {
             MemorySegment info = arena.allocate(AMDSMIAPI.POWER_INFO_BYTES, 8);
             int status = AMDSMIAPI.amdsmiGetPowerInfo(processor, info);
             if (status != AMDSMIAPI.AMDSMI_STATUS_SUCCESS) {
-                logger.error("amdsmi_get_power_info failed with status " + status);
+                logger.debug("amdsmi_get_power_info failed with status " + status);
                 return;
             }
             int current = info.get(FFMSupport.C_INT, AMDSMIAPI.POWER_INFO_CURRENT_SOCKET_POWER);

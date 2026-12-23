@@ -17,7 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoTaskRuntimeException extends RuntimeException {
+public class TornadoTaskRuntimeException extends RuntimeException implements TornadoError {
 
     static final String RESET = "\u001B[0m";
     static final String RED = "\u001B[31m";
@@ -28,5 +28,10 @@ public class TornadoTaskRuntimeException extends RuntimeException {
 
     public TornadoTaskRuntimeException(final String msg, Exception e) {
         super(RED + msg + RESET, e);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.INVALID_TASK.code();
     }
 }

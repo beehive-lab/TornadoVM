@@ -24,6 +24,9 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 
+/**
+ * Errors and warnings are always printed. The other levels need {@code --debug} or {@code --fullDebug}.
+ */
 public class TornadoLogger {
 
     private final Logger logger;
@@ -55,29 +58,21 @@ public class TornadoLogger {
     }
 
     public void error(final String msg) {
-        if (isLogOptionEnabled) {
-            logger.setLevel(Level.SEVERE);
-            logger.severe(msg);
-        }
+        logger.setLevel(Level.SEVERE);
+        logger.severe(msg);
     }
 
     public void error(final String pattern, final Object... args) {
-        if (isLogOptionEnabled) {
-            error(String.format(pattern, args));
-        }
+        error(String.format(pattern, args));
     }
 
     public void fatal(final String msg) {
-        if (isLogOptionEnabled) {
-            logger.setLevel(Level.SEVERE);
-            logger.severe(msg);
-        }
+        logger.setLevel(Level.SEVERE);
+        logger.severe(msg);
     }
 
     public void fatal(final String pattern, final Object... args) {
-        if (isLogOptionEnabled) {
-            fatal(String.format(pattern, args));
-        }
+        fatal(String.format(pattern, args));
     }
 
     public void info(final String msg) {
@@ -107,15 +102,11 @@ public class TornadoLogger {
     }
 
     public void warn(final String msg) {
-        if (isLogOptionEnabled) {
-            logger.setLevel(Level.WARNING);
-            logger.warning(msg);
-        }
+        logger.setLevel(Level.WARNING);
+        logger.warning(msg);
     }
 
-    public void warn(final String msg, final Object... args) {
-        if (isLogOptionEnabled) {
-            warn(String.format(msg, args));
-        }
+    public void warn(final String pattern, final Object... args) {
+        warn(String.format(pattern, args));
     }
 }
