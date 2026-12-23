@@ -128,7 +128,7 @@ public final class ObjCRuntime {
     }
 
     private static boolean isAppleSilicon() {
-        var architecture = System.getProperty("os.arch", "");
+        String architecture = System.getProperty("os.arch", "");
         return architecture.equals("aarch64") || architecture.equals("arm64");
     }
 

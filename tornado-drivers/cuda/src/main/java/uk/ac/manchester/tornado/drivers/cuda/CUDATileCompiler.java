@@ -197,7 +197,7 @@ public final class CUDATileCompiler {
         if (cudaPath != null && !cudaPath.isBlank()) {
             candidates.add(cudaPath + "/bin/nvcc");
         }
-        var home = System.getProperty("user.home");
+        String home = System.getProperty("user.home");
         if (home != null) {
             var siteRoot = Paths.get(home, ".local", "lib");
             if (Files.isDirectory(siteRoot)) {
