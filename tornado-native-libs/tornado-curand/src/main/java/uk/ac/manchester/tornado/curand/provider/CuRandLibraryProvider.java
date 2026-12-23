@@ -97,11 +97,11 @@ public final class CuRandLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CuRandCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] Unknown cuRAND function: " + functionName);
         }
-        CuRandContext context = (CuRandContext) invocation.getContext();
+        var context = (CuRandContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels around it.

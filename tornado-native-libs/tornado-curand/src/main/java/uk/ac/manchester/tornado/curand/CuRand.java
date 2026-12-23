@@ -65,7 +65,7 @@ public final class CuRand {
      * </p>
      */
     private static Access[] writesInto(int numArgs, int outputIndex) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         accesses[outputIndex] = Access.READ_WRITE;
         return accesses;

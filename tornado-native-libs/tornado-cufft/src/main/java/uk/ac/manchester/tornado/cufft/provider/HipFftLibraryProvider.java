@@ -101,27 +101,27 @@ public final class HipFftLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        FftCall call = FUNCTIONS.get(descriptor.getFunctionName());
+        var call = FUNCTIONS.get(descriptor.getFunctionName());
         if (call == null) {
             return; // dispatch reports the unknown function with a clear error
         }
-        Object[] parameters = descriptor.getParameters();
+        var parameters = descriptor.getParameters();
         getOrCreatePlan((HipFftContext) context, call.kind(), (int) parameters[2], (int) parameters[3]);
     }
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        FftCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuFFT function not supported on hipFFT: " + functionName);
         }
-        HipFftContext context = (HipFftContext) invocation.getContext();
+        var context = (HipFftContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
         long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
         if (stream != context.stream) {
-            for (Long cached : context.planCache.values()) {
+            for (var cached : context.planCache.values()) {
                 HipFftNativeLib.checkResult(HipFftNativeLib.hipfftSetStream(cached, stream), "hipfftSetStream");
             }
             context.stream = stream;
@@ -140,8 +140,8 @@ public final class HipFftLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreatePlan(HipFftContext context, PlanKind kind, int dim1, int dim2) {
-        String planKey = kind + ":" + dim1 + ":" + dim2;
-        Long plan = context.planCache.get(planKey);
+        var planKey = kind + ":" + dim1 + ":" + dim2;
+        var plan = context.planCache.get(planKey);
         if (plan == null) {
             plan = switch (kind) {
                 case C2C_1D -> HipFftNativeLib.hipfftPlan1dOfType(dim1, dim2, HipFftNativeLib.HIPFFT_C2C);
@@ -161,8 +161,8 @@ public final class HipFftLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        HipFftContext hipFftContext = (HipFftContext) context;
-        for (Long plan : hipFftContext.planCache.values()) {
+        var hipFftContext = (HipFftContext) context;
+        for (var plan : hipFftContext.planCache.values()) {
             HipFftNativeLib.hipfftDestroy(plan);
         }
         hipFftContext.planCache.clear();

@@ -89,9 +89,9 @@ public final class MlxLibraryProvider implements TornadoLibraryProvider {
 
     /** The arguments of a call, e.g. {@code (float32[1024], float32[1024], 3)}. */
     private static String describe(LibraryInvocation invocation) {
-        StringJoiner args = new StringJoiner(", ", "(", ")");
+        var args = new StringJoiner(", ", "(", ")");
         for (int i = 0; i < invocation.getNumArgs(); i++) {
-            Object arg = invocation.getArg(i);
+            var arg = invocation.getArg(i);
             args.add(arg instanceof TornadoNativeArray array ? array.getClass().getSimpleName() + "[" + array.getSize() + "]" : String.valueOf(arg));
         }
         return args.toString();

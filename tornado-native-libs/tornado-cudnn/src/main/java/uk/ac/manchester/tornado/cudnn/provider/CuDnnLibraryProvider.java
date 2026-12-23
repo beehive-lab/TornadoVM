@@ -122,7 +122,7 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        Object[] p = descriptor.getParameters();
+        var p = descriptor.getParameters();
         switch (descriptor.getFunctionName()) {
             case "cudnnConv2d", "cudnnConv2dFP16", "cudnnConv2dNHWC", "cudnnConv2dNHWCFP16", "cudnnConv2dBackwardData", "cudnnConv2dBackwardDataFP16", "cudnnConv2dBackwardFilter",
                     "cudnnConv2dBackwardFilterFP16" -> getOrCreateConvPlan((CuDnnContext) context, (int) p[3], (int) p[4], (int) p[5], (int) p[6], (int) p[7], (int) p[8], (int) p[9], (int) p[10],
@@ -138,7 +138,7 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CuDnnContext context = (CuDnnContext) invocation.getContext();
+        var context = (CuDnnContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -193,7 +193,7 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     /** (input, filter, bias, residual, output, n, c, h, w, k, r, s, pad, stride, epilogue, plans). */
     private static int conv2dFused(CuDnnContext context, LibraryInvocation invocation, boolean half) {
-        Object[] args = new Object[16];
+        var args = new Object[16];
         for (int i = 5; i < args.length; i++) {
             args[i] = invocation.getArg(i);
         }
@@ -205,13 +205,13 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     /** The plan of a fused convolution whose sizes, epilogue and plan count start at {@code p[first]}. */
     private static long getOrCreateConvFusedPlan(CuDnnContext context, Object[] p, int first, boolean half) {
-        int[] v = new int[11];
+        var v = new int[11];
         for (int i = 0; i < v.length; i++) {
             v[i] = (int) p[first + i];
         }
         boolean strict = !half && CuDnnNativeLib.strictFp32();
-        String planKey = java.util.Arrays.toString(v) + (half ? ":f16" : strict ? ":f32-fma" : ":f32");
-        Long plan = context.convFusedPlanCache.get(planKey);
+        var planKey = java.util.Arrays.toString(v) + (half ? ":f16" : strict ? ":f32-fma" : ":f32");
+        var plan = context.convFusedPlanCache.get(planKey);
         if (plan == null) {
             CuDnnNativeLib.loadSdpaShim();
             try {
@@ -274,8 +274,8 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreatePackedSdpaPlan(CuDnnContext context, int b, int h, int s, int d, float scale, boolean causal) {
-        String planKey = "packed:" + b + ":" + h + ":" + s + ":" + d + ":" + scale + ":" + causal;
-        Long plan = context.sdpaPlanCache.get(planKey);
+        var planKey = "packed:" + b + ":" + h + ":" + s + ":" + d + ":" + scale + ":" + causal;
+        var plan = context.sdpaPlanCache.get(planKey);
         if (plan == null) {
             CuDnnNativeLib.loadSdpaShim();
             long row = 3L * h * d;
@@ -313,8 +313,8 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreateSdpaPlan(CuDnnContext context, int b, int h, int sQ, int sKv, int d, float scale, boolean causal) {
-        String planKey = b + ":" + h + ":" + sQ + ":" + sKv + ":" + d + ":" + scale + ":" + causal;
-        Long plan = context.sdpaPlanCache.get(planKey);
+        var planKey = b + ":" + h + ":" + sQ + ":" + sKv + ":" + d + ":" + scale + ":" + causal;
+        var plan = context.sdpaPlanCache.get(planKey);
         if (plan == null) {
             // Only this path needs the remaining JNI shim, so it is loaded here rather than with
             // the provider: the other cuDNN ops work without it.
@@ -335,9 +335,9 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     private static long getOrCreateConvPlan(CuDnnContext context, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction) {
         boolean strict = !half && CuDnnNativeLib.strictFp32();
-        String planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : strict ? ":f32-fma" : ":f32") + (nhwc ? ":nhwc"
+        var planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : strict ? ":f32-fma" : ":f32") + (nhwc ? ":nhwc"
                 : ":nchw") + ":" + direction;
-        Long plan = context.convPlanCache.get(planKey);
+        var plan = context.convPlanCache.get(planKey);
         if (plan == null) {
             plan = CuDnnNativeLib.createConvPlan(context.handle, n, c, h, w, k, r, s, pad, stride, half, nhwc, direction, strict);
             if (plan == 0 && strict) {
@@ -356,16 +356,16 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CuDnnContext cuDnnContext = (CuDnnContext) context;
-        for (Long plan : cuDnnContext.convPlanCache.values()) {
+        var cuDnnContext = (CuDnnContext) context;
+        for (var plan : cuDnnContext.convPlanCache.values()) {
             CuDnnNativeLib.destroyConvPlan(plan);
         }
         cuDnnContext.convPlanCache.clear();
-        for (Long plan : cuDnnContext.sdpaPlanCache.values()) {
+        for (var plan : cuDnnContext.sdpaPlanCache.values()) {
             CuDnnNativeLib.destroySdpaPlan(plan);
         }
         cuDnnContext.sdpaPlanCache.clear();
-        for (Long plan : cuDnnContext.convFusedPlanCache.values()) {
+        for (var plan : cuDnnContext.convFusedPlanCache.values()) {
             CuDnnNativeLib.destroyConvFusedPlan(plan);
         }
         cuDnnContext.convFusedPlanCache.clear();

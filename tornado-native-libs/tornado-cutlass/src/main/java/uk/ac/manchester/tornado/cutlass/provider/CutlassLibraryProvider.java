@@ -81,8 +81,8 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        Object[] p = descriptor.getParameters();
-        CutlassContext ctx = (CutlassContext) context;
+        var p = descriptor.getParameters();
+        var ctx = (CutlassContext) context;
         int m = (int) p[0];
         int n = (int) p[1];
         int k = (int) p[2];
@@ -105,7 +105,7 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CutlassContext context = (CutlassContext) invocation.getContext();
+        var context = (CutlassContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -161,7 +161,7 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CutlassContext cutlassContext = (CutlassContext) context;
+        var cutlassContext = (CutlassContext) context;
         if (cutlassContext.workspacePtr != 0) {
             CutlassNativeLib.freeDeviceMemory(cutlassContext.workspacePtr);
             cutlassContext.workspacePtr = 0;
