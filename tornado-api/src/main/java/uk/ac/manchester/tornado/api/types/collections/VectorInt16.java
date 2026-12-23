@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.vectors.Int16.add;
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.vectors.Int16;
 
@@ -64,7 +65,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
      * @param numElements
      */
     public VectorInt16(int numElements) {
-        this(numElements, new IntArray(numElements * ELEMENT_SIZE));
+        this(numElements, new IntArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {

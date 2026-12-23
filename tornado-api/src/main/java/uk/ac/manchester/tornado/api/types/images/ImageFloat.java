@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
@@ -63,7 +64,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y;
+        numElements = ElementCount.of(X, Y);
     }
 
     /**
@@ -75,7 +76,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
      *     number of columns
      */
     public ImageFloat(int width, int height) {
-        this(width, height, new FloatArray(width * height));
+        this(width, height, new FloatArray(ElementCount.of(width, height)));
     }
 
     public ImageFloat(float[][] matrix) {

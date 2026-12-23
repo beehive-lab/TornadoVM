@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.vectors.Double2.add;
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.vectors.Double2;
 
@@ -64,7 +65,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
      * @param numElements
      */
     public VectorDouble2(int numElements) {
-        this(numElements, new DoubleArray(numElements * ELEMENT_SIZE));
+        this(numElements, new DoubleArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {

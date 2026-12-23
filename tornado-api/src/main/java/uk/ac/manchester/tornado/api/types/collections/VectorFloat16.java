@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.collections;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.vectors.Float16;
 
@@ -41,7 +42,7 @@ public final class VectorFloat16 implements TornadoCollectionInterface<FloatBuff
     }
 
     public VectorFloat16(int numElements) {
-        this(numElements, new FloatArray(numElements * ELEMENT_SIZE));
+        this(numElements, new FloatArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     private int toIndex(int index) {
