@@ -35,6 +35,7 @@ import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLCommandExecutionStatus;
@@ -139,7 +140,7 @@ public class OCLEvent implements Event {
         try {
             clWaitForEvents(new long[] { oclEventID });
         } catch (OCLException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -189,7 +190,7 @@ public class OCLEvent implements Event {
                 break;
             case CL_ERROR:
             case CL_UNKNOWN:
-                logger.fatal("error on event: %s", name);
+                throw new TornadoRuntimeException("The OpenCL driver reports an error for event " + name);
         }
     }
 
@@ -199,7 +200,7 @@ public class OCLEvent implements Event {
             internalBuffer[1] = oclEventID;
             clWaitForEvents(internalBuffer);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 

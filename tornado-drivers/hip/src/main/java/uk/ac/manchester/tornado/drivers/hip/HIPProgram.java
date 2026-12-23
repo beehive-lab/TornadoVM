@@ -172,8 +172,7 @@ public class HIPProgram {
             clGetProgramBuildInfo(programPointer, deviceId, CL_PROGRAM_BUILD_STATUS.getValue(), buffer.array());
             result = HIPBuildStatus.toEnum(buffer.getInt());
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -186,7 +185,7 @@ public class HIPProgram {
             result = new String(buffer.array(), "ASCII");
         } catch (HIPException | UnsupportedEncodingException e) {
             logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         result = result.substring(0, result.indexOf('\0'));
         return result;
@@ -197,8 +196,7 @@ public class HIPProgram {
         try {
             clBuildProgram(programPointer, devices, options);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -207,7 +205,7 @@ public class HIPProgram {
             kernels.forEach(HIPKernel::cleanup);
             clReleaseProgram(programPointer);
         } catch (HIPException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -218,8 +216,7 @@ public class HIPProgram {
             clGetProgramInfo(programPointer, CL_PROGRAM_NUM_DEVICES.getValue(), buffer.array());
             result = buffer.getInt();
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -234,8 +231,7 @@ public class HIPProgram {
                 result[i] = buffer.getLong();
             }
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -250,8 +246,7 @@ public class HIPProgram {
                 result[i] = buffer.getLong();
             }
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -318,7 +313,7 @@ public class HIPProgram {
 
         } catch (HIPException e) {
             logger.error("unable to retrieve binary from HIPDriver driver: %s", e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
     }
@@ -341,7 +336,7 @@ public class HIPProgram {
             kernel = new HIPKernel(clCreateKernel(programPointer, entryPoint), deviceContext);
             kernels.add(kernel);
         } catch (HIPException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
         return kernel;

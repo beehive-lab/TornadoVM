@@ -150,7 +150,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             + "Prefer the Metal backend for absolute or cross-backend timing on Apple Silicon." + RESET;
     private static boolean appleOpenCLProfilerWarningShown = false;
 
-    private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
+    private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)\\s*(MB|GB)", Pattern.CASE_INSENSITIVE);
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
     private static final String DEVICE_VIEWS_REFUSE_CUDA_GRAPH = "Device views do not support withCUDAGraph: a captured graph would ignore a rebinding, and replay it without checking the binding";
     /** Task-graph runs that left the device running for the execution plan to wait once ({@link #getDeferredWaitRunCount()}). */
@@ -1209,10 +1209,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (RuntimeFlags.RECOVER_BAILOUT.get()) {
                 deoptimiseToSequentialJava(e);
             } else {
-                if (DebugFlags.DEBUG.get()) {
-                    e.printStackTrace();
-                }
-                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage());
+                throw new TornadoBailoutRuntimeException("Bailout is disabled. \nReason: " + e.getMessage(), e);
             }
         }
 
@@ -2576,20 +2573,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         executionContext.setExecutionPlanMemoryLimit(TornadoExecutionContext.INIT_VALUE);
     }
 
-    private long parseSizeToBytes(String sizeStr) {
-        Matcher matcher = SIZE_PATTERN.matcher(sizeStr);
-        if (!matcher.find()) {
-            throw new IllegalArgumentException("Invalid size format");
+    /**
+     * Parses a memory size such as {@code 512MB} or {@code 1 GB}: a whole number and a decimal unit, in any case.
+     */
+    static long parseSizeToBytes(String size) {
+        Matcher matcher = SIZE_PATTERN.matcher(size.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid memory size \"" + size + "\": expected a whole number followed by MB or GB, e.g. \"512MB\" or \"1GB\"");
         }
-
-        long value = Long.parseLong(matcher.group(1));
-        String units = matcher.group(2).toUpperCase();
-
-        return switch (Objects.requireNonNull(units)) {
-            case "MB" -> value * 1_000_000;
-            case "GB" -> value * 1_000_000_000;
-            default -> throw new TornadoRuntimeException("Units not supported: " + units);
-        };
+        long bytesPerUnit = matcher.group(2).equalsIgnoreCase("GB") ? 1_000_000_000L : 1_000_000L;
+        try {
+            return Math.multiplyExact(Long.parseLong(matcher.group(1)), bytesPerUnit);
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Memory size \"" + size + "\" is too large", e);
+        }
     }
 
     @Override

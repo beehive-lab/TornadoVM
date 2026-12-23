@@ -17,7 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoAPIException extends RuntimeException {
+public class TornadoAPIException extends RuntimeException implements TornadoError {
 
     public TornadoAPIException(final String msg, Exception e) {
         super(msg, e);
@@ -25,5 +25,10 @@ public class TornadoAPIException extends RuntimeException {
 
     public TornadoAPIException(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.INVALID_API_USE.code();
     }
 }

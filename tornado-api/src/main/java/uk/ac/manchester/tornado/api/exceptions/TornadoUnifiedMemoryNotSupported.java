@@ -32,4 +32,9 @@ public class TornadoUnifiedMemoryNotSupported extends TornadoRuntimeException {
     public TornadoUnifiedMemoryNotSupported(final String msg) {
         super(msg);
     }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.UNIFIED_MEMORY_NOT_SUPPORTED.code();
+    }
 }

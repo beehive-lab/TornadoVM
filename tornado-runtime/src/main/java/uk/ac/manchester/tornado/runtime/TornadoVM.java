@@ -255,10 +255,13 @@ public class TornadoVM {
             for (Future<?> future : futures) {
                 future.get();
             }
-        } catch (ExecutionException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TornadoRuntimeException("Interrupted while waiting for the devices of an execution plan", e);
+        } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof TornadoBailoutRuntimeException) {
-                throw new TornadoBailoutRuntimeException(e.getMessage());
+                throw new TornadoBailoutRuntimeException(e.getMessage(), e);
             } else if (cause instanceof TornadoFailureException) {
                 throw new TornadoFailureException(e);
             } else if (cause instanceof TornadoRuntimeException) {
@@ -266,7 +269,7 @@ public class TornadoVM {
             } else if (cause instanceof TornadoDeviceFP64NotSupported) {
                 throw new TornadoDeviceFP64NotSupported(e.getMessage());
             } else {
-                throw new RuntimeException(e);
+                throw new TornadoRuntimeException(e);
             }
         } finally {
             // Shutdown the executor after all tasks have completed

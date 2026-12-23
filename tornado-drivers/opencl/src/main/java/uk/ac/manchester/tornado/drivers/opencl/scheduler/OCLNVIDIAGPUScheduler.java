@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.drivers.opencl.scheduler;
 
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
-import uk.ac.manchester.tornado.drivers.opencl.OCLTargetDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 
@@ -34,14 +33,14 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
 
     public OCLNVIDIAGPUScheduler(final OCLDeviceContext context) {
         super(context);
-        OCLTargetDevice device = context.getDevice();
+        var device = context.getDevice();
 
         maxWorkItemSizes = device.getDeviceMaxWorkItemSizes();
     }
 
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
         for (int i = 0; i < meta.getDims(); i++) {
             long value = (batchThreads <= 0) ? (long) (meta.getDomain().get(i).cardinality()) : batchThreads;
             if (ADJUST_IRREGULAR && (value % WARP_SIZE != 0)) {
@@ -53,7 +52,7 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
 
     @Override
     public void calculateLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.initLocalWork();
+        final var localWork = meta.initLocalWork();
         switch (meta.getDims()) {
             case 3:
                 localWork[2] = calculateGroupSize(calculateEffectiveMaxWorkItemSizes(meta)[2], meta.getGlobalWork()[2], 3);
@@ -81,7 +80,7 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
      */
     @Override
     public void checkAndAdaptLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.getLocalWork();
+        final var localWork = meta.getLocalWork();
         if (localWork == null) {
             return;
         }
@@ -104,7 +103,7 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
     }
 
     private long[] checkAndAdaptLocalDimensions(long[] localWorkGroups) {
-        long[] blockMaxWorkGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
+        var blockMaxWorkGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
         long maxWorkGroupSize = 0;
         for (long dimension : blockMaxWorkGroupSize) {
             maxWorkGroupSize += dimension;
@@ -123,7 +122,7 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
     }
 
     private long[] adaptLocalDimensions(long[] localWorkGroups, long maxWorkGroupSize) {
-        long[] newLocalWorkGroup = new long[localWorkGroups.length];
+        var newLocalWorkGroup = new long[localWorkGroups.length];
         switch (localWorkGroups.length) {
             case 3:
                 newLocalWorkGroup[0] = localWorkGroups[0];
@@ -161,7 +160,7 @@ public class OCLNVIDIAGPUScheduler extends OCLKernelScheduler {
     }
 
     private long[] calculateEffectiveMaxWorkItemSizes(TaskDataContext metaData) {
-        long[] localWorkGroups = new long[] { 1, 1, 1 };
+        var localWorkGroups = new long[] { 1, 1, 1 };
         if (metaData.getDims() == 1) {
             localWorkGroups[0] = maxWorkItemSizes[0];
         } else {

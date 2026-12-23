@@ -20,9 +20,7 @@
  */
 package uk.ac.manchester.tornado.drivers.metal.scheduler;
 
-
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
-import uk.ac.manchester.tornado.drivers.metal.MetalTargetDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 /**
@@ -51,7 +49,7 @@ public class MetalAppleGPUScheduler extends MetalKernelScheduler {
 
     public MetalAppleGPUScheduler(final MetalDeviceContext context) {
         super(context);
-        MetalTargetDevice device = context.getDevice();
+        var device = context.getDevice();
         maxWorkItemSizes = device.getDeviceMaxWorkItemSizes();
     }
 
@@ -68,7 +66,7 @@ public class MetalAppleGPUScheduler extends MetalKernelScheduler {
      */
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
         for (int i = 0; i < meta.getDims(); i++) {
             long value = (batchThreads <= 0) ? (long) (meta.getDomain().get(i).cardinality()) : batchThreads;
             globalWork[i] = value;
@@ -84,7 +82,7 @@ public class MetalAppleGPUScheduler extends MetalKernelScheduler {
      */
     @Override
     public void calculateLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.initLocalWork();
+        final var localWork = meta.initLocalWork();
         switch (meta.getDims()) {
             case 3:
                 localWork[2] = 1;
@@ -112,11 +110,11 @@ public class MetalAppleGPUScheduler extends MetalKernelScheduler {
      */
     @Override
     public void checkAndAdaptLocalWork(final TaskDataContext meta) {
-        long[] localWork = meta.getLocalWork();
+        var localWork = meta.getLocalWork();
         if (localWork == null) {
             return;
         }
-        long[] maxGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
+        var maxGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
         long maxTotal = 0;
         for (long dimension : maxGroupSize) {
             maxTotal += dimension;
@@ -169,7 +167,7 @@ public class MetalAppleGPUScheduler extends MetalKernelScheduler {
      * product across dimensions stays within device limits.
      */
     private long[] effectiveMaxPerDim(TaskDataContext meta) {
-        long[] caps = new long[] { 1, 1, 1 };
+        var caps = new long[] { 1, 1, 1 };
         for (int i = 0; i < meta.getDims(); i++) {
             caps[i] = (long) Math.sqrt(maxWorkItemSizes[i]);
         }
