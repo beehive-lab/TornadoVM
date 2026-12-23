@@ -274,10 +274,10 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
 
         if (isSPIRVBinary) {
             for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-                if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+                if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                     setAddressArg(index++, frame.toBuffer());
                 } else {
-                    setValueArg(index++, arg.getValue());
+                    setValueArg(index++, arg.value());
                 }
             }
             return;
@@ -300,8 +300,8 @@ public class CUDAInstalledCode implements TornadoInstalledCode {
 
         // The KernelContext exists only on the Java side: CUDA C kernels read thread ids directly.
         for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-            if (!(arg.getValue() instanceof KernelStackFrame.KernelContextArgument)) {
-                setValueArg(index++, arg.getValue());
+            if (!(arg.value() instanceof KernelStackFrame.KernelContextArgument)) {
+                setValueArg(index++, arg.value());
             }
         }
     }

@@ -186,14 +186,14 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             for (int i = 0, argIndex = 0; i < kernelArgs.getCallArguments().size(); i++) {
                 KernelStackFrame.CallArgument arg = kernelArgs.getCallArguments().get(i);
                 // Include the extra kernel context argument for SPIR-V binaries.
-                if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+                if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                     kernel.setArgRef(index + argIndex, kernelArgs.toBuffer());
                     argIndex++;
                     continue;
                 }
-                if (isBoxedPrimitive(arg.getValue()) || arg.getValue().getClass().isPrimitive()) {
+                if (isBoxedPrimitive(arg.value()) || arg.value().getClass().isPrimitive()) {
                     buffer.clear();
-                    PrimitiveSerialiser.put(buffer, arg.getValue());
+                    PrimitiveSerialiser.put(buffer, arg.value());
                     kernel.setArg(index + argIndex, buffer);
                 } else {
                     shouldNotReachHere();
@@ -256,7 +256,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
 
         for (int i = 0, argIndex = 0; i < kernelArgs.getCallArguments().size(); i++) {
             KernelStackFrame.CallArgument arg = kernelArgs.getCallArguments().get(i);
-            if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+            if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                 // We do not set any kernel context argument. This is only for the Java side.
                 continue;
             }
@@ -295,14 +295,14 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             if (arg.isReferenceType()) {
                 // Device buffer: arg value is a Long containing the native MTLBuffer pointer, or the
                 // pointer and the offset to bind it at when the buffer is borrowed.
-                if (arg.getValue() instanceof BorrowedBufferArgument borrowed) {
+                if (arg.value() instanceof BorrowedBufferArgument borrowed) {
                     kernel.setBorrowedArgRef(nativeArgIndex, borrowed.buffer(), borrowed.byteOffset());
                 } else {
-                    kernel.setArgRef(nativeArgIndex, (Long) arg.getValue());
+                    kernel.setArgRef(nativeArgIndex, (Long) arg.value());
                 }
-            } else if (isBoxedPrimitive(arg.getValue()) || arg.getValue().getClass().isPrimitive()) {
+            } else if (isBoxedPrimitive(arg.value()) || arg.value().getClass().isPrimitive()) {
                 buffer.clear();
-                PrimitiveSerialiser.put(buffer, arg.getValue());
+                PrimitiveSerialiser.put(buffer, arg.value());
                 kernel.setArg(nativeArgIndex, buffer);
             } else {
                 shouldNotReachHere();
