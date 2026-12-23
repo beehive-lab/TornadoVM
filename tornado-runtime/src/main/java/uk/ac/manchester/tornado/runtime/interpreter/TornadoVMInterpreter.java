@@ -108,6 +108,8 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
  * starts at the first instruction, whatever happened to the previous one.
  */
 public class TornadoVMInterpreter {
+
+    private static final TornadoVMBackendType[] BACKENDS = TornadoVMBackendType.values();
     private static final Event EMPTY_EVENT = new EmptyEvent();
     /** Events the interpreter keeps alive per device for a task graph, to wait on. */
     private static final int MAX_EVENTS = 32768;
@@ -1012,7 +1014,7 @@ public class TornadoVMInterpreter {
         // which made withCompilerFlags(CUDA, ...) and withCompilerFlags(METAL, ...) silently
         // do nothing at all. Looping over the backends keeps that from recurring when one is
         // added.
-        for (TornadoVMBackendType backendType : TornadoVMBackendType.values()) {
+        for (TornadoVMBackendType backendType : BACKENDS) {
             String compilerFlags = graphExecutionContext.meta().getCompilerFlags(backendType);
             if (compilerFlags != null) {
                 meta.setCompilerFlags(backendType, compilerFlags);
@@ -1132,17 +1134,9 @@ public class TornadoVMInterpreter {
 
         atomicsArray = (task instanceof PrebuiltTask prebuiltTask) ? prebuiltTask.getAtomics() : interpreterDevice.checkAtomicsForTask(task);
 
-        HashMap<Integer, Integer> threadDeploy = new HashMap<>();
-        if (gridScheduler != null && gridScheduler.get(task.getId()) != null) {
-            WorkerGrid workerGrid = gridScheduler.get(task.getId());
-            long[] global = workerGrid.getGlobalWork();
-            int i = 0;
-            for (long maxThread : global) {
-                threadDeploy.put(i++, (int) maxThread);
-            }
-        }
+        final WorkerGrid workerGrid = gridScheduler == null ? null : gridScheduler.get(task.getId());
         stackFrame.reset();
-        stackFrame.setKernelContext(threadDeploy);
+        stackFrame.setKernelContext(workerGrid == null ? null : workerGrid.getGlobalWork());
 
         XPUBuffer bufferAtomics = null;
 
@@ -1155,11 +1149,11 @@ public class TornadoVMInterpreter {
             } else {
 
                 if (isHostOnlyContext(objects.get(argIndex))) {
-                    if (objects.get(argIndex) instanceof KernelContext && threadDeploy.isEmpty() && launchesOneThread(task)) {
+                    if (objects.get(argIndex) instanceof KernelContext && workerGrid == null && launchesOneThread(task)) {
                         warnKernelContextWithoutGrid(task.getId());
                     }
                     // Mark a kernel context
-                    stackFrame.addCallArgument(new KernelStackFrame.KernelContextArgument(), false);
+                    stackFrame.addCallArgument(KernelStackFrame.KernelContextArgument.INSTANCE, false);
                     continue;
                 }
 

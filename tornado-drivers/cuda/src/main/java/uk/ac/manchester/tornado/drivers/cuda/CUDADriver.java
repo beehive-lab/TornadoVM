@@ -24,7 +24,6 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
@@ -170,7 +169,7 @@ public class CUDADriver {
         callWrapper.reset();
 
         // Fill header of call callWrapper with empty values
-        callWrapper.setKernelContext(new HashMap<>());
+        callWrapper.setKernelContext(null);
 
         // Pass arguments to the call callWrapper
         for (int i = 0; i < numArgs; i++) {

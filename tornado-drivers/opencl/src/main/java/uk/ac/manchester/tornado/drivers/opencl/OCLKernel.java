@@ -69,7 +69,7 @@ public class OCLKernel {
     static void clSetKernelArg(long kernelId, int index, long size, byte[] buffer) throws OCLException {
         MemorySegment value = MemorySegment.NULL;
         if (buffer != null) {
-            value = ARG_STAGING.forBytes(buffer.length);
+            value = ARG_STAGING.forOverwrite(buffer.length);
             MemorySegment.copy(buffer, 0, value, FFMSupport.C_CHAR, 0, buffer.length);
         }
         OpenCLAPI.clSetKernelArg(kernelId, index, size, value);
@@ -83,7 +83,7 @@ public class OCLKernel {
      * {@code UnsatisfiedLinkError} if it was ever reached. It has a working implementation here.
      */
     static void clSetKernelArgRef(long kernelId, int index, long buffer) throws OCLException {
-        MemorySegment value = ARG_STAGING.forBytes(Long.BYTES);
+        MemorySegment value = ARG_STAGING.forOverwrite(Long.BYTES);
         value.set(FFMSupport.C_LONG, 0, buffer);
         OpenCLAPI.clSetKernelArg(kernelId, index, Long.BYTES, value);
     }
