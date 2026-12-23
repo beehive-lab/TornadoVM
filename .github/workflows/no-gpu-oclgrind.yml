@@ -1,0 +1,102 @@
+name: "No-GPU semantics: TC on Oclgrind"
+
+# TC's OpenCL output run on Oclgrind, an OpenCL device simulated on the CPU, so the Java-semantics checks
+# that need a device run on every pull request without one. Oclgrind also checks each kernel as it runs:
+# out-of-bounds accesses, data races, uninitialised reads and barrier divergence, each reported with the
+# Java line. The job fails on a check that fails against the JVM or on any such report.
+#
+#   tornado-selftest   backend, core, java and strict-fp groups: bit-exact against the JVM (about 2 s)
+#   tornado-fuzz       phase 3, fixed seed, 100 typed random programs against the JVM (about 20 s)
+#
+# Not here: fp16 (Oclgrind has no half arithmetic) and allocations over Oclgrind's 128 MB device memory.
+# Kernels are built with -cl-opt-disable: Oclgrind's interpreter does not handle every LLVM intrinsic its
+# optimiser emits (llvm.fshl). ubuntu-24.04, not -latest: the oclgrind package (21.10) is in noble.
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened]
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!**/*.rst'
+      - '!docs/**'
+      - '!.claude/**'
+      - '!**/*.png'
+      - '!**/*.svg'
+      - '!.github/**'
+      - '.github/workflows/no-gpu-oclgrind.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tc-oclgrind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      OCLGRIND_BUILD_OPTIONS: -cl-opt-disable
+      OCLGRIND_DATA_RACES: '1'
+      OCLGRIND_UNINITIALIZED: '1'
+      OCLGRIND_LOG: ${{ github.workspace }}/oclgrind.log
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install native build dependencies and Oclgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ocl-icd-opencl-dev opencl-headers python3-venv oclgrind clinfo
+          # Register Oclgrind with the ICD loader; the runner has no other OpenCL platform.
+          sudo mkdir -p /etc/OpenCL/vendors
+          echo /usr/lib/oclgrind/liboclgrind-rt-icd.so | sudo tee /etc/OpenCL/vendors/oclgrind.icd
+          clinfo -l
+
+      - name: Build TornadoVM (opencl, jdk21)
+        run: |
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install --upgrade pip tqdm psutil
+          make jdk21 BACKEND=opencl
+
+      - name: Oclgrind is the OpenCL device
+        run: |
+          source setvars.sh
+          tornado --devices | tee devices.txt
+          grep -q "Oclgrind Simulator" devices.txt
+
+      - name: tornado-selftest against the JVM
+        run: |
+          source setvars.sh
+          tornado-selftest -d 0:0 -g backend,core,java,strict-fp
+
+      - name: tornado-fuzz phase 3 against the JVM (seed 1, 100 programs)
+        run: |
+          source setvars.sh
+          tornado -m tornado.fuzz/uk.ac.manchester.tornado.fuzz.FuzzMain --params="phase=3 seed=1 count=100 backend=opencl" | tee fuzz.txt
+          # The fuzzer exits 0 whatever it finds: fail on any outcome other than pass.
+          if grep -E '^\s+[0-9]+x\s+' fuzz.txt | grep -vE '^\s+[0-9]+x\s+pass\s*$'; then exit 1; fi
+
+      - name: No Oclgrind diagnostics (out of bounds, races, uninitialised reads, divergence)
+        if: always()
+        run: |
+          touch oclgrind.log
+          if grep -qE '^(Invalid (read|write)|.*data race|Uninitialized value|Work-(group|item) divergence|OCLGRIND FATAL)' oclgrind.log; then
+            grep -E -A8 '^(Invalid|.*data race|Uninitialized|Work-|OCLGRIND FATAL)' oclgrind.log | head -200
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oclgrind-log
+          path: |
+            oclgrind.log
+            fuzz.txt
