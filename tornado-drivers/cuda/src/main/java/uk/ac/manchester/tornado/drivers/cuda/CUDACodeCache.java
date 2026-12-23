@@ -302,6 +302,7 @@ public class CUDACodeCache {
             final String log = program.getBuildLog(deviceContext.getDeviceId());
             System.err.println("\n[ERROR] TornadoVM JIT Compiler - CUDADriver Build Error Log:\n\n" + log + "\n");
             dumpKernelSource(id, entryPoint, log, source);
+            program.cleanup();
             if (log.contains("libcudadevrt")) {
                 // The kernel launches kernels from the device and the device runtime is missing:
                 // the configuration cannot run it, which is not a compiler error.

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import uk.ac.manchester.tornado.drivers.common.BoundedCache;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
 /**
@@ -50,7 +51,7 @@ public final class HIPCompiler {
      * key embeds the architecture, the options and the full source rather than a hash, so there is no
      * collision risk.
      */
-    private static final Map<String, byte[]> IMAGE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, byte[]> IMAGE_CACHE = BoundedCache.create(1024);
 
     /** Each device's architecture as hipRTC names it, queried once. */
     private static final Map<Integer, String> ARCHITECTURES = new ConcurrentHashMap<>();
