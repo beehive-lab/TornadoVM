@@ -441,21 +441,24 @@ public final class LibraryRegistry {
     }
 
     /**
-     * Destroys the pooled contexts on devices of {@code backend} that no call holds; the backend's
-     * driver calls it when it shuts down, before it releases its devices.
+     * Destroys the pooled contexts on devices of {@code backend} that no call holds and no plan is
+     * bound to; the backend's driver calls it when it shuts down, before it releases its devices.
+     * The application's threads may still run their plans then (the JVM runs shutdown hooks
+     * alongside them), so a context a plan may still use stays and is released with the process.
      */
     public static void shutdown(TornadoVMBackendType backend) {
         for (ContextPool pool : poolArray) {
-            if (pool.device().getTornadoVMBackend() == backend) {
-                try {
-                    if (LibraryFlags.CONTEXT_POOL_LOG.get()) {
-                        System.err.println(describe(pool, "at shutdown"));
-                    }
-                    makeCurrent(pool.device());
-                    destroy(pool, pool.drain());
-                } catch (RuntimeException | Error ignored) {
-                    // the process is exiting: what is left is released with it
+            try {
+                if (pool.device().getTornadoVMBackend() != backend) {
+                    continue;
                 }
+                if (LibraryFlags.CONTEXT_POOL_LOG.get()) {
+                    System.err.println(describe(pool, "at shutdown"));
+                }
+                makeCurrent(pool.device());
+                destroy(pool, pool.drainIdle());
+            } catch (RuntimeException | Error ignored) {
+                // the process is exiting: what is left is released with it
             }
         }
     }

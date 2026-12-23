@@ -972,4 +972,70 @@ public class LibraryRegistryTest {
         assertEquals(List.of(context), pooled.destroyed);
         assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).size());
     }
+
+    /**
+     * Shutdown hooks run while the application's threads still run their plans: a context a graph
+     * plan is bound to stays (its graphs replay against the workspace), even between runs; it goes
+     * with its last plan.
+     */
+    @Test
+    public void testShutdownKeepsTheContextsGraphPlansAreBoundTo() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease captured = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(captured, device.device, 1, false);
+        LibraryRegistry.endGraphRun(1);
+        LibraryContext eager = call(pooled, device, 2);
+        assertNotSame(captured.context(), eager);
+
+        LibraryRegistry.shutdown(TornadoVMBackendType.CUDA);
+        assertEquals(List.of(eager), pooled.destroyed, "only the context no plan is bound to");
+        // plan 1 keeps replaying on its context
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease replay = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(replay, device.device, 1, false);
+        LibraryRegistry.endGraphRun(1);
+        assertSame(captured.context(), replay.context());
+        assertEquals(List.of(eager), pooled.destroyed);
+
+        LibraryRegistry.destroyContexts(2);
+        LibraryRegistry.destroyContexts(1);
+        assertEquals(List.of(eager, captured.context()), pooled.destroyed, "the bound context goes with its last plan");
+    }
+
+    /** Shutdown while a graph plan's run is in flight on another thread and while an eager call holds a context. */
+    @Test
+    public void testShutdownDuringARunAndACallDestroysNeither() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease captured = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(captured, device.device, 1, false);
+        LibraryRegistry.endGraphRun(1);
+        // a run of plan 1 is in flight and an eager call of plan 2 holds its context
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease held = LibraryRegistry.borrow(pooled, device.device, 2, false, false);
+
+        Thread hook = new Thread(() -> LibraryRegistry.shutdown(TornadoVMBackendType.CUDA));
+        hook.start();
+        hook.join(TimeUnit.SECONDS.toMillis(10));
+        assertFalse(hook.isAlive(), "shutdown never waits for a run or a call");
+        assertTrue(pooled.destroyed.isEmpty(), "neither the running plan's context nor the held one");
+
+        LibraryRegistry.giveBack(held, device.device, 2, false);
+        FakeFence callFence = device.fences.getLast();
+        LibraryRegistry.endGraphRun(1);
+        ContextPool pool = LibraryRegistry.poolOf(pooled, device.device);
+        assertEquals(2, pool.size());
+        // the call's fence is awaited before its context is destroyed
+        LibraryRegistry.shutdown(TornadoVMBackendType.CUDA);
+        assertEquals(List.of(held.context()), pooled.destroyed);
+        assertTrue(callFence.complete && callFence.released, "its fence was awaited, then released");
+        assertEquals(1, pool.size());
+    }
 }

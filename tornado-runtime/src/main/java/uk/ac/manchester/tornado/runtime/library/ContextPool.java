@@ -61,12 +61,17 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
  * </p>
  *
  * <p>
- * <p>
  * A context on which a library call failed is broken. No plan borrows or binds it again, and a
  * plan bound to it fails at its next library call, until that plan is closed. Replays of the
  * graphs already captured keep running: they make no library call and use the context's workspace,
  * not the state of its handle. So the pool destroys neither the handle nor the workspace while a
- * plan is bound to the context, except when the backend shuts down ({@link #drain}).
+ * plan is bound to the context.
+ * </p>
+ *
+ * <p>
+ * The same holds when the backend shuts down ({@link #drainIdle}): shutdown hooks run while the
+ * application's threads may still run their plans, so only contexts no plan is bound to, no call
+ * holds and no unfenced work may use are destroyed then; the others are released with the process.
  * </p>
  *
  * <p>
@@ -304,7 +309,7 @@ final class ContextPool {
      * device work is unknown ({@link #markUnsynced}): nothing may borrow or bind it from now on, and any new library call of a plan bound to it fails until that plan is closed.
      * Replays of the graphs already captured keep running (they use the workspace, not the handle),
      * so the handle and the workspace are destroyed only once no plan is bound to the context
-     * ({@link #removeBroken}), or when the backend shuts down ({@link #drain}).
+     * ({@link #removeBroken}).
      */
     synchronized void markBroken(Entry entry) {
         if (!entry.broken) {
@@ -484,7 +489,7 @@ final class ContextPool {
     /**
      * Empties the pool of every context no call holds and no unfenced work may use, and returns them
      * for the caller to destroy. Bindings do not keep a context here: this is for a pool that no
-     * open plan uses, and for the shutdown of the backend.
+     * open plan uses.
      */
     synchronized List<Entry> drain() {
         List<Entry> drained = new ArrayList<>();
@@ -496,6 +501,29 @@ final class ContextPool {
             return true;
         });
         bindings.values().removeIf(drained::contains);
+        brokenEntries -= (int) drained.stream().filter(entry -> entry.broken).count();
+        return drained;
+    }
+
+    /**
+     * The backend shuts down: removes and returns, for the caller to destroy, the contexts that no
+     * call holds, no plan is bound to and no unfenced work may use. The caller waits for each one's
+     * fence before destroying it; nothing can borrow it any more. The application's threads may
+     * still run their plans (shutdown hooks run alongside them): a bound context stays, since the
+     * plan's graphs replay against its workspace, and so does a held one. What stays is released
+     * with the process, or destroyed when its last plan is closed; so is a context a borrower is
+     * creating at that moment. Waiting for a fence has no timeout: a device that never completes
+     * it delays the exit, as closing the last plan of a pool does.
+     */
+    synchronized List<Entry> drainIdle() {
+        List<Entry> drained = new ArrayList<>();
+        entries.removeIf(entry -> {
+            if (entry.held || entry.finishing || entry.binders > 0 || entry.runPlan != NONE || entry.unsyncedPlan != NONE) {
+                return false;
+            }
+            drained.add(entry);
+            return true;
+        });
         brokenEntries -= (int) drained.stream().filter(entry -> entry.broken).count();
         return drained;
     }
