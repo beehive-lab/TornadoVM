@@ -25,6 +25,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -83,7 +84,7 @@ public class OCLPlatform implements TornadoPlatformInterface {
     }
 
     private boolean isVendor(Vendor vendor) {
-        return this.getVendor().toLowerCase().startsWith(vendor.getVendorName().toLowerCase());
+        return this.getVendor().toLowerCase(Locale.ROOT).startsWith(vendor.getVendorName().toLowerCase(Locale.ROOT));
     }
 
     /** Longest platform info string the query buffer makes room for. */

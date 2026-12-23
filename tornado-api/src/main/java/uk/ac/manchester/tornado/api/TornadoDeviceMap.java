@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -113,8 +114,8 @@ public class TornadoDeviceMap {
                 .anyMatch(device -> device //
                         .getPhysicalDevice() //
                         .getDeviceName() //
-                        .toLowerCase() //
-                        .contains(deviceName.toLowerCase())));
+                        .toLowerCase(Locale.ROOT) //
+                        .contains(deviceName.toLowerCase(Locale.ROOT))));
 
         if (!backendFilter.isEmpty()) {
             Stream<TornadoDevice> deviceStream = null;
@@ -125,8 +126,8 @@ public class TornadoDeviceMap {
                         .filter(device -> device //
                                 .getPhysicalDevice()//
                                 .getDeviceName() //
-                                .toLowerCase() //
-                                .contains(deviceName.toLowerCase())); //
+                                .toLowerCase(Locale.ROOT) //
+                                .contains(deviceName.toLowerCase(Locale.ROOT))); //
 
                 if (deviceStream == null) {
                     deviceStream = deviceStreamI;

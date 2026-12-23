@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
@@ -366,7 +367,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 return;
             }
             String platformName = device.getPlatformName();
-            if (platformName != null && platformName.toLowerCase().contains("apple")) {
+            if (platformName != null && platformName.toLowerCase(Locale.ROOT).contains("apple")) {
                 appleOpenCLProfilerWarningShown = true;
                 System.out.println(WARNING_APPLE_OPENCL_PROFILER_MESSAGE);
             }

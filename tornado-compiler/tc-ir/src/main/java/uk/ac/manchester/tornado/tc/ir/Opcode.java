@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.tc.ir;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * What an instruction does. Op kinds are immutable records; the mutable part of an instruction
@@ -130,7 +131,7 @@ public sealed interface Opcode {
         EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE;
 
         public String text() {
-            return name().toLowerCase();
+            return name().toLowerCase(Locale.ROOT);
         }
     }
 
@@ -151,7 +152,7 @@ public sealed interface Opcode {
         OEQ, ONE, OLT, OLE, OGT, OGE, UEQ, UNE, ULT, ULE, UGT, UGE, ORD, UNO;
 
         public String text() {
-            return name().toLowerCase();
+            return name().toLowerCase(Locale.ROOT);
         }
     }
 
