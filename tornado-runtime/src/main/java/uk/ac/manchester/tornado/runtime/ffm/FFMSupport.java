@@ -356,6 +356,14 @@ public final class FFMSupport {
 
         /** A zeroed segment of at least {@code byteSize} bytes, owned by the calling thread. */
         public MemorySegment forBytes(long byteSize) {
+            return forOverwrite(byteSize).fill((byte) 0);
+        }
+
+        /**
+         * As {@link #forBytes}, but with whatever the last use left in it: for a transfer, which overwrites every
+         * byte before one is read.
+         */
+        public MemorySegment forOverwrite(long byteSize) {
             var slot = slots.get();
             if (slot.segment == null || slot.segment.byteSize() < byteSize) {
                 if (slot.arena != null) {
@@ -365,9 +373,7 @@ public final class FFMSupport {
                 slot.arena = Arena.ofConfined();
                 slot.segment = slot.arena.allocate(Math.max(byteSize, 1), 8);
             }
-            var segment = slot.segment.asSlice(0, byteSize);
-            segment.fill((byte) 0);
-            return segment;
+            return slot.segment.asSlice(0, byteSize);
         }
     }
 

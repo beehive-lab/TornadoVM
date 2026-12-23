@@ -153,21 +153,34 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         guarantee(kernel != null, "kernel is null");
         logSubmission();
         setKernelArgs(frame, meta);
-        frameWritten[0] = frame.enqueueWrite(executionPlanId, events);
-        recordFrameWrite(executionPlanId, frameWritten[0], meta, frame);
+        final int[] waitEvents = writeFrame(executionPlanId, frame, meta, events);
 
         if (meta == null) {
-            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, frameWritten);
+            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents);
         }
         if (meta.isParallel() || meta.isWorkerGridAvailable()) {
-            return scheduler.submit(executionPlanId, kernel, meta, frameWritten, batchThreads);
+            return scheduler.submit(executionPlanId, kernel, meta, waitEvents, batchThreads);
         }
         if (meta.isDebug()) {
             printDeviceInfo(meta);
         }
         return meta.getGlobalWork() == null //
-                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, frameWritten)
-                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), frameWritten);
+                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents)
+                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents);
+    }
+
+    /**
+     * Enqueues the frame write after {@code events} and returns what the launch must wait on: the event of
+     * the write, or {@code events} if the device already has the frame.
+     */
+    private int[] writeFrame(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta, int[] events) {
+        int written = frame.enqueueWrite(executionPlanId, events);
+        if (written == -1) {
+            return events;
+        }
+        frameWritten[0] = written;
+        recordFrameWrite(executionPlanId, written, meta, frame);
+        return frameWritten;
     }
 
     private void submitWithoutEvents(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta, long batchThreads) {
@@ -176,7 +189,10 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         }
         logSubmission();
         setKernelArgs(frame, meta);
-        recordFrameWrite(executionPlanId, frame.enqueueWrite(executionPlanId), meta, frame);
+        int written = frame.enqueueWrite(executionPlanId);
+        if (written != -1) {
+            recordFrameWrite(executionPlanId, written, meta, frame);
+        }
 
         if (meta == null) {
             enqueue(executionPlanId, oneWorkItem, oneWorkItem, null);

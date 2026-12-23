@@ -20,11 +20,11 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl.mm;
 
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 
 public class OCLKernelStackFrame extends OCLByteBuffer implements KernelStackFrame {
@@ -33,6 +33,15 @@ public class OCLKernelStackFrame extends OCLByteBuffer implements KernelStackFra
     public static final int RESERVED_SLOTS = 3;
 
     private final ArrayList<CallArgument> callArguments;
+
+    /**
+     * The slots that were last written to the device, and the plan and thread that wrote them. Tasks without a
+     * grid all have the same slots, so most launches need no write.
+     */
+    private final long[] deviceSlots = new long[RESERVED_SLOTS];
+    private boolean deviceSlotsValid;
+    private long writerPlanId;
+    private long writerThreadId;
 
     private boolean isValid;
 
@@ -61,7 +70,43 @@ public class OCLKernelStackFrame extends OCLByteBuffer implements KernelStackFra
     @Override
     public void invalidate() {
         isValid = false;
+        deviceSlotsValid = false;
         deviceContext.getPlatformContext().releaseBuffer(toBuffer());
+    }
+
+    /**
+     * @return the event of the write, or -1 if the device already has these slots
+     */
+    @Override
+    public int enqueueWrite(long executionPlanId, int[] events) {
+        if (isOnDevice(executionPlanId)) {
+            return -1;
+        }
+        deviceSlotsValid = false;
+        int event = super.enqueueWrite(executionPlanId, events);
+        for (int i = 0; i < RESERVED_SLOTS; i++) {
+            deviceSlots[i] = buffer.getLong(i << 3);
+        }
+        writerPlanId = executionPlanId;
+        writerThreadId = Thread.currentThread().threadId();
+        deviceSlotsValid = true;
+        return event;
+    }
+
+    /**
+     * Each thread of a plan has its own command queue, and only an in-order queue runs the kernel after an earlier
+     * write without an event to wait on.
+     */
+    private boolean isOnDevice(long executionPlanId) {
+        if (!deviceSlotsValid || writerPlanId != executionPlanId || writerThreadId != Thread.currentThread().threadId() || RuntimeFlags.OUT_OF_ORDER_EXECUTION.get()) {
+            return false;
+        }
+        for (int i = 0; i < RESERVED_SLOTS; i++) {
+            if (buffer.getLong(i << 3) != deviceSlots[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
@@ -70,14 +115,10 @@ public class OCLKernelStackFrame extends OCLByteBuffer implements KernelStackFra
     }
 
     @Override
-    public void setKernelContext(HashMap<Integer, Integer> map) {
+    public void setKernelContext(long[] globalWork) {
         buffer.clear();
         for (int i = 0; i < RESERVED_SLOTS; i++) {
-            if (map.containsKey(i)) {
-                buffer.putLong(map.get(i));
-            } else {
-                buffer.putLong(0);
-            }
+            buffer.putLong(globalWork != null && i < globalWork.length ? globalWork[i] : 0);
         }
     }
 }

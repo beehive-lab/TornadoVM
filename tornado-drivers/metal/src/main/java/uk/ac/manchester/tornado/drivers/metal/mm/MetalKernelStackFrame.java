@@ -26,7 +26,6 @@ import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 
 public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStackFrame {
@@ -82,14 +81,10 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
     }
 
     @Override
-    public void setKernelContext(HashMap<Integer, Integer> map) {
+    public void setKernelContext(long[] globalWork) {
         buffer.clear();
         for (int i = 0; i < RESERVED_SLOTS; i++) {
-            if (map.containsKey(i)) {
-                buffer.putLong(map.get(i));
-            } else {
-                buffer.putLong(0);
-            }
+            buffer.putLong(globalWork != null && i < globalWork.length ? globalWork[i] : 0);
         }
     }
 }

@@ -20,13 +20,13 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
-import java.util.HashMap;
 import java.util.List;
 
 public interface KernelStackFrame {
 
     // Marks an argument of type KernelContext being passed explicitly as a parameter.
     class KernelContextArgument {
+        public static final KernelContextArgument INSTANCE = new KernelContextArgument();
     }
 
     record CallArgument(Object value, boolean isReferenceType) {
@@ -38,7 +38,11 @@ public interface KernelStackFrame {
 
     void addCallArgument(Object value, boolean isReferenceType);
 
-    void setKernelContext(HashMap<Integer, Integer> map);
+    /**
+     * @param globalWork
+     *     the global work of the task's grid, or null if the task has no grid
+     */
+    void setKernelContext(long[] globalWork);
 
     boolean isValid();
 
