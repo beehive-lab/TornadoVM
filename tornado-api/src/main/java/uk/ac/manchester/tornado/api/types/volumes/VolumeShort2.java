@@ -83,7 +83,7 @@ public final class VolumeShort2 implements TornadoVolumesInterface<ShortBuffer> 
     }
 
     private Short2 loadFromArray(final ShortArray array, int index) {
-        final Short2 result = new Short2();
+        final var result = new Short2();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         return result;
@@ -116,7 +116,7 @@ public final class VolumeShort2 implements TornadoVolumesInterface<ShortBuffer> 
     }
 
     public VolumeShort2 duplicate() {
-        final VolumeShort2 volume = new VolumeShort2(X, Y, Z);
+        final var volume = new VolumeShort2(X, Y, Z);
         volume.set(this);
         return volume;
     }
@@ -128,12 +128,12 @@ public final class VolumeShort2 implements TornadoVolumesInterface<ShortBuffer> 
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int z = 0; z < Z(); z++) {
             str.append(String.format("z = %d%n", z));
             for (int y = 0; y < Y(); y++) {
                 for (int x = 0; x < X(); x++) {
-                    final Short2 point = get(x, y, z);
+                    final var point = get(x, y, z);
                     str.append(String.format(fmt, point.getX(), point.getY()) + " ");
                 }
                 str.append("\n");

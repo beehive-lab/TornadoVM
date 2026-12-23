@@ -173,7 +173,7 @@ public final class Short3 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public Short3 duplicate() {
-        Short3 vector = new Short3();
+        var vector = new Short3();
         vector.set(this);
         return vector;
     }

@@ -109,13 +109,13 @@ public final class OptionParsers {
      *     the most numbers the list may have
      */
     public static OptionParser<String> positiveList(int maxDimensions) {
-        String typeName = "n" + "[,n".repeat(maxDimensions - 1) + "]".repeat(maxDimensions - 1);
+        var typeName = "n" + "[,n".repeat(maxDimensions - 1) + "]".repeat(maxDimensions - 1);
         return OptionParser.of(typeName, text -> {
-            List<String> items = items(text);
+            var items = items(text);
             if (items.size() > maxDimensions) {
                 throw new IllegalArgumentException("at most " + maxDimensions + " comma-separated numbers");
             }
-            for (String item : items) {
+            for (var item : items) {
                 long value;
                 try {
                     value = Long.parseLong(item);
@@ -132,8 +132,8 @@ public final class OptionParsers {
 
     private static List<String> items(String text) {
         List<String> items = new ArrayList<>();
-        for (String item : text.split(",", -1)) {
-            String trimmed = item.trim();
+        for (var item : text.split(",", -1)) {
+            var trimmed = item.trim();
             if (trimmed.isEmpty()) {
                 throw new IllegalArgumentException("empty item in a comma-separated list");
             }
@@ -143,7 +143,7 @@ public final class OptionParsers {
     }
 
     private static Boolean parseBoolean(String text) {
-        String value = text.trim();
+        var value = text.trim();
         if (value.equalsIgnoreCase("true")) {
             return Boolean.TRUE;
         }
@@ -154,7 +154,7 @@ public final class OptionParsers {
     }
 
     private static String parseDevice(String text) {
-        String value = text.trim();
+        var value = text.trim();
         if (!DEVICE_FORMAT.matcher(value).matches()) {
             throw new IllegalArgumentException("expected <backend>:<device>, such as 1:0");
         }
@@ -171,7 +171,7 @@ public final class OptionParsers {
         private final boolean list;
 
         private Choice(List<String> choices, boolean list) {
-            for (String choice : choices) {
+            for (var choice : choices) {
                 if (!choice.equals(choice.toLowerCase(Locale.ROOT)) || choice.isBlank()) {
                     throw new IllegalArgumentException("Choices are non-blank lower-case words: " + choice);
                 }
@@ -193,8 +193,8 @@ public final class OptionParsers {
                 return "";
             }
             Set<String> values = new LinkedHashSet<>();
-            for (String item : list ? items(text) : List.of(text.trim())) {
-                String word = item.toLowerCase(Locale.ROOT);
+            for (var item : list ? items(text) : List.of(text.trim())) {
+                var word = item.toLowerCase(Locale.ROOT);
                 if (!choices.contains(word)) {
                     throw new IllegalArgumentException("'" + item + "' is not one of " + String.join(", ", choices));
                 }
@@ -205,7 +205,7 @@ public final class OptionParsers {
 
         @Override
         public String typeName() {
-            String words = String.join("|", choices);
+            var words = String.join("|", choices);
             return list ? "list of " + words : words;
         }
 
