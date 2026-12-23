@@ -274,10 +274,37 @@ public final class LibraryRegistry {
         Object fence = null;
         try {
             if (lease.pool.needsFence(lease.entry, executionPlanId, capturing)) {
-                fence = device.recordFence(executionPlanId);
+                fence = recordFence(lease.pool, lease.entry, device, executionPlanId);
+                if (lease.pool.inForeignRun(lease.entry, executionPlanId)) {
+                    // outside the pool's monitor: the call finishes before another run's work
+                    try {
+                        device.awaitFence(fence);
+                    } finally {
+                        device.releaseFence(fence);
+                        fence = null;
+                    }
+                }
             }
         } finally {
             lease.pool.giveBack(lease.entry, executionPlanId, fence);
+        }
+    }
+
+    /**
+     * A fence after the plan's work so far. When recording fails, the plan's work is waited for
+     * instead; when that fails too, the context is taken out of use (its last device use is unknown).
+     */
+    private static Object recordFence(ContextPool pool, ContextPool.Entry entry, TornadoXPUDevice device, long executionPlanId) {
+        try {
+            return device.recordFence(executionPlanId);
+        } catch (RuntimeException | Error failure) {
+            try {
+                device.sync(executionPlanId);
+            } catch (RuntimeException | Error syncFailure) {
+                pool.markBroken(entry);
+                failure.addSuppressed(syncFailure);
+            }
+            throw failure;
         }
     }
 
@@ -321,13 +348,16 @@ public final class LibraryRegistry {
      * contexts it held and gives them back to the other plans bound to them.
      */
     public static void endGraphRun(long executionPlanId) {
+        RuntimeException failure = null;
         try {
             for (ContextPool pool : poolArray) {
                 ContextPool.Entry entry = pool.runEntry(executionPlanId);
                 if (entry != null) {
                     Object fence = null;
                     try {
-                        fence = pool.device().recordFence(executionPlanId);
+                        fence = recordFence(pool, entry, pool.device(), executionPlanId);
+                    } catch (RuntimeException e) {
+                        failure = addFailure(failure, e);
                     } finally {
                         pool.endRun(entry, executionPlanId, fence);
                     }
@@ -336,6 +366,17 @@ public final class LibraryRegistry {
         } finally {
             RUNNING_GRAPH_PLANS.remove(executionPlanId);
         }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private static RuntimeException addFailure(RuntimeException first, RuntimeException next) {
+        if (first == null) {
+            return next;
+        }
+        first.addSuppressed(next);
+        return first;
     }
 
     /**
@@ -344,29 +385,29 @@ public final class LibraryRegistry {
      * pool that no plan uses any more is emptied and its contexts destroyed.
      */
     public static void destroyContexts(long executionPlanId) {
+        // every context and every pool is handled (the pools detach the plan's streams), even when one fails
+        RuntimeException failure = null;
         var iterator = CONTEXTS.entrySet().iterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
             if (entry.getKey().executionPlanId() == executionPlanId) {
-                // The provider that created the context
-                makeCurrent(entry.getKey().device());
-                entry.getKey().provider().destroyContext(entry.getValue());
                 iterator.remove();
+                try {
+                    // The provider that created the context
+                    makeCurrent(entry.getKey().device());
+                    entry.getKey().provider().destroyContext(entry.getValue());
+                } catch (RuntimeException e) {
+                    failure = addFailure(failure, e);
+                }
             }
         }
         RUNNING_GRAPH_PLANS.remove(executionPlanId);
-        // every pool forgets the plan (and detaches its streams), even when another pool fails
-        RuntimeException failure = null;
         for (ContextPool pool : poolArray) {
             try {
                 makeCurrent(pool.device());
                 destroy(pool, pool.close(executionPlanId));
             } catch (RuntimeException e) {
-                if (failure == null) {
-                    failure = e;
-                } else {
-                    failure.addSuppressed(e);
-                }
+                failure = addFailure(failure, e);
             }
         }
         if (failure != null) {
@@ -416,14 +457,25 @@ public final class LibraryRegistry {
     }
 
     private static void destroy(ContextPool pool, List<ContextPool.Entry> drained) {
+        RuntimeException failure = null;
         for (ContextPool.Entry entry : drained) {
-            if (entry.fence != null) {
-                // a call of a closed plan may still use the workspace on the device
-                pool.device().awaitFence(entry.fence);
-                pool.device().releaseFence(entry.fence);
-                entry.fence = null;
+            try {
+                if (entry.fence != null) {
+                    // a call of a closed plan may still use the workspace on the device
+                    try {
+                        pool.device().awaitFence(entry.fence);
+                    } finally {
+                        pool.device().releaseFence(entry.fence);
+                        entry.fence = null;
+                    }
+                }
+                pool.provider().destroyContext(entry.context);
+            } catch (RuntimeException e) {
+                failure = addFailure(failure, e);
             }
-            pool.provider().destroyContext(entry.context);
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 

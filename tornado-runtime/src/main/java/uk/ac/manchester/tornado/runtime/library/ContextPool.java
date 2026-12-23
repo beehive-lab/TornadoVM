@@ -87,6 +87,8 @@ final class ContextPool {
         long lastThread = NONE;
         /** The thread whose captures bind this context while it has binders; null or cleared: none. */
         WeakReference<Thread> affinity;
+        /** See {@link ContextPool#markBroken}. */
+        boolean broken;
 
         Entry(LibraryContext context) {
             this.context = context;
@@ -152,7 +154,7 @@ final class ContextPool {
         Entry best = null;
         int bestScore = -1;
         for (Entry entry : entries) {
-            if (entry.held) {
+            if (entry.held || entry.broken) {
                 continue;
             }
             if (graph ? (entry.runPlan != NONE && entry.runPlan != planId) || !mayBind(entry) : (entry.binders > 0 || entry.runPlan != NONE)) {
@@ -210,18 +212,40 @@ final class ContextPool {
      * inside a capture.
      */
     synchronized void giveBack(Entry entry, long planId, Object fence) {
-        if (fence != null) {
-            if (entry.runPlan != NONE && entry.runPlan != planId) {
-                // a bound plan's prepare outside its run while another plan's run holds the context:
-                // that run's fence (endRun) will not cover this call, so let the call finish here
-                device.awaitFence(fence);
-                device.releaseFence(fence);
-            } else {
-                setFence(entry, fence, planId, Thread.currentThread().threadId());
+        try {
+            if (fence != null) {
+                if (inForeignRun(entry, planId)) {
+                    // (rare: the caller checked before) another plan's run took the context meanwhile
+                    try {
+                        device.awaitFence(fence);
+                    } finally {
+                        device.releaseFence(fence);
+                    }
+                } else {
+                    setFence(entry, fence, planId, Thread.currentThread().threadId());
+                }
             }
+        } finally {
+            entry.held = false;
+            notifyAll();
         }
-        entry.held = false;
-        notifyAll();
+    }
+
+    /**
+     * Whether another plan's run holds {@code entry}, which {@code planId} borrowed outside its own
+     * run (a bound plan's prepare): that run's fence will not cover the call, so the caller lets the
+     * call finish on the host before giving the context back.
+     */
+    synchronized boolean inForeignRun(Entry entry, long planId) {
+        return entry.runPlan != NONE && entry.runPlan != planId;
+    }
+
+    /**
+     * The device work of the last call on {@code entry} is not known to have finished and no fence
+     * marks it (recording one failed and so did waiting for the plan): no other plan may borrow it.
+     */
+    synchronized void markBroken(Entry entry) {
+        entry.broken = true;
     }
 
     /** Whether giving {@code entry} back after a call of {@code planId} needs a fence of the call. */
