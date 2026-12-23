@@ -138,8 +138,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private List<TaskPackage> taskPackages;
     /** Whether the {@code <graph>.<task>.*} keys of this task graph were checked; done once, at its first compilation. */
     private boolean taskKeysChecked;
-    private List<Object> streamOutObjects;
-    private List<Object> streamInObjects;
     private TornadoTaskGraphInterface lastExecutedTaskGraph;
 
     /** The other task-graphs of the same execution plan, used to resolve named producers. */
@@ -163,11 +161,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * binds this graph's buffers, so it never sees a buffer half allocated or already released.
      */
     private final Object executionLock = new Object();
+    private DeclaredTransfers transfers = new DeclaredTransfers();
     private Set<Object> argumentsLookUp;
     /** Set by consumeFromUnifiedMemory; keeps its checks off every graph that never declared it. */
     private boolean unifiedMemoryDeclared;
-    private List<StreamingObject> inputModesObjects; // List of objects with its data transfer mode (IN)
-    private List<StreamingObject> outputModeObjects; // List of objects with its data transfer mode (OUT)
 
     /**
      * Options for new reductions - experimental.
@@ -194,10 +191,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         vmTable = new HashMap<>();
         argumentsLookUp = new HashSet<>();
         taskPackages = new ArrayList<>();
-        streamOutObjects = new ArrayList<>();
-        streamInObjects = new ArrayList<>();
-        inputModesObjects = new ArrayList<>();
-        outputModeObjects = new ArrayList<>();
     }
 
     static void performStreamInObject(TaskGraph task, Object inputObject, final int dataTransferMode) {
@@ -298,15 +291,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         TornadoTaskGraph newTaskGraph = new TornadoTaskGraph(this.taskGraphName);
 
-        newTaskGraph.inputModesObjects = Collections.unmodifiableList(this.inputModesObjects);
-        newTaskGraph.streamInObjects = Collections.unmodifiableList(this.streamInObjects);
-        newTaskGraph.outputModeObjects = Collections.unmodifiableList(this.outputModeObjects);
+        newTaskGraph.transfers = this.transfers.snapshot();
 
         newTaskGraph.lastExecutedTaskGraph = this.lastExecutedTaskGraph;
         newTaskGraph.externalProducers = List.copyOf(this.externalProducers);
         newTaskGraph.crossPlanObjects.addAll(this.crossPlanObjects);
 
-        newTaskGraph.streamOutObjects = Collections.unmodifiableList(this.streamOutObjects);
         newTaskGraph.code = this.code.snapshot();
 
         newTaskGraph.executionContext = this.executionContext.clone();
@@ -336,7 +326,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public Collection<?> getOutputs() {
-        return streamOutObjects;
+        return transfers.streamOut();
     }
 
     @Override
@@ -469,7 +459,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         ((TornadoTaskGraph) taskGraphSrc).checkNotUnifiedMemory(srcArray);
 
         TornadoTaskGraph graphSrc = (TornadoTaskGraph) taskGraphSrc;
-        Access objectAccessSrc = graphSrc.getObjectAccess(srcArray);
+        Access objectAccessSrc = graphSrc.transfers.accessOf(srcArray);
         final LocalObjectState localStateSrc = graphSrc.executionContext.getLocalStateObject(srcArray, objectAccessSrc);
         final DataObjectState dataObjectStateSrc = localStateSrc.getDataObjectState();
 
@@ -478,7 +468,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         final XPUDeviceBufferState deviceStateSrc = dataObjectStateSrc.getDeviceBufferState(device);
 
-        Access objectAccessDest = getObjectAccess(destArray);
+        Access objectAccessDest = transfers.accessOf(destArray);
         final LocalObjectState localStateDest = executionContext.getLocalStateObject(destArray, objectAccessDest);
         final DataObjectState dataObjectStateDest = localStateDest.getDataObjectState();
         final XPUDeviceBufferState deviceStateDest = dataObjectStateDest.getDeviceBufferState(device);
@@ -500,24 +490,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         // iterate over stream-in and stream-out objects and, if the mode is UNDER_DEMAND, update their Access to READ-WRITE
         HashMap<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
 
-        for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamInObject = inputStreamObject.getObject();
-                Access currentAccess = objectAccesses.get(streamInObject);
-                if (currentAccess != Access.READ_WRITE) {
-                    objectAccesses.replace(streamInObject, currentAccess, Access.READ_WRITE);
-                }
-            }
-        }
-
-        for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
-                Access currentAccess = objectAccesses.get(streamOutObject);
-                if (currentAccess != Access.READ_WRITE) {
-                    objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
-                }
-            }
+        for (Object object : transfers.underDemand()) {
+            objectAccesses.replace(object, Access.READ_WRITE);
         }
     }
 
@@ -749,7 +723,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * allocated for it. Returns false when the producer has no buffer yet (it has not run).
      */
     private boolean importDeviceBuffer(TornadoTaskGraph graphSrc, Object objectToSync) {
-        Access objectAccessSrc = graphSrc.getObjectAccess(objectToSync);
+        Access objectAccessSrc = graphSrc.transfers.accessOf(objectToSync);
         if (objectAccessSrc == null) {
             return false;
         }
@@ -1008,7 +982,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (object == null || !argumentsLookUp.contains(object)) {
                 continue;
             }
-            final Access access = getObjectAccess(object);
+            final Access access = transfers.accessOf(object);
             final LocalObjectState localState = executionContext.getLocalStateObject(object, access);
             final XPUDeviceBufferState deviceState = localState.getDataObjectState().getDeviceBufferState(device);
             if (!deviceState.hasObjectBuffer()) {
@@ -1125,10 +1099,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (!(object instanceof TornadoNativeArray)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports TornadoNativeArray inputs");
             }
-            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object == object)
-                    || outputModeObjects.stream().anyMatch(output -> output.object == object);
             LocalObjectState state = executionContext.getLocalStateObject(object, Access.READ_ONLY);
-            if (transferred || state.isOnDevice() || executionContext.getPersistedObjects().contains(object)) {
+            if (transfers.declares(object) || state.isOnDevice() || executionContext.getPersistedObjects().contains(object)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory conflicts with transfers and device-buffer sharing");
             }
             state.setUnifiedMemory(true);
@@ -1250,23 +1222,14 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 continue;
             }
 
-            // Only add the object is the streamIn list if the data transfer mode is set to
-            // EVERY_EXECUTION
-            boolean isObjectForStreaming = false;
-            if (mode == DataTransferMode.EVERY_EXECUTION) {
-                streamInObjects.add(parameter);
-                isObjectForStreaming = true;
-            }
+            transfers.addInput(mode, parameter);
 
             // The access will be updated later on by the TornadoDataflowAnalysis if necessary
-            executionContext.getLocalStateObject(parameter, Access.READ_ONLY).setStreamIn(isObjectForStreaming);
+            executionContext.getLocalStateObject(parameter, Access.READ_ONLY).setStreamIn(mode == DataTransferMode.EVERY_EXECUTION);
 
             if (mode == DataTransferMode.UNDER_DEMAND) {
                 executionContext.getLocalStateObject(parameter, Access.READ_ONLY).enableUnderDemand();
             }
-
-            // List of input objects in the processing list for the dynamic reconfiguration
-            inputModesObjects.add(new StreamingObject(mode, parameter));
 
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
@@ -1334,7 +1297,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
         List<XPUBuffer> buffers = new ArrayList<>(objects.length);
         for (Object object : objects) {
-            Access access = getObjectAccess(object);
+            Access access = transfers.accessOf(object);
             if (access == null) {
                 continue;
             }
@@ -1396,8 +1359,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
             HostMemory.checkWritable(functionParameter);
 
+            transfers.addOutput(mode, functionParameter);
+
             if (mode != DataTransferMode.UNDER_DEMAND) {
-                streamOutObjects.add(functionParameter);
                 // the access will be updated later on by the TornadoDataflowAnalysis if necessary
                 executionContext.getLocalStateObject(functionParameter, Access.WRITE_ONLY).setStreamOut(true);
             }
@@ -1405,9 +1369,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (mode == DataTransferMode.UNDER_DEMAND) {
                 executionContext.addPersistedObject(functionParameter);
             }
-
-            // List of output objects for the dynamic reconfiguration
-            outputModeObjects.add(new StreamingObject(mode, functionParameter));
 
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get() || mode == DataTransferMode.UNDER_DEMAND) {
                 if (!argumentsLookUp.contains(functionParameter)) {
@@ -1441,68 +1402,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
     }
 
-    /**
-     * The access of every object this graph streams in or out, keyed by identity. A consumer graph
-     * looks up each object it consumes in its producer's lists on every execution, and a linear
-     * scan of those lists costs a plan with many shared buffers milliseconds per execution. Rebuilt
-     * when either list has changed size; the lists are unmodifiable once the graph is snapshotted.
-     */
-    private IdentityHashMap<Object, Access> objectAccessByIdentity;
-    private int objectAccessInputs = -1;
-    private int objectAccessOutputs = -1;
-
-    private Access getObjectAccess(Object object) {
-        if (objectAccessByIdentity == null || objectAccessInputs != inputModesObjects.size() || objectAccessOutputs != outputModeObjects.size()) {
-            IdentityHashMap<Object, Access> map = new IdentityHashMap<>();
-            for (StreamingObject inputStreamObject : inputModesObjects) {
-                map.put(inputStreamObject.object, Access.READ_ONLY);
-            }
-            for (StreamingObject outputStreamObject : outputModeObjects) {
-                map.merge(outputStreamObject.object, Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
-            }
-            objectAccessByIdentity = map;
-            objectAccessInputs = inputModesObjects.size();
-            objectAccessOutputs = outputModeObjects.size();
-        }
-        Access access = objectAccessByIdentity.get(object);
-        if (access != null) {
-            return access;
-        }
-        return getObjectAccessByEquality(object);
-    }
-
-    /** The original lookup by {@code equals}, for an object that is not the same instance. */
-    private Access getObjectAccessByEquality(Object object) {
-        boolean isRead = false;
-        boolean isWrite = false;
-        for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.object.equals(object)) {
-                isRead = true;
-            }
-        }
-
-        for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.object.equals(object)) {
-                isWrite = true;
-            }
-        }
-
-        if (isRead && isWrite) {
-            return Access.READ_WRITE;
-        } else if (isRead) {
-            return Access.READ_ONLY;
-        } else if (isWrite) {
-            return Access.WRITE_ONLY;
-        } else {
-            return Access.NONE;
-        }
-    }
-
     private void reuseDeviceBufferObject(Object object) {
         // Since we do not know upfront the device to use, the buffer is locked on every device. This
         // does not allocate any buffer, just annotates a Java object as pinned, so the TornadoVM runtime
         // is free to reuse the space. It needs no list of devices, so it creates no backend.
-        executionContext.getLocalStateObject(object, getObjectAccess(object)).getDataObjectState().lockOnEveryDevice();
+        executionContext.getLocalStateObject(object, transfers.accessOf(object)).getDataObjectState().lockOnEveryDevice();
     }
 
     private void reuseDeviceBufferObject(final LocalObjectState localState, final TornadoDevice device) {
@@ -1530,8 +1434,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 releaseObjectFromDeviceMemory(state, meta().getXPUDevice());
             }
         }
-        for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (streamOutObjects.contains(inputStreamObject.object)) {
+        for (StreamingObject inputStreamObject : transfers.inputs()) {
+            if (transfers.streamOut().contains(inputStreamObject.object)) {
                 // READ-WRITE
                 freeDeviceMemoryObject(inputStreamObject.object, Access.READ_WRITE);
             } else {
@@ -1539,8 +1443,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
 
-        for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (streamInObjects.contains(outputStreamObject.object)) {
+        for (StreamingObject outputStreamObject : transfers.outputs()) {
+            if (transfers.streamIn().contains(outputStreamObject.object)) {
                 // READ-WRITE
                 freeDeviceMemoryObject(outputStreamObject.object, Access.READ_WRITE);
             } else {
@@ -1644,7 +1548,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private Event syncObjectInner(Object object) {
-        Access objectAccess = getObjectAccess(object);
+        Access objectAccess = transfers.accessOf(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
         final TornadoXPUDevice device = deviceHolding(dataObjectState);
@@ -1656,7 +1560,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private Event syncObjectInner(Object object, long offset, long partialCopySize) {
-        Access objectAccess = getObjectAccess(object);
+        Access objectAccess = transfers.accessOf(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
         final TornadoXPUDevice device = deviceHolding(dataObjectState);
@@ -1676,7 +1580,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private Event syncObjectInnerLazy(Object object, long hostOffset, long bufferSize) {
         checkNotUnifiedMemory(object);
-        Access objectAccess = getObjectAccess(object);
+        Access objectAccess = transfers.accessOf(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
         final TornadoXPUDevice device = meta().getXPUDevice();
@@ -1719,15 +1623,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return eventParameter;
     }
 
-    private boolean copyUnderDemand(Object object) {
-        for (StreamingObject outputObject : outputModeObjects) {
-            if (outputObject.getObject().equals(object) && outputObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     @Override
     public void syncRuntimeTransferToHost(Object... objects) {
         if (vm == null) {
@@ -1737,7 +1632,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         List<Event> events = new ArrayList<>();
         for (Object object : objects) {
             if (DebugFlags.DEBUG.get()) {
-                if (copyUnderDemand(object)) {
+                if (transfers.isCopiedOutUnderDemand(object)) {
                     new TornadoLogger().debug("Object " + object + " to be copied UNDER_DEMAND");
                 }
             }
@@ -1766,7 +1661,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 eventParameter.waitForEvents(executionPlanId);
                 value += eventParameter.getElapsedTime();
                 profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
-                Access objectAccess = getObjectAccess(objects[i]);
+                Access objectAccess = transfers.accessOf(objects[i]);
                 LocalObjectState localState = executionContext.getLocalStateObject(objects[i], objectAccess);
                 XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
                 profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
@@ -1784,7 +1679,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         Event event = null;
         if (DebugFlags.DEBUG.get()) {
-            if (copyUnderDemand(object)) {
+            if (transfers.isCopiedOutUnderDemand(object)) {
                 new TornadoLogger().debug(partialCopySize + " bytes of the object " + object + " to be copied UNDER_DEMAND from offset " + offset);
             }
         }
@@ -1803,7 +1698,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 event.waitForEvents(executionPlanId);
                 value += event.getElapsedTime();
                 profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
-                Access objectAccess = getObjectAccess(object);
+                Access objectAccess = transfers.accessOf(object);
                 LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
                 XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
                 profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
@@ -1827,7 +1722,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void rewriteTaskForReduceSkeleton(MetaReduceCodeAnalysis analysisTaskSchedule) {
-        reduceTaskGraph = new ReduceTaskGraph(this.getId(), taskPackages, streamInObjects, inputModesObjects, streamOutObjects, outputModeObjects, this);
+        reduceTaskGraph = new ReduceTaskGraph(this.getId(), taskPackages, transfers.streamIn(), transfers.inputs(), transfers.streamOut(), transfers.outputs(), this);
         reduceTaskGraph.scheduleWithReduction(analysisTaskSchedule);
         reduceExpressionRewritten = true;
     }
