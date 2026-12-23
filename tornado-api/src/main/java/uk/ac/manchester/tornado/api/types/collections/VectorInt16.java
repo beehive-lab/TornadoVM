@@ -87,7 +87,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
     }
 
     private Int16 loadFromArray(final IntArray array, int index) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < ELEMENT_SIZE; i++) {
             result.set(i, array.get(index + i));
         }
@@ -127,7 +127,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt16 vector = new VectorInt16(values);
+        var vector = new VectorInt16(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -145,7 +145,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
      * @return
      */
     public VectorInt16 duplicate() {
-        VectorInt16 vector = new VectorInt16(numElements);
+        var vector = new VectorInt16(numElements);
         vector.set(this);
         return vector;
     }
@@ -154,7 +154,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt16 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -162,7 +162,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
     }
 
     public Int16 sum() {
-        Int16 result = new Int16();
+        var result = new Int16();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -170,7 +170,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
     }
 
     public Int16 min() {
-        Int16 result = new Int16();
+        var result = new Int16();
         for (int i = 0; i < numElements; i++) {
             result = Int16.min(result, get(i));
         }
@@ -178,7 +178,7 @@ public final class VectorInt16 implements TornadoCollectionInterface<IntBuffer> 
     }
 
     public Int16 max() {
-        Int16 result = new Int16();
+        var result = new Int16();
         for (int i = 0; i < numElements; i++) {
             result = Int16.max(result, get(i));
         }

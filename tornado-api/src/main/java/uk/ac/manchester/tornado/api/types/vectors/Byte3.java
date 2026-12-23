@@ -167,7 +167,7 @@ public final class Byte3 implements TornadoVectorsInterface<ByteBuffer> {
      * @return {@Byte3}
      */
     public Byte3 duplicate() {
-        final Byte3 vector = new Byte3();
+        final var vector = new Byte3();
         vector.set(this);
         return vector;
     }

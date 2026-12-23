@@ -134,7 +134,7 @@ public final class Int2 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static int dot(Int2 a, Int2 b) {
-        final Int2 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getX() + m.getY();
     }
 
@@ -193,7 +193,7 @@ public final class Int2 implements TornadoVectorsInterface<IntBuffer> {
      * @return {@link Int2}
      */
     public Int2 duplicate() {
-        Int2 vector = new Int2();
+        var vector = new Int2();
         vector.set(this);
         return vector;
     }

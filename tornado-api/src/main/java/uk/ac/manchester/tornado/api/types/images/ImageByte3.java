@@ -102,7 +102,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     private Byte3 loadFromArray(final ByteArray array, int index) {
-        final Byte3 result = new Byte3();
+        final var result = new Byte3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -133,7 +133,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public ImageByte3 duplicate() {
-        final ImageByte3 image = new ImageByte3(X, Y);
+        final var image = new ImageByte3(X, Y);
         image.set(this);
         return image;
     }
@@ -145,7 +145,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
                 str.append(get(j, i).toString(fmt)).append("\n");
@@ -155,7 +155,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public String toString() {
-        String result = String.format("ImageByte3 <%d x %d>", X, Y);
+        var result = String.format("ImageByte3 <%d x %d>", X, Y);
         if (X <= 8 && Y <= 8) {
             result += "\n" + toString(ByteOps.FMT_3);
         }
