@@ -1,0 +1,10 @@
+{
+  "catalogs": {},
+  "aliases": {
+    "__ALIAS__": {
+      "script-ref": "Demo.java",
+      "description": "__TITLE__"
+    }
+  },
+  "templates": {}
+}
