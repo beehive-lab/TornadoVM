@@ -73,6 +73,7 @@ __CUDF_MODULE__ = "tornado.cudf"
 __CUVS_MODULE__ = "tornado.cuvs"
 __CUTLASS_MODULE__ = "tornado.cutlass"
 __MLX_MODULE__ = "tornado.mlx"
+__COREML_MODULE__ = "tornado.coreml"
 __NCCL_MODULE__ = "tornado.nccl"
 
 # ########################################################
@@ -1277,7 +1278,7 @@ class TornadoVMRunnerTool():
             tornadoAddModules = tornadoAddModules + "," + __OPENCL_MODULE__ + "," + __CLBLAST_MODULE__
         if ("metal-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + metal + " "
-            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__
+            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__ + "," + __COREML_MODULE__
         if ("cuda-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + cuda + " "
             tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
