@@ -56,6 +56,7 @@ import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
 import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -152,7 +153,7 @@ public class HIPFieldBuffer implements XPUBuffer {
                 long size = ((BFloat16Array) objectFromField).getNumBytesOfSegment();
                 wrappedField = new HIPMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                wrappedField = new HIPVectorWrapper(device, object, 0, access);
+                wrappedField = new VectorWrapper(device, object, 0, access);
             } else if (!type.isPrimitive()) {
                 // We capture the field by the scope definition of the input
                 // lambda expression
