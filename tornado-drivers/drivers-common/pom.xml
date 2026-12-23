@@ -13,6 +13,11 @@
     <artifactId>tornado-drivers-common</artifactId>
 
     <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- TC, the kernel compiler (tornado-compiler). -->
         <dependency>
             <groupId>io.github.beehive-lab</groupId>

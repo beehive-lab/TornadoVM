@@ -1903,6 +1903,16 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     @Override
+    public void resetDevice(long planId) {
+        // Another plan made from this graph may be running the code that is unloaded.
+        synchronized (executionLock) {
+            // The captured execution graphs launch that code too.
+            vmTable.values().forEach(TornadoVM::destroyExecutionGraphs);
+            getDevice().clean(planId);
+        }
+    }
+
+    @Override
     public void syncRuntimeTransferToHost(Object... objects) {
         if (vm == null) {
             return;

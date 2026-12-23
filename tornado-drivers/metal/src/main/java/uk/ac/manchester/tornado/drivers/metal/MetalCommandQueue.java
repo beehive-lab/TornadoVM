@@ -232,6 +232,7 @@ public class MetalCommandQueue extends CommandQueue {
         return enqueueMarker(null);
     }
 
+    @Override
     public void cleanup() {
         try {
             metalReleaseCommandQueue(commandQueuePtr);

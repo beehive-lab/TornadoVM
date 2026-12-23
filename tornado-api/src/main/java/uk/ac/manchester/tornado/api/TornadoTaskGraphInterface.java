@@ -109,6 +109,14 @@ public interface TornadoTaskGraphInterface extends ProfilerInterface {
 
     void freeDeviceMemory();
 
+    /**
+     * Resets what one execution plan holds on the device of this task-graph: its compiled kernels, events and
+     * command queues.
+     */
+    default void resetDevice(long executionPlanId) {
+        getDevice().clean(executionPlanId);
+    }
+
     void syncRuntimeTransferToHost(Object... objects);
 
     void syncRuntimeTransferToHost(Object objects, long offset, long partialCopySize);

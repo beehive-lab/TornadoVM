@@ -188,6 +188,18 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     }
 
     @Override
+    public void clean(long executionPlanId) {
+        final var deviceContext = device.getDeviceContext();
+        if (deviceContext.getRegisteredPlanIds().contains(executionPlanId)) {
+            deviceContext.reset(executionPlanId);
+            if (deviceContext.getRegisteredPlanIds().isEmpty()) {
+                // No plan is left that could be using the device-wide staging ring.
+                deviceContext.releaseStagedRing();
+            }
+        }
+    }
+
+    @Override
     public String toString() {
         return String.format(" [" + getPlatformName() + "] -- " + device.getDeviceName());
     }

@@ -182,8 +182,8 @@ public class ImmutableTaskGraph {
         taskGraph.dumpProfiles();
     }
 
-    void resetDevice() {
-        taskGraph.getDevice().clean();
+    void resetDevice(long executionPlanId) {
+        taskGraph.resetDevice(executionPlanId);
     }
 
     void clearProfiles() {
