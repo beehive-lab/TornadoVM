@@ -54,7 +54,6 @@ public class HIPDevice implements HIPTargetDevice {
     private final long devicePtr;
     private final int index;
 
-    private final ByteBuffer buffer;
     private String name;
     private int deviceEndianLittle;
     private String openCLVersion;
@@ -87,8 +86,6 @@ public class HIPDevice implements HIPTargetDevice {
     public HIPDevice(int index, long devicePointer) {
         this.index = index;
         this.devicePtr = devicePointer;
-        this.buffer = ByteBuffer.allocate(MAX_BUFFER_SIZE);
-        this.buffer.order(HIPDriver.BYTE_ORDER);
         initialValues();
         obtainDeviceProperties();
     }
@@ -310,7 +307,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceType != HIPDeviceType.Unknown) {
             return deviceType;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_TYPE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_TYPE.getValue());
         long type = buffer.getLong();
         deviceType = HIPDeviceType.toDeviceType(type);
         return deviceType;
@@ -318,7 +315,7 @@ public class HIPDevice implements HIPTargetDevice {
 
     public int getDeviceVendorId() {
         if (deviceVendorID == INIT_VALUE) {
-            queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VENDOR_ID.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VENDOR_ID.getValue());
             deviceVendorID = buffer.getInt();
         }
         return deviceVendorID;
@@ -328,20 +325,20 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceMemoryBaseAlignment != INIT_VALUE) {
             return deviceMemoryBaseAlignment;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MEM_BASE_ADDR_ALIGN.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MEM_BASE_ADDR_ALIGN.getValue());
         deviceMemoryBaseAlignment = buffer.getInt();
         return deviceMemoryBaseAlignment;
     }
 
     public boolean isDeviceAvailable() {
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_AVAILABLE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_AVAILABLE.getValue());
         return (buffer.get() == 1);
     }
 
     @Override
     public String getDeviceName() {
         if (name == null) {
-            queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_NAME.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_NAME.getValue());
             try {
                 name = new String(buffer.array(), "ASCII").trim();
             } catch (UnsupportedEncodingException e) {
@@ -356,7 +353,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceVendorName != null) {
             return deviceVendorName;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VENDOR.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VENDOR.getValue());
         try {
             deviceVendorName = new String(buffer.array(), "ASCII").trim();
         } catch (UnsupportedEncodingException e) {
@@ -370,7 +367,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (driverVersion != null) {
             return driverVersion;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DRIVER_VERSION.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DRIVER_VERSION.getValue());
         try {
             driverVersion = new String(buffer.array(), "ASCII").trim();
         } catch (UnsupportedEncodingException e) {
@@ -381,7 +378,7 @@ public class HIPDevice implements HIPTargetDevice {
 
     public String getDeviceVersion() {
         if (deviceVersion == null) {
-            queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VERSION.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VERSION.getValue());
             try {
                 deviceVersion = new String(buffer.array(), "ASCII").trim();
             } catch (UnsupportedEncodingException e) {
@@ -393,7 +390,7 @@ public class HIPDevice implements HIPTargetDevice {
 
     public String getDeviceOpenCLCVersion() {
         if (openCLVersion == null) {
-            queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_OPENCL_C_VERSION.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_OPENCL_C_VERSION.getValue());
             try {
                 openCLVersion = new String(buffer.array(), "ASCII").trim();
             } catch (UnsupportedEncodingException e) {
@@ -407,7 +404,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceExtensions != null) {
             return deviceExtensions;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_EXTENSIONS.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_EXTENSIONS.getValue());
         try {
             deviceExtensions = new String(buffer.array(), "ASCII").trim();
         } catch (UnsupportedEncodingException e) {
@@ -434,7 +431,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (maxComputeUnits != -1) {
             return maxComputeUnits;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_COMPUTE_UNITS.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_COMPUTE_UNITS.getValue());
         maxComputeUnits = buffer.getInt();
         return maxComputeUnits;
     }
@@ -444,7 +441,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceMaxClockFrequency != INIT_VALUE) {
             return deviceMaxClockFrequency;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_CLOCK_FREQUENCY.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_CLOCK_FREQUENCY.getValue());
         deviceMaxClockFrequency = buffer.getInt();
         return deviceMaxClockFrequency;
     }
@@ -454,7 +451,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (maxAllocationSize != -1) {
             return maxAllocationSize;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_MEM_ALLOC_SIZE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_MEM_ALLOC_SIZE.getValue());
         maxAllocationSize = buffer.getLong();
         return maxAllocationSize;
     }
@@ -464,7 +461,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (globalMemorySize != -1) {
             return globalMemorySize;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_GLOBAL_MEM_SIZE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_GLOBAL_MEM_SIZE.getValue());
         globalMemorySize = buffer.getLong();
         return globalMemorySize;
     }
@@ -474,7 +471,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (localMemorySize != -1) {
             return localMemorySize;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_LOCAL_MEM_SIZE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_LOCAL_MEM_SIZE.getValue());
         localMemorySize = buffer.getLong();
         return localMemorySize;
     }
@@ -483,7 +480,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (maxWorkItemDimensions != -1) {
             return maxWorkItemDimensions;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS.getValue());
         maxWorkItemDimensions = buffer.getInt();
         return maxWorkItemDimensions;
     }
@@ -497,8 +494,7 @@ public class HIPDevice implements HIPTargetDevice {
 
         final int elements = getDeviceMaxWorkItemDimensions();
 
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_ITEM_SIZES.getValue());
-        buffer.rewind();
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_ITEM_SIZES.getValue());
         maxWorkItemSizes = new long[elements];
         for (int i = 0; i < elements; i++) {
             maxWorkItemSizes[i] = buffer.getLong();
@@ -507,7 +503,7 @@ public class HIPDevice implements HIPTargetDevice {
     }
 
     private int getDeviceMaxWorkGroupSize_0() {
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_GROUP_SIZE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_WORK_GROUP_SIZE.getValue());
         maxWorkGroupSize = buffer.getInt();
         return maxWorkGroupSize;
     }
@@ -531,13 +527,13 @@ public class HIPDevice implements HIPTargetDevice {
         if (maxConstantBufferSize != -1) {
             return maxConstantBufferSize;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_CONSTANT_BUFFER_SIZE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_MAX_CONSTANT_BUFFER_SIZE.getValue());
         maxConstantBufferSize = buffer.getLong();
         return maxConstantBufferSize;
     }
 
     private long getDoubleFPConfig() {
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_DOUBLE_FP_CONFIG.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_DOUBLE_FP_CONFIG.getValue());
         return buffer.getLong();
     }
 
@@ -553,7 +549,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (singleFPConfig != -1) {
             return singleFPConfig;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_SINGLE_FP_CONFIG.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_SINGLE_FP_CONFIG.getValue());
         singleFPConfig = buffer.getLong();
         return singleFPConfig;
     }
@@ -562,13 +558,13 @@ public class HIPDevice implements HIPTargetDevice {
         if (deviceAddressBits != INIT_VALUE) {
             return deviceAddressBits;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_ADDRESS_BITS.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_ADDRESS_BITS.getValue());
         deviceAddressBits = buffer.getInt();
         return deviceAddressBits;
     }
 
     public boolean hasDeviceUnifiedMemory() {
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_HOST_UNIFIED_MEMORY.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_HOST_UNIFIED_MEMORY.getValue());
         return buffer.getInt() == HIPDriver.CL_TRUE;
     }
 
@@ -576,13 +572,13 @@ public class HIPDevice implements HIPTargetDevice {
         if (localMemoryType != null) {
             return localMemoryType;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_LOCAL_MEM_TYPE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_LOCAL_MEM_TYPE.getValue());
         localMemoryType = HIPLocalMemType.toLocalMemType(buffer.getInt());
         return localMemoryType;
     }
 
     private int getDeviceEndianLittle() {
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_ENDIAN_LITTLE.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_ENDIAN_LITTLE.getValue());
         deviceEndianLittle = buffer.getInt();
         return deviceEndianLittle;
     }
@@ -614,7 +610,7 @@ public class HIPDevice implements HIPTargetDevice {
     @Override
     public int getAsyncEngineCount() {
         if (asyncEngineCount == INIT_VALUE) {
-            queryOpenCLAPI(HIPDeviceInfo.TORNADO_DEVICE_ASYNC_ENGINE_COUNT.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.TORNADO_DEVICE_ASYNC_ENGINE_COUNT.getValue());
             asyncEngineCount = buffer.getInt();
         }
         return asyncEngineCount;
@@ -623,7 +619,7 @@ public class HIPDevice implements HIPTargetDevice {
     @Override
     public boolean supportsConcurrentKernels() {
         if (concurrentKernels == INIT_VALUE) {
-            queryOpenCLAPI(HIPDeviceInfo.TORNADO_DEVICE_CONCURRENT_KERNELS.getValue());
+            ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.TORNADO_DEVICE_CONCURRENT_KERNELS.getValue());
             concurrentKernels = buffer.getInt();
         }
         return concurrentKernels != 0;
@@ -641,7 +637,7 @@ public class HIPDevice implements HIPTargetDevice {
         if (version != null) {
             return version;
         }
-        queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VERSION.getValue());
+        ByteBuffer buffer = queryOpenCLAPI(HIPDeviceInfo.CL_DEVICE_VERSION.getValue());
         try {
             version = new String(buffer.array(), "ASCII").trim();
         } catch (UnsupportedEncodingException e) {
@@ -650,10 +646,11 @@ public class HIPDevice implements HIPTargetDevice {
         return version;
     }
 
-    private synchronized void queryOpenCLAPI(int value) {
-        Arrays.fill(buffer.array(), (byte) 0);
-        buffer.clear();
+    /** The answer to a query. A new buffer each time, because any thread may ask. */
+    private ByteBuffer queryOpenCLAPI(int value) {
+        ByteBuffer buffer = ByteBuffer.allocate(MAX_BUFFER_SIZE).order(HIPDriver.BYTE_ORDER);
         clGetDeviceInfo(devicePtr, value, buffer.array());
+        return buffer;
     }
 
     @Override
