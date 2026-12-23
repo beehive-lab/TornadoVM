@@ -127,7 +127,6 @@ import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraph;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraphBuilder;
-import uk.ac.manchester.tornado.runtime.graph.TornadoVMBytecodeBuilder;
 import uk.ac.manchester.tornado.runtime.profiler.EmptyProfiler;
 import uk.ac.manchester.tornado.runtime.profiler.TimeProfiler;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
@@ -162,9 +161,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private TornadoExecutionContext executionContext;
     private byte[] highLevelCode = new byte[8192];
     private ByteBuffer hlBuffer;
-    private TornadoVMBytecodeBuilder bytecodeBuilder;
     private long batchSizeBytes = -1;
-    private long memoryLimitSizeBytes = -1;
     /**
      * One TornadoVM instance per TornadoExecutionPlan.
      */
@@ -178,7 +175,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean taskKeysChecked;
     private List<Object> streamOutObjects;
     private List<Object> streamInObjects;
-    private Map<TornadoTaskGraph, List<Object>> taskToPersistentObjectMap;
     private TornadoTaskGraphInterface lastExecutedTaskGraph;
 
     /** The other task-graphs of the same execution plan, used to resolve named producers. */
@@ -221,14 +217,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * running a first execute at once cannot race on its initialisation.
      */
     private final EmptyProfiler emptyProfiler = new EmptyProfiler();
-    private boolean updateData;
     private boolean isFinished;
     private GridScheduler gridScheduler;
     private ProfilerMode profilerMode;
     private boolean isConcurrentDevicesEnabled;
     private long executionPlanId;
     private boolean bailout;
-    private Access[] accesses;
 
     /**
      * Makes room in the high-level graph description for one more task with {@code numArgs}
@@ -257,8 +251,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         hlBuffer = ByteBuffer.wrap(highLevelCode);
         hlBuffer.order(ByteOrder.LITTLE_ENDIAN);
         hlBuffer.rewind();
-        bytecodeBuilder = null;
-        event = null;
         this.taskGraphName = taskScheduleName;
         vmTable = new HashMap<>();
         argumentsLookUp = new HashSet<>();
@@ -267,7 +259,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         streamInObjects = new ArrayList<>();
         inputModesObjects = new ArrayList<>();
         outputModeObjects = new ArrayList<>();
-        taskToPersistentObjectMap = new HashMap<>();
     }
 
     static void performStreamInObject(TaskGraph task, Object inputObject, final int dataTransferMode) {
@@ -368,11 +359,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         TornadoTaskGraph newTaskGraph = new TornadoTaskGraph(this.taskGraphName);
 
-        newTaskGraph.accesses = this.accesses;
         newTaskGraph.inputModesObjects = Collections.unmodifiableList(this.inputModesObjects);
         newTaskGraph.streamInObjects = Collections.unmodifiableList(this.streamInObjects);
         newTaskGraph.outputModeObjects = Collections.unmodifiableList(this.outputModeObjects);
-        newTaskGraph.taskToPersistentObjectMap = Collections.unmodifiableMap(this.taskToPersistentObjectMap);
 
         newTaskGraph.lastExecutedTaskGraph = this.lastExecutedTaskGraph;
         newTaskGraph.externalProducers = List.copyOf(this.externalProducers);
@@ -635,16 +624,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 Access currentAccess = objectAccesses.get(streamInObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamInObject, currentAccess, Access.READ_WRITE);
-                }
-            }
-        }
-
-        for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
-                Access currentAccess = objectAccesses.get(streamOutObject);
-                if (currentAccess != Access.READ_WRITE) {
-                    objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
                 }
             }
         }
@@ -969,13 +948,14 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     public void addInner(SchedulableTask task) {
         int index = executionContext.addTask(task);
 
+        final Access[] accesses;
         if (task instanceof CompilableTask compilableTask) {
             checkForMemorySegmentAsTaskParameter(compilableTask);
             // How the kernel reads and writes its parameters, from TC (KernelAccess).
-            this.accesses = KernelAccess.of(compilableTask.getMethod(), compilableTask.meta().getArgumentsAccess().length);
+            accesses = KernelAccess.of(compilableTask.getMethod(), compilableTask.meta().getArgumentsAccess().length);
         } else {
             // Pre-built and library tasks carry explicit accesses
-            this.accesses = task.getArgumentsAccess();
+            accesses = task.getArgumentsAccess();
         }
 
         // Prepare Initial Graph before the TornadoVM bytecode generation
@@ -1079,10 +1059,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return tornadoVM;
     }
 
-    private boolean compareDevices(Set<TornadoXPUDevice> lastDevices, TornadoXPUDevice device2) {
-        return lastDevices.contains(device2);
-    }
-
     @Override
     public boolean isLastDeviceListEmpty() {
         return executionContext.getLastDevices().isEmpty();
@@ -1099,40 +1075,15 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      * @return {@link CompileInfo}
      */
     private CompileInfo extractCompileInfo() {
-        if (bytecodeBuilder == null && isLastDeviceListEmpty()) {
+        if (isLastDeviceListEmpty()) {
             return COMPILE_ONLY;
         }
 
-        if (bytecodeBuilder != null && !isLastDeviceListEmpty() && !(compareDevices(executionContext.getLastDevices(), meta().getXPUDevice()))) {
-            return COMPILE_AND_UPDATE;
-        }
-
-        if (updateData && (gridScheduler == null || !hasWorkerGridForAllTasks())) {
-            return COMPILE_ONLY;
-        }
-
-        if (!compareDevices(executionContext.getLastDevices(), meta().getXPUDevice())) {
+        if (!executionContext.getLastDevices().contains(meta().getXPUDevice())) {
             return COMPILE_AND_UPDATE;
         }
 
         return NOT_COMPILE_UPDATE;
-    }
-
-    /*
-     * TornadoVM should not recompile if there is a worker grid for each task.
-     * Otherwise, there is a combination of the
-     *
-     * @Parallel API and the Grid Task. The @Parallel task might need the loop bound
-     * updated. TODO This check will no longer be needed once we pass the loop
-     * bounds via the call wrapper instead of constant folding.
-     */
-    private boolean hasWorkerGridForAllTasks() {
-        for (TaskPackage taskPackage : taskPackages) {
-            if (!gridScheduler.contains(taskGraphName, taskPackage.getId())) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private boolean compileComputeGraphToTornadoVMBytecode() {
@@ -1157,11 +1108,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
          */
         vm.setGridScheduler(gridScheduler);
 
-        if (updateData) {
-            executionContext.newCallWrapper(true);
-        } else {
-            executionContext.newCallWrapper(compileInfo.updateDevice);
-        }
+        executionContext.newCallWrapper(compileInfo.updateDevice);
         return compileInfo.compile;
     }
 
@@ -2099,7 +2046,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void cleanUp() {
-        updateData = false;
         isFinished = true;
     }
 
@@ -2641,8 +2587,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void withMemoryLimit(String memoryLimit) {
-        this.memoryLimitSizeBytes = parseSizeToBytes(memoryLimit);
-        executionContext.setExecutionPlanMemoryLimit(this.memoryLimitSizeBytes);
+        executionContext.setExecutionPlanMemoryLimit(parseSizeToBytes(memoryLimit));
     }
 
     @Override
