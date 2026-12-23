@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -1072,5 +1073,97 @@ public class TestAtomics extends TornadoTestBase {
 
         atomic19(context, dataTornadoVM, outputJava);
         assertArrayEquals(outputJava.toHeapArray(), output.toHeapArray());
+    }
+
+    private static void countThreads(KernelContext context, AtomicInteger counter, IntArray output) {
+        output.set(context.globalIdx, counter.incrementAndGet());
+    }
+
+    /** Plans that run at the same time on one device do not see each other's atomics. */
+    @Test
+    public void testAtomicsOfConcurrentPlans() throws InterruptedException {
+        final int size = 1024;
+        final int executions = 200;
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread[] threads = new Thread[2];
+        for (int t = 0; t < threads.length; t++) {
+            final int initialValue = 10_000 * (t + 1);
+            final String name = "atomicsOfPlan" + t;
+            threads[t] = new Thread(() -> {
+                AtomicInteger counter = new AtomicInteger();
+                IntArray output = new IntArray(size);
+                TaskGraph taskGraph = new TaskGraph(name) //
+                        .transferToDevice(DataTransferMode.EVERY_EXECUTION, counter) //
+                        .task("t0", TestAtomics::countThreads, new KernelContext(), counter, output) //
+                        .transferToHost(DataTransferMode.EVERY_EXECUTION, output, counter);
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.withGridScheduler(new GridScheduler(name + ".t0", new WorkerGrid1D(size)));
+                    for (int i = 0; i < executions; i++) {
+                        counter.set(initialValue);
+                        plan.execute();
+                        assertEquals(initialValue + size, counter.get(), name + ", execution " + i);
+                    }
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                }
+            });
+        }
+        for (Thread thread : threads) {
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    /** Two plans made from one task-graph, which therefore share its compiled task and its kernel arguments. */
+    @Test
+    public void testAtomicsOfTwoPlansOfOneTaskGraph() throws TornadoExecutionPlanException {
+        final int size = 1024;
+        AtomicInteger counter = new AtomicInteger();
+        IntArray output = new IntArray(size);
+        ImmutableTaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, counter) //
+                .task("t0", TestAtomics::countThreads, new KernelContext(), counter, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output, counter) //
+                .snapshot();
+        GridScheduler gridScheduler = new GridScheduler("s0.t0", new WorkerGrid1D(size));
+        try (TornadoExecutionPlan first = new TornadoExecutionPlan(taskGraph); TornadoExecutionPlan second = new TornadoExecutionPlan(taskGraph)) {
+            first.withGridScheduler(gridScheduler);
+            second.withGridScheduler(gridScheduler);
+            for (int i = 1; i < 4; i++) {
+                counter.set(1000 * i);
+                first.execute();
+                assertEquals(1000 * i + size, counter.get());
+                counter.set(50_000 * i);
+                second.execute();
+                assertEquals(50_000 * i + size, counter.get());
+            }
+        }
+    }
+
+    /** The memory for atomics must exist before the capture of a CUDA graph starts. */
+    @Test
+    public void testAtomicsInCUDAGraph() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.OPENCL);
+        assertNotBackend(TornadoVMBackendType.METAL);
+        final int size = 1024;
+        AtomicInteger counter = new AtomicInteger();
+        IntArray output = new IntArray(size);
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, counter) //
+                .task("t0", TestAtomics::countThreads, new KernelContext(), counter, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("s0.t0", new WorkerGrid1D(size))).withCUDAGraph();
+            for (int i = 0; i < 3; i++) {
+                output.init(0);
+                plan.execute();
+                assertEquals(size, IntStream.range(0, size).map(output::get).max().getAsInt());
+            }
+        }
     }
 }

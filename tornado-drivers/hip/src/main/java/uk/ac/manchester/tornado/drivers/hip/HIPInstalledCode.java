@@ -176,7 +176,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
     public int submitWithEvents(long executionPlanId, HIPKernelStackFrame frame, XPUBuffer atomicSpace, TaskDataContext meta, int[] events, long batchThreads) {
         guarantee(kernel != null, "kernel is null");
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         int[] waitEvents = writeFrame(executionPlanId, frame, meta, events);
 
         if (meta == null) {
@@ -216,7 +216,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
             throw new TornadoRuntimeException("[ERROR] Generated Kernel is NULL. \nPlease report this issue to https://github.com/beehive-lab/TornadoVM");
         }
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         if (!deviceContext.deferKernelContextWriteIfCapturing(executionPlanId, frame)) {
             int written = frame.enqueueWrite(executionPlanId);
             if (written != -1) {
@@ -255,7 +255,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 
-    private void setKernelArgs(HIPKernelStackFrame frame, TaskDataContext meta) {
+    private void setKernelArgs(long executionPlanId, HIPKernelStackFrame frame, TaskDataContext meta) {
         frame.setDeviceLaunchInfo(meta != null && meta.isThreadInfoEnabled());
         int index = 0;
         setAddressArg(index++, frame.toBuffer());
@@ -284,7 +284,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
             kernel.setArgUnused(index++);
         }
 
-        setAddressArg(index++, frame.toAtomicAddress());
+        setAddressArg(index++, frame.toAtomicAddress(executionPlanId));
 
         // The KernelContext exists only on the Java side: HIP C++ kernels read thread ids directly.
         for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
