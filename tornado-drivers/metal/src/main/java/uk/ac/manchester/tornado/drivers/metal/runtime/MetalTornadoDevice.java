@@ -768,6 +768,21 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     }
 
     /**
+     * The same queue for a library that only encodes work on it: the open batch is committed without
+     * waiting.
+     */
+    @Override
+    public long getNativeStreamForEncoding(long executionPlanId) {
+        return getDeviceContext().getNativeStreamForEncoding(executionPlanId);
+    }
+
+    /** Makes later host reads and {@code finish} wait for the work a library committed on the queue. */
+    @Override
+    public void nativeWorkEncoded(long executionPlanId) {
+        getDeviceContext().nativeWorkEncoded(executionPlanId);
+    }
+
+    /**
      * The MTLDevice that owns {@link #getNativeStream(long)}.
      */
     @Override

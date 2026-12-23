@@ -82,6 +82,17 @@ public interface TornadoLibraryProvider {
     }
 
     /**
+     * Whether {@link #dispatch} only encodes work on the device's native stream for this task, and never
+     * uses its arrays on the host. The interpreter then does not wait for the kernels that still use
+     * them, and {@link LibraryInvocation#getDevicePointer} is 0 for every argument: the provider binds
+     * {@link LibraryInvocation#getNativeBuffer} and {@link LibraryInvocation#getNativeOffset}, on
+     * {@link TornadoNativeStreamSupport#getNativeStreamForEncoding}. Default: false.
+     */
+    default boolean encodesOnStream(uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor descriptor) {
+        return false;
+    }
+
+    /**
      * Executes the given library function. Arguments are provided resolved to
      * device pointers via the {@link LibraryInvocation}.
      */
