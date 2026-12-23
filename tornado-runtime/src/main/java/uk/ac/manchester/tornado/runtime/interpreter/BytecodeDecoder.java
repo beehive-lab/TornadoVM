@@ -77,7 +77,7 @@ final class BytecodeDecoder {
             final Instruction instruction = switch (TornadoVMBytecodes.fromValue(op)) {
                 case ALLOC -> {
                     final long batchSize = code.getLong();
-                    final int[] objects = new int[code.getInt()];
+                    final var objects = new int[code.getInt()];
                     for (int i = 0; i < objects.length; i++) {
                         objects[i] = code.getInt();
                     }
@@ -100,7 +100,7 @@ final class BytecodeDecoder {
                 }
                 case CUDA_GRAPH_END_CAPTURE -> {
                     final int graphId = code.getInt();
-                    final Integer begin = openCaptures.remove(graphId);
+                    final var begin = openCaptures.remove(graphId);
                     if (begin == null) {
                         throw malformed("CUDA_GRAPH_END_CAPTURE of graph %d without a matching CUDA_GRAPH_BEGIN_CAPTURE".formatted(graphId), offset, where);
                     }
@@ -132,8 +132,8 @@ final class BytecodeDecoder {
         final int slot = code.getInt();
         final long offset = code.getLong();
         final long batchThreads = code.getLong();
-        final int[] arguments = new int[argumentCount];
-        final boolean[] references = new boolean[argumentCount];
+        final var arguments = new int[argumentCount];
+        final var references = new boolean[argumentCount];
         for (int i = 0; i < argumentCount; i++) {
             final int argumentOffset = code.position();
             final byte kind = code.get();

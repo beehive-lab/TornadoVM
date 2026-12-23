@@ -119,7 +119,7 @@ public final class HipsparseLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        HipsparseContext context = (HipsparseContext) invocation.getContext();
+        var context = (HipsparseContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -138,7 +138,7 @@ public final class HipsparseLibraryProvider implements TornadoLibraryProvider {
 
     /** The cached descriptors of an SpMV or SpMM operand set, created on first use (see {@link HipsparseNativeLib#spmvDescriptors}). */
     private static long[] descriptors(HipsparseContext context, String key, java.util.function.Supplier<long[]> create) {
-        long[] descriptors = context.descriptors.get(key);
+        var descriptors = context.descriptors.get(key);
         if (descriptors == null) {
             descriptors = create.get();
             if (descriptors == null) {
@@ -161,7 +161,7 @@ public final class HipsparseLibraryProvider implements TornadoLibraryProvider {
         long dX = invocation.getDevicePointer(7);
         float beta = (float) invocation.getArg(8);
         long dY = invocation.getDevicePointer(9);
-        long[] d = descriptors(context, "spmv:" + rows + ":" + cols + ":" + nnz + ":" + dRow + ":" + dCol + ":" + dVal + ":" + dX + ":" + dY,
+        var d = descriptors(context, "spmv:" + rows + ":" + cols + ":" + nnz + ":" + dRow + ":" + dCol + ":" + dVal + ":" + dX + ":" + dY,
                 () -> HipsparseNativeLib.spmvDescriptors(rows, cols, nnz, dRow, dCol, dVal, dX, dY));
         long needed = HipsparseNativeLib.spmvBufferSize(context.handle, d, alpha, beta);
         if (needed < 0) {
@@ -185,7 +185,7 @@ public final class HipsparseLibraryProvider implements TornadoLibraryProvider {
         long dB = invocation.getDevicePointer(8);
         float beta = (float) invocation.getArg(9);
         long dC = invocation.getDevicePointer(10);
-        long[] d = descriptors(context, "spmm:" + rows + ":" + k + ":" + n + ":" + nnz + ":" + dRow + ":" + dCol + ":" + dVal + ":" + dB + ":" + dC,
+        var d = descriptors(context, "spmm:" + rows + ":" + k + ":" + n + ":" + nnz + ":" + dRow + ":" + dCol + ":" + dVal + ":" + dB + ":" + dC,
                 () -> HipsparseNativeLib.spmmDescriptors(rows, k, n, nnz, dRow, dCol, dVal, dB, dC));
         long needed = HipsparseNativeLib.spmmBufferSize(context.handle, d, alpha, beta);
         if (needed < 0) {
@@ -197,7 +197,7 @@ public final class HipsparseLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        HipsparseContext hipsparseContext = (HipsparseContext) context;
+        var hipsparseContext = (HipsparseContext) context;
         hipsparseContext.descriptors.forEach((key, d) -> HipsparseNativeLib.destroyDescriptors(d, key.startsWith("spmm:")));
         hipsparseContext.descriptors.clear();
         if (hipsparseContext.workspacePtr != 0) {

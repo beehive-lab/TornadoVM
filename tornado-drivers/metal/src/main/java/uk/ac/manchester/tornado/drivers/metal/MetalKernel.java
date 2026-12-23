@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalKernelInfo;
 import uk.ac.manchester.tornado.drivers.metal.exceptions.MetalException;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
@@ -83,7 +84,7 @@ public class MetalKernel {
         try {
             metalSetKernelArg(metalKernelID, index, buffer.position(), buffer.array());
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -91,7 +92,7 @@ public class MetalKernel {
         try {
             metalSetKernelArgRef(metalKernelID, index, devicePtr);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -103,7 +104,7 @@ public class MetalKernel {
         try {
             metalSetKernelArg(metalKernelID, index, 8, null);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -119,7 +120,7 @@ public class MetalKernel {
         try {
             metalSetKernelArg(metalKernelID, index, size, null);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set local memory argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -127,7 +128,7 @@ public class MetalKernel {
         try {
             metalReleaseKernel(metalKernelID);
         } catch (MetalException e) {
-            e.printStackTrace();
+            logger.warn("Cannot release kernel: %s", e.getMessage());
         }
     }
 
@@ -142,7 +143,7 @@ public class MetalKernel {
             metalGetKernelInfo(metalKernelID, MetalKernelInfo.METAL_KERNEL_FUNCTION_NAME.getValue(), buffer.array());
             kernelName = new String(buffer.array(), StandardCharsets.US_ASCII);
         } catch (MetalException e) {
-            e.printStackTrace();
+            logger.warn("Cannot query the name of a kernel: %s", e.getMessage());
         }
     }
 

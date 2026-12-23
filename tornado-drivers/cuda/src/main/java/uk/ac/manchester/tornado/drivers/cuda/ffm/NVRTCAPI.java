@@ -160,8 +160,8 @@ public final class NVRTCAPI {
 
         // Tried one at a time rather than in a single call so the winning candidate can be
         // recorded; see loadedLibrary().
-        for (String candidate : candidates) {
-            SymbolLookup lookup = FFMSupport.loadLibrary(candidate);
+        for (var candidate : candidates) {
+            var lookup = FFMSupport.loadLibrary(candidate);
             if (lookup != null) {
                 loadedLibrary = candidate;
                 return lookup;
@@ -187,17 +187,17 @@ public final class NVRTCAPI {
      * sorting earlier in a directory listing.
      */
     private static List<String> toolkitNvrtcFiles() {
-        List<String> named = environmentRoots();
+        var named = environmentRoots();
         List<File> fromNamedRoots = new ArrayList<>();
         List<File> fromDiscoveredRoots = new ArrayList<>();
-        for (String root : toolkitRoots()) {
+        for (var root : toolkitRoots()) {
             List<File> bucket = named.contains(root) ? fromNamedRoots : fromDiscoveredRoots;
-            for (String libDir : LIB_DIRS) {
-                File[] files = new File(root, libDir).listFiles();
+            for (var libDir : LIB_DIRS) {
+                var files = new File(root, libDir).listFiles();
                 if (files == null) {
                     continue;
                 }
-                for (File file : files) {
+                for (var file : files) {
                     if (isNvrtcLibrary(file.getName())) {
                         bucket.add(file);
                     }
@@ -205,10 +205,10 @@ public final class NVRTCAPI {
             }
         }
         List<String> ordered = new ArrayList<>();
-        for (List<File> bucket : List.of(fromNamedRoots, fromDiscoveredRoots)) {
+        for (var bucket : List.of(fromNamedRoots, fromDiscoveredRoots)) {
             bucket.sort(Comparator.comparingInt(NVRTCAPI::nvrtcFileVersionKey).reversed());
-            for (File file : bucket) {
-                String path = file.getAbsolutePath();
+            for (var file : bucket) {
+                var path = file.getAbsolutePath();
                 if (!ordered.contains(path)) {
                     ordered.add(path);
                 }
@@ -238,7 +238,7 @@ public final class NVRTCAPI {
             }
         }
         if (key < 0) {
-            for (File directory = file.getParentFile(); directory != null; directory = directory.getParentFile()) {
+            for (var directory = file.getParentFile(); directory != null; directory = directory.getParentFile()) {
                 int fromDirectory = cudaVersionKey(directory);
                 if (fromDirectory >= 0) {
                     return fromDirectory;
@@ -251,7 +251,7 @@ public final class NVRTCAPI {
     /** Version encoded in an NVRTC library filename, or {@code -1} when it carries none. */
     private static int sonameVersionKey(String name) {
         if (name.startsWith(LIBNVRTC_SO_PREFIX)) {
-            String[] parts = name.substring(LIBNVRTC_SO_PREFIX.length()).split("\\.");
+            var parts = name.substring(LIBNVRTC_SO_PREFIX.length()).split("\\.");
             try {
                 int major = Integer.parseInt(parts[0]);
                 int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
@@ -282,7 +282,7 @@ public final class NVRTCAPI {
      */
     public static List<String> toolkitRoots() {
         List<String> roots = new ArrayList<>(environmentRoots());
-        for (String root : localCudaRoots()) {
+        for (var root : localCudaRoots()) {
             if (!roots.contains(root)) {
                 roots.add(root);
             }
@@ -296,16 +296,16 @@ public final class NVRTCAPI {
         // one where CUDA_PATH was never exported to this process, would otherwise find none of
         // them. Every version under the standard install root is offered here, newest first, so
         // NVRTC is still found without requiring any environment variable to be set.
-        String programFiles = System.getenv("ProgramFiles");
-        File cudaRoot = new File(programFiles != null ? programFiles : "C:\\Program Files", "NVIDIA GPU Computing Toolkit" + File.separator + "CUDA");
-        File[] versions = cudaRoot.listFiles(File::isDirectory);
+        var programFiles = System.getenv("ProgramFiles");
+        var cudaRoot = new File(programFiles != null ? programFiles : "C:\\Program Files", "NVIDIA GPU Computing Toolkit" + File.separator + "CUDA");
+        var versions = cudaRoot.listFiles(File::isDirectory);
         if (versions != null) {
             // Lexicographic order on the directory name would rank "v9.0" above "v13.2" (a
             // character comparison sees '9' > '1'), so a stray old toolkit could shadow a newer
             // one; compare the parsed major/minor numerically instead.
             Arrays.sort(versions, Comparator.comparingInt(NVRTCAPI::cudaVersionKey).reversed());
-            for (File version : versions) {
-                String path = version.getAbsolutePath();
+            for (var version : versions) {
+                var path = version.getAbsolutePath();
                 if (!roots.contains(path)) {
                     roots.add(path);
                 }
@@ -317,8 +317,8 @@ public final class NVRTCAPI {
     /** Toolkit roots the environment names, in the order the variables are consulted. */
     private static List<String> environmentRoots() {
         List<String> roots = new ArrayList<>();
-        for (String var : new String[] { "CUDA_PATH", "CUDA_HOME", "CUDA_ROOT" }) {
-            String value = System.getenv(var);
+        for (var var : new String[] { "CUDA_PATH", "CUDA_HOME", "CUDA_ROOT" }) {
+            var value = System.getenv(var);
             if (value != null && !value.isEmpty() && !roots.contains(value)) {
                 roots.add(value);
             }
@@ -337,7 +337,7 @@ public final class NVRTCAPI {
      * name first.
      */
     private static List<String> localCudaRoots() {
-        File[] entries = new File("/usr/local").listFiles(f -> f.isDirectory() && (f.getName().equals("cuda") || f.getName().startsWith("cuda-")));
+        var entries = new File("/usr/local").listFiles(f -> f.isDirectory() && (f.getName().equals("cuda") || f.getName().startsWith("cuda-")));
         if (entries == null) {
             // No /usr/local/cuda* at all; still offer the conventional path in case it appears as
             // something this filter cannot see (a symlink to an unreadable directory, say).
@@ -345,7 +345,7 @@ public final class NVRTCAPI {
         }
         Arrays.sort(entries, Comparator.comparingInt(NVRTCAPI::localCudaVersionKey).reversed());
         List<String> roots = new ArrayList<>();
-        for (File entry : entries) {
+        for (var entry : entries) {
             roots.add(entry.getAbsolutePath());
         }
         return roots;
@@ -375,13 +375,13 @@ public final class NVRTCAPI {
      * masquerade as the newest toolkit.
      */
     private static int cudaVersionKey(File versionDir) {
-        String name = versionDir.getName();
+        var name = versionDir.getName();
         if (name.startsWith("cuda-")) {
             name = name.substring("cuda-".length());
         } else if (!name.isEmpty() && (name.charAt(0) == 'v' || name.charAt(0) == 'V')) {
             name = name.substring(1);
         }
-        String[] parts = name.split("\\.", 2);
+        var parts = name.split("\\.", 2);
         try {
             int major = Integer.parseInt(parts[0]);
             int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
@@ -416,8 +416,8 @@ public final class NVRTCAPI {
 
     public static String nvrtcGetErrorString(int result) {
         try {
-            MemorySegment text = (MemorySegment) NVRTC_GET_ERROR_STRING.invokeExact(result);
-            String value = FFMSupport.readCString(text);
+            var text = (MemorySegment) NVRTC_GET_ERROR_STRING.invokeExact(result);
+            var value = FFMSupport.readCString(text);
             return value == null ? Integer.toString(result) : value;
         } catch (Throwable t) {
             throw rethrow(t);

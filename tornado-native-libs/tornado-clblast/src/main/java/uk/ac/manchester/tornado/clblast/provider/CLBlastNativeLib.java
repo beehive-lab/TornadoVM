@@ -46,7 +46,7 @@ final class CLBlastNativeLib {
     private final Map<String, MethodHandle> functions = new HashMap<>();
 
     static CLBlastNativeLib load() {
-        SymbolLookup lookup = FFMSupport.loadBundledLibrary("libclblast.so.1", "libclblast.so", "clblast.dll", "CLBlast.dll", "libclblast.dylib");
+        var lookup = FFMSupport.loadBundledLibrary("libclblast.so.1", "libclblast.so", "clblast.dll", "CLBlast.dll", "libclblast.dylib");
         return lookup == null ? null : new CLBlastNativeLib(lookup);
     }
 
@@ -77,14 +77,14 @@ final class CLBlastNativeLib {
     }
 
     private void bind(SymbolLookup lookup, String name, FunctionDescriptor descriptor) {
-        MethodHandle function = FFMSupport.downcall(lookup, descriptor, name);
+        var function = FFMSupport.downcall(lookup, descriptor, name);
         if (function != null) {
             functions.put(name, function);
         }
     }
 
     void dispatch(String name, LibraryInvocation invocation, long queueHandle) {
-        MethodHandle function = functions.get(name);
+        var function = functions.get(name);
         if (function == null) {
             throw new TornadoRuntimeException("CLBlast function unavailable or unsupported: " + name);
         }
@@ -95,8 +95,8 @@ final class CLBlastNativeLib {
         int elementBytes = fp64 ? Double.BYTES : Float.BYTES;
         // The queue pointer is host-side input only; CLBlast consumes it during the call.
         // Passing a null event avoids creating an event that the provider would have to release.
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment queue = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var queue = FFMSupport.allocatePointer(arena);
             queue.set(C_POINTER, 0, MemorySegment.ofAddress(queueHandle));
             int status = switch (name) {
                 case "CLBlastSgemm", "CLBlastDgemm" -> gemm(function, invocation, queue, fp64, elementBytes);

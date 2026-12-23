@@ -19,11 +19,12 @@ package uk.ac.manchester.tornado.api.exceptions;
 
 import java.util.ArrayList;
 
-public class TornadoInternalError extends Error {
+public class TornadoInternalError extends Error implements TornadoError {
 
     private static final long serialVersionUID = 6639694094043791236L;
 
     private final ArrayList<String> context = new ArrayList<>();
+    private String errorCode = TornadoErrorCode.INTERNAL_ERROR.code();
 
     public static RuntimeException unimplemented() {
         throw new TornadoInternalError("unimplemented");
@@ -80,4 +81,15 @@ public class TornadoInternalError extends Error {
         return addContext(String.format("%s: %s", name, obj));
     }
 
+    /** An error that carries the {@code TC-E} code of a compiler diagnostic; {@code msg} is not a format. */
+    public static TornadoInternalError withErrorCode(String errorCode, String msg) {
+        TornadoInternalError error = new TornadoInternalError("%s", msg);
+        error.errorCode = errorCode;
+        return error;
+    }
+
+    @Override
+    public String getErrorCode() {
+        return errorCode;
+    }
 }

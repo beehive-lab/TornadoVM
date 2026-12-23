@@ -26,8 +26,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.options.HipFlags;
-import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
-import uk.ac.manchester.tornado.drivers.hip.enums.HIPPlatformInfo;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPHandles;
@@ -36,79 +34,19 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 public class HIPPlatform implements TornadoPlatformInterface {
 
     private final int index;
-    private final long oclPlatformPtr;
     private final List<HIPTargetDevice> devices;
 
-    private enum Vendor {
-        CODEPLAY("Codeplay"), //
-        INTEL("Intel"), //
-        AMD("AMD"), //
-        MESA("Mesa/X.org");
-
-        final String vendorName;
-
-        Vendor(String vendorName) {
-            this.vendorName = vendorName;
-        }
-
-        String getVendorName() {
-            return vendorName;
-        }
-    }
-
-    public HIPPlatform(int index, long platformPointers) {
+    public HIPPlatform(int index) {
         this.index = index;
-        this.oclPlatformPtr = platformPointers;
         this.devices = new ArrayList<>();
 
-        final int deviceCount;
-
-        if (isVendor(Vendor.MESA)) {
-            deviceCount = clGetDeviceCount(platformPointers, HIPDeviceType.CL_DEVICE_TYPE_GPU.getValue());
-        } else {
-            deviceCount = clGetDeviceCount(platformPointers, HIPDeviceType.CL_DEVICE_TYPE_ALL.getValue());
-        }
-
-        final long[] ids = new long[deviceCount];
-        if (isVendor(Vendor.MESA)) {
-            clGetDeviceIDs(platformPointers, HIPDeviceType.CL_DEVICE_TYPE_GPU.getValue(), ids);
-        } else {
-            clGetDeviceIDs(platformPointers, HIPDeviceType.CL_DEVICE_TYPE_ALL.getValue(), ids);
-        }
+        final long[] ids = registerDevices();
         for (int i = 0; i < ids.length; i++) {
             devices.add(new HIPDevice(i, ids[i]));
         }
-
     }
 
-    private boolean isVendor(Vendor vendor) {
-        return this.getVendor().toLowerCase().startsWith(vendor.getVendorName().toLowerCase());
-    }
-
-    /**
-     * HIP platform strings. The version string must be of the form
-     * {@code "<vendor> <major>.<minor>"} because {@link #getVersion()} parses {@code split(" ")[1]}.
-     */
-    String clGetPlatformInfo(long id, int info) {
-        if (info == HIPPlatformInfo.CL_PLATFORM_PROFILE.getValue()) {
-            return "FULL_PROFILE";
-        } else if (info == HIPPlatformInfo.CL_PLATFORM_VERSION.getValue()) {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment version = FFMSupport.allocateInt(arena);
-                HIPDriverAPI.hipDriverGetVersion(version);
-                // HIP_VERSION encoding: major * 10000000 + minor * 100000 + patch.
-                int driverVersion = version.get(FFMSupport.C_INT, 0);
-                return "HIP " + (driverVersion / 10000000) + "." + ((driverVersion / 100000) % 100);
-            }
-        } else if (info == HIPPlatformInfo.CL_PLATFORM_NAME.getValue()) {
-            return "AMD HIP";
-        } else if (info == HIPPlatformInfo.CL_PLATFORM_VENDOR.getValue()) {
-            return "Advanced Micro Devices, Inc.";
-        }
-        return "";
-    }
-
-    int clGetDeviceCount(long id, long type) {
+    private static int deviceCount() {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = FFMSupport.allocateInt(arena);
             if (HIPDriverAPI.hipGetDeviceCount(count) != HIPDriverAPI.HIP_SUCCESS) {
@@ -119,19 +57,18 @@ public class HIPPlatform implements TornadoPlatformInterface {
     }
 
     /** Boxes each {@code hipDevice_t} behind a handle the Java layer addresses it by. */
-    int clGetDeviceIDs(long id, long type, long[] devices) {
-        int available = clGetDeviceCount(id, type);
-        int count = Math.min(available, devices.length);
+    private static long[] registerDevices() {
+        final long[] ids = new long[deviceCount()];
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment device = FFMSupport.allocateInt(arena);
-            for (int i = 0; i < count; i++) {
+            for (int i = 0; i < ids.length; i++) {
                 // Device enumeration must degrade to "no devices" rather than abort discovery, so a
                 // failing query leaves the ordinal's hipDevice_t at its zero default rather than throwing.
                 HIPDriverAPI.hipDeviceGet(device, i);
-                devices[i] = HIPHandles.register(new HIPHandles.Device(device.get(FFMSupport.C_INT, 0), i));
+                ids[i] = HIPHandles.register(new HIPHandles.Device(device.get(FFMSupport.C_INT, 0), i));
             }
         }
-        return count;
+        return ids;
     }
 
     /**
@@ -183,25 +120,28 @@ public class HIPPlatform implements TornadoPlatformInterface {
     public void cleanup() {
     }
 
-    public String getProfile() {
-        return clGetPlatformInfo(oclPlatformPtr, HIPPlatformInfo.CL_PLATFORM_PROFILE.getValue());
+    /**
+     * @return {@code "HIP <major>.<minor>"}. Callers parse the number after the space.
+     */
+    @Override
+    public String getVersion() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment version = FFMSupport.allocateInt(arena);
+            HIPDriverAPI.hipDriverGetVersion(version);
+            // HIP_VERSION encoding: major * 10000000 + minor * 100000 + patch.
+            int driverVersion = version.get(FFMSupport.C_INT, 0);
+            return "HIP " + (driverVersion / 10000000) + "." + ((driverVersion / 100000) % 100);
+        }
     }
 
     @Override
-    public String getVersion() {
-        return clGetPlatformInfo(oclPlatformPtr, HIPPlatformInfo.CL_PLATFORM_VERSION.getValue());
-    }
-
     public String getName() {
-        return clGetPlatformInfo(oclPlatformPtr, HIPPlatformInfo.CL_PLATFORM_NAME.getValue());
+        return "AMD HIP";
     }
 
+    @Override
     public String getVendor() {
-        return clGetPlatformInfo(oclPlatformPtr, HIPPlatformInfo.CL_PLATFORM_VENDOR.getValue());
-    }
-
-    public String getExtensions() {
-        return clGetPlatformInfo(oclPlatformPtr, HIPPlatformInfo.CL_PLATFORM_EXTENSIONS.getValue());
+        return "Advanced Micro Devices, Inc.";
     }
 
     @Override

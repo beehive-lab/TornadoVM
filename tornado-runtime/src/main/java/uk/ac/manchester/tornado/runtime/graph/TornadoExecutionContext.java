@@ -602,7 +602,7 @@ public class TornadoExecutionContext {
         if (device instanceof TornadoXPUDevice) {
             tornadoDevice = (TornadoXPUDevice) device;
         } else {
-            throw new RuntimeException("Device " + device.getClass() + " not supported yet");
+            throw new TornadoRuntimeException("Device " + device.getClass() + " not supported yet");
         }
         return getTask(id) == null ? null : tornadoDevice;
     }

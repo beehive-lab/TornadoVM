@@ -32,6 +32,7 @@ import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo;
@@ -176,7 +177,7 @@ public class HIPEvent implements Event {
         try {
             clWaitForEvents(new long[] { oclEventID });
         } catch (HIPException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -225,7 +226,7 @@ public class HIPEvent implements Event {
                 waitOnPassive();
                 break;
             case ERROR:
-                logger.fatal("error on event: %s", name);
+                throw new TornadoRuntimeException("The HIP driver reports an error for event " + name);
         }
     }
 
@@ -235,7 +236,7 @@ public class HIPEvent implements Event {
             internalBuffer[1] = oclEventID;
             clWaitForEvents(internalBuffer);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 

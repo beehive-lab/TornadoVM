@@ -86,7 +86,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     private Int2 loadFromArray(final IntArray array, int index) {
-        final Int2 result = new Int2();
+        final var result = new Int2();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         return result;
@@ -124,7 +124,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt2 vector = new VectorInt2(values);
+        var vector = new VectorInt2(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -142,7 +142,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
      * @return
      */
     public VectorInt2 duplicate() {
-        VectorInt2 vector = new VectorInt2(numElements);
+        var vector = new VectorInt2(numElements);
         vector.set(this);
         return vector;
     }
@@ -151,7 +151,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt2 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -159,7 +159,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int2 sum() {
-        Int2 result = new Int2();
+        var result = new Int2();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -167,7 +167,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int2 min() {
-        Int2 result = new Int2();
+        var result = new Int2();
         for (int i = 0; i < numElements; i++) {
             result = Int2.min(result, get(i));
         }
@@ -175,7 +175,7 @@ public final class VectorInt2 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int2 max() {
-        Int2 result = new Int2();
+        var result = new Int2();
         for (int i = 0; i < numElements; i++) {
             result = Int2.max(result, get(i));
         }

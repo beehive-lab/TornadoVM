@@ -37,7 +37,7 @@ public class MetalCommandQueueTable {
 
     public MetalCommandQueue get(MetalTargetDevice device, MetalContext context) {
         if (!deviceCommandMap.containsKey(device)) {
-            ThreadCommandQueueTable table = new ThreadCommandQueueTable();
+            var table = new ThreadCommandQueueTable();
             table.get(Thread.currentThread().threadId(), device, context);
             deviceCommandMap.put(device, table);
         }
@@ -75,7 +75,7 @@ public class MetalCommandQueueTable {
                 } catch (MetalException e) {
                     throw new TornadoRuntimeException(e);
                 }
-                MetalCommandQueue commandQueue = new MetalCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
+                var commandQueue = new MetalCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
                 commandQueueMap.put(threadId, commandQueue);
             }
             return commandQueueMap.get(threadId);
@@ -83,7 +83,7 @@ public class MetalCommandQueueTable {
 
         public void cleanup(long threadId) {
             if (commandQueueMap.containsKey(threadId)) {
-                MetalCommandQueue queue = commandQueueMap.remove(threadId);
+                var queue = commandQueueMap.remove(threadId);
                 queue.cleanup();
             }
         }

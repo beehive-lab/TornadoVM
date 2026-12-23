@@ -106,8 +106,8 @@ public class TornadoDeviceMap {
      *     Stream of devices that meet the criteria. Otherwise, an empty stream.
      */
     public Stream<TornadoDevice> getDevicesByName(String deviceName) {
-        TornadoDeviceMap deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
-        List<TornadoBackend> backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
+        var deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
+        var backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
         backend.getAllDevices() //
                 .stream() //
                 .anyMatch(device -> device //
@@ -118,8 +118,8 @@ public class TornadoDeviceMap {
 
         if (!backendFilter.isEmpty()) {
             Stream<TornadoDevice> deviceStream = null;
-            for (TornadoBackend backend : backendFilter) {
-                Stream<TornadoDevice> deviceStreamI = backend //
+            for (var backend : backendFilter) {
+                var deviceStreamI = backend //
                         .getAllDevices() //
                         .stream() //
                         .filter(device -> device //
@@ -151,16 +151,16 @@ public class TornadoDeviceMap {
      *     Stream of devices that meet the criteria. Otherwise, an empty stream.
      */
     public Stream<TornadoDevice> getDevicesByType(TornadoDeviceType deviceType) {
-        TornadoDeviceMap deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
-        List<TornadoBackend> backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
+        var deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
+        var backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
         backend.getAllDevices() //
                 .stream() //
                 .anyMatch(device -> device.getDeviceType() == deviceType));
 
         if (!backendFilter.isEmpty()) {
             Stream<TornadoDevice> deviceStream = null;
-            for (TornadoBackend backend : backendFilter) {
-                Stream<TornadoDevice> deviceStreamI = backend //
+            for (var backend : backendFilter) {
+                var deviceStreamI = backend //
                         .getAllDevices() //
                         .stream() //
                         .filter(device -> device.getDeviceType() == deviceType);

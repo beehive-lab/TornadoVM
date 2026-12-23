@@ -97,7 +97,7 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return A new {@link DoubleArray} instance, initialized with values of the on-heap double array.
      */
     private static DoubleArray createSegment(double[] values) {
-        DoubleArray array = new DoubleArray(values.length);
+        var array = new DoubleArray(values.length);
         // one bulk copy rather than a bounds-checked store per element
         MemorySegment.copy(values, 0, array.getSegment(), JAVA_DOUBLE, 0, values.length);
         return array;
@@ -135,7 +135,7 @@ public final class DoubleArray extends TornadoNativeArray {
     public static DoubleArray fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, DOUBLE_BYTES);
-        DoubleArray doubleArray = new DoubleArray(numElements);
+        var doubleArray = new DoubleArray(numElements);
         MemorySegment.copy(segment, 0, doubleArray.segment.getSegment(), 0, byteSize);
         return doubleArray;
     }
@@ -161,7 +161,7 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public static DoubleArray fromDoubleBuffer(DoubleBuffer buffer) {
         int numElements = buffer.remaining();
-        DoubleArray doubleArray = new DoubleArray(numElements);
+        var doubleArray = new DoubleArray(numElements);
         doubleArray.getSegment().copyFrom(MemorySegment.ofBuffer(buffer));
         return doubleArray;
     }
@@ -189,9 +189,9 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public static DoubleArray concat(DoubleArray... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(DoubleArray::getSizeLong).sum());
-        DoubleArray concatArray = new DoubleArray(newSize);
+        var concatArray = new DoubleArray(newSize);
         long currentPositionBytes = 0;
-        for (DoubleArray array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -204,7 +204,7 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return A new on-heap double array, initialized with the values stored in the {@link DoubleArray} instance.
      */
     public double[] toHeapArray() {
-        double[] outputArray = new double[getSize()];
+        var outputArray = new double[getSize()];
         // one bulk copy rather than a bounds-checked load per element
         MemorySegment.copy(getSegment(), JAVA_DOUBLE, 0, outputArray, 0, outputArray.length);
         return outputArray;
@@ -397,8 +397,8 @@ public final class DoubleArray extends TornadoNativeArray {
 
         long sliceOffsetInBytes = (long) offset * DOUBLE_BYTES;
         long sliceByteLength = (long) length * DOUBLE_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        DoubleArray slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 }

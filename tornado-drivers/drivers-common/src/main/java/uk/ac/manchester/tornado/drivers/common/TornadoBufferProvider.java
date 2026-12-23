@@ -20,12 +20,10 @@
  */
 package uk.ac.manchester.tornado.drivers.common;
 
-
 import java.util.ArrayList;
 import java.util.HashMap;
 
 import uk.ac.manchester.tornado.api.TornadoDeviceContext;
-import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
@@ -64,7 +62,7 @@ public abstract class TornadoBufferProvider {
 
     private HashMap<Access, ArrayList<BufferContainer>> initializeBufferHashMap() {
         HashMap<Access, ArrayList<BufferContainer>> bufferAccesses = new HashMap<>();
-        for (Access access : Access.values()) {
+        for (var access : Access.values()) {
             ArrayList<BufferContainer> bufferList = new ArrayList<>();
             bufferAccesses.put(access, bufferList);
         }
@@ -86,7 +84,7 @@ public abstract class TornadoBufferProvider {
     public boolean reuseBufferForBatchProcessing(long batchSize, Access access, int numberOfBuffersForAccessType) {
         boolean matchFound = false;
         if (!usedBuffers.get(access).isEmpty()) {
-            for (BufferContainer bufferContainer : usedBuffers.get(access)) {
+            for (var bufferContainer : usedBuffers.get(access)) {
                 if (usedBuffers.get(access).size() < numberOfBuffersForAccessType) {
                     return false;
                 }
@@ -107,7 +105,7 @@ public abstract class TornadoBufferProvider {
     private synchronized long allocate(long size, Access access) {
         long buffer = allocateBuffer(size, access);
         currentMemoryAvailable -= size;
-        BufferContainer bufferInfo = new BufferContainer(buffer, size, access);
+        var bufferInfo = new BufferContainer(buffer, size, access);
         usedBuffers.get(access).add(bufferInfo);
         logger.debug("Buffer %s has been allocated and included in the usedBuffers list with access: %s", bufferInfo, access);
         return bufferInfo.buffer;
@@ -117,7 +115,7 @@ public abstract class TornadoBufferProvider {
         // Attempts to free buffers of given size.
         long remainingSize = size;
         while (!freeBuffers.get(access).isEmpty() && remainingSize > 0) {
-            BufferContainer bufferInfo = freeBuffers.get(access).removeFirst();
+            var bufferInfo = freeBuffers.get(access).removeFirst();
             TornadoInternalError.guarantee(!usedBuffers.get(access).contains(bufferInfo), "This buffer should not be used");
             remainingSize -= bufferInfo.size;
             currentMemoryAvailable += bufferInfo.size;
@@ -129,7 +127,7 @@ public abstract class TornadoBufferProvider {
         // Attempts to free buffers of given size.
         long spaceDeallocated = 0;
         while (!freeBuffers.get(access).isEmpty()) {
-            BufferContainer bufferInfo = freeBuffers.get(access).removeFirst();
+            var bufferInfo = freeBuffers.get(access).removeFirst();
             TornadoInternalError.guarantee(!usedBuffers.get(access).contains(bufferInfo), "This buffer should not be used");
             currentMemoryAvailable += bufferInfo.size;
             spaceDeallocated += bufferInfo.size;
@@ -139,7 +137,7 @@ public abstract class TornadoBufferProvider {
     }
 
     private synchronized BufferContainer markBufferUsed(int freeBufferIndex, Access access) {
-        BufferContainer buffer = freeBuffers.get(access).get(freeBufferIndex);
+        var buffer = freeBuffers.get(access).get(freeBufferIndex);
         usedBuffers.get(access).add(buffer);
         freeBuffers.get(access).remove(buffer);
         return buffer;
@@ -159,7 +157,7 @@ public abstract class TornadoBufferProvider {
     private synchronized int bufferIndexOfAFreeSpace(long sizeInBytes, Access access) {
         int minBufferIndex = -1;
         for (int i = 0; i < freeBuffers.get(access).size(); i++) {
-            BufferContainer bufferInfo = freeBuffers.get(access).get(i);
+            var bufferInfo = freeBuffers.get(access).get(i);
             if (bufferInfo.size >= sizeInBytes && (minBufferIndex == -1 || bufferInfo.size < freeBuffers.get(access).get(minBufferIndex).size)) {
                 minBufferIndex = i;
             }
@@ -199,7 +197,7 @@ public abstract class TornadoBufferProvider {
     public synchronized long getOrAllocateBufferWithSize(long requestedBytes, Access access) {
         // A zero-length array still needs a buffer to pass to a kernel, and device APIs refuse empty allocations.
         long sizeInBytes = Math.max(requestedBytes, MIN_BUFFER_BYTES);
-        TornadoTargetDevice device = deviceContext.getDevice();
+        var device = deviceContext.getDevice();
         if (sizeInBytes <= currentMemoryAvailable && sizeInBytes < device.getDeviceMaxAllocationSize()) {
             // Allocate if there is enough device memory.
             return allocate(sizeInBytes, access);
@@ -232,7 +230,7 @@ public abstract class TornadoBufferProvider {
 
         if (foundIndex != -1) {
             // if found, we mark it as free by inserting it into the free list
-            BufferContainer removedBuffer = usedBuffers.get(access).remove(foundIndex);
+            var removedBuffer = usedBuffers.get(access).remove(foundIndex);
             freeBuffers.get(access).add(removedBuffer);
             logger.debug("Buffer %s has been released and included in the freeBuffers list for access: %s", removedBuffer, access);
         }

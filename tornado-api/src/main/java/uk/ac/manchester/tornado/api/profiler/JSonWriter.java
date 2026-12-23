@@ -18,11 +18,12 @@
 package uk.ac.manchester.tornado.api.profiler;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.util.EnumSet;
+
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 
 public class JSonWriter<T extends JSonWriter> {
     private StringBuilder sb;
@@ -266,14 +267,10 @@ public class JSonWriter<T extends JSonWriter> {
     }
 
     void write(File file) {
-        try {
-            OutputStreamWriter o = new OutputStreamWriter(new FileOutputStream(file));
+        try (OutputStreamWriter o = new OutputStreamWriter(new FileOutputStream(file))) {
             o.append(toString());
-            o.close();
-        } catch (FileNotFoundException e) {
-            e.printStackTrace();
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Cannot write the profiler output to " + file + ": " + e.getMessage(), e);
         }
     }
 }

@@ -85,7 +85,7 @@ public final class NVMLAPI {
         candidates.add("libnvidia-ml.so");
         candidates.add("nvml.dll");
         candidates.add("C:\\Windows\\System32\\nvml.dll");
-        String cudaPath = System.getenv("CUDA_PATH");
+        var cudaPath = System.getenv("CUDA_PATH");
         if (cudaPath != null && !cudaPath.isEmpty()) {
             candidates.add(new File(new File(cudaPath, "bin"), "nvml.dll").getAbsolutePath());
         }

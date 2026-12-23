@@ -1,9 +1,6 @@
 /*
- * This file is part of Tornado: A heterogeneous programming framework:
- * https://github.com/beehive-lab/tornadovm
- *
  * Copyright (c) 2026, APT Group, Department of Computer Science,
- * School of Engineering, The University of Manchester. All rights reserved.
+ * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,18 +15,20 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.metal.enums;
+package uk.ac.manchester.tornado.api.exceptions;
 
-public enum MetalContextInfo {
-    METAL_CONTEXT_REFERENCE_COUNT(0x1080), METAL_CONTEXT_DEVICES(0x1081), METAL_CONTEXT_PROPERTIES(0x1082), METAL_CONTEXT_NUM_DEVICES(0x1083);
+/**
+ * Where an error happened. A field is null where it is unknown or does not apply.
+ *
+ * @param device
+ *     the device, as TornadoVM prints it
+ * @param task
+ *     the task, as {@code graph.task}
+ * @param executionPlanId
+ *     the id of the execution plan
+ */
+public record TornadoErrorContext(String device, String task, Long executionPlanId) {
 
-    private final int value;
-
-    MetalContextInfo(final int v) {
-        value = v;
-    }
-
-    public int getValue() {
-        return value;
-    }
+    /** Nothing is known. */
+    public static final TornadoErrorContext UNKNOWN = new TornadoErrorContext(null, null, null);
 }
