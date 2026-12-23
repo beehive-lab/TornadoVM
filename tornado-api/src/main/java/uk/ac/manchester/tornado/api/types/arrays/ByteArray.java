@@ -99,7 +99,7 @@ public final class ByteArray extends TornadoNativeArray {
      * @return A new {@link ByteArray} instance, initialized with values of the on-heap byte array.
      */
     private static ByteArray createSegment(byte[] values) {
-        ByteArray array = new ByteArray(values.length);
+        var array = new ByteArray(values.length);
         // one bulk copy rather than a bounds-checked store per element
         MemorySegment.copy(values, 0, array.getSegment(), JAVA_BYTE, 0, values.length);
         return array;
@@ -137,7 +137,7 @@ public final class ByteArray extends TornadoNativeArray {
     public static ByteArray fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, BYTE_BYTES);
-        ByteArray byteArray = new ByteArray(numElements);
+        var byteArray = new ByteArray(numElements);
         MemorySegment.copy(segment, 0, byteArray.segment.getSegment(), 0, byteSize);
         return byteArray;
     }
@@ -163,7 +163,7 @@ public final class ByteArray extends TornadoNativeArray {
      */
     public static ByteArray fromByteBuffer(ByteBuffer buffer) {
         int numElements = buffer.remaining();
-        ByteArray byteArray = new ByteArray(numElements);
+        var byteArray = new ByteArray(numElements);
         byteArray.getSegment().copyFrom(MemorySegment.ofBuffer(buffer));
         return byteArray;
     }
@@ -191,9 +191,9 @@ public final class ByteArray extends TornadoNativeArray {
      */
     public static ByteArray concat(ByteArray... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(ByteArray::getSizeLong).sum());
-        ByteArray concatArray = new ByteArray(newSize);
+        var concatArray = new ByteArray(newSize);
         long currentPositionBytes = 0;
-        for (ByteArray array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -206,7 +206,7 @@ public final class ByteArray extends TornadoNativeArray {
      * @return A new on-heap byte array, initialized with the values stored in the {@link ByteArray} instance.
      */
     public byte[] toHeapArray() {
-        byte[] outputArray = new byte[getSize()];
+        var outputArray = new byte[getSize()];
         // one bulk copy rather than a bounds-checked load per element
         MemorySegment.copy(getSegment(), JAVA_BYTE, 0, outputArray, 0, outputArray.length);
         return outputArray;
@@ -569,8 +569,8 @@ public final class ByteArray extends TornadoNativeArray {
 
         long sliceOffsetInBytes = (long) offset * BYTE_BYTES;
         long sliceByteLength = (long) length * BYTE_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        ByteArray slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 }

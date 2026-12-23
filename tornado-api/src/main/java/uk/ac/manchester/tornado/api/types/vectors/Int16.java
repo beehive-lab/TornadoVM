@@ -73,7 +73,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
      * * Operations on Int16 vectors.
      */
     public static Int16 add(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -81,7 +81,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 add(Int16 a, int b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -89,7 +89,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 sub(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -97,7 +97,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 sub(Int16 a, int b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -105,7 +105,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 div(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -113,7 +113,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 div(Int16 a, int value) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -121,7 +121,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 mult(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -129,7 +129,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 mult(Int16 a, int value) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -137,7 +137,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 min(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -153,7 +153,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 max(Int16 a, Int16 b) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -169,7 +169,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int16 sqrt(Int16 a) {
-        final Int16 result = new Int16();
+        final var result = new Int16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             a.set(i, (int) TornadoMath.sqrt(a.get(i)));
         }
@@ -177,7 +177,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static int dot(Int16 a, Int16 b) {
-        final Int16 m = Int16.mult(a, b);
+        final var m = Int16.mult(a, b);
         return m.getS0() + m.getS1() + m.getS2() + m.getS3() //
                 + m.getS4() + m.getS5() + m.getS6() + m.getS7() //
                 + m.getS8() + m.getS9() + m.getS10() + m.getS11() //
@@ -344,7 +344,7 @@ public final class Int16 implements TornadoVectorsInterface<IntBuffer> {
      * @return {@link Int16}
      */
     public Int16 duplicate() {
-        Int16 vector = new Int16();
+        var vector = new Int16();
         vector.set(this);
         return vector;
     }

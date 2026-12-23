@@ -65,7 +65,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
      * * Operations on int8 vectors.
      */
     public static Int8 add(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -73,7 +73,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 add(Int8 a, int b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -81,7 +81,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 sub(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -89,7 +89,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 sub(Int8 a, int b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -97,7 +97,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 div(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -105,7 +105,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 div(Int8 a, int value) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -113,7 +113,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 mult(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -121,7 +121,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 mult(Int8 a, int value) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -129,7 +129,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 min(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -145,7 +145,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 max(Int8 a, Int8 b) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -161,7 +161,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static Int8 sqrt(Int8 a) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             a.set(i, (int) TornadoMath.sqrt(a.get(i)));
         }
@@ -169,7 +169,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
     }
 
     public static int dot(Int8 a, Int8 b) {
-        final Int8 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getS0() + m.getS1() + m.getS2() + m.getS3() + m.getS4() + m.getS5() + m.getS6() + m.getS7();
     }
 
@@ -277,7 +277,7 @@ public final class Int8 implements TornadoVectorsInterface<IntBuffer> {
      * @return {@link Int8}
      */
     public Int8 duplicate() {
-        Int8 vector = new Int8();
+        var vector = new Int8();
         vector.set(this);
         return vector;
     }

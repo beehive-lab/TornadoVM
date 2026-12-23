@@ -45,15 +45,15 @@ public final class OptionsDocTool {
 
     public static void main(String[] args) throws IOException {
         List<String> arguments = List.of(args);
-        OptionsRenderer renderer = new OptionsRenderer(OptionRegistry.catalog());
+        var renderer = new OptionsRenderer(OptionRegistry.catalog());
         if (arguments.isEmpty() || arguments.get(0).equals("--list")) {
             System.out.print(renderer.text(OptionResolver.global(), arguments.contains("--all")));
         } else if (arguments.size() == 2 && arguments.get(0).equals("--rst-update")) {
-            Path file = Path.of(arguments.get(1));
+            var file = Path.of(arguments.get(1));
             Files.writeString(file, withGeneratedSection(Files.readString(file), renderer.rst()));
         } else if (arguments.size() == 2 && arguments.get(0).equals("--rst-check")) {
-            Path file = Path.of(arguments.get(1));
-            String document = Files.readString(file);
+            var file = Path.of(arguments.get(1));
+            var document = Files.readString(file);
             if (!document.equals(withGeneratedSection(document, renderer.rst()))) {
                 System.err.println(file + " is out of date: run OptionsDocTool --rst-update " + file);
                 System.exit(1);

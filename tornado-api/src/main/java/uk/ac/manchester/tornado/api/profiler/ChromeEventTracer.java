@@ -90,7 +90,7 @@ public class ChromeEventTracer {
 
     public static <T> T trace(String tag, Builder<T> b) {
         long startNs = System.nanoTime();
-        T value = b.build();
+        var value = b.build();
         if (isEnabled()) {
             json.x(tag, "trace", startNs, System.nanoTime(), null);
         }
@@ -99,7 +99,7 @@ public class ChromeEventTracer {
 
     public static void opencltimes(int localId, long queuedNs, long submitNs, long startNs, long endNs, Map<String, ?> meta) {
         json.x("queued", null, queuedNs, endNs, meta == null ? null : () -> {
-            for (String k : meta.keySet()) {
+            for (var k : meta.keySet()) {
                 json.kv(k, (String) meta.get(k));
             }
         });

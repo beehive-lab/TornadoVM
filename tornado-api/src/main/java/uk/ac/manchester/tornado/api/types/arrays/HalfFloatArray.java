@@ -96,7 +96,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return A new {@link HalfFloatArray} instance, initialized with values of the on-heap {@link HalfFloat} array.
      */
     private static HalfFloatArray createSegment(HalfFloat[] values) {
-        HalfFloatArray array = new HalfFloatArray(values.length);
+        var array = new HalfFloatArray(values.length);
         for (int i = 0; i < values.length; i++) {
             array.set(i, values[i]);
         }
@@ -135,7 +135,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
     public static HalfFloatArray fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, HALF_FLOAT_BYTES);
-        HalfFloatArray halfFloatArray = new HalfFloatArray(numElements);
+        var halfFloatArray = new HalfFloatArray(numElements);
         MemorySegment.copy(segment, 0, halfFloatArray.segment.getSegment(), 0, byteSize);
         return halfFloatArray;
     }
@@ -175,9 +175,9 @@ public final class HalfFloatArray extends TornadoNativeArray {
      */
     public static HalfFloatArray concat(HalfFloatArray... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(HalfFloatArray::getSizeLong).sum());
-        HalfFloatArray concatArray = new HalfFloatArray(newSize);
+        var concatArray = new HalfFloatArray(newSize);
         long currentPositionBytes = 0;
-        for (HalfFloatArray array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -190,7 +190,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return A new on-heap {@link HalfFloat} array, initialized with the values stored in the {@link HalfFloatArray} instance.
      */
     public HalfFloat[] toHeapArray() {
-        HalfFloat[] outputArray = new HalfFloat[getSize()];
+        var outputArray = new HalfFloat[getSize()];
         for (int i = 0; i < getSize(); i++) {
             outputArray[i] = get(i);
         }
@@ -204,7 +204,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return A new on-heap short array, initialized with the values stored in the {@link HalfFloatArray} instance.
      */
     public short[] toShortArray() {
-        short[] outputArray = new short[getSize()];
+        var outputArray = new short[getSize()];
         for (int i = 0; i < getSize(); i++) {
             outputArray[i] = get(i).getHalfFloatValue();
         }
@@ -421,8 +421,8 @@ public final class HalfFloatArray extends TornadoNativeArray {
 
         long sliceOffsetInBytes = (long) offset * HALF_FLOAT_BYTES;
         long sliceByteLength = (long) length * HALF_FLOAT_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        HalfFloatArray slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 

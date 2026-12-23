@@ -88,14 +88,14 @@ public final class OptionRegistry {
         for (Option<?> option : options) {
             register(option.key(), option.key());
             optionsByKey.put(option.key(), option);
-            for (DeprecatedKey deprecated : option.deprecations()) {
+            for (var deprecated : option.deprecations()) {
                 register(deprecated.key(), option.key());
                 optionsByKey.put(deprecated.key(), option);
                 deprecatedByKey.put(deprecated.key(), deprecated);
             }
         }
         for (TaskOption<?> taskOption : taskOptions) {
-            for (String suffix : taskOption.suffixes()) {
+            for (var suffix : taskOption.suffixes()) {
                 if (knownSuffixes.put(suffix, taskOption.suffix()) != null) {
                     throw new IllegalStateException("Task option suffix " + suffix + " is declared twice");
                 }
@@ -107,7 +107,7 @@ public final class OptionRegistry {
                 deprecatedByKey.put(TORNADO_PREFIX + deprecated.key(), deprecated);
             }));
         }
-        for (RemovedOption removedOption : removed) {
+        for (var removedOption : removed) {
             if (knownKeys.containsKey(removedOption.key())) {
                 throw new IllegalStateException("Option " + removedOption.key() + " is both declared and removed");
             }
@@ -162,12 +162,12 @@ public final class OptionRegistry {
     public List<OptionDiagnostic> diagnose(OptionSource source, Collection<String> allowed) {
         List<OptionDiagnostic> diagnostics = new ArrayList<>();
         source.keys().stream().sorted().filter(this::isTornadoKey).filter(key -> !isAllowed(key, allowed)).forEach(key -> {
-            RemovedOption removedOption = removedByKey.get(key);
-            DeprecatedKey deprecated = deprecatedByKey.get(key);
+            var removedOption = removedByKey.get(key);
+            var deprecated = deprecatedByKey.get(key);
             if (removedOption != null) {
                 diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.REMOVED, String.format("-D%s was removed and is ignored. %s", key, removedOption.reason())));
             } else if (deprecated != null) {
-                String current = knownKeys.get(key);
+                var current = knownKeys.get(key);
                 // As the resolver reads them: the first layer that sets either name decides
                 Optional<String> currentText = source.layers().stream().filter(layer -> layer.lookup(current).isPresent() || layer.lookup(key).isPresent()).findFirst()
                         .flatMap(layer -> layer.lookup(current));
@@ -177,7 +177,7 @@ public final class OptionRegistry {
                     diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.CONFLICT, OptionResolver.conflictMessage(key, current)));
                 }
             } else if (!knownKeys.containsKey(key)) {
-                String suggestion = suggest(key, knownKeys).map(known -> " Did you mean -D" + known + "?").orElse("");
+                var suggestion = suggest(key, knownKeys).map(known -> " Did you mean -D" + known + "?").orElse("");
                 diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.UNKNOWN, String.format("-D%s is not a TornadoVM option and is ignored.%s"
                         + " If the application reads it, add it to -D%s.", key, suggestion, RuntimeFlags.OPTIONS_ALLOW.key())));
             }
@@ -195,7 +195,7 @@ public final class OptionRegistry {
      *     if the key is an option's and the option does not accept the value
      */
     public Optional<String> checkSetAtRunTime(String key, String text) {
-        RemovedOption removedOption = removedByKey.get(key);
+        var removedOption = removedByKey.get(key);
         if (removedOption != null) {
             return Optional.of(String.format("%s was removed and is ignored. %s", key, removedOption.reason()));
         }
@@ -219,7 +219,7 @@ public final class OptionRegistry {
      * @return one error per option set to a value its type does not accept
      */
     public List<InvalidOptionValueException> validate(OptionSource source) {
-        OptionResolver quiet = new OptionResolver(source, message -> {
+        var quiet = new OptionResolver(source, message -> {
         });
         List<InvalidOptionValueException> errors = new ArrayList<>();
         for (Option<?> option : options) {
@@ -254,24 +254,24 @@ public final class OptionRegistry {
      *     if a key of the graph is set to a value its option does not accept
      */
     public List<OptionDiagnostic> diagnoseTaskGraph(OptionSource source, String graph, Collection<String> tasks) {
-        String prefix = graph + ".";
+        var prefix = graph + ".";
         List<OptionDiagnostic> diagnostics = new ArrayList<>();
-        for (String key : source.keys().stream().filter(k -> k.startsWith(prefix)).sorted().toList()) {
-            String rest = key.substring(prefix.length());
-            Optional<String> task = tasks.stream().filter(name -> rest.startsWith(name + ".")).max(Comparator.comparingInt(String::length));
-            String suffix = task.map(name -> rest.substring(name.length() + 1)).orElse(rest);
+        for (var key : source.keys().stream().filter(k -> k.startsWith(prefix)).sorted().toList()) {
+            var rest = key.substring(prefix.length());
+            var task = tasks.stream().filter(name -> rest.startsWith(name + ".")).max(Comparator.comparingInt(String::length));
+            var suffix = task.map(name -> rest.substring(name.length() + 1)).orElse(rest);
             TaskOption<?> option = taskOptionsBySuffix.get(suffix);
             if (option != null) {
                 source.lookup(key).ifPresent(text -> OptionResolver.parse(key, option.parser(), text));
                 continue;
             }
-            Optional<String> suggestion = suggest(suffix, knownSuffixes);
-            Optional<String> knownTail = knownSuffixes.keySet().stream().filter(known -> rest.endsWith("." + known)).findFirst();
+            var suggestion = suggest(suffix, knownSuffixes);
+            var knownTail = knownSuffixes.keySet().stream().filter(known -> rest.endsWith("." + known)).findFirst();
             if (task.isPresent()) {
                 diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.UNKNOWN, String.format("-D%s: %s is not a per-task option and is ignored.%s", key, suffix,
                         suggestion.map(known -> " Did you mean -D" + prefix + task.get() + "." + known + "?").orElse(""))));
             } else if (knownTail.isPresent()) {
-                String missing = rest.substring(0, rest.length() - knownTail.get().length() - 1);
+                var missing = rest.substring(0, rest.length() - knownTail.get().length() - 1);
                 diagnostics.add(new OptionDiagnostic(key, OptionDiagnostic.Kind.UNKNOWN, String.format("-D%s is ignored: task graph %s has no task %s (tasks: %s).", key, graph, missing,
                         String.join(", ", tasks))));
             } else if (suggestion.isPresent()) {
@@ -294,10 +294,10 @@ public final class OptionRegistry {
      * @return the canonical name of the known key closest to {@code key}, if one is close
      */
     private static Optional<String> suggest(String key, Map<String, String> known) {
-        String lowerKey = key.toLowerCase(Locale.ROOT);
+        var lowerKey = key.toLowerCase(Locale.ROOT);
         String best = null;
         int bestDistance = MAX_SUGGESTION_DISTANCE + 1;
-        for (Map.Entry<String, String> entry : new TreeMap<>(known).entrySet()) {
+        for (var entry : new TreeMap<>(known).entrySet()) {
             int distance = editDistance(lowerKey, entry.getKey().toLowerCase(Locale.ROOT));
             if (distance < bestDistance) {
                 bestDistance = distance;
@@ -318,8 +318,8 @@ public final class OptionRegistry {
      * into the other.
      */
     static int editDistance(String a, String b) {
-        int[] previous = new int[b.length() + 1];
-        int[] current = new int[b.length() + 1];
+        var previous = new int[b.length() + 1];
+        var current = new int[b.length() + 1];
         for (int j = 0; j <= b.length(); j++) {
             previous[j] = j;
         }
@@ -329,7 +329,7 @@ public final class OptionRegistry {
                 int substitution = previous[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1);
                 current[j] = Math.min(substitution, Math.min(previous[j], current[j - 1]) + 1);
             }
-            int[] swap = previous;
+            var swap = previous;
             previous = current;
             current = swap;
         }
@@ -344,9 +344,9 @@ public final class OptionRegistry {
             List<Option<?>> options = new ArrayList<>();
             List<TaskOption<?>> taskOptions = new ArrayList<>();
             for (Class<?> catalog : CATALOGS) {
-                for (Field field : catalog.getDeclaredFields()) {
+                for (var field : catalog.getDeclaredFields()) {
                     if (isPublicConstant(field)) {
-                        Object value = readConstant(field);
+                        var value = readConstant(field);
                         if (value instanceof Option<?> option) {
                             options.add(option);
                         } else if (value instanceof TaskOption<?> taskOption) {

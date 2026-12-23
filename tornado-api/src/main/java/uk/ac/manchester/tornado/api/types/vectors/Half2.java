@@ -132,7 +132,7 @@ public final class Half2 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static HalfFloat dot(Half2 a, Half2 b) {
-        final Half2 m = mult(a, b);
+        final var m = mult(a, b);
         return HalfFloat.add(m.getX(), m.getY());
     }
 
@@ -171,7 +171,7 @@ public final class Half2 implements TornadoVectorsInterface<ShortBuffer> {
      * @return {@code Half2}
      */
     public Half2 duplicate() {
-        Half2 vector = new Half2();
+        var vector = new Half2();
         vector.set(this);
         return vector;
     }

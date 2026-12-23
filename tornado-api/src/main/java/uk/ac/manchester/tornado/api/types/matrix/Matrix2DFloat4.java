@@ -82,7 +82,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
         if (matrix.COLUMNS == matrix.ROWS) {
             for (int i = 0; i < matrix.ROWS; i++) {
                 for (int j = 0; j < i; j++) {
-                    final Float4 tmp = matrix.get(i, j);
+                    final var tmp = matrix.get(i, j);
                     matrix.set(i, j, matrix.get(j, i));
                     matrix.set(j, i, tmp);
                 }
@@ -109,7 +109,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     }
 
     private Float4 loadFromArray(final FloatArray array, int index) {
-        final Float4 result = new Float4();
+        final var result = new Float4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -133,7 +133,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
         int index = StorageFormats.toRowMajor(row, 0, COLUMNS);
         int to = getFinalIndexOfRange(index);
         int size = to - index;
-        FloatArray f = new FloatArray(size);
+        var f = new FloatArray(size);
         int j = 0;
         for (int i = index; i < to; i++) {
             f.set(j, storage.get(i));
@@ -144,7 +144,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
 
     public VectorFloat column(int col) {
         int index = StorageFormats.toRowMajor(0, col, COLUMNS);
-        final VectorFloat v = new VectorFloat(ROWS);
+        final var v = new VectorFloat(ROWS);
         for (int i = 0; i < ROWS; i++) {
             v.set(i, storage.get(index + (i * COLUMNS)));
         }
@@ -152,7 +152,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     }
 
     public VectorFloat diag() {
-        final VectorFloat v = new VectorFloat(Math.min(ROWS, COLUMNS));
+        final var v = new VectorFloat(Math.min(ROWS, COLUMNS));
         for (int i = 0; i < ROWS; i++) {
             v.set(i, storage.get(i * (COLUMNS + 1)));
         }
@@ -168,11 +168,11 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     public void multiply(Matrix2DFloat4 a, Matrix2DFloat4 b) {
         for (int row = 0; row < getNumRows(); row++) {
             for (int col = 0; col < getNumColumns(); col++) {
-                Float4 sum = new Float4();
+                var sum = new Float4();
                 for (int k = 0; k < b.getNumRows(); k++) {
-                    Float4 fa = a.get(row, k);
-                    Float4 fb = b.get(k, col);
-                    Float4 fc = Float4.mult(fa, fb);
+                    var fa = a.get(row, k);
+                    var fb = b.get(k, col);
+                    var fc = Float4.mult(fa, fb);
                     sum = Float4.add(fc, sum);
                 }
                 set(row, col, sum);
@@ -181,7 +181,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     }
 
     public Matrix2DFloat4 duplicate() {
-        Matrix2DFloat4 matrix = new Matrix2DFloat4(ROWS, COLUMNS);
+        var matrix = new Matrix2DFloat4(ROWS, COLUMNS);
         matrix.set(this);
         return matrix;
     }
@@ -193,7 +193,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
 
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
@@ -206,7 +206,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
 
     @Override
     public String toString() {
-        String result = String.format("MatrixFloat <%d x %d>", ROWS, COLUMNS);
+        var result = String.format("MatrixFloat <%d x %d>", ROWS, COLUMNS);
         if (ROWS < 16 && COLUMNS < 16) {
             result += "\n" + toString(FloatOps.FMT);
         }

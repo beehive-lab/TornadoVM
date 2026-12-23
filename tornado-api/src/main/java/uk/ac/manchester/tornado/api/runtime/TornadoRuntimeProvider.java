@@ -69,7 +69,7 @@ public class TornadoRuntimeProvider {
      *     if the option does not accept the value
      */
     public static <T> void setProperty(Option<T> option, T value) {
-        String text = String.valueOf(Objects.requireNonNull(value));
+        var text = String.valueOf(Objects.requireNonNull(value));
         OptionResolver.parse(option.key(), option.parser(), text);
         setProperty(option.key(), text);
     }
@@ -83,8 +83,8 @@ public class TornadoRuntimeProvider {
      *     if the option does not accept the value
      */
     public static <T> void setProperty(TaskOption<T> option, String id, T value) {
-        String key = option.taskKey(id);
-        String text = String.valueOf(Objects.requireNonNull(value));
+        var key = option.taskKey(id);
+        var text = String.valueOf(Objects.requireNonNull(value));
         OptionResolver.parse(key, option.parser(), text);
         setProperty(key, text);
     }

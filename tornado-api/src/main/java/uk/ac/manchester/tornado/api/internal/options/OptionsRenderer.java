@@ -49,8 +49,8 @@ public final class OptionsRenderer {
      *     also list {@linkplain OptionVisibility#INTERNAL internal} options
      */
     public String text(OptionResolver resolver, boolean includeInternal) {
-        StringBuilder out = new StringBuilder();
-        for (OptionCategory category : OptionCategory.values()) {
+        var out = new StringBuilder();
+        for (var category : OptionCategory.values()) {
             List<Option<?>> options = options(category, option -> includeInternal || option.visibility() == OptionVisibility.PUBLIC);
             List<TaskOption<?>> taskOptions = taskOptions(category, option -> includeInternal || option.visibility() == OptionVisibility.PUBLIC);
             if (options.isEmpty() && taskOptions.isEmpty()) {
@@ -86,8 +86,8 @@ public final class OptionsRenderer {
      * @return one reStructuredText section per category, then the removed options
      */
     public String rst() {
-        StringBuilder out = new StringBuilder();
-        for (OptionCategory category : OptionCategory.values()) {
+        var out = new StringBuilder();
+        for (var category : OptionCategory.values()) {
             List<Option<?>> options = options(category, option -> option.visibility() == OptionVisibility.PUBLIC);
             List<TaskOption<?>> taskOptions = taskOptions(category, option -> option.visibility() == OptionVisibility.PUBLIC);
             if (options.isEmpty() && taskOptions.isEmpty()) {
@@ -99,7 +99,7 @@ public final class OptionsRenderer {
                 tableRow(out, "``-D" + option.key() + "``", rstDefault(option), rstText(option.description()) + formerly(option));
             }
             for (TaskOption<?> taskOption : taskOptions) {
-                String flag = "``-D<id>." + taskOption.suffix() + "``" + taskOption.globalFallbackKey().map(key -> " or ``-D" + key + "``").orElse("");
+                var flag = "``-D<id>." + taskOption.suffix() + "``" + taskOption.globalFallbackKey().map(key -> " or ``-D" + key + "``").orElse("");
                 tableRow(out, flag, taskOption.defaultValue().map(value -> "``" + value + "``").orElse("unset"), rstText(taskOption.description()) + formerly(taskOption));
             }
             out.append('\n');
@@ -117,7 +117,7 @@ public final class OptionsRenderer {
         heading(out, "Removed options");
         out.append("Setting one of these prints a warning and has no effect. The warning is printed until the release shown.\n\n");
         tableHeader(out, "35 50 15", "Flag", "Reason", "Reported until");
-        for (RemovedOption removedOption : registry.removed()) {
+        for (var removedOption : registry.removed()) {
             tableRow(out, "``-D" + removedOption.key() + "``", removedOption.reason(), removedOption.dropIn());
         }
         return out.toString();
@@ -140,7 +140,7 @@ public final class OptionsRenderer {
      * would make an empty literal, which reStructuredText rejects.
      */
     private static String rstDefault(Option<?> option) {
-        String shown = option.defaultDescription();
+        var shown = option.defaultDescription();
         boolean isValue = option.defaultValue().map(String::valueOf).filter(shown::equals).isPresent();
         if (!isValue) {
             return shown;

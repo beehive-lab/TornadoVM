@@ -190,7 +190,7 @@ public final class Double2 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static double dot(Double2 a, Double2 b) {
-        final Double2 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getX() + m.getY();
     }
 
@@ -246,7 +246,7 @@ public final class Double2 implements TornadoVectorsInterface<DoubleBuffer> {
      * @return {@Double 2}
      */
     public Double2 duplicate() {
-        Double2 vector = new Double2();
+        var vector = new Double2();
         vector.set(this);
         return vector;
     }

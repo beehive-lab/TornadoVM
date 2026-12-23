@@ -39,14 +39,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.types.arrays.BFloat16Array;
-import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
-import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
-import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.IntArray;
-import uk.ac.manchester.tornado.api.types.arrays.LongArray;
-import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
@@ -119,38 +111,9 @@ public class CUDAFieldBuffer implements XPUBuffer {
                 } else {
                     logger.warn("cannot wrap field: array type=%s", type.getName());
                 }
-            } else if (type == FloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((FloatArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Float.BYTES);
-            } else if (type == ByteArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ByteArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Byte.BYTES);
-            } else if (type == DoubleArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((DoubleArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Double.BYTES);
-            } else if (type == IntArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((IntArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Integer.BYTES);
-            } else if (type == ShortArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ShortArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
-            } else if (type == LongArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((LongArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Long.BYTES);
-            } else if (type == HalfFloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((HalfFloatArray) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
-            } else if (type == BFloat16Array.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((BFloat16Array) objectFromField).getNumBytesOfSegment();
-                wrappedField = new CUDAMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
+            } else if (TornadoNativeArray.class.isAssignableFrom(type)) {
+                TornadoNativeArray nativeArray = (TornadoNativeArray) TornadoUtils.getObjectFromField(reflectedField, object);
+                wrappedField = new CUDAMemorySegmentWrapper(nativeArray.getNumBytesOfSegment(), device, 0, access, nativeArray.getElementSize());
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
                 wrappedField = new CUDAVectorWrapper(device, object, 0, access);
             } else if (!type.isPrimitive()) {

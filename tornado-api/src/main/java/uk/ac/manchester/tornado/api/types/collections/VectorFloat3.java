@@ -93,7 +93,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
     }
 
     private Float3 loadFromArray(final FloatArray array, int index) {
-        final Float3 result = new Float3();
+        final var result = new Float3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -137,7 +137,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
      *     set an input array into the internal array
      */
     public void set(FloatArray values) {
-        VectorFloat3 vector = new VectorFloat3(values);
+        var vector = new VectorFloat3(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -155,7 +155,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
      * @return A new vector
      */
     public VectorFloat3 duplicate() {
-        VectorFloat3 vector = new VectorFloat3(numElements);
+        var vector = new VectorFloat3(numElements);
         vector.set(this);
         return vector;
     }
@@ -164,7 +164,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorFloat3 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -172,7 +172,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float3 sum() {
-        Float3 result = new Float3();
+        var result = new Float3();
         for (int i = 0; i < numElements; i++) {
             result = Float3.add(result, get(i));
         }
@@ -180,7 +180,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float3 min() {
-        Float3 result = new Float3();
+        var result = new Float3();
         for (int i = 0; i < numElements; i++) {
             result = Float3.min(result, get(i));
         }
@@ -188,7 +188,7 @@ public final class VectorFloat3 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float3 max() {
-        Float3 result = new Float3();
+        var result = new Float3();
         for (int i = 0; i < numElements; i++) {
             result = Float3.max(result, get(i));
         }
