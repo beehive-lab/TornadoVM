@@ -25,7 +25,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
@@ -97,8 +96,8 @@ final class HipRandNativeLib {
 
     /** Returns the generator handle, or 0 on failure. */
     static long hiprandCreateGenerator(int rngType) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = arena.allocate(C_POINTER);
+        try (var arena = Arena.ofConfined()) {
+            var handle = arena.allocate(C_POINTER);
             if ((int) HIPRAND_CREATE_GENERATOR.invokeExact(handle, rngType) != HIPRAND_STATUS_SUCCESS) {
                 return 0;
             }

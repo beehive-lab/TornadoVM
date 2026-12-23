@@ -96,7 +96,7 @@ final class ExecutionGraphs {
     }
 
     void destroy(BytecodeTrace log, int graphId) {
-        final Long handle = handles.remove(graphId);
+        final var handle = handles.remove(graphId);
         if (handle != null) {
             device.destroyExecutionGraph(handle);
             logBytecode(log, BytecodeTrace.Op.GRAPH_DESTROY, graphId);

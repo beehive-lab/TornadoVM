@@ -61,7 +61,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 add(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -69,7 +69,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 add(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -77,7 +77,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 add(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -85,7 +85,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 add(Float16 a, float b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -93,7 +93,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 sub(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -101,7 +101,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 sub(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -109,7 +109,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 sub(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -117,7 +117,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 sub(Float16 a, float b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -125,7 +125,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 div(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -133,7 +133,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 div(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -141,7 +141,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 div(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -149,7 +149,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 div(Float16 a, float value) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -157,7 +157,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 mult(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -165,7 +165,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 mult(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -173,7 +173,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 mult(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -181,7 +181,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 mult(Float16 a, float value) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -189,7 +189,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 min(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -197,7 +197,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 min(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -205,7 +205,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 min(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -221,7 +221,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 max(Float16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -229,7 +229,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 max(Int16 a, Float16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -237,7 +237,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static Float16 max(Float16 a, Int16 b) {
-        final Float16 result = new Float16();
+        final var result = new Float16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -253,7 +253,7 @@ public final class Float16 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static float dot(Float16 a, Float16 b) {
-        final Float16 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getS0() + m.getS1() + m.getS2() + m.getS3() //
                 + m.getS4() + m.getS5() + m.getS6() + m.getS7() //
                 + m.getS8() + m.getS9() + m.getS10() + m.getS11() //

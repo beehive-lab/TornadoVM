@@ -110,7 +110,7 @@ public class TornadoGraph {
     }
 
     public <T extends AbstractNode> BitSet filter(Class<T> type) {
-        final BitSet nodes = new BitSet(valid.length());
+        final var nodes = new BitSet(valid.length());
         apply((AbstractNode n) -> {
             if (n.getClass().equals(type)) {
                 nodes.set(n.getId());
@@ -120,7 +120,7 @@ public class TornadoGraph {
     }
 
     public BitSet filter(Predicate<AbstractNode> test) {
-        final BitSet nodes = new BitSet(valid.length());
+        final var nodes = new BitSet(valid.length());
         apply((AbstractNode n) -> {
             if (test.test(n)) {
                 nodes.set(n.getId());

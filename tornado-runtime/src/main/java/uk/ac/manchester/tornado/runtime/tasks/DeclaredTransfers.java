@@ -95,7 +95,7 @@ final class DeclaredTransfers {
 
     /** Whether this same instance is copied in or out. */
     boolean declares(Object object) {
-        return inputs.stream().anyMatch(input -> input.object == object) || outputs.stream().anyMatch(output -> output.object == object);
+        return inputs.stream().anyMatch(input -> input.object() == object) || outputs.stream().anyMatch(output -> output.object() == object);
     }
 
     /** The objects copied in or out only when the user asks for it. */
@@ -103,8 +103,8 @@ final class DeclaredTransfers {
         List<Object> objects = new ArrayList<>();
         for (List<StreamingObject> transfers : List.of(inputs, outputs)) {
             for (StreamingObject transfer : transfers) {
-                if (transfer.mode == DataTransferMode.UNDER_DEMAND) {
-                    objects.add(transfer.object);
+                if (transfer.mode() == DataTransferMode.UNDER_DEMAND) {
+                    objects.add(transfer.object());
                 }
             }
         }
@@ -113,7 +113,7 @@ final class DeclaredTransfers {
 
     boolean isCopiedOutUnderDemand(Object object) {
         for (StreamingObject outputObject : outputs) {
-            if (outputObject.object.equals(object) && outputObject.mode == DataTransferMode.UNDER_DEMAND) {
+            if (outputObject.object().equals(object) && outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
                 return true;
             }
         }
@@ -125,10 +125,10 @@ final class DeclaredTransfers {
         if (accessByIdentity == null || accessInputs != inputs.size() || accessOutputs != outputs.size()) {
             IdentityHashMap<Object, Access> map = new IdentityHashMap<>();
             for (StreamingObject inputStreamObject : inputs) {
-                map.put(inputStreamObject.object, Access.READ_ONLY);
+                map.put(inputStreamObject.object(), Access.READ_ONLY);
             }
             for (StreamingObject outputStreamObject : outputs) {
-                map.merge(outputStreamObject.object, Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
+                map.merge(outputStreamObject.object(), Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
             }
             accessByIdentity = map;
             accessInputs = inputs.size();
@@ -146,13 +146,13 @@ final class DeclaredTransfers {
         boolean isRead = false;
         boolean isWrite = false;
         for (StreamingObject inputStreamObject : inputs) {
-            if (inputStreamObject.object.equals(object)) {
+            if (inputStreamObject.object().equals(object)) {
                 isRead = true;
             }
         }
 
         for (StreamingObject outputStreamObject : outputs) {
-            if (outputStreamObject.object.equals(object)) {
+            if (outputStreamObject.object().equals(object)) {
                 isWrite = true;
             }
         }

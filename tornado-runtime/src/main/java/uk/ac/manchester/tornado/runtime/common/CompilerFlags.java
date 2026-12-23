@@ -110,16 +110,16 @@ public final class CompilerFlags {
      * @return the merged options, single-space separated, never null
      */
     public static String merge(String base, String overrides) {
-        List<String> overriding = options(overrides);
+        var overriding = options(overrides);
         List<String> overriddenNames = new ArrayList<>();
-        for (String option : overriding) {
-            String name = name(option);
+        for (var option : overriding) {
+            var name = name(option);
             if (!REPEATABLE.contains(name)) {
                 overriddenNames.add(name);
             }
         }
         List<String> merged = new ArrayList<>();
-        for (String option : options(base)) {
+        for (var option : options(base)) {
             if (!overriddenNames.contains(name(option))) {
                 merged.add(option);
             }
@@ -145,7 +145,7 @@ public final class CompilerFlags {
      * @return the merged options, never null
      */
     public static String forPlan(TornadoVMBackendType backend, String defaults, String explicit, boolean strictFloatingPoint) {
-        String merged = merge(defaults, explicit);
+        var merged = merge(defaults, explicit);
         if (strictFloatingPoint && backend == TornadoVMBackendType.CUDA) {
             // NVRTC must not contract the multiply and add the compiler kept apart. An explicit
             // --fmad wins, as it does in withStrictFloatingPoint().
@@ -215,7 +215,7 @@ public final class CompilerFlags {
         if (flags == null || flags.isBlank()) {
             return result;
         }
-        for (String word : flags.trim().split("\\s+")) {
+        for (var word : flags.trim().split("\\s+")) {
             if (!word.startsWith("-") && !result.isEmpty()) {
                 result.set(result.size() - 1, result.getLast() + " " + word);
             } else {
@@ -226,9 +226,9 @@ public final class CompilerFlags {
     }
 
     private static String name(String option) {
-        String name = option.split("[=\\s]", 2)[0].replaceFirst("^-+", "");
+        var name = option.split("[=\\s]", 2)[0].replaceFirst("^-+", "");
         // -I/usr/include and -DNAME=1 carry their value without a separator.
-        for (String attached : List.of("I", "D", "U")) {
+        for (var attached : List.of("I", "D", "U")) {
             if (name.length() > 1 && name.startsWith(attached) && !option.startsWith("--")) {
                 return attached;
             }
@@ -242,7 +242,7 @@ public final class CompilerFlags {
         private static final String VALUE = compute();
 
         private static String compute() {
-            String stated = merge(CudaCompileProfile.parse(CudaFlags.COMPILE_PROFILE.get()).getFlags(), CudaFlags.COMPILER_FLAGS.get());
+            var stated = merge(CudaCompileProfile.parse(CudaFlags.COMPILE_PROFILE.get()).getFlags(), CudaFlags.COMPILER_FLAGS.get());
             String fmaContraction = TcFlags.ENABLE_FMA.get() || stated.contains("-fmad") ? "" : "--fmad=false";
             return (stated + " " + fmaContraction).trim().replaceAll("\\s+", " ");
         }
@@ -254,7 +254,7 @@ public final class CompilerFlags {
         private static final String VALUE = compute();
 
         private static String compute() {
-            String stated = merge(HipCompileProfile.parse(HipFlags.COMPILE_PROFILE.get()).getFlags(), HipFlags.COMPILER_FLAGS.get());
+            var stated = merge(HipCompileProfile.parse(HipFlags.COMPILE_PROFILE.get()).getFlags(), HipFlags.COMPILER_FLAGS.get());
             String contraction = TcFlags.ENABLE_FMA.get() || stated.contains("-ffp-contract") ? "" : "-ffp-contract=off";
             return (stated + " " + contraction).trim().replaceAll("\\s+", " ");
         }

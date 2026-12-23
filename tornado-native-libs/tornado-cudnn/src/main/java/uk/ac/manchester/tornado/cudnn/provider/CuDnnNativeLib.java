@@ -250,14 +250,14 @@ final class CuDnnNativeLib {
 
     /** alpha = 1, beta = 0, the scaling every op here uses, in one reusable native pair. */
     private static MemorySegment unitScalars() {
-        MemorySegment segment = SCALARS.forBytes(2L * Float.BYTES);
+        var segment = SCALARS.forBytes(2L * Float.BYTES);
         segment.set(FFMSupport.C_FLOAT, 0, 1.0f);
         segment.set(FFMSupport.C_FLOAT, Float.BYTES, 0.0f);
         return segment;
     }
 
     private static long createDescriptor(Arena arena, MethodHandle constructor) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         return (int) constructor.invokeExact(out) == CUDNN_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
@@ -276,8 +276,8 @@ final class CuDnnNativeLib {
         if (CUDNN_CREATE == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) CUDNN_CREATE.invokeExact(handle) != CUDNN_STATUS_SUCCESS) {
                 return 0;
             }
@@ -326,14 +326,14 @@ final class CuDnnNativeLib {
             return CUDNN_STATUS_INTERNAL_ERROR;
         }
         long descriptor = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             descriptor = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             if (descriptor == 0) {
                 return CUDNN_STATUS_INTERNAL_ERROR;
             }
             int status = (int) SET_TENSOR_4D_DESCRIPTOR.invokeExact(descriptor, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, n, c, h, w);
             if (status == CUDNN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) SOFTMAX_FORWARD.invokeExact(handle, CUDNN_SOFTMAX_ACCURATE, CUDNN_SOFTMAX_MODE_INSTANCE, scalars.asSlice(0, Float.BYTES), descriptor, dIn,
                         scalars.asSlice(Float.BYTES, Float.BYTES), descriptor, dOut);
             }
@@ -355,7 +355,7 @@ final class CuDnnNativeLib {
         }
         long descriptor = 0;
         long activation = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             descriptor = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             activation = descriptor == 0 ? 0 : createDescriptor(arena, CREATE_ACTIVATION_DESCRIPTOR);
             if (activation == 0) {
@@ -366,7 +366,7 @@ final class CuDnnNativeLib {
                 status = (int) SET_ACTIVATION_DESCRIPTOR.invokeExact(activation, mode, CUDNN_NOT_PROPAGATE_NAN, 0.0d);
             }
             if (status == CUDNN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) ACTIVATION_FORWARD.invokeExact(handle, activation, scalars.asSlice(0, Float.BYTES), descriptor, dIn, scalars.asSlice(Float.BYTES, Float.BYTES), descriptor, dOut);
             }
             return status;
@@ -389,7 +389,7 @@ final class CuDnnNativeLib {
         long inputDesc = 0;
         long outputDesc = 0;
         long poolingDesc = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             inputDesc = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             outputDesc = inputDesc == 0 ? 0 : createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             poolingDesc = outputDesc == 0 ? 0 : createDescriptor(arena, CREATE_POOLING_DESCRIPTOR);
@@ -406,7 +406,7 @@ final class CuDnnNativeLib {
                 status = (int) SET_POOLING_2D_DESCRIPTOR.invokeExact(poolingDesc, CUDNN_POOLING_MAX, CUDNN_NOT_PROPAGATE_NAN, window, window, 0, 0, stride, stride);
             }
             if (status == CUDNN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) POOLING_FORWARD.invokeExact(handle, poolingDesc, scalars.asSlice(0, Float.BYTES), inputDesc, dIn, scalars.asSlice(Float.BYTES, Float.BYTES), outputDesc, dOut);
             }
             return status;
@@ -504,7 +504,7 @@ final class CuDnnNativeLib {
         long convDesc = 0;
         long outputDesc = 0;
         boolean keep = false;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             inputDesc = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             filterDesc = createDescriptor(arena, CREATE_FILTER_DESCRIPTOR);
             convDesc = createDescriptor(arena, CREATE_CONVOLUTION_DESCRIPTOR);
@@ -529,7 +529,7 @@ final class CuDnnNativeLib {
             } else if (status == CUDNN_STATUS_SUCCESS && fmaOnly) {
                 status = (int) SET_CONVOLUTION_MATH_TYPE.invokeExact(convDesc, CUDNN_FMA_MATH);
             }
-            MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);
+            var dims = FFMSupport.allocateArray(arena, C_INT, 4);
             if (status == CUDNN_STATUS_SUCCESS) {
                 status = (int) GET_CONVOLUTION_2D_FORWARD_OUTPUT_DIM.invokeExact(convDesc, inputDesc, filterDesc, dims.asSlice(0, Integer.BYTES), dims.asSlice(4, Integer.BYTES),
                         dims.asSlice(8, Integer.BYTES), dims.asSlice(12, Integer.BYTES));
@@ -548,7 +548,7 @@ final class CuDnnNativeLib {
             if (algo < 0) {
                 return 0;
             }
-            MemorySegment workspace = FFMSupport.allocateLong(arena);
+            var workspace = FFMSupport.allocateLong(arena);
             if (status == CUDNN_STATUS_SUCCESS) {
                 status = switch (direction) {
                     case CONV_BACKWARD_DATA -> (int) GET_CONVOLUTION_BACKWARD_DATA_WORKSPACE_SIZE.invokeExact(handle, filterDesc, outputDesc, convDesc, inputDesc, algo, workspace);
@@ -584,14 +584,14 @@ final class CuDnnNativeLib {
      * Returns -1 when none qualifies.
      */
     private static int heuristicAlgorithm(Arena arena, MethodHandle query, long handle, long desc1, long desc2, long convDesc, long desc3, boolean fmaOnly) throws Throwable {
-        MemorySegment count = FFMSupport.allocateArray(arena, C_INT, 1);
-        MemorySegment perf = arena.allocate((long) ALGO_PERF_BYTES * ALGO_PERF_COUNT, 8);
+        var count = FFMSupport.allocateArray(arena, C_INT, 1);
+        var perf = arena.allocate((long) ALGO_PERF_BYTES * ALGO_PERF_COUNT, 8);
         int status = (int) query.invokeExact(handle, desc1, desc2, convDesc, desc3, ALGO_PERF_COUNT, count, perf);
         if (status != CUDNN_STATUS_SUCCESS) {
             return -1;
         }
         for (int i = 0; i < count.get(C_INT, 0); i++) {
-            MemorySegment result = perf.asSlice((long) i * ALGO_PERF_BYTES, ALGO_PERF_BYTES);
+            var result = perf.asSlice((long) i * ALGO_PERF_BYTES, ALGO_PERF_BYTES);
             boolean deterministic = !LibraryFlags.CUDNN_DETERMINISTIC.get() || result.get(C_INT, ALGO_PERF_DETERMINISM) == CUDNN_DETERMINISTIC;
             boolean math = !fmaOnly || result.get(C_INT, ALGO_PERF_MATH_TYPE) == CUDNN_FMA_MATH;
             if (result.get(C_INT, ALGO_PERF_STATUS) == CUDNN_STATUS_SUCCESS && deterministic && math) {
@@ -603,16 +603,16 @@ final class CuDnnNativeLib {
     }
 
     static long convPlanWorkspaceBytes(long planPtr) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         return plan == null ? 0 : plan.workspaceBytes;
     }
 
     static int convForward(long handle, long planPtr, long dIn, long dFilter, long dOut, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null || CONVOLUTION_FORWARD == null) {
             return CUDNN_STATUS_INTERNAL_ERROR;
         }
-        MemorySegment scalars = unitScalars();
+        var scalars = unitScalars();
         try {
             return (int) CONVOLUTION_FORWARD.invokeExact(handle, scalars.asSlice(0, Float.BYTES), plan.inputDesc, dIn, plan.filterDesc, dFilter, plan.convDesc, plan.algo, workspacePtr,
                     workspaceBytes, scalars.asSlice(Float.BYTES, Float.BYTES), plan.outputDesc, dOut);
@@ -623,11 +623,11 @@ final class CuDnnNativeLib {
 
     /** dInput = the gradient of the input of the plan's forward convolution, from its filter and dOutput. */
     static int convBackwardData(long handle, long planPtr, long dFilter, long dOutput, long dInput, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null || CONVOLUTION_BACKWARD_DATA == null) {
             return CUDNN_STATUS_INTERNAL_ERROR;
         }
-        MemorySegment scalars = unitScalars();
+        var scalars = unitScalars();
         try {
             return (int) CONVOLUTION_BACKWARD_DATA.invokeExact(handle, scalars.asSlice(0, Float.BYTES), plan.filterDesc, dFilter, plan.outputDesc, dOutput, plan.convDesc, plan.algo,
                     workspacePtr, workspaceBytes, scalars.asSlice(Float.BYTES, Float.BYTES), plan.inputDesc, dInput);
@@ -638,11 +638,11 @@ final class CuDnnNativeLib {
 
     /** dFilter = the gradient of the filter of the plan's forward convolution, from its input and dOutput. */
     static int convBackwardFilter(long handle, long planPtr, long dInput, long dOutput, long dFilter, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null || CONVOLUTION_BACKWARD_FILTER == null) {
             return CUDNN_STATUS_INTERNAL_ERROR;
         }
-        MemorySegment scalars = unitScalars();
+        var scalars = unitScalars();
         try {
             return (int) CONVOLUTION_BACKWARD_FILTER.invokeExact(handle, scalars.asSlice(0, Float.BYTES), plan.inputDesc, dInput, plan.outputDesc, dOutput, plan.convDesc, plan.algo,
                     workspacePtr, workspaceBytes, scalars.asSlice(Float.BYTES, Float.BYTES), plan.filterDesc, dFilter);
@@ -652,7 +652,7 @@ final class CuDnnNativeLib {
     }
 
     static void destroyConvPlan(long planPtr) {
-        ConvPlan plan = CONV_PLANS.remove(planPtr);
+        var plan = CONV_PLANS.remove(planPtr);
         if (plan == null) {
             return;
         }
@@ -704,8 +704,8 @@ final class CuDnnNativeLib {
         if (CUDA_MALLOC == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) CUDA_MALLOC.invokeExact(pointer, bytes) != 0) {
                 return 0;
             }

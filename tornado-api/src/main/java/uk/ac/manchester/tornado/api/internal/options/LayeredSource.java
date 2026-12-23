@@ -35,8 +35,8 @@ public final class LayeredSource implements OptionSource {
 
     @Override
     public Optional<String> lookup(String key) {
-        for (OptionSource layer : layers) {
-            Optional<String> value = layer.lookup(key);
+        for (var layer : layers) {
+            var value = layer.lookup(key);
             if (value.isPresent()) {
                 return value;
             }

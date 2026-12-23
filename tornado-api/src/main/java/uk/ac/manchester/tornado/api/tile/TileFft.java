@@ -72,10 +72,10 @@ public final class TileFft {
      * @return the complex spectrum {@code (d0, ..., 2)}
      */
     public Tile rfft(Tile data, int axis, FftLayout layout) {
-        int[] shape = new int[data.getRank() + 1];
+        var shape = new int[data.getRank() + 1];
         System.arraycopy(data.getShape(), 0, shape, 0, data.getRank());
         shape[data.getRank()] = 2;
-        Tile complex = Tile.allocate(data.getDType(), shape);
+        var complex = Tile.allocate(data.getDType(), shape);
         for (int i = 0; i < data.getElementCount(); i++) {
             complex.getData()[2 * i] = data.getData()[i];
         }
@@ -96,11 +96,11 @@ public final class TileFft {
      */
     public Tile irfft(Tile spectrum, int axis, FftLayout layout) {
         int rank = checkComplex(spectrum, axis);
-        int[] shape = new int[rank];
+        var shape = new int[rank];
         System.arraycopy(spectrum.getShape(), 0, shape, 0, rank);
         int n = shape[axis];
         // Rebuild the Hermitian spectrum from bins 0 .. N/2, then take the real part of the inverse.
-        Tile hermitian = Tile.allocate(spectrum.getDType(), spectrum.getShape().clone());
+        var hermitian = Tile.allocate(spectrum.getDType(), spectrum.getShape().clone());
         forEachLine(shape, axis, (base, stride) -> {
             for (int k = 0; k < n; k++) {
                 int source = k <= n / 2 ? k : n - k;
@@ -113,8 +113,8 @@ public final class TileFft {
                 hermitian.getData()[2 * (base + k * stride) + 1] = im;
             }
         });
-        Tile inverse = complexTransform(hermitian, axis, +1);
-        Tile real = Tile.allocate(spectrum.getDType(), shape);
+        var inverse = complexTransform(hermitian, axis, +1);
+        var real = Tile.allocate(spectrum.getDType(), shape);
         for (int i = 0; i < real.getElementCount(); i++) {
             real.getData()[i] = inverse.getData()[2 * i];
         }
@@ -136,7 +136,7 @@ public final class TileFft {
         if (a.getRank() != b.getRank() || a.getDimension(a.getRank() - 1) != 2 || a.getElementCount() != b.getElementCount()) {
             throw new IllegalArgumentException("complexMul takes two complex tiles of one shape (..., 2)");
         }
-        Tile out = Tile.allocate(a.getDType(), a.getShape().clone());
+        var out = Tile.allocate(a.getDType(), a.getShape().clone());
         for (int i = 0; i < a.getElementCount(); i += 2) {
             double ar = a.getData()[i];
             double ai = a.getData()[i + 1];
@@ -184,10 +184,10 @@ public final class TileFft {
     /** A DFT along {@code axis} of a complex tile, with {@code exp(sign 2 pi i k n / N)}. */
     private static Tile complexTransform(Tile data, int axis, int sign) {
         int rank = checkComplex(data, axis);
-        int[] shape = new int[rank];
+        var shape = new int[rank];
         System.arraycopy(data.getShape(), 0, shape, 0, rank);
         int n = shape[axis];
-        Tile out = Tile.allocate(data.getDType(), data.getShape().clone());
+        var out = Tile.allocate(data.getDType(), data.getShape().clone());
         forEachLine(shape, axis, (base, stride) -> {
             for (int k = 0; k < n; k++) {
                 double re = 0;

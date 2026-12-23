@@ -29,7 +29,6 @@ import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.TornadoRuntime;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.internal.options.OptionDiagnostic;
 import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
@@ -47,7 +46,7 @@ public final class TornadoCoreRuntime implements TornadoRuntime {
     private TornadoCoreRuntime() {
         reportOptionProblems();
         vmConfig = new TornadoVMConfigAccess();
-        List<TornadoBackendProvider> installed = ServiceLoader.load(TornadoBackendProvider.class).stream().map(ServiceLoader.Provider::get).toList();
+        var installed = ServiceLoader.load(TornadoBackendProvider.class).stream().map(ServiceLoader.Provider::get).toList();
         backends = new Backends(installed, RuntimeFlags.ENABLED_BACKENDS.get(), this::createBackend);
     }
 
@@ -59,10 +58,10 @@ public final class TornadoCoreRuntime implements TornadoRuntime {
      * loaded does not stop TornadoVM.
      */
     private static void reportOptionProblems() {
-        OptionResolver resolver = OptionResolver.global();
-        OptionRegistry registry = OptionRegistry.catalog();
-        List<String> allowed = RuntimeFlags.OPTIONS_ALLOW.find().map(list -> List.of(list.split(","))).orElse(List.of());
-        for (OptionDiagnostic diagnostic : registry.diagnose(resolver.source(), allowed)) {
+        var resolver = OptionResolver.global();
+        var registry = OptionRegistry.catalog();
+        var allowed = RuntimeFlags.OPTIONS_ALLOW.find().map(list -> List.of(list.split(","))).orElse(List.of());
+        for (var diagnostic : registry.diagnose(resolver.source(), allowed)) {
             // The resolver warns about a deprecated key when it reads it; report each once.
             resolver.reportOnce(diagnostic.key(), diagnostic.message());
         }

@@ -249,20 +249,20 @@ final class TaskGraphBuffers {
             }
         }
         for (StreamingObject inputStreamObject : transfers.inputs()) {
-            if (transfers.streamOut().contains(inputStreamObject.object)) {
+            if (transfers.streamOut().contains(inputStreamObject.object())) {
                 // READ-WRITE
-                free(inputStreamObject.object, Access.READ_WRITE);
+                free(inputStreamObject.object(), Access.READ_WRITE);
             } else {
-                free(inputStreamObject.object, Access.READ_ONLY);
+                free(inputStreamObject.object(), Access.READ_ONLY);
             }
         }
 
         for (StreamingObject outputStreamObject : transfers.outputs()) {
-            if (transfers.streamIn().contains(outputStreamObject.object)) {
+            if (transfers.streamIn().contains(outputStreamObject.object())) {
                 // READ-WRITE
-                free(outputStreamObject.object, Access.READ_WRITE);
+                free(outputStreamObject.object(), Access.READ_WRITE);
             } else {
-                free(outputStreamObject.object, Access.WRITE_ONLY);
+                free(outputStreamObject.object(), Access.WRITE_ONLY);
             }
         }
     }

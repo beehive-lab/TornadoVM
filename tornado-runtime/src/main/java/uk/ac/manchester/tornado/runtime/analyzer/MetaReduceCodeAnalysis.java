@@ -22,20 +22,12 @@ package uk.ac.manchester.tornado.runtime.analyzer;
 
 import java.util.Map;
 
-public class MetaReduceCodeAnalysis {
-
-    private Map<Integer, MetaReduceTasks> analysisTaskGraphTable;
-
-    MetaReduceCodeAnalysis(Map<Integer, MetaReduceTasks> analysisTaskSchedule) {
-        this.analysisTaskGraphTable = analysisTaskSchedule;
-    }
+/**
+ * The reductions found in a task graph, by the index of their task.
+ */
+public record MetaReduceCodeAnalysis(Map<Integer, MetaReduceTasks> table) {
 
     public boolean isValid() {
-        return (analysisTaskGraphTable != null) && !(analysisTaskGraphTable.isEmpty());
+        return table != null && !table.isEmpty();
     }
-
-    public Map<Integer, MetaReduceTasks> getTable() {
-        return analysisTaskGraphTable;
-    }
-
 }

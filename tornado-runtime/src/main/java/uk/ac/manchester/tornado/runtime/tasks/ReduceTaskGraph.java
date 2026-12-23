@@ -323,8 +323,8 @@ class ReduceTaskGraph {
             TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, streamInObjects, DataTransferMode.EVERY_EXECUTION);
 
             for (StreamingObject so : inputModeObjects) {
-                if (so.getMode() == DataTransferMode.FIRST_EXECUTION) {
-                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.getObject(), DataTransferMode.FIRST_EXECUTION);
+                if (so.mode() == DataTransferMode.FIRST_EXECUTION) {
+                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.object(), DataTransferMode.FIRST_EXECUTION);
                 }
             }
 
@@ -367,7 +367,7 @@ class ReduceTaskGraph {
 
         assert metaReduceTable != null;
 
-        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.getTable();
+        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.table();
 
         String taskScheduleReduceName = TornadoTaskGraph.GENERATED_TASK_GRAPH_PREFIX + counterName.get();
         String graphName = idTaskGraph;
@@ -477,7 +477,7 @@ class ReduceTaskGraph {
         }
 
         rewrittenTaskGraph = new TaskGraph(taskScheduleReduceName);
-        updateStreamInOutVariables(metaReduceTable.getTable());
+        updateStreamInOutVariables(metaReduceTable.table());
 
         // Compose Task Schedule
         for (int taskNumber = 0; taskNumber < taskPackages.size(); taskNumber++) {

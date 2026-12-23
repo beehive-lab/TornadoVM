@@ -235,7 +235,7 @@ public final class NcclPlanGroup implements AutoCloseable {
         final long timeout = stepTimeoutNanos;
         final long start = System.nanoTime();
         step.incrementAndGet();
-        for (Thread thread : threads) {
+        for (var thread : threads) {
             LockSupport.unpark(thread);
         }
 
@@ -270,7 +270,7 @@ public final class NcclPlanGroup implements AutoCloseable {
         boolean anyAborted = used.stream().anyMatch(NcclCommunicator::isAborted);
         String aborted = anyAborted ? " The NCCL communicators of this group were aborted; create new ones and new plans." : "";
         if (timedOutRanks != null) {
-            TornadoRuntimeException failure = new TornadoRuntimeException(
+            var failure = new TornadoRuntimeException(
                     "[ERROR] NCCL step did not finish within " + Duration.ofNanos(timeout).toMillis() + " ms; ranks still running: " + timedOutRanks + "." + aborted);
             if (rank >= 0) {
                 failure.initCause(failures[rank]);
@@ -278,7 +278,7 @@ public final class NcclPlanGroup implements AutoCloseable {
             throw failure;
         }
         if (rank >= 0) {
-            TornadoRuntimeException failure = new TornadoRuntimeException("[ERROR] Plan of NCCL rank " + rank + " failed: " + failures[rank].getMessage() + "." + aborted);
+            var failure = new TornadoRuntimeException("[ERROR] Plan of NCCL rank " + rank + " failed: " + failures[rank].getMessage() + "." + aborted);
             failure.initCause(failures[rank]);
             throw failure;
         }
@@ -286,7 +286,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     }
 
     private String unfinishedRanks() {
-        StringBuilder ranks = new StringBuilder("[");
+        var ranks = new StringBuilder("[");
         for (int rank = 0; rank < plans.length; rank++) {
             if (finished.get(rank) == 0) {
                 ranks.append(ranks.length() > 1 ? ", " : "").append(rank);
@@ -296,7 +296,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     }
 
     private void abortUsed() {
-        for (NcclCommunicator communicator : used) {
+        for (var communicator : used) {
             try {
                 communicator.abort();
             } catch (RuntimeException e) {
@@ -308,7 +308,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        for (Thread thread : threads) {
+        for (var thread : threads) {
             LockSupport.unpark(thread);
         }
     }

@@ -72,8 +72,8 @@ public class MetalContext implements MetalContextInterface {
 
     // creates an empty buffer on the device
     public MetalBufferResult createBuffer(long contextId, long flags, long size, long hostPointer) throws MetalException {
-        long[] result = MetalObjects.createBuffer(contextId, size);
-        return new MetalBufferResult(result[0], result[1], (int) result[2]);
+        var buffer = MetalObjects.createBuffer(contextId, size);
+        return new MetalBufferResult(buffer.handle(), buffer.cpuAddress(), buffer.status());
     }
 
     void metalReleaseMemObject(long memId) throws MetalException {

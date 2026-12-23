@@ -21,21 +21,11 @@
 package uk.ac.manchester.tornado.drivers.metal.enums;
 
 public enum MetalBuildStatus {
-    METAL_BUILD_SUCCESS(0), //
-    METAL_BUILD_NONE(-1), //
-    METAL_BUILD_ERROR(-2), //
-    METAL_BUILD_IN_PROGRESS(-3), //
-    METAL_BUILD_UNKNOWN(-4);
-
-    private final int buildStatusCode;
-
-    MetalBuildStatus(final int v) {
-        buildStatusCode = v;
-    }
-
-    public int getBuildStatusCode() {
-        return buildStatusCode;
-    }
+    METAL_BUILD_SUCCESS,
+    METAL_BUILD_NONE,
+    METAL_BUILD_ERROR,
+    METAL_BUILD_IN_PROGRESS,
+    METAL_BUILD_UNKNOWN;
 
     public static MetalBuildStatus toEnum(final int errorCode) {
         return switch (errorCode) {

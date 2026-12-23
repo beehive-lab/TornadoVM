@@ -21,10 +21,10 @@
 package uk.ac.manchester.tornado.drivers.metal.scheduler;
 
 import uk.ac.manchester.tornado.api.WorkerGrid;
-import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
+import uk.ac.manchester.tornado.drivers.common.LocalWorkLimits;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
-import uk.ac.manchester.tornado.drivers.metal.MetalGridInfo;
 import uk.ac.manchester.tornado.drivers.metal.MetalKernel;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
@@ -32,9 +32,6 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 public abstract class MetalKernelScheduler {
 
     protected final MetalDeviceContext deviceContext;
-
-    protected double min;
-    protected double max;
 
     public static final String WARNING_THREAD_LOCAL = "[TornadoVM Metal] Warning: TornadoVM changed the user-defined local size to null. Now, the Metal driver will select the best configuration.";
 
@@ -48,10 +45,6 @@ public abstract class MetalKernelScheduler {
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
 
-    public long[] getDefaultLocalWorkGroup() {
-        return null;
-    }
-
     public int submit(long executionPlanId, final MetalKernel kernel, final TaskDataContext meta, long batchThreads) {
         return submit(executionPlanId, kernel, meta, (long[]) null, batchThreads);
     }
@@ -61,17 +54,7 @@ public abstract class MetalKernelScheduler {
             // Metrics captured before blocking
             meta.getProfiler().setTaskPowerUsage(ProfilerType.POWER_USAGE_mW, meta.getId(), deviceContext.getPowerUsage());
 
-            Event tornadoKernelEvent = deviceContext.resolveEvent(executionPlanId, taskEvent);
-            tornadoKernelEvent.waitForEvents(executionPlanId);
-            long timer = meta.getProfiler().getTimer(ProfilerType.TOTAL_KERNEL_TIME);
-            // Register globalTime
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_KERNEL_TIME, timer + tornadoKernelEvent.getElapsedTime());
-            // Register the time for the task
-            meta.getProfiler().setTaskTimer(ProfilerType.TASK_KERNEL_TIME, meta.getId(), tornadoKernelEvent.getElapsedTime());
-            // Register the dispatch time of the kernel
-            long dispatchValue = meta.getProfiler().getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            dispatchValue += tornadoKernelEvent.getDriverDispatchTime();
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME, dispatchValue);
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, taskEvent));
         }
     }
 
@@ -112,14 +95,10 @@ public abstract class MetalKernelScheduler {
     private void checkLocalWorkGroupFitsOnDevice(final TaskDataContext meta) {
         WorkerGrid grid = meta.getWorkerGrid(meta.getId());
         long[] local = grid.getLocalWork();
-        if (local != null) {
-            MetalGridInfo gridInfo = new MetalGridInfo(deviceContext, local);
-            boolean checkedDimensions = gridInfo.checkGridDimensions();
-            if (!checkedDimensions) {
-                System.out.println(WARNING_THREAD_LOCAL);
-                grid.setLocalWorkToNull();
-                grid.setNumberOfWorkgroupsToNull();
-            }
+        if (local != null && !LocalWorkLimits.fitsOnDevice(deviceContext.getDevice(), local)) {
+            System.out.println(WARNING_THREAD_LOCAL);
+            grid.setLocalWorkToNull();
+            grid.setNumberOfWorkgroupsToNull();
         }
     }
 
