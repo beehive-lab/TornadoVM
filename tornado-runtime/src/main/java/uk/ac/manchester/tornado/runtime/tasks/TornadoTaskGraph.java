@@ -33,7 +33,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Map;
@@ -52,7 +51,6 @@ import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.memory.HostMemory;
-import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoTaskGraphInterface;
@@ -139,18 +137,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     /** Producers in other execution plans, from consumeFromDevice(producer, ...). */
     private final List<TornadoTaskGraphInterface> externalProducers;
     /**
-     * Objects whose device buffers this graph shares with a graph of another execution plan: the
-     * ones it consumes from an external producer, and the ones an external consumer takes from it.
-     * Their device work is ordered through {@link SharedBufferFences}.
-     */
-    private final Set<Object> crossPlanObjects = Collections.newSetFromMap(Collections.synchronizedMap(new IdentityHashMap<>()));
-    /**
-     * Objects whose device buffer this graph bound from a producer in another execution plan. The
-     * producer owns those buffers, so releasing this graph's resources detaches them instead of
-     * freeing them.
-     */
-    private final Set<Object> boundFromOtherPlans = Collections.newSetFromMap(Collections.synchronizedMap(new IdentityHashMap<>()));
-    /**
      * Held while the graph runs or frees its buffers, and by a graph of another plan while it
      * binds this graph's buffers, so it never sees a buffer half allocated or already released.
      */
@@ -158,6 +144,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private final DeclaredTransfers transfers;
     private final Set<Object> argumentsLookUp;
     private final UnifiedMemoryInputs unifiedMemory;
+    private final TaskGraphBuffers buffers;
 
     /**
      * Options for new reductions - experimental.
@@ -187,6 +174,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         argumentsLookUp = new HashSet<>();
         externalProducers = new ArrayList<>();
         unifiedMemory = new UnifiedMemoryInputs(executionContext, transfers);
+        buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
     }
 
     /** The immutable form of {@code recorded}: what {@link TaskGraph#snapshot()} returns. */
@@ -198,8 +186,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         taskPackages = Collections.unmodifiableList(recorded.taskPackages);
         argumentsLookUp = Collections.unmodifiableSet(recorded.argumentsLookUp);
         externalProducers = List.copyOf(recorded.externalProducers);
-        crossPlanObjects.addAll(recorded.crossPlanObjects);
         unifiedMemory = recorded.unifiedMemory.copyFor(executionContext, transfers);
+        buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
+        buffers.shareSameAs(recorded.buffers);
         lastExecutedTaskGraph = recorded.lastExecutedTaskGraph;
         reduceTaskGraph = recorded.reduceTaskGraph;
         analysisTaskGraph = recorded.analysisTaskGraph;
@@ -442,34 +431,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void mapOnDeviceMemoryRegion(Object destArray, Object srcArray, long offset, TornadoTaskGraphInterface taskGraphSrc) {
-        unifiedMemory.refuse(destArray);
-        ((TornadoTaskGraph) taskGraphSrc).unifiedMemory.refuse(srcArray);
-
         TornadoTaskGraph graphSrc = (TornadoTaskGraph) taskGraphSrc;
-        Access objectAccessSrc = graphSrc.transfers.accessOf(srcArray);
-        final LocalObjectState localStateSrc = graphSrc.executionContext.getLocalStateObject(srcArray, objectAccessSrc);
-        final DataObjectState dataObjectStateSrc = localStateSrc.getDataObjectState();
-
-        // The device is the same for both task-graphs
-        final TornadoXPUDevice device = graphSrc.meta().getXPUDevice();
-
-        final XPUDeviceBufferState deviceStateSrc = dataObjectStateSrc.getDeviceBufferState(device);
-
-        Access objectAccessDest = transfers.accessOf(destArray);
-        final LocalObjectState localStateDest = executionContext.getLocalStateObject(destArray, objectAccessDest);
-        final DataObjectState dataObjectStateDest = localStateDest.getDataObjectState();
-        final XPUDeviceBufferState deviceStateDest = dataObjectStateDest.getDeviceBufferState(device);
-
-        // We need to alloc if needed
-        if (!deviceStateDest.hasObjectBuffer()) {
-            device.allocate(destArray, 0, deviceStateDest, objectAccessDest);
-        }
-
-        final TornadoXPUDevice deviceDest = meta().getXPUDevice();
-        // destDevice and device must be the same
-
-        // Then we need to copy the pointers
-        deviceDest.mapDeviceRegion(executionPlanId, destArray, srcArray, deviceStateSrc, deviceStateDest, offset);
+        unifiedMemory.refuse(destArray);
+        graphSrc.unifiedMemory.refuse(srcArray);
+        buffers.map(executionPlanId, destArray, graphSrc.buffers, srcArray, offset);
     }
 
     @Override
@@ -530,7 +495,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         // prevent to set again the same device as it invalidates its state
         if (oldDevice.filter(device::equals).isPresent()) {
-            reuseDeviceBuffersForSameDevice(device);
+            buffers.lockOn(device);
             return;
         }
 
@@ -551,7 +516,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (unifiedMemory.isDeclared()) {
                 old.sync(executionPlanId);
             }
-            moveLockedBuffers(old, device);
+            buffers.move(old, device);
         });
 
         // Set Thread-Schedulers to Default Value
@@ -570,23 +535,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     private Optional<TornadoDevice> currentDeviceHolding(TornadoDevice target) {
         return meta().isXPUDeviceResolved() || meta().getBackendIndex() == target.getBackendIndex() ? Optional.of(meta().getXPUDevice()) : Optional.empty();
-    }
-
-    /** Releases the buffers locked on {@code from} and locks them on {@code to}. */
-    private void moveLockedBuffers(TornadoDevice from, TornadoDevice to) {
-        for (LocalObjectState localState : executionContext.getObjectStates()) {
-            final XPUDeviceBufferState deviceState = localState.getDataObjectState().getDeviceBufferState(from);
-            if (deviceState.isLockedBuffer()) {
-                releaseObjectFromDeviceMemory(localState, from);
-                reuseDeviceBufferObject(localState, to);
-            }
-        }
-    }
-
-    private void reuseDeviceBuffersForSameDevice(TornadoDevice device) {
-        for (LocalObjectState localState : executionContext.getObjectStates()) {
-            reuseDeviceBufferObject(localState, device);
-        }
     }
 
     @Override
@@ -642,7 +590,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         for (Object objectToSync : objectsToSync) {
-            importDeviceBuffer(graphSrc, objectToSync);
+            buffers.bind(graphSrc.buffers, objectToSync);
         }
     }
 
@@ -681,7 +629,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
                 continue;
             }
             for (Object objectToSync : entry.getValue()) {
-                aliased |= importDeviceBuffer(producer, objectToSync);
+                aliased |= buffers.bind(producer.buffers, objectToSync);
             }
         }
         return aliased;
@@ -695,55 +643,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean importFromExternalProducer(TornadoTaskGraph producer, List<Object> objects) {
         synchronized (producer.executionLock) {
             for (Object object : objects) {
-                if (!importDeviceBuffer(producer, object)) {
+                if (!buffers.bindFromOtherPlan(producer.buffers, object)) {
                     throw new TornadoRuntimeException("[ERROR] Task-graph " + taskGraphName + " consumes " + object + " from task-graph " + producer.taskGraphName
                             + " of another execution plan, which has no device buffer for it: the producer has to persist it, run at least once before, and stay open.");
                 }
-                boundFromOtherPlans.add(object);
             }
         }
         return !objects.isEmpty();
-    }
-
-    /**
-     * Makes {@code objectToSync} in this graph refer to the device buffer that {@code graphSrc}
-     * allocated for it. Returns false when the producer has no buffer yet (it has not run).
-     */
-    private boolean importDeviceBuffer(TornadoTaskGraph graphSrc, Object objectToSync) {
-        Access objectAccessSrc = graphSrc.transfers.accessOf(objectToSync);
-        if (objectAccessSrc == null) {
-            return false;
-        }
-        LocalObjectState localStateSrc = graphSrc.executionContext.getLocalStateObject(objectToSync, objectAccessSrc);
-        if (localStateSrc == null) {
-            return false;
-        }
-        DataObjectState dataObjectStateSrc = localStateSrc.getDataObjectState();
-
-        // The device is the same for both task-graphs
-        TornadoXPUDevice device = graphSrc.meta().getXPUDevice();
-        XPUDeviceBufferState deviceStateSrc = dataObjectStateSrc.getDeviceBufferState(device);
-
-        Access objectAccessDest = Access.READ_WRITE;
-        LocalObjectState localStateDest = executionContext.getLocalStateObject(objectToSync, objectAccessDest);
-        if (localStateDest == null) {
-            return false;
-        }
-        if (!graphSrc.meta().getXPUDevice().equals(executionContext.meta().getXPUDevice())) {
-            throw new TornadoRuntimeException("[ERROR] Object " + objectToSync + " is not on the same device persisted and consumed: " + graphSrc.meta()
-                    .getXPUDevice() + " " + " vs " + executionContext.meta().getXPUDevice());
-        }
-
-        if (deviceStateSrc.getXPUBuffer() == null) {
-            // the producer has not executed yet, so there is no device buffer to alias
-            return false;
-        }
-
-        DataObjectState dataObjectStateDest = localStateDest.getDataObjectState();
-        XPUDeviceBufferState deviceStateDest = dataObjectStateDest.getDeviceBufferState(device);
-
-        deviceStateDest.setXPUBuffer(deviceStateSrc.getXPUBuffer());
-        return true;
     }
 
     @Override
@@ -768,7 +674,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
 
-        oldDevice.ifPresent(old -> moveLockedBuffers(old, device));
+        oldDevice.ifPresent(old -> buffers.move(old, device));
 
         // Set Thread-Schedulers to Default Value
         for (int i = 0; i < executionContext.getTaskCount(); i++) {
@@ -1113,7 +1019,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
-                    lockObjectsInMemory(parameter);
+                    buffers.lock(parameter);
                 }
             }
 
@@ -1139,7 +1045,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
-                    lockObjectsInMemory(parameter);
+                    buffers.lock(parameter);
                 }
             }
 
@@ -1158,39 +1064,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
         // Both sides order their device work on these buffers from now on. The producer learns it
         // here, before its next run, so that run already leaves a fence for this graph to wait on.
-        Collections.addAll(crossPlanObjects, objects);
+        buffers.share(objects);
         if (producer instanceof TornadoTaskGraph producerGraph) {
-            Collections.addAll(producerGraph.crossPlanObjects, objects);
+            producerGraph.buffers.share(objects);
         }
-    }
-
-    /**
-     * The device buffers this graph shares with graphs of other execution plans, as currently bound.
-     */
-    private List<XPUBuffer> crossPlanBuffers(TornadoXPUDevice device) {
-        if (crossPlanObjects.isEmpty()) {
-            return List.of();
-        }
-        Object[] objects;
-        synchronized (crossPlanObjects) {
-            objects = crossPlanObjects.toArray();
-        }
-        List<XPUBuffer> buffers = new ArrayList<>(objects.length);
-        for (Object object : objects) {
-            Access access = transfers.accessOf(object);
-            if (access == null) {
-                continue;
-            }
-            LocalObjectState state = executionContext.getLocalStateObject(object, access);
-            if (state == null) {
-                continue;
-            }
-            XPUBuffer buffer = state.getDataObjectState().getDeviceBufferState(device).getXPUBuffer();
-            if (buffer != null) {
-                buffers.add(buffer);
-            }
-        }
-        return buffers;
     }
 
     @Override
@@ -1209,7 +1086,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
                 if (!argumentsLookUp.contains(parameter)) {
-                    lockObjectsInMemory(parameter);
+                    buffers.lock(parameter);
                 }
             }
 
@@ -1253,7 +1130,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get() || mode == DataTransferMode.UNDER_DEMAND) {
                 if (!argumentsLookUp.contains(functionParameter)) {
                     // We already set function parameter in transferToDevice
-                    lockObjectsInMemory(functionParameter);
+                    buffers.lock(functionParameter);
                 }
             }
 
@@ -1282,55 +1159,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
     }
 
-    private void reuseDeviceBufferObject(Object object) {
-        // Since we do not know upfront the device to use, the buffer is locked on every device. This
-        // does not allocate any buffer, just annotates a Java object as pinned, so the TornadoVM runtime
-        // is free to reuse the space. It needs no list of devices, so it creates no backend.
-        executionContext.getLocalStateObject(object, transfers.accessOf(object)).getDataObjectState().lockOnEveryDevice();
-    }
-
-    private void reuseDeviceBufferObject(final LocalObjectState localState, final TornadoDevice device) {
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
-        deviceState.setLockBuffer(true);
-    }
-
-    void lockObjectsInMemory(Object... objects) {
-        Arrays.stream(objects).forEach(this::reuseDeviceBufferObject);
-    }
-
     @Override
     public void freeDeviceMemory() {
         free();
-    }
-
-    private void freeIOObjects() {
-        if (unifiedMemory.isDeclared()) {
-            // The caller may close its backing storage immediately after plan closure.
-            meta().getXPUDevice().sync(executionPlanId);
-        }
-        for (LocalObjectState state : executionContext.getObjectStates()) {
-            if (state.isUnifiedMemory()) {
-                releaseObjectFromDeviceMemory(state, meta().getXPUDevice());
-            }
-        }
-        for (StreamingObject inputStreamObject : transfers.inputs()) {
-            if (transfers.streamOut().contains(inputStreamObject.object)) {
-                // READ-WRITE
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_WRITE);
-            } else {
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_ONLY);
-            }
-        }
-
-        for (StreamingObject outputStreamObject : transfers.outputs()) {
-            if (transfers.streamIn().contains(outputStreamObject.object)) {
-                // READ-WRITE
-                freeDeviceMemoryObject(outputStreamObject.object, Access.READ_WRITE);
-            } else {
-                freeDeviceMemoryObject(outputStreamObject.object, Access.WRITE_ONLY);
-            }
-        }
     }
 
     private void free() {
@@ -1340,11 +1171,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (vm == null) {
                 return;
             }
-            if (!crossPlanObjects.isEmpty()) {
+            if (buffers.isAnyShared()) {
                 // Another plan may still read or write these buffers on the device: wait for its
                 // last use before releasing anything. A later run of that plan finds no buffer to
                 // bind and reports it.
-                SharedBufferFences.retire(crossPlanBuffers(meta().getXPUDevice()));
+                SharedBufferFences.retire(buffers.shared(meta().getXPUDevice()));
             }
             freeResources();
         }
@@ -1353,49 +1184,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private void freeResources() {
         vm.destroyExecutionGraphs();
         LibraryRegistry.destroyContexts(executionPlanId);
-        freeIOObjects();
-        freeIntermediateObjects();
+        buffers.free(executionPlanId);
         meta().getXPUDevice().getDeviceContext().reset(executionPlanId);
-    }
-
-    /**
-     * Releases the device buffers of the objects the tasks use that were never declared to cross
-     * to or from the host: an intermediate one task writes and another reads, on the device only.
-     * {@link #freeIOObjects()} only knows the declared ones, so these used to stay allocated -- in
-     * device memory and against {@code tornado.device.memory} -- after the plan was closed.
-     * Objects shared with another graph through {@code persistOnDevice}/{@code consumeFromDevice}
-     * are declared, and so are left to that mechanism.
-     */
-    private void freeIntermediateObjects() {
-        List<Object> persisted = executionContext.getPersistedObjects();
-        for (Object object : new ArrayList<>(executionContext.getObjects())) {
-            if (object == null || argumentsLookUp.contains(object) || persisted.contains(object)) {
-                continue;
-            }
-            Access access = executionContext.getObjectsAccesses().getOrDefault(object, Access.READ_WRITE);
-            freeDeviceMemoryObject(object, access);
-        }
-    }
-
-    private void freeDeviceMemoryObject(Object object, Access access) {
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, access);
-        if (boundFromOtherPlans.contains(object)) {
-            // The producer's plan owns this buffer and may still use it: only drop the binding.
-            XPUDeviceBufferState deviceBufferState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
-            deviceBufferState.setLockBuffer(false);
-            deviceBufferState.setXPUBuffer(null);
-            return;
-        }
-        releaseObjectFromDeviceMemory(localState, meta().getXPUDevice());
-    }
-
-    private void releaseObjectFromDeviceMemory(final LocalObjectState localState, final TornadoDevice device) {
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final XPUDeviceBufferState deviceBufferState = dataObjectState.getDeviceBufferState(device);
-        deviceBufferState.setLockBuffer(false);
-        if (deviceBufferState.hasObjectBuffer()) {
-            device.deallocate(deviceBufferState);
-        }
     }
 
     private void syncField(Object object) {
@@ -1410,28 +1200,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         profiler.report(executionContext);
     }
 
-    /**
-     * The device holding {@code state}'s buffer: the graph's device, or else the device of a task that
-     * ran elsewhere ({@code -D<graph>.<task>.device}). Copies back must come from where the data is.
-     */
-    private TornadoXPUDevice deviceHolding(DataObjectState state) {
-        final TornadoXPUDevice graphDevice = meta().getXPUDevice();
-        if (state.getDeviceBufferState(graphDevice).hasObjectBuffer()) {
-            return graphDevice;
-        }
-        for (TornadoXPUDevice device : executionContext.getDevices()) {
-            if (device != null && state.getDeviceBufferState(device).hasObjectBuffer()) {
-                return device;
-            }
-        }
-        return graphDevice;
-    }
-
     private Event syncObjectInner(Object object) {
         Access objectAccess = transfers.accessOf(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = deviceHolding(dataObjectState);
+        final TornadoXPUDevice device = buffers.deviceHolding(dataObjectState);
         final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
         if (deviceState.isLockedBuffer()) {
             return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, 0, deviceState, null));
@@ -1443,7 +1216,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         Access objectAccess = transfers.accessOf(object);
         final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
         final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = deviceHolding(dataObjectState);
+        final TornadoXPUDevice device = buffers.deviceHolding(dataObjectState);
         final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
         if (!deviceState.isLockedBuffer()) {
             return null;
@@ -1685,23 +1458,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return true;
     }
 
-    private void lockInPendingFieldsObjects() {
-        // All Fields are set to reuse buffers by default
-        final int taskCount = executionContext.getTaskCount();
-        for (int i = 0; i < taskCount; i++) {
-            SchedulableTask task = executionContext.getTask(i);
-            Object[] arguments = task.getArguments();
-            for (Object arg : arguments) {
-                if (isArgumentIgnorable(arg)) {
-                    continue;
-                }
-                if (!argumentsLookUp.contains(arg)) {
-                    lockObjectsInMemory(arg);
-                }
-            }
-        }
-    }
-
     /**
      * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
      * profiler it installed.
@@ -1778,16 +1534,16 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         // transfers to: a released buffer's address is the -1 sentinel, which reaches
         // cuMemcpyHtoDAsync as its destination and crashes the JVM inside libcuda (#1373).
         synchronized (executionLock) {
-            if (crossPlanObjects.isEmpty()) {
+            if (!buffers.isAnyShared()) {
                 return executeBoundGraph();
             }
             // Buffers shared with another execution plan: wait for that plan's last use of them, run,
             // then leave a fence that plan's next use waits for. The device does not order two queues.
             TornadoXPUDevice device = meta().getXPUDevice();
-            SharedBufferFences.acquire(crossPlanBuffers(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
+            SharedBufferFences.acquire(buffers.shared(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
             TornadoTaskGraphInterface result = executeBoundGraph();
             // collected again: the first run allocates the buffers it shares
-            SharedBufferFences.publish(crossPlanBuffers(device), device, executionPlanId);
+            SharedBufferFences.publish(buffers.shared(device), device, executionPlanId);
             return result;
         }
     }
@@ -1805,7 +1561,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         checkAllArgumentsPerTask();
 
-        lockInPendingFieldsObjects();
+        buffers.lockIntermediates();
         analysisTaskGraph = null;
 
         try {
