@@ -83,7 +83,6 @@ import uk.ac.manchester.tornado.runtime.TornadoVM;
 import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.ReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.TaskUtils;
-import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
@@ -95,7 +94,6 @@ import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraph;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraphBuilder;
-import uk.ac.manchester.tornado.runtime.profiler.TimeProfiler;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
 
 /**
@@ -145,6 +143,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private final Set<Object> argumentsLookUp;
     private final UnifiedMemoryInputs unifiedMemory;
     private final TaskGraphBuffers buffers;
+    private final HostCopies hostCopies;
 
     /**
      * Options for new reductions - experimental.
@@ -175,6 +174,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         externalProducers = new ArrayList<>();
         unifiedMemory = new UnifiedMemoryInputs(executionContext, transfers);
         buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
+        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, unifiedMemory, buffers, profiler);
     }
 
     /** The immutable form of {@code recorded}: what {@link TaskGraph#snapshot()} returns. */
@@ -188,6 +188,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         externalProducers = List.copyOf(recorded.externalProducers);
         unifiedMemory = recorded.unifiedMemory.copyFor(executionContext, transfers);
         buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
+        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, unifiedMemory, buffers, profiler);
         buffers.shareSameAs(recorded.buffers);
         lastExecutedTaskGraph = recorded.lastExecutedTaskGraph;
         reduceTaskGraph = recorded.reduceTaskGraph;
@@ -1188,175 +1189,17 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         meta().getXPUDevice().getDeviceContext().reset(executionPlanId);
     }
 
-    private void syncField(Object object) {
-        // Clean the profiler: it avoids the possibility of reporting
-        // the `execute` profiling information twice.
-        profiler.current().clean();
-
-        // sync all objects from the context
-        executionContext.sync();
-
-        // update the profiler if needed
-        profiler.report(executionContext);
-    }
-
-    private Event syncObjectInner(Object object) {
-        Access objectAccess = transfers.accessOf(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = buffers.deviceHolding(dataObjectState);
-        final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
-        if (deviceState.isLockedBuffer()) {
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, 0, deviceState, null));
-        }
-        return null;
-    }
-
-    private Event syncObjectInner(Object object, long offset, long partialCopySize) {
-        Access objectAccess = transfers.accessOf(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = buffers.deviceHolding(dataObjectState);
-        final XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
-        if (!deviceState.isLockedBuffer()) {
-            return null;
-        }
-        deviceState.setPartialCopySize(partialCopySize);
-        try {
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, offset, deviceState, null));
-        } finally {
-            // The size is for this copy only: left behind, it turned every later copy of the object,
-            // whole ones included, into this partial one.
-            deviceState.setPartialCopySize(0);
-        }
-    }
-
-    private Event syncObjectInnerLazy(Object object, long hostOffset, long bufferSize) {
-        unifiedMemory.refuse(object);
-        Access objectAccess = transfers.accessOf(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = meta().getXPUDevice();
-        final XPUDeviceBufferState deviceBufferState = dataObjectState.getDeviceBufferState(device);
-        if (deviceBufferState.isLockedBuffer()) {
-            deviceBufferState.getXPUBuffer().setSizeSubRegion(bufferSize);
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, hostOffset, deviceBufferState, null));
-        }
-        return null;
-    }
-
-    private Event syncParameter(Object object) {
-        Event eventParameter = null;
-        if (batchSizeBytes != TornadoExecutionContext.INIT_VALUE) {
-            BatchConfiguration batchConfiguration = BatchConfiguration.computeChunkSizes(executionContext, batchSizeBytes);
-            long hostOffset = 0;
-            for (int i = 0; i < batchConfiguration.getTotalChunks(); i++) {
-                hostOffset = (batchSizeBytes * i);
-                eventParameter = syncObjectInnerLazy(object, hostOffset, batchSizeBytes);
-            }
-            // Last chunk
-            if (batchConfiguration.getRemainingChunkSize() != 0) {
-                hostOffset += batchSizeBytes;
-                eventParameter = syncObjectInnerLazy(object, hostOffset, batchConfiguration.getRemainingChunkSize());
-            }
-        } else {
-            eventParameter = syncObjectInner(object);
-        }
-        if (eventParameter != null) {
-            eventParameter.waitOn();
-        }
-        return eventParameter;
-    }
-
-    private Event syncParameter(Object object, long offset, long partialCopySize) {
-        Event eventParameter = syncObjectInner(object, offset, partialCopySize);
-        if (eventParameter != null) {
-            eventParameter.waitOn();
-        }
-        return eventParameter;
-    }
-
     @Override
     public void syncRuntimeTransferToHost(Object... objects) {
-        if (vm == null) {
-            return;
-        }
-
-        List<Event> events = new ArrayList<>();
-        for (Object object : objects) {
-            if (DebugFlags.DEBUG.get()) {
-                if (transfers.isCopiedOutUnderDemand(object)) {
-                    new TornadoLogger().debug("Object " + object + " to be copied UNDER_DEMAND");
-                }
-            }
-            // Check if it is an argument captured by the scope (not in the parameter list).
-            if (!argumentsLookUp.contains(object)) {
-                syncField(object);
-            } else {
-                Event eventParameter = syncParameter(object);
-                events.add(eventParameter);
-            }
-        }
-
-        if (ProfilerActivation.isEnabled()) {
-
-            /*
-             * Clean the profiler. It avoids the possibility of reporting the `execute`
-             * profiling information twice.
-             */
-            profiler.current().clean();
-            for (int i = 0; i < events.size(); i++) {
-                Event eventParameter = events.get(i);
-                if (eventParameter == null) {
-                    continue;
-                }
-                long value = profiler.current().getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
-                eventParameter.waitForEvents(executionPlanId);
-                value += eventParameter.getElapsedTime();
-                profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
-                Access objectAccess = transfers.accessOf(objects[i]);
-                LocalObjectState localState = executionContext.getLocalStateObject(objects[i], objectAccess);
-                XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
-                profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
-            }
-            profiler.report(executionContext);
+        if (vm != null) {
+            hostCopies.copy(executionPlanId, batchSizeBytes, objects);
         }
     }
 
     @Override
     public void syncRuntimeTransferToHost(Object object, long offset, long partialCopySize) {
-
-        if (vm == null) {
-            return;
-        }
-
-        Event event = null;
-        if (DebugFlags.DEBUG.get()) {
-            if (transfers.isCopiedOutUnderDemand(object)) {
-                new TornadoLogger().debug(partialCopySize + " bytes of the object " + object + " to be copied UNDER_DEMAND from offset " + offset);
-            }
-        }
-
-        // Check if it is an argument captured by the scope (not in the parameter list).
-        if (!argumentsLookUp.contains(object)) {
-            syncField(object);
-        } else {
-            event = syncParameter(object, offset, partialCopySize);
-        }
-
-        if (ProfilerActivation.isEnabled()) {
-            profiler.current().clean();
-            if (event != null) {
-                long value = profiler.current().getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
-                event.waitForEvents(executionPlanId);
-                value += event.getElapsedTime();
-                profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
-                Access objectAccess = transfers.accessOf(object);
-                LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-                XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
-                profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
-                profiler.report(executionContext);
-            }
+        if (vm != null) {
+            hostCopies.copyPart(executionPlanId, object, offset, partialCopySize);
         }
     }
 
