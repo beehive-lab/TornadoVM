@@ -630,8 +630,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         HashMap<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
 
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamInObject = inputStreamObject.getObject();
+            if (inputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamInObject = inputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamInObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamInObject, currentAccess, Access.READ_WRITE);
@@ -640,8 +640,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
+            if (outputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamOutObject = outputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamOutObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
@@ -650,8 +650,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.getMode() == DataTransferMode.UNDER_DEMAND) {
-                Object streamOutObject = outputStreamObject.getObject();
+            if (outputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                Object streamOutObject = outputStreamObject.object();
                 Access currentAccess = objectAccesses.get(streamOutObject);
                 if (currentAccess != Access.READ_WRITE) {
                     objectAccesses.replace(streamOutObject, currentAccess, Access.READ_WRITE);
@@ -1344,8 +1344,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             if (!(object instanceof TornadoNativeArray)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports TornadoNativeArray inputs");
             }
-            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object == object)
-                    || outputModeObjects.stream().anyMatch(output -> output.object == object);
+            boolean transferred = inputModesObjects.stream().anyMatch(input -> input.object() == object)
+                    || outputModeObjects.stream().anyMatch(output -> output.object() == object);
             LocalObjectState state = executionContext.getLocalStateObject(object, Access.READ_ONLY);
             if (transferred || state.isOnDevice() || executionContext.getPersistedObjects().contains(object)) {
                 throw new TornadoRuntimeException("consumeFromUnifiedMemory conflicts with transfers and device-buffer sharing");
@@ -1690,10 +1690,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         if (objectAccessByIdentity == null || objectAccessInputs != inputModesObjects.size() || objectAccessOutputs != outputModeObjects.size()) {
             IdentityHashMap<Object, Access> map = new IdentityHashMap<>();
             for (StreamingObject inputStreamObject : inputModesObjects) {
-                map.put(inputStreamObject.object, Access.READ_ONLY);
+                map.put(inputStreamObject.object(), Access.READ_ONLY);
             }
             for (StreamingObject outputStreamObject : outputModeObjects) {
-                map.merge(outputStreamObject.object, Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
+                map.merge(outputStreamObject.object(), Access.WRITE_ONLY, (previous, write) -> previous == Access.READ_ONLY ? Access.READ_WRITE : previous);
             }
             objectAccessByIdentity = map;
             objectAccessInputs = inputModesObjects.size();
@@ -1711,13 +1711,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         boolean isRead = false;
         boolean isWrite = false;
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (inputStreamObject.object.equals(object)) {
+            if (inputStreamObject.object().equals(object)) {
                 isRead = true;
             }
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (outputStreamObject.object.equals(object)) {
+            if (outputStreamObject.object().equals(object)) {
                 isWrite = true;
             }
         }
@@ -1766,20 +1766,20 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             }
         }
         for (StreamingObject inputStreamObject : inputModesObjects) {
-            if (streamOutObjects.contains(inputStreamObject.object)) {
+            if (streamOutObjects.contains(inputStreamObject.object())) {
                 // READ-WRITE
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_WRITE);
+                freeDeviceMemoryObject(inputStreamObject.object(), Access.READ_WRITE);
             } else {
-                freeDeviceMemoryObject(inputStreamObject.object, Access.READ_ONLY);
+                freeDeviceMemoryObject(inputStreamObject.object(), Access.READ_ONLY);
             }
         }
 
         for (StreamingObject outputStreamObject : outputModeObjects) {
-            if (streamInObjects.contains(outputStreamObject.object)) {
+            if (streamInObjects.contains(outputStreamObject.object())) {
                 // READ-WRITE
-                freeDeviceMemoryObject(outputStreamObject.object, Access.READ_WRITE);
+                freeDeviceMemoryObject(outputStreamObject.object(), Access.READ_WRITE);
             } else {
-                freeDeviceMemoryObject(outputStreamObject.object, Access.WRITE_ONLY);
+                freeDeviceMemoryObject(outputStreamObject.object(), Access.WRITE_ONLY);
             }
         }
     }
@@ -1956,7 +1956,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private boolean copyUnderDemand(Object object) {
         for (StreamingObject outputObject : outputModeObjects) {
-            if (outputObject.getObject().equals(object) && outputObject.getMode() == DataTransferMode.UNDER_DEMAND) {
+            if (outputObject.object().equals(object) && outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
                 return true;
             }
         }
