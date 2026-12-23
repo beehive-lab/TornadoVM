@@ -22,6 +22,7 @@ package uk.ac.manchester.tornado.drivers.cuda.ffm;
 
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
+import uk.ac.manchester.tornado.drivers.common.BoundedCache;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import java.io.File;
 import java.lang.foreign.Arena;
@@ -49,7 +50,7 @@ public final class CUDACompiler {
      * warm-up. The key embeds the architecture and the full source rather than a hash, so there is
      * no collision risk.
      */
-    private static final Map<String, byte[]> IMAGE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, byte[]> IMAGE_CACHE = BoundedCache.create(1024);
 
     /**
      * How this NVRTC resolves {@code #include <cuda_fp16.h>} and friends. Whether it can do so on

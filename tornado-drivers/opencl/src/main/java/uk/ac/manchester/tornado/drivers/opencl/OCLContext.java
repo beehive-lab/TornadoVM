@@ -215,23 +215,6 @@ public class OCLContext implements OCLContextInterface {
         return contextID;
     }
 
-    private void createCommandQueue(int index, long properties) {
-        OCLTargetDevice device = devices.get(index);
-        try {
-
-            final int platformVersion = Integer.parseInt(platform.getVersion().split(" ")[1].replace(".", "")) * 10;
-            final int deviceVersion = Integer.parseInt(device.getVersion().split(" ")[1].replace(".", "")) * 10;
-
-            logger.info("platform: version=%s (%s) on %s", platformVersion, platform.getVersion(), device.getDeviceName());
-            logger.info("device  : version=%s (%s) on %s", deviceVersion, device.getVersion(), device.getDeviceName());
-
-            clCreateCommandQueue(contextID, device.getDevicePointer(), properties);
-        } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException("[ERROR] OpenCL Command Queue Initialization not valid");
-        }
-    }
-
     public long getProperties() {
         long properties = 0;
         if (OpenCLFlags.PROFILING.get()) {
@@ -242,12 +225,6 @@ public class OCLContext implements OCLContextInterface {
             properties |= OCLCommandQueueProperties.CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE;
         }
         return properties;
-    }
-
-    @Override
-    public void createCommandQueue(int index) {
-        long properties = getProperties();
-        createCommandQueue(index, properties);
     }
 
     public OCLProgram createProgramWithSource(byte[] source, long[] lengths, OCLDeviceContext deviceContext) {
@@ -304,7 +281,6 @@ public class OCLContext implements OCLContextInterface {
     @Override
     public OCLDeviceContext createDeviceContext(int index) {
         logger.debug("creating device context for device: %s", devices.get(index).toString());
-        createCommandQueue(index);
         final OCLDeviceContext deviceContext = new OCLDeviceContext(devices.get(index), this);
         deviceContexts.add(deviceContext);
         return deviceContext;

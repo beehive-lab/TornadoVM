@@ -20,8 +20,6 @@ package uk.ac.manchester.tornado.drivers.common.tc;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Map;
-import java.util.Collections;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.options.TcFlags;
@@ -29,6 +27,7 @@ import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
 import uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks;
 import uk.ac.manchester.tornado.runtime.common.KernelAccess;
+import uk.ac.manchester.tornado.runtime.common.MemberMap;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
@@ -48,10 +47,10 @@ public final class TcKernels {
     private static final boolean REPORT_COMPILE_TIMES = TcFlags.COMPILE_TIMES.get();
 
     /** The initial values of the {@code AtomicInteger}s a kernel creates, by kernel method. */
-    public static final Map<Object, ArrayList<Integer>> ATOMICS = Collections.synchronizedMap(new HashMap<>());
+    public static final MemberMap<Method, ArrayList<Integer>> ATOMICS = new MemberMap<>();
 
     /** For {@code AtomicInteger} parameters: parameter index to atomics slot, by kernel method. */
-    public static final Map<Object, HashMap<Integer, Integer>> ATOMIC_PARAMETERS = Collections.synchronizedMap(new HashMap<>());
+    public static final MemberMap<Method, HashMap<Integer, Integer>> ATOMIC_PARAMETERS = new MemberMap<>();
 
     /** Installs emitted source on a device. */
     public interface Installer {

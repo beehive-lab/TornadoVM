@@ -275,6 +275,7 @@ public class MetalCodeCache {
             final String log = program.getBuildLog(deviceContext.getDeviceId());
             System.err.println("\n[ERROR] TornadoVM JIT Compiler - Metal Build Error (status=" + status + "):\n\n" + log + "\n");
             dumpKernelSource(id, entryPoint, log, source);
+            program.cleanup();
             throw new TornadoBailoutRuntimeException("Error during code compilation with the Metal driver (status=" + status + ")");
         }
 
