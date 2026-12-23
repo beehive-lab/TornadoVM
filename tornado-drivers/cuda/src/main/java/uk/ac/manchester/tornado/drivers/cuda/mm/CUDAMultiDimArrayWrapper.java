@@ -94,7 +94,7 @@ public class CUDAMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
         if (wrappers == null) {
             return;
         }
-        for (CUDAArrayWrapper<E> wrapper : wrappers) {
+        for (ArrayWrapper<E> wrapper : wrappers) {
             if (wrapper != null) {
                 wrapper.markAsFreeBuffer();
             }
