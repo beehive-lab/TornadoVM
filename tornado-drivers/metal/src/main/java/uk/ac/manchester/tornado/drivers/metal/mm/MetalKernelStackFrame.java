@@ -76,7 +76,7 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
      * bound to this copy reads the values it was launched with, whatever the frame holds later.
      */
     public ByteBuffer contents() {
-        ByteBuffer copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
+        var copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
         copy.position(RESERVED_SLOTS << 3);
         return copy;
     }
