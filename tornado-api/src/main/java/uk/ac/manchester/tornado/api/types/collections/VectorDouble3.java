@@ -85,7 +85,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
     }
 
     private Double3 loadFromArray(final DoubleArray array, int index) {
-        final Double3 result = new Double3();
+        final var result = new Double3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -125,7 +125,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
      * @param values
      */
     public void set(DoubleArray values) {
-        VectorDouble3 vector = new VectorDouble3(values);
+        var vector = new VectorDouble3(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -143,7 +143,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
      * @return
      */
     public VectorDouble3 duplicate() {
-        VectorDouble3 vector = new VectorDouble3(numElements);
+        var vector = new VectorDouble3(numElements);
         vector.set(this);
         return vector;
     }
@@ -152,7 +152,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorDouble3 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -160,7 +160,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double3 sum() {
-        Double3 result = new Double3();
+        var result = new Double3();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -168,7 +168,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double3 min() {
-        Double3 result = new Double3();
+        var result = new Double3();
         for (int i = 0; i < numElements; i++) {
             result = Double3.min(result, get(i));
         }
@@ -176,7 +176,7 @@ public final class VectorDouble3 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double3 max() {
-        Double3 result = new Double3();
+        var result = new Double3();
         for (int i = 0; i < numElements; i++) {
             result = Double3.max(result, get(i));
         }

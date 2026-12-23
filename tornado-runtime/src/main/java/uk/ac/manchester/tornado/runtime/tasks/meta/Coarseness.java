@@ -32,7 +32,7 @@ public class Coarseness {
     }
 
     public void applyConfig(String config) {
-        String[] str = config.split(",");
+        var str = config.split(",");
         for (int i = 0; i < values.length; i++) {
             values[i] = Integer.parseInt(str[i]);
         }

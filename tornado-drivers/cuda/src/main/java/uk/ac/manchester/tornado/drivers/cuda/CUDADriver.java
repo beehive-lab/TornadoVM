@@ -41,12 +41,6 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class CUDADriver {
 
-    /**
-     * CUDA exposes a single (driver) platform, addressed by this fixed handle: the OpenCL clone
-     * enumerates one platform and then asks it for its devices.
-     */
-    public static final long CUDA_PLATFORM_HANDLE = 0x1L;
-
     private static boolean initialised = false;
 
     private static final List<TornadoPlatformInterface> platforms = new ArrayList<>();
@@ -80,33 +74,22 @@ public class CUDADriver {
 
     }
 
-    /**
-     * Initialises the CUDA Driver API. The OpenCL clone calls this to install an error callback;
-     * CUDA has no such callback, so this is where {@code cuInit} runs instead.
-     */
-    static boolean registerCallback() {
+    private static boolean initialiseDriverAPI() {
         return CUDADriverAPI.isAvailable() && CUDADriverAPI.cuInit(0) == CUDADriverAPI.CUDA_SUCCESS;
     }
 
-    static int clGetPlatformCount() {
-        if (!registerCallback()) {
-            return 0;
+    /** The driver has no notion of a platform: all its devices together form one. */
+    private static boolean hasDevices() {
+        if (!initialiseDriverAPI()) {
+            return false;
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = FFMSupport.allocateInt(arena);
             if (CUDADriverAPI.cuDeviceGetCount(count) != CUDADriverAPI.CUDA_SUCCESS) {
-                return 0;
+                return false;
             }
-            return count.get(FFMSupport.C_INT, 0) > 0 ? 1 : 0;
+            return count.get(FFMSupport.C_INT, 0) > 0;
         }
-    }
-
-    static int clGetPlatformIDs(long[] platformIds) {
-        if (platformIds.length == 0) {
-            return 0;
-        }
-        platformIds[0] = CUDA_PLATFORM_HANDLE;
-        return 1;
     }
 
     public static void cleanup() {
@@ -126,15 +109,9 @@ public class CUDADriver {
     public static void initialise() {
         if (!initialised) {
             try {
-                int numPlatforms = clGetPlatformCount();
-                long[] platformPointers = new long[numPlatforms];
-                clGetPlatformIDs(platformPointers);
-
-                for (int i = 0; i < platformPointers.length; i++) {
-                    CUDAPlatform platform = new CUDAPlatform(i, platformPointers[i]);
-                    platforms.add(platform);
+                if (hasDevices()) {
+                    platforms.add(new CUDAPlatform(0));
                 }
-
                 initialised = true;
             } catch (final Exception e) {
                 throw new TornadoRuntimeException("[ERROR] Problem with CUDADriver bindings");

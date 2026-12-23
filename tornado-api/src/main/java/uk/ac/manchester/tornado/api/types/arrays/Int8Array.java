@@ -90,7 +90,7 @@ public final class Int8Array extends TornadoNativeArray {
      * @return A new {@link Int8Array} instance, initialized with values of the on-heap byte array.
      */
     private static Int8Array createSegment(byte[] values) {
-        Int8Array array = new Int8Array(values.length);
+        var array = new Int8Array(values.length);
         // one bulk copy rather than a bounds-checked store per element
         MemorySegment.copy(values, 0, array.getSegment(), JAVA_BYTE, 0, values.length);
         return array;
@@ -127,7 +127,7 @@ public final class Int8Array extends TornadoNativeArray {
      */
     public static Int8Array fromSegment(MemorySegment segment) {
         long numElements = toNumElements(segment.byteSize(), INT8_BYTES);
-        Int8Array int8Array = new Int8Array(numElements);
+        var int8Array = new Int8Array(numElements);
         MemorySegment.copy(segment, 0, int8Array.segment.getSegment(), 0, numElements);
         return int8Array;
     }
@@ -167,9 +167,9 @@ public final class Int8Array extends TornadoNativeArray {
      */
     public static Int8Array concat(Int8Array... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(Int8Array::getSizeLong).sum());
-        Int8Array concatArray = new Int8Array(newSize);
+        var concatArray = new Int8Array(newSize);
         long currentPositionBytes = 0;
-        for (Int8Array array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -182,7 +182,7 @@ public final class Int8Array extends TornadoNativeArray {
      * @return A new on-heap byte array, initialized with the values stored in the {@link Int8Array} instance.
      */
     public byte[] toHeapArray() {
-        byte[] outputArray = new byte[getSize()];
+        var outputArray = new byte[getSize()];
         // one bulk copy rather than a bounds-checked load per element
         MemorySegment.copy(getSegment(), JAVA_BYTE, 0, outputArray, 0, outputArray.length);
         return outputArray;
@@ -317,8 +317,8 @@ public final class Int8Array extends TornadoNativeArray {
 
         long sliceOffsetInBytes = offset;
         long sliceByteLength = length;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        Int8Array slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 }

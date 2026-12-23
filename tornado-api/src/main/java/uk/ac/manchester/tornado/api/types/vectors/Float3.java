@@ -202,7 +202,7 @@ public final class Float3 implements TornadoVectorsInterface<FloatBuffer> {
     }
 
     public static float dot(Float3 a, Float3 b) {
-        final Float3 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getX() + m.getY() + m.getZ();
     }
 
@@ -295,7 +295,7 @@ public final class Float3 implements TornadoVectorsInterface<FloatBuffer> {
      * @return {@link Float3}
      */
     public Float3 duplicate() {
-        final Float3 vector = new Float3();
+        final var vector = new Float3();
         vector.set(this);
         return vector;
     }

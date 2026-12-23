@@ -94,7 +94,7 @@ public final class CharArray extends TornadoNativeArray {
      * @return A new {@link CharArray} instance, initialized with values of the on-heap char array.
      */
     private static CharArray createSegment(char[] values) {
-        CharArray array = new CharArray(values.length);
+        var array = new CharArray(values.length);
         // one bulk copy rather than a bounds-checked store per element
         MemorySegment.copy(values, 0, array.getSegment(), JAVA_CHAR, 0, values.length);
         return array;
@@ -132,7 +132,7 @@ public final class CharArray extends TornadoNativeArray {
     public static CharArray fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, CHAR_BYTES);
-        CharArray charArray = new CharArray(numElements);
+        var charArray = new CharArray(numElements);
         MemorySegment.copy(segment, 0, charArray.segment.getSegment(), 0, byteSize);
         return charArray;
     }
@@ -158,7 +158,7 @@ public final class CharArray extends TornadoNativeArray {
      */
     public static CharArray fromCharBuffer(CharBuffer buffer) {
         int numElements = buffer.remaining();
-        CharArray charArray = new CharArray(numElements);
+        var charArray = new CharArray(numElements);
         charArray.getSegment().copyFrom(MemorySegment.ofBuffer(buffer));
         return charArray;
     }
@@ -186,9 +186,9 @@ public final class CharArray extends TornadoNativeArray {
      */
     public static CharArray concat(CharArray... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(CharArray::getSizeLong).sum());
-        CharArray concatArray = new CharArray(newSize);
+        var concatArray = new CharArray(newSize);
         long currentPositionBytes = 0;
-        for (CharArray array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -214,7 +214,7 @@ public final class CharArray extends TornadoNativeArray {
      * @return A new on-heap char array, initialized with the values stored in the {@link CharArray} instance.
      */
     public char[] toHeapArray() {
-        char[] outputArray = new char[getSize()];
+        var outputArray = new char[getSize()];
         // one bulk copy rather than a bounds-checked load per element
         MemorySegment.copy(getSegment(), JAVA_CHAR, 0, outputArray, 0, outputArray.length);
         return outputArray;
@@ -341,8 +341,8 @@ public final class CharArray extends TornadoNativeArray {
 
         long sliceOffsetInBytes = (long) offset * CHAR_BYTES;
         long sliceByteLength = (long) length * CHAR_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        CharArray slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 }

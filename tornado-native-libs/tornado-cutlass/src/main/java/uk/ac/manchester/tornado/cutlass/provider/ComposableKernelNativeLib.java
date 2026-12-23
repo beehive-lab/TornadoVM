@@ -122,8 +122,8 @@ final class ComposableKernelNativeLib {
 
     /** Workspace bytes of {@link #gemm} for this problem on the current device; negative on failure. */
     static long gemmWorkspace(int type, int m, int n, int k, float beta) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment query = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var query = FFMSupport.allocateLong(arena);
             return workspace((int) GEMM.invokeExact(0L, type, m, n, k, 1.0f, 0L, 0L, beta, 0L, 0L, query), query);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -140,8 +140,8 @@ final class ComposableKernelNativeLib {
     }
 
     static long gemmBiasActWorkspace(int activation, int m, int n, int k) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment query = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var query = FFMSupport.allocateLong(arena);
             return workspace((int) GEMM_BIAS_ACT.invokeExact(0L, activation, m, n, k, 0L, 0L, 0L, 0L, 0L, query), query);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -158,8 +158,8 @@ final class ComposableKernelNativeLib {
     }
 
     static long hgemmBatchedWorkspace(int m, int n, int k, float beta, int batchCount) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment query = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var query = FFMSupport.allocateLong(arena);
             return workspace((int) HGEMM_BATCHED.invokeExact(0L, m, n, k, 1.0f, 0L, 0L, beta, 0L, batchCount, 0L, query), query);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -176,8 +176,8 @@ final class ComposableKernelNativeLib {
     }
 
     static long allocateDeviceMemory(long bytes) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) HIP_MALLOC.invokeExact(pointer, bytes) != 0) {
                 return 0;
             }

@@ -54,12 +54,12 @@ public class DataObjectState implements ObjectState {
             throw new TornadoRuntimeException("[ERROR] Device not compatible: " + device.getClass());
         }
         // Objects are almost always used on the same device twice in a row.
-        final CachedDeviceState cached = cachedDeviceState;
+        final var cached = cachedDeviceState;
         if (cached != null && cached.device() == device) {
             return cached.state();
         }
-        final XPUDeviceBufferState deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> {
-            XPUDeviceBufferState state = new XPUDeviceBufferState();
+        final var deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> {
+            var state = new XPUDeviceBufferState();
             state.setLockBuffer(lockedOnEveryDevice);
             return state;
         });
@@ -78,11 +78,11 @@ public class DataObjectState implements ObjectState {
 
     @Override
     public DataObjectState clone() {
-        DataObjectState dataObjectState = new DataObjectState();
+        var dataObjectState = new DataObjectState();
         dataObjectState.lockedOnEveryDevice = lockedOnEveryDevice;
         dataObjectState.deviceStates = new ConcurrentHashMap<>();
         deviceStates.keySet().forEach(device -> {
-            XPUDeviceBufferState xpuDeviceBufferState = deviceStates.get(device).createSnapshot();
+            var xpuDeviceBufferState = deviceStates.get(device).createSnapshot();
             dataObjectState.deviceStates.put(device, xpuDeviceBufferState);
         });
         return dataObjectState;
@@ -97,9 +97,9 @@ public class DataObjectState implements ObjectState {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
 
-        for (TornadoXPUDevice device : deviceStates.keySet()) {
+        for (var device : deviceStates.keySet()) {
             sb.append(device.toString()).append(" ");
         }
         sb.append("]");

@@ -76,7 +76,7 @@ final class PrettyBytecodeRenderer {
     static String render(BytecodeTrace trace, TerminalText text, int terminalWidth) {
         final List<String[]> cells = new ArrayList<>();
         final List<Row> shown = new ArrayList<>();
-        for (Row row : trace.rows()) {
+        for (var row : trace.rows()) {
             if (row.op() != Op.ADD_DEPENDENCY && row.op() != Op.END) {
                 cells.add(cells(trace, row));
                 shown.add(row);
@@ -84,12 +84,12 @@ final class PrettyBytecodeRenderer {
         }
 
         // Columns that are empty in every row are left out: batch and offset, in most plans.
-        final boolean[] used = new boolean[HEADINGS.length];
-        final int[] widths = new int[HEADINGS.length];
+        final var used = new boolean[HEADINGS.length];
+        final var widths = new int[HEADINGS.length];
         for (int c = 0; c < HEADINGS.length; c++) {
             used[c] = c <= OPERAND;
         }
-        for (String[] r : cells) {
+        for (var r : cells) {
             for (int c = OPERAND + 1; c < HEADINGS.length; c++) {
                 used[c] |= !r[c].isEmpty();
             }
@@ -101,7 +101,7 @@ final class PrettyBytecodeRenderer {
                 continue;
             }
             widths[c] = TerminalText.width(HEADINGS[c]);
-            for (String[] r : cells) {
+            for (var r : cells) {
                 widths[c] = Math.max(widths[c], TerminalText.width(r[c]));
             }
             if (c != OPERAND && c != DETAIL) {
@@ -125,7 +125,7 @@ final class PrettyBytecodeRenderer {
     }
 
     private static String title(TerminalText text, BytecodeTrace trace) {
-        final String graphs = taskGraphs(trace);
+        final var graphs = taskGraphs(trace);
         return text.paint(TerminalText.BOLD, "TornadoVM bytecodes") + text.paint(TerminalText.DIM, " \u00b7 plan " + trace.planId() + " \u00b7 ") //
                 + (graphs.isEmpty() ? "" : graphs + text.paint(TerminalText.DIM, " \u00b7 ")) //
                 + text.paint(deviceColour(trace.device()), String.valueOf(trace.device()).strip()) + text.paint(TerminalText.DIM, " \u00b7 thread " + trace.thread());
@@ -140,10 +140,10 @@ final class PrettyBytecodeRenderer {
      */
     static String taskGraphs(BytecodeTrace trace) {
         final SequencedSet<String> graphs = new LinkedHashSet<>();
-        for (SchedulableTask task : trace.tasks()) {
+        for (var task : trace.tasks()) {
             graphs.add(taskGraph(task));
         }
-        for (Row row : trace.rows()) {
+        for (var row : trace.rows()) {
             if (row.op() == Op.LAUNCH) {
                 graphs.add(taskGraph(row.task()));
             }
@@ -155,7 +155,7 @@ final class PrettyBytecodeRenderer {
     }
 
     private static String taskGraph(SchedulableTask task) {
-        final String id = task.getId();
+        final var id = task.getId();
         final int dot = id.lastIndexOf('.');
         return dot > 0 ? id.substring(0, dot) : id;
     }
@@ -172,7 +172,7 @@ final class PrettyBytecodeRenderer {
     }
 
     private static String line(TerminalText text, String[] cells, int[] widths, boolean[] used, Row row, boolean heading) {
-        final StringBuilder line = new StringBuilder();
+        final var line = new StringBuilder();
         for (int c = 0; c < cells.length; c++) {
             if (!used[c]) {
                 continue;
@@ -206,7 +206,7 @@ final class PrettyBytecodeRenderer {
     }
 
     private static String[] cells(BytecodeTrace trace, Row row) {
-        final String[] cells = new String[HEADINGS.length];
+        final var cells = new String[HEADINGS.length];
         Arrays.fill(cells, "");
         cells[PC] = row.op() == Op.DEVICE_LAUNCH ? "" : String.valueOf(row.pc());
         final boolean guide = row.inCapture() && row.op() != Op.GRAPH_END_CAPTURE;
@@ -283,7 +283,7 @@ final class PrettyBytecodeRenderer {
         long bytesIn = 0;
         long bytesOut = 0;
         int lastPc = -1;
-        for (Row row : rows) {
+        for (var row : rows) {
             if (row.pc() != lastPc && row.op() != Op.DEVICE_LAUNCH) {
                 bytecodes++;
                 lastPc = row.pc();

@@ -2,7 +2,7 @@
  * This file is part of Tornado: A heterogeneous programming framework:
  * https://github.com/beehive-lab/tornadovm
  *
- * Copyright (c) 2021, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,32 +18,31 @@
  * limitations under the License.
  *
  */
-package uk.ac.manchester.tornado.drivers.opencl;
+package uk.ac.manchester.tornado.drivers.common;
 
+import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 
-import uk.ac.manchester.tornado.drivers.common.GridInfo;
+/**
+ * Checks a local work size (block) chosen by the user against what a device accepts.
+ */
+public final class LocalWorkLimits {
 
-public class OCLGridInfo implements GridInfo {
-    OCLDeviceContext deviceContext;
-    public final long[] localWork;
-
-    public OCLGridInfo(OCLDeviceContext deviceContext, long[] localWork) {
-        this.deviceContext = deviceContext;
-        this.localWork = localWork;
+    private LocalWorkLimits() {
     }
 
-    @Override
-    public boolean checkGridDimensions() {
-        long[] blockMaxWorkGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
+    /**
+     * @return whether the number of threads in {@code localWork} is at most the sum of the maximum
+     *     work-group sizes that {@code device} reports.
+     */
+    public static boolean fitsOnDevice(TornadoTargetDevice device, long[] localWork) {
         long maxWorkGroupSize = 0;
-        for (long dimension : blockMaxWorkGroupSize) {
+        for (long dimension : device.getDeviceMaxWorkGroupSize()) {
             maxWorkGroupSize += dimension;
         }
         long totalThreads = 1;
         for (long dimension : localWork) {
             totalThreads *= dimension;
         }
-
         return totalThreads <= maxWorkGroupSize;
     }
 }

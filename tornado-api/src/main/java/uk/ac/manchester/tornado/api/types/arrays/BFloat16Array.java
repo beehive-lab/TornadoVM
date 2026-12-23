@@ -100,7 +100,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return A new {@link BFloat16Array} initialized with the given bits.
      */
     public static BFloat16Array fromShorts(short... bits) {
-        BFloat16Array array = new BFloat16Array(bits.length);
+        var array = new BFloat16Array(bits.length);
         for (int i = 0; i < bits.length; i++) {
             array.set(i, bits[i]);
         }
@@ -115,7 +115,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return A new {@link BFloat16Array} initialized with the encoded values.
      */
     public static BFloat16Array fromFloats(float... values) {
-        BFloat16Array array = new BFloat16Array(values.length);
+        var array = new BFloat16Array(values.length);
         for (int i = 0; i < values.length; i++) {
             array.setFloat(i, values[i]);
         }
@@ -132,7 +132,7 @@ public final class BFloat16Array extends TornadoNativeArray {
     public static BFloat16Array fromSegment(MemorySegment segment) {
         long byteSize = segment.byteSize();
         long numElements = toNumElements(byteSize, BF16_BYTES);
-        BFloat16Array bfloat16Array = new BFloat16Array(numElements);
+        var bfloat16Array = new BFloat16Array(numElements);
         MemorySegment.copy(segment, 0, bfloat16Array.segment.getSegment(), 0, byteSize);
         return bfloat16Array;
     }
@@ -158,9 +158,9 @@ public final class BFloat16Array extends TornadoNativeArray {
      */
     public static BFloat16Array concat(BFloat16Array... arrays) {
         long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(BFloat16Array::getSizeLong).sum());
-        BFloat16Array concatArray = new BFloat16Array(newSize);
+        var concatArray = new BFloat16Array(newSize);
         long currentPositionBytes = 0;
-        for (BFloat16Array array : arrays) {
+        for (var array : arrays) {
             MemorySegment.copy(array.getSegment(), 0, concatArray.getSegment(), currentPositionBytes, array.getNumBytesOfSegment());
             currentPositionBytes += array.getNumBytesOfSegment();
         }
@@ -187,7 +187,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return A new {@code short} array with the raw bfloat16 bits.
      */
     public short[] toShortArray() {
-        short[] outputArray = new short[getSize()];
+        var outputArray = new short[getSize()];
         for (int i = 0; i < getSize(); i++) {
             outputArray[i] = get(i);
         }
@@ -376,8 +376,8 @@ public final class BFloat16Array extends TornadoNativeArray {
 
         long sliceOffsetInBytes = (long) offset * BF16_BYTES;
         long sliceByteLength = (long) length * BF16_BYTES;
-        MemorySegment sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
-        BFloat16Array slice = fromSegment(sliceSegment);
+        var sliceSegment = segment.getSegment().asSlice(sliceOffsetInBytes, sliceByteLength);
+        var slice = fromSegment(sliceSegment);
         return slice;
     }
 

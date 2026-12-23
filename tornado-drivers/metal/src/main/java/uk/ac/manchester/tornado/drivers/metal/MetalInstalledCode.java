@@ -26,12 +26,11 @@ import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.isBoxedPr
 
 import java.nio.ByteBuffer;
 
-import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalByteBuffer;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalExternalDeviceBuffer.BorrowedBufferArgument;
 import uk.ac.manchester.tornado.drivers.metal.mm.MetalKernelStackFrame;
@@ -186,14 +185,14 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             for (int i = 0, argIndex = 0; i < kernelArgs.getCallArguments().size(); i++) {
                 KernelStackFrame.CallArgument arg = kernelArgs.getCallArguments().get(i);
                 // Include the extra kernel context argument for SPIR-V binaries.
-                if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+                if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                     kernel.setArgRef(index + argIndex, kernelArgs.toBuffer());
                     argIndex++;
                     continue;
                 }
-                if (isBoxedPrimitive(arg.getValue()) || arg.getValue().getClass().isPrimitive()) {
+                if (isBoxedPrimitive(arg.value()) || arg.value().getClass().isPrimitive()) {
                     buffer.clear();
-                    PrimitiveSerialiser.put(buffer, arg.getValue());
+                    PrimitiveSerialiser.put(buffer, arg.value());
                     kernel.setArg(index + argIndex, buffer);
                 } else {
                     shouldNotReachHere();
@@ -256,7 +255,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
 
         for (int i = 0, argIndex = 0; i < kernelArgs.getCallArguments().size(); i++) {
             KernelStackFrame.CallArgument arg = kernelArgs.getCallArguments().get(i);
-            if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+            if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                 // We do not set any kernel context argument. This is only for the Java side.
                 continue;
             }
@@ -295,14 +294,14 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             if (arg.isReferenceType()) {
                 // Device buffer: arg value is a Long containing the native MTLBuffer pointer, or the
                 // pointer and the offset to bind it at when the buffer is borrowed.
-                if (arg.getValue() instanceof BorrowedBufferArgument borrowed) {
+                if (arg.value() instanceof BorrowedBufferArgument borrowed) {
                     kernel.setBorrowedArgRef(nativeArgIndex, borrowed.buffer(), borrowed.byteOffset());
                 } else {
-                    kernel.setArgRef(nativeArgIndex, (Long) arg.getValue());
+                    kernel.setArgRef(nativeArgIndex, (Long) arg.value());
                 }
-            } else if (isBoxedPrimitive(arg.getValue()) || arg.getValue().getClass().isPrimitive()) {
+            } else if (isBoxedPrimitive(arg.value()) || arg.value().getClass().isPrimitive()) {
                 buffer.clear();
-                PrimitiveSerialiser.put(buffer, arg.getValue());
+                PrimitiveSerialiser.put(buffer, arg.value());
                 kernel.setArg(nativeArgIndex, buffer);
             } else {
                 shouldNotReachHere();
@@ -377,17 +376,7 @@ public class MetalInstalledCode implements TornadoInstalledCode {
             task = deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, meta.getGlobalWork(), meta.getLocalWork(), null);
         }
         if (ProfilerActivation.isEnabled()) {
-            Event tornadoKernelEvent = deviceContext.resolveEvent(executionPlanId, task);
-            tornadoKernelEvent.waitForEvents(executionPlanId);
-            long timer = meta.getProfiler().getTimer(ProfilerType.TOTAL_KERNEL_TIME);
-            // Register globalTime
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_KERNEL_TIME, timer + tornadoKernelEvent.getElapsedTime());
-            // Register the time for the task
-            meta.getProfiler().setTaskTimer(ProfilerType.TASK_KERNEL_TIME, meta.getId(), tornadoKernelEvent.getElapsedTime());
-            // Register the dispatch time of the kernel
-            long dispatchValue = meta.getProfiler().getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            dispatchValue += tornadoKernelEvent.getDriverDispatchTime();
-            meta.getProfiler().setTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME, dispatchValue);
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, task));
         }
         return task;
     }

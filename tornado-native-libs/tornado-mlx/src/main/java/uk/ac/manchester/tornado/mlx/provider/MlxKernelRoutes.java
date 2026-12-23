@@ -123,7 +123,7 @@ final class MlxKernelRoutes {
         }
 
         boolean boolArg(int i) {
-            Object arg = invocation.getArg(i);
+            var arg = invocation.getArg(i);
             return arg instanceof Boolean b ? b : ((Number) arg).intValue() != 0;
         }
 
@@ -266,7 +266,7 @@ final class MlxKernelRoutes {
             int n = v.size(1);
             int conditionType = v.dtype(0);
             return p -> {
-                Ref condition = p.scratch(n);
+                var condition = p.scratch(n);
                 p.copy(conditionType, MLX_BOOL, n, v.ref(0), condition);
                 p.select(t, n, condition, v.ref(1), v.ref(2), v.ref(3));
             };
@@ -278,12 +278,12 @@ final class MlxKernelRoutes {
         ROUTES.put("mlx_isneginf", v -> predicate(v, (p, t, n) -> p.binaryScalarRight("Equal", t, n, v.ref(0), -INF, v.ref(1))));
         // isinf: |a| == inf (equal to isposinf or isneginf). isfinite: |a| < inf (false for NaN and infinities).
         ROUTES.put("mlx_isinf", v -> predicate(v, (p, t, n) -> {
-            Ref magnitude = p.scratch((long) n * MlxMetalKernels.itemSize(t));
+            var magnitude = p.scratch((long) n * MlxMetalKernels.itemSize(t));
             p.unary("Abs", t, t, n, v.ref(0), magnitude);
             p.binaryScalarRight("Equal", t, n, magnitude, INF, v.ref(1));
         }));
         ROUTES.put("mlx_isfinite", v -> predicate(v, (p, t, n) -> {
-            Ref magnitude = p.scratch((long) n * MlxMetalKernels.itemSize(t));
+            var magnitude = p.scratch((long) n * MlxMetalKernels.itemSize(t));
             p.unary("Abs", t, t, n, v.ref(0), magnitude);
             p.binaryScalarRight("Less", t, n, magnitude, INF, v.ref(1));
         }));
@@ -298,7 +298,7 @@ final class MlxKernelRoutes {
             int n = v.size(0);
             int t = v.dtype(0);
             return p -> {
-                Ref b = p.scratch(n);
+                var b = p.scratch(n);
                 p.copy(t, MLX_BOOL, n, v.ref(0), b);
                 p.unary("LogicalNot", MLX_BOOL, MLX_BOOL, n, b, v.ref(1));
             };
@@ -315,7 +315,7 @@ final class MlxKernelRoutes {
             double posinf = v.floatArg(3);
             double neginf = v.floatArg(4);
             return p -> {
-                Ref mask = p.scratch(n);
+                var mask = p.scratch(n);
                 p.binary("NotEqual", t, n, v.ref(0), v.ref(0), mask);
                 p.selectScalar(t, n, mask, nan, v.ref(0), v.ref(1));
                 p.binaryScalarRight("Equal", t, n, v.ref(0), INF, mask);
@@ -383,9 +383,9 @@ final class MlxKernelRoutes {
 
     /** The permutation of a 3D contiguous array {@code dims}: the output shape and the input strides it reads with. */
     private static Encoder permute3(View v, int[] dims, int[] perm) {
-        long[] strides = contiguousStrides(dims);
-        int[] shape = new int[3];
-        long[] permuted = new long[3];
+        var strides = contiguousStrides(dims);
+        var shape = new int[3];
+        var permuted = new long[3];
         for (int i = 0; i < 3; i++) {
             if (perm[i] < 0 || perm[i] > 2) {
                 return null;
@@ -422,12 +422,12 @@ final class MlxKernelRoutes {
         int s0 = Math.floorMod(shiftRows, rows);
         int s1 = Math.floorMod(shiftCols, cols);
         return p -> {
-            Ref x = v.ref(0);
-            Ref out = v.ref(1);
+            var x = v.ref(0);
+            var out = v.ref(1);
             int[][] rowParts = { { 0, s0, rows - s0 }, { rows - s0, 0, s0 } };
             int[][] colParts = { { 0, s1, cols - s1 }, { cols - s1, 0, s1 } };
-            for (int[] r : rowParts) {
-                for (int[] c : colParts) {
+            for (var r : rowParts) {
+                for (var c : colParts) {
                     block(p, t, x, cols, (long) r[0] * cols + c[0], out, cols, (long) r[1] * cols + c[1], r[2], c[2]);
                 }
             }
@@ -435,7 +435,7 @@ final class MlxKernelRoutes {
     }
 
     private static void registerShapeRoutes() {
-        for (String name : new String[] { "reshape", "flatten", "unflatten", "squeeze", "squeeze_axis", "squeeze_axes", "expand_dims", "expand_dims_axes", "atleast_1d",
+        for (var name : new String[] { "reshape", "flatten", "unflatten", "squeeze", "squeeze_axis", "squeeze_axes", "expand_dims", "expand_dims_axes", "atleast_1d",
                 "atleast_2d", "atleast_3d", "contiguous", "copy" }) {
             ROUTES.put("mlx_" + name, MlxKernelRoutes::contiguousCopy);
         }
@@ -518,8 +518,8 @@ final class MlxKernelRoutes {
             if (!v.isArray(0) || !v.isArray(1) || v.size(0) != cols || v.size(1) != rows) {
                 return null;
             }
-            Encoder first = view(v, 0, 2, new int[] { rows, cols }, new long[] { 0, 1 }, 0);
-            Encoder second = view(v, 1, 3, new int[] { rows, cols }, new long[] { 1, 0 }, 0);
+            var first = view(v, 0, 2, new int[] { rows, cols }, new long[] { 0, 1 }, 0);
+            var second = view(v, 1, 3, new int[] { rows, cols }, new long[] { 1, 0 }, 0);
             return first == null || second == null ? null : p -> {
                 first.encode(p);
                 second.encode(p);
@@ -657,7 +657,7 @@ final class MlxKernelRoutes {
             return;
         }
         long start = k >= 0 ? k : (long) -k * cols;
-        Ref dst = out.plus(start, t);
+        var dst = out.plus(start, t);
         if (src == null) {
             p.generalCopy(t, t, new int[] { length }, new long[] { 0 }, null, new long[] { cols + 1 }, dst, scalarBytes(t, 1));
         } else {
@@ -667,8 +667,8 @@ final class MlxKernelRoutes {
 
     /** MLX's tri(n, m, k) as a bool mask: arange(n)[:, None] >= arange(-k, m - k)[None, :]. */
     private static void triMask(Program p, int n, int m, int k, Ref mask) {
-        Ref rows = p.scratch(4L * n);
-        Ref cols = p.scratch(4L * m);
+        var rows = p.scratch(4L * n);
+        var cols = p.scratch(4L * m);
         p.arange(MLX_INT32, n, 0, 1, rows);
         p.arange(MLX_INT32, m, -k, 1, cols);
         p.generalBinary("GreaterEqual", MLX_INT32, new int[] { n, m }, new long[] { 1, 0 }, rows, new long[] { 0, 1 }, cols, mask);
@@ -735,8 +735,8 @@ final class MlxKernelRoutes {
                     p.fill(t, 1, (float) start, v.ref(0));
                     return;
                 }
-                Ref steps = p.scratch(4L * num);
-                Ref complement = p.scratch(4L * num);
+                var steps = p.scratch(4L * num);
+                var complement = p.scratch(4L * num);
                 p.arange(MLX_FLOAT32, num, 0, 1, steps);
                 p.binaryScalarRight("Divide", MLX_FLOAT32, num, steps, num - 1, steps);
                 p.binaryScalarLeft("Subtract", MLX_FLOAT32, num, 1, steps, complement);
@@ -773,7 +773,7 @@ final class MlxKernelRoutes {
             int m = v.intArg(2);
             int k = v.intArg(3);
             return p -> {
-                Ref mask = p.scratch((long) n * m);
+                var mask = p.scratch((long) n * m);
                 triMask(p, n, m, k, mask);
                 p.copy(MLX_BOOL, t, n * m, mask, v.ref(0));
             };
@@ -812,8 +812,8 @@ final class MlxKernelRoutes {
             int ny = v.size(1);
             boolean ij = v.boolArg(4);
             int[] shape = ij ? new int[] { nx, ny } : new int[] { ny, nx };
-            Encoder first = view(v, 0, 2, shape, ij ? new long[] { 1, 0 } : new long[] { 0, 1 }, 0);
-            Encoder second = view(v, 1, 3, shape, ij ? new long[] { 0, 1 } : new long[] { 1, 0 }, 0);
+            var first = view(v, 0, 2, shape, ij ? new long[] { 1, 0 } : new long[] { 0, 1 }, 0);
+            var second = view(v, 1, 3, shape, ij ? new long[] { 0, 1 } : new long[] { 1, 0 }, 0);
             return first == null || second == null ? null : p -> {
                 first.encode(p);
                 second.encode(p);
@@ -832,7 +832,7 @@ final class MlxKernelRoutes {
             p.binaryScalarLeft("Subtract", MLX_FLOAT32, m, 0.54f, out, out);
         }));
         ROUTES.put("mlx_blackman", v -> window(v, (p, m, n, out) -> {
-            Ref term2 = p.scratch(4L * m);
+            var term2 = p.scratch(4L * m);
             p.binaryScalarLeft("Multiply", MLX_FLOAT32, m, (float) ((2.0 * Math.PI) / (m - 1)), n, out);
             p.unary("Cos", MLX_FLOAT32, MLX_FLOAT32, m, out, out);
             p.unary("Square", MLX_FLOAT32, MLX_FLOAT32, m, out, term2);
@@ -866,7 +866,7 @@ final class MlxKernelRoutes {
             return null;
         }
         return p -> {
-            Ref mask = p.scratch((long) r * c);
+            var mask = p.scratch((long) r * c);
             triMask(p, r, c, lower ? k : k - 1, mask);
             if (lower) {
                 p.selectScalarRight(t, r * c, mask, v.ref(0), 0, v.ref(1));
@@ -895,9 +895,9 @@ final class MlxKernelRoutes {
         if (t < 0 || rows <= 0 || axis <= 0 || (long) rows * axis != v.size(0)) {
             return null;
         }
-        String name = (axis > 4096 ? "looped_" : "block_") + "softmax_" + (t != MLX_FLOAT32 ? "precise_" : "") + MlxMetalKernels.typeName(t);
+        var name = (axis > 4096 ? "looped_" : "block_") + "softmax_" + (t != MLX_FLOAT32 ? "precise_" : "") + MlxMetalKernels.typeName(t);
         return p -> {
-            Program.Launch k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i32(2, axis);
+            var k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i32(2, axis);
             long group = rowGroup(axis, 4, 4096, k.maxThreads);
             k.threads(rows * group, group, 1, 1, 1, 1);
         };
@@ -925,15 +925,15 @@ final class MlxKernelRoutes {
         int offset = staticOffset ? v.intArg(first + 8) : 0;
         long mat = (long) seq * d;
         boolean single = seq == 1;
-        String name = "rope_" + (single ? "single_" : "") + MlxMetalKernels.typeName(t);
+        var name = "rope_" + (single ? "single_" : "") + MlxMetalKernels.typeName(t);
         return p -> {
-            Ref in = v.ref(xIndex);
+            var in = v.ref(xIndex);
             if (dims < d) {
                 // MLX copies x to the output and rotates the first dims of each row in place.
                 p.copy(t, t, v.size(xIndex), in, v.ref(outIndex));
                 in = v.ref(outIndex);
             }
-            Program.Launch k = p.launch(name, true, traditional, false).buffer(0, in).buffer(1, v.ref(outIndex));
+            var k = p.launch(name, true, traditional, false).buffer(0, in).buffer(1, v.ref(outIndex));
             if (staticOffset) {
                 k.i32(2, offset);
             } else {
@@ -963,9 +963,9 @@ final class MlxKernelRoutes {
             if ((long) rows * dim != v.size(0) || v.size(1) != dim) {
                 return null;
             }
-            String name = "rms" + (dim > 4096 ? "_looped" : "") + MlxMetalKernels.typeName(t);
+            var name = "rms" + (dim > 4096 ? "_looped" : "") + MlxMetalKernels.typeName(t);
             return p -> {
-                Program.Launch k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).f32(3, eps).i32(4, dim).i32(5, 1);
+                var k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).f32(3, eps).i32(4, dim).i32(5, 1);
                 long group = rowGroup(dim, 4, 4096, k.maxThreads);
                 k.threads(rows * group, group, 1, 1, 1, 1);
             };
@@ -983,9 +983,9 @@ final class MlxKernelRoutes {
                 return null;
             }
             boolean looped = dim > 6656;
-            String name = "layer_norm" + (looped ? "_looped" : "") + MlxMetalKernels.typeName(t);
+            var name = "layer_norm" + (looped ? "_looped" : "") + MlxMetalKernels.typeName(t);
             return p -> {
-                Program.Launch k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).buffer(3, v.ref(3)).f32(4, eps).i32(5, dim).i32(6, 1).i32(7, 1);
+                var k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).buffer(3, v.ref(3)).f32(4, eps).i32(5, dim).i32(6, 1).i32(7, 1);
                 long group = rowGroup(dim, looped ? 4 : 8, 6656, k.maxThreads);
                 k.threads(rows * group, group, 1, 1, 1, 1);
             };
@@ -1036,8 +1036,8 @@ final class MlxKernelRoutes {
 
     /** MLX's all_reduce over {@code n} contiguous elements into {@code out[0]}. */
     private static void allReduce(Program p, String op, int in, long n, Ref x, Ref out) {
-        int[] types = reduceTypes(in, op);
-        String name = "all_reduce_" + op + MlxMetalKernels.typeName(types[0]);
+        var types = reduceTypes(in, op);
+        var name = "all_reduce_" + op + MlxMetalKernels.typeName(types[0]);
         if (n <= REDUCE_N_READS * 1024L) {
             long group = roundUp32((n + REDUCE_N_READS - 1) / REDUCE_N_READS);
             p.launch(name).buffer(0, x).buffer(1, out).i64(2, n).i64(3, n).threads(group, group, 1, 1, 1, 1);
@@ -1046,7 +1046,7 @@ final class MlxKernelRoutes {
         boolean huge = n * MlxMetalKernels.itemSize(in) > (1L << 26);
         int rows = huge ? 1024 * REDUCE_N_READS : 32 * REDUCE_N_READS;
         long secondGroup = huge ? 1024 : 32;
-        Ref partial = p.scratch((long) rows * MlxMetalKernels.itemSize(types[1]));
+        var partial = p.scratch((long) rows * MlxMetalKernels.itemSize(types[1]));
         long rowSize = (n + rows - 1) / rows;
         long group = roundUp32(Math.min((rowSize + REDUCE_N_READS - 1) / REDUCE_N_READS, 1024));
         p.launch(name).buffer(0, x).buffer(1, partial).i64(2, n).i64(3, rowSize).threads(group, group, rows, 1, 1, 1);
@@ -1066,11 +1066,11 @@ final class MlxKernelRoutes {
 
     /** MLX's row reduce over {@code rows} contiguous rows of {@code rowSize}, with no other reduced axes, into {@code out[rows]}. */
     private static void rowReduce(Program p, String op, int in, long rows, long rowSize, Ref x, Ref out) {
-        int[] types = reduceTypes(in, op);
-        String type = MlxMetalKernels.typeName(types[0]);
+        var types = reduceTypes(in, op);
+        var type = MlxMetalKernels.typeName(types[0]);
         if (rowSize <= 64) {
             // row_reduce_small with no non-row reductions: one thread per output.
-            Program.Launch k = p.launch("row_reduce_small_1_reduce_" + op + type).buffer(0, x).buffer(1, out);
+            var k = p.launch("row_reduce_small_1_reduce_" + op + type).buffer(0, x).buffer(1, out);
             rowArgs(k, rows, rowSize);
             k.threads(rows, Math.min(rows, 1024), 1, 1, 1, 1);
         } else if (rows >= 32) {
@@ -1082,7 +1082,7 @@ final class MlxKernelRoutes {
             p.launch("row_reduce_simple_" + op + type).buffer(0, x).buffer(1, out).i64(2, rowSize).i64(3, rows).threads(group, group, width, 1, 1, 1);
         } else {
             long group = rowReduceGroup(rowSize);
-            Program.Launch k = p.launch("row_reduce_looped_1_reduce_" + op + type).buffer(0, x).buffer(1, out);
+            var k = p.launch("row_reduce_looped_1_reduce_" + op + type).buffer(0, x).buffer(1, out);
             rowArgs(k, rows, rowSize);
             k.threads(group, group, rows, 1, 1, 1);
         }
@@ -1130,7 +1130,7 @@ final class MlxKernelRoutes {
 
     /** sum, prod, max, min, all (and), any (or): output type as MLX gives it. */
     private static Encoder plainReduce(View v, String op, String form) {
-        Extent e = extent(v, form);
+        var e = extent(v, form);
         if (e == null || !v.isArray(1) || v.size(1) != e.rows() || !ANY.contains(v.dtype(0)) || v.dtype(0) == MLX_COMPLEX64) {
             return null;
         }
@@ -1146,7 +1146,7 @@ final class MlxKernelRoutes {
         return p -> {
             if (boolOut) {
                 // MLX's reduce kernels need at least 4 bytes of output; reduce into scratch and copy the bools.
-                Ref bools = p.scratch(Math.max(4, e.rows()));
+                var bools = p.scratch(Math.max(4, e.rows()));
                 reduceInto(p, kernelOp, in, e, v.ref(0), bools);
                 p.copy(MLX_BOOL, MLX_BOOL, (int) e.rows(), bools, v.ref(1));
             } else {
@@ -1166,7 +1166,7 @@ final class MlxKernelRoutes {
 
     /** mean: sum, then multiply by number_of_elements(inverted) as a scalar of the output type (floating inputs). */
     private static Encoder mean(View v, String form) {
-        Extent e = extent(v, form);
+        var e = extent(v, form);
         int t = v.isArray(0) ? v.dtype(0) : -1;
         if (e == null || !FLOATS.contains(t) || !v.is(1, t, (int) e.rows())) {
             return null;
@@ -1180,7 +1180,7 @@ final class MlxKernelRoutes {
 
     /** var(ddof) and std: mean with keepdims, broadcast subtract, square, sum, and the normaliser MLX uses. */
     private static Encoder variance(View v, String form, int ddofIndex, boolean std) {
-        Extent e = extent(v, form);
+        var e = extent(v, form);
         int t = v.isArray(0) ? v.dtype(0) : -1;
         if (e == null || !FLOATS.contains(t) || !v.is(1, t, (int) e.rows()) || v.args() <= ddofIndex) {
             return null;
@@ -1191,8 +1191,8 @@ final class MlxKernelRoutes {
         int n = v.size(0);
         return p -> {
             int item = MlxMetalKernels.itemSize(t);
-            Ref mu = p.scratch(Math.max(4, rows * item));
-            Ref d = p.scratch((long) n * item);
+            var mu = p.scratch(Math.max(4, rows * item));
+            var d = p.scratch((long) n * item);
             reduceInto(p, "sum", t, e, v.ref(0), mu);
             p.binaryScalarRight("Multiply", t, (int) rows, mu, 1.0 / len, mu);
             if (e.whole()) {
@@ -1220,15 +1220,15 @@ final class MlxKernelRoutes {
      * of [outer, len, inner], for which MLX builds a composite instead, so they are not routed.)
      */
     private static Encoder logsumexp(View v, String form) {
-        Extent e = extent(v, form);
+        var e = extent(v, form);
         int t = v.isArray(0) ? v.dtype(0) : -1;
         if (e == null || !FLOATS.contains(t) || !v.is(1, t, (int) e.rows())) {
             return null;
         }
         int axis = (int) e.len();
-        String name = (axis > 4096 ? "looped_" : "block_") + "logsumexp_" + MlxMetalKernels.typeName(t);
+        var name = (axis > 4096 ? "looped_" : "block_") + "logsumexp_" + MlxMetalKernels.typeName(t);
         return p -> {
-            Program.Launch k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i32(2, axis);
+            var k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i32(2, axis);
             long group = rowGroup(axis, 4, 4096, k.maxThreads);
             k.threads(e.rows() * group, group, 1, 1, 1, 1);
         };
@@ -1245,7 +1245,7 @@ final class MlxKernelRoutes {
 
     /** MLX's ArgReduce over axis 1 of x viewed as [outer, len, inner], writing uint32 indices. */
     private static void argReduceInto(Program p, String op, int t, long outer, long len, long inner, Ref x, Ref out) {
-        Program.Launch k = p.launch(op + "_" + MlxMetalKernels.typeName(t)).buffer(0, x).buffer(1, out);
+        var k = p.launch(op + "_" + MlxMetalKernels.typeName(t)).buffer(0, x).buffer(1, out);
         long group = roundUp32(Math.min((len + 3) / 4, k.maxThreads));
         boolean scalar = outer * inner == 1;
         if (scalar) {
@@ -1258,7 +1258,7 @@ final class MlxKernelRoutes {
 
     private static void registerReductionRoutes() {
         String[][] plain = { { "sum", "sum" }, { "prod", "prod" }, { "max", "max" }, { "min", "min" }, { "all", "and" }, { "any", "or" } };
-        for (String[] r : plain) {
+        for (var r : plain) {
             ROUTES.put("mlx_" + r[0], v -> plainReduce(v, r[1], "whole"));
             ROUTES.put("mlx_" + r[0] + "_axis", v -> plainReduce(v, r[1], "axis"));
             ROUTES.put("mlx_" + r[0] + "_axes", v -> plainReduce(v, r[1], "axes"));
@@ -1324,7 +1324,7 @@ final class MlxKernelRoutes {
                 block(p, t, v.ref(1), uc, 0, v.ref(2), cols, offset, ur, uc);
             } else {
                 // out[region] = op(x[region], update), computed contiguously and written back.
-                Ref combined = p.scratch((long) ur * uc * MlxMetalKernels.itemSize(t));
+                var combined = p.scratch((long) ur * uc * MlxMetalKernels.itemSize(t));
                 p.generalBinary(op, t, new int[] { ur, uc }, new long[] { cols, 1 }, v.ref(0).plus(offset, t), new long[] { uc, 1 }, v.ref(1), combined);
                 block(p, t, combined, uc, 0, v.ref(2), cols, offset, ur, uc);
             }
@@ -1350,15 +1350,15 @@ final class MlxKernelRoutes {
         int n = d0 * len;
         int f = MLX_FLOAT32;
         return p -> {
-            Ref in = v.ref(0);
+            var in = v.ref(0);
             if (t != f) {
-                Ref cast = p.scratch(4L * n);
+                var cast = p.scratch(4L * n);
                 p.copy(t, f, n, in, cast);
                 in = cast;
             }
-            Ref max = p.scratch(4L * Math.max(1, d0));
-            Ref ex = p.scratch(4L * n);
-            Ref sum = p.scratch(4L * Math.max(1, d0));
+            var max = p.scratch(4L * Math.max(1, d0));
+            var ex = p.scratch(4L * n);
+            var sum = p.scratch(4L * Math.max(1, d0));
             rowReduce(p, "max", f, d0, len, in, max);
             p.generalBinary("Subtract", f, new int[] { d0, len }, new long[] { len, 1 }, in, new long[] { 1, 0 }, max, ex);
             p.unary("Exp", f, f, n, ex, ex);
@@ -1373,7 +1373,7 @@ final class MlxKernelRoutes {
 
     /** logsumexp over an inner axis (or two): max, exp(x - max), sum, log, add max, and max where it is infinite. */
     private static Encoder logsumexpComposite(View v, String form) {
-        Extent e = extent(v, form);
+        var e = extent(v, form);
         int t = v.isArray(0) ? v.dtype(0) : -1;
         if (e == null || !FLOATS.contains(t) || !v.is(1, t, (int) e.rows())) {
             return null;
@@ -1383,10 +1383,10 @@ final class MlxKernelRoutes {
         int n = v.size(0);
         return p -> {
             int item = MlxMetalKernels.itemSize(t);
-            Ref max = p.scratch(Math.max(4, rows * item));
-            Ref ex = p.scratch((long) n * item);
-            Ref mask = p.scratch(Math.max(4, rows));
-            Ref magnitude = p.scratch(Math.max(4, rows * item));
+            var max = p.scratch(Math.max(4, rows * item));
+            var ex = p.scratch((long) n * item);
+            var mask = p.scratch(Math.max(4, rows));
+            var magnitude = p.scratch(Math.max(4, rows * item));
             rowReduce(p, "max", t, rows, len, v.ref(0), max);
             p.generalBinary("Subtract", t, new int[] { (int) rows, (int) len }, new long[] { len, 1 }, v.ref(0), new long[] { 1, 0 }, max, ex);
             p.unary("Exp", t, t, n, ex, ex);
@@ -1420,7 +1420,7 @@ final class MlxKernelRoutes {
             }
             long start = k >= 0 ? k : (long) -k * c;
             return p -> {
-                Ref diagonal = p.scratch((long) length * MlxMetalKernels.itemSize(out));
+                var diagonal = p.scratch((long) length * MlxMetalKernels.itemSize(out));
                 p.generalCopy(in, out, new int[] { length }, new long[] { c + 1L }, v.ref(0).plus(start, in), null, diagonal, null);
                 allReduce(p, "sum", out, length, diagonal, v.ref(1));
             };
@@ -1435,8 +1435,8 @@ final class MlxKernelRoutes {
             double atol = v.floatArg(4);
             boolean equalNan = v.boolArg(5);
             return p -> {
-                Ref flags = p.scratch(n);
-                Ref result = p.scratch(4);
+                var flags = p.scratch(n);
+                var result = p.scratch(4);
                 iscloseKernels(p, n, v.ref(0), v.ref(1), flags, rtol, atol, equalNan);
                 allReduce(p, "and", MLX_BOOL, n, flags, result);
                 p.copy(MLX_BOOL, MLX_BOOL, 1, result, v.ref(2));
@@ -1451,8 +1451,8 @@ final class MlxKernelRoutes {
             int n = v.size(0);
             String op = v.boolArg(3) && FLOATS.contains(t) ? "NaNEqual" : "Equal";
             return p -> {
-                Ref flags = p.scratch(n);
-                Ref result = p.scratch(4);
+                var flags = p.scratch(n);
+                var result = p.scratch(4);
                 p.binary(op, t, n, v.ref(0), v.ref(1), flags);
                 allReduce(p, "and", MLX_BOOL, n, flags, result);
                 p.copy(MLX_BOOL, MLX_BOOL, 1, result, v.ref(2));
@@ -1467,7 +1467,7 @@ final class MlxKernelRoutes {
 
     /** GEMMParams: M, N, K, lda, ldb, ldd, tiles_n, tiles_m, three int64 batch strides, swizzle_log, k iterations, batch_ndim. */
     private static byte[] gemmParams(int m, int n, int k, int lda, int ldb, int ldd, int tilesN, int tilesM, long strideA, long strideB, long strideD, int kIterations) {
-        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var b = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         b.putInt(m).putInt(n).putInt(k).putInt(lda).putInt(ldb).putInt(ldd).putInt(tilesN).putInt(tilesM);
         b.putLong(strideA).putLong(strideB).putLong(strideD);
         b.putInt(0).putInt(kIterations).putInt(1);
@@ -1507,17 +1507,17 @@ final class MlxKernelRoutes {
         if (t != MLX_FLOAT32 && gen >= (devc == 'p' ? 18 : 17)) {
             throw naxNotSupported(addmm ? "mlx_addmm" : "mlx_matmul", architecture);
         }
-        String type = MlxMetalKernels.typeName(t);
+        var type = MlxMetalKernels.typeName(t);
         if (!addmm && mm.bTransposed() && t != MLX_FLOAT32 && m > 1 && n > 1 && k % 4 == 0 && (m + 4) / 5 <= 3) {
             // gemv_wide: one stream of the [n, k] matrix serves up to five input rows.
             int passes = (m + 4) / 5;
             int vecs = (m + passes - 1) / passes;
             int kLanes = passes == 1 || n <= 64 ? 32 : 16;
             int gridX = n >= 65536 ? 1 : passes;
-            String kernel = "gemv_wide_" + type + "_nv" + vecs + "_kl" + kLanes;
-            Ref a = mm.a();
-            Ref b = mm.b();
-            Ref out = mm.out();
+            var kernel = "gemv_wide_" + type + "_nv" + vecs + "_kl" + kLanes;
+            var a = mm.a();
+            var b = mm.b();
+            var out = mm.out();
             return p -> p.launchIndexed(kernel, new int[] { 0, 1 }, new boolean[] { false, false }).buffer(0, b).buffer(1, a).buffer(3, out).i32(4, k).i32(5, n).i32(6, m).i32(7, k).i32(8, k)
                     .i32(11, 1).i32(12, 1).i64(13, 0).i64(14, 0).threadgroups(gridX, (n + 3) / 4, 1, 32, kLanes / 8, 1);
         }
@@ -1525,10 +1525,10 @@ final class MlxKernelRoutes {
         int ldb = mm.bTransposed() ? k : n;
         long strideA = batch > 1 ? (long) m * k : 0;
         long strideB = batch > 1 ? (long) k * n : 0;
-        Ref a = mm.a();
-        Ref b = mm.b();
-        Ref out = mm.out();
-        Ref c = mm.c();
+        var a = mm.a();
+        var b = mm.b();
+        var out = mm.out();
+        var c = mm.c();
         float alpha = mm.alpha();
         float beta = mm.beta();
         if (Math.min(m, n) == 1) {
@@ -1573,7 +1573,7 @@ final class MlxKernelRoutes {
                 name = "gemv_" + type;
             }
             boolean axpby = addmm && (alpha != 1.0f || beta != 0.0f);
-            String kernel = name + "_bm" + bm + "_bn" + bn + "_sm" + sm + "_sn" + sn + "_tm" + tm + "_tn" + tn + "_nc0_axpby" + (axpby ? 1 : 0);
+            var kernel = name + "_bm" + bm + "_bn" + bn + "_sm" + sm + "_sn" + sn + "_tm" + tm + "_tn" + tn + "_nc0_axpby" + (axpby ? 1 : 0);
             Ref mat = bMatrix ? b : a;
             Ref vec = bMatrix ? a : b;
             long matStride = bMatrix ? strideB : strideA;
@@ -1582,7 +1582,7 @@ final class MlxKernelRoutes {
             int gy = bn;
             int gz = bm;
             return p -> {
-                Program.Launch l = p.launch(kernel).buffer(0, mat).buffer(1, vec).buffer(3, out).i32(4, k).i32(5, outLen).i32(6, matLd).i32(9, 1)
+                var l = p.launch(kernel).buffer(0, mat).buffer(1, vec).buffer(3, out).i32(4, k).i32(5, outLen).i32(6, matLd).i32(9, 1)
                         .bytes(10, MlxMetalKernels.intBytes(new int[] { batch })).i64(11, vecStride).i64(12, matStride);
                 if (axpby) {
                     l.buffer(2, c).f32(7, alpha).f32(8, beta).i64(13, 0).i32(14, 1);
@@ -1603,20 +1603,20 @@ final class MlxKernelRoutes {
             int kIterations = (k / bk) / partitions;
             boolean mnAligned = m % bm == 0 && n % bn == 0;
             boolean kAligned = k % bk == 0;
-            String kernel = "steel_gemm_splitk_" + ta + tb + "_" + type + "_float32_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm2_wn2_MN_" + (mnAligned ? "t" : "n") + "aligned_K_"
+            var kernel = "steel_gemm_splitk_" + ta + tb + "_" + type + "_float32_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm2_wn2_MN_" + (mnAligned ? "t" : "n") + "aligned_K_"
                     + (kAligned ? "t" : "n") + "aligned";
             int tilesN = (n + bn - 1) / bn;
             int tilesM = (m + bm - 1) / bm;
-            java.nio.ByteBuffer params = java.nio.ByteBuffer.allocate(52).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            var params = java.nio.ByteBuffer.allocate(52).order(java.nio.ByteOrder.LITTLE_ENDIAN);
             params.putInt(m).putInt(n).putInt(k).putInt(lda).putInt(ldb).putInt(n).putInt(tilesN).putInt(tilesM).putInt(partitions).putInt(m * n).putInt(kIterations * bk).putInt(0)
                     .putInt(kIterations);
-            byte[] paramBytes = params.array();
+            var paramBytes = params.array();
             boolean axpby = addmm && (alpha != 1.0f || beta != 0.0f);
-            String accumulate = "steel_gemm_splitk_accum_" + type + "_float32" + (axpby ? "_axbpy" : "");
+            var accumulate = "steel_gemm_splitk_accum_" + type + "_float32" + (axpby ? "_axbpy" : "");
             return p -> {
-                Ref split = p.scratch(4L * partitions * m * n);
+                var split = p.scratch(4L * partitions * m * n);
                 p.launch(kernel).buffer(0, a).buffer(1, b).buffer(2, split).bytes(3, paramBytes).threadgroups(tilesN, tilesM, partitions, 32, 2, 2);
-                Program.Launch l = p.launch(accumulate).buffer(0, split).buffer(1, out).i32(2, partitions).i32(3, m * n).i32(4, n);
+                var l = p.launch(accumulate).buffer(0, split).buffer(1, out).i32(2, partitions).i32(3, m * n).i32(4, n);
                 if (axpby) {
                     l.buffer(5, c).i32(6, n).i32(7, 1).f32(8, alpha).f32(9, beta);
                 }
@@ -1624,13 +1624,13 @@ final class MlxKernelRoutes {
             };
         }
         // steel_matmul_regular with the device's tile parameters.
-        int[] tiles = gemmTiles(devc, t, m, n, k, mm.bTransposed(), batch);
+        var tiles = gemmTiles(devc, t, m, n, k, mm.bTransposed(), batch);
         int bm = tiles[0];
         int bn = tiles[1];
         int bk = tiles[2];
         int wm = tiles[3];
         int wn = tiles[4];
-        String kernel = "steel_gemm_fused_" + ta + tb + "_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn;
+        var kernel = "steel_gemm_fused_" + ta + tb + "_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn;
         boolean useOutSource = addmm && (alpha != 0.0f || beta != 1.0f);
         boolean doAxpby = useOutSource && (alpha != 1.0f || beta != 1.0f);
         boolean alignM = m % bm == 0;
@@ -1638,14 +1638,14 @@ final class MlxKernelRoutes {
         boolean alignK = k % bk == 0;
         int tilesN = (n + bn - 1) / bn;
         int tilesM = (m + bm - 1) / bm;
-        byte[] params = gemmParams(m, n, k, lda, ldb, n, tilesN, tilesM, strideA, strideB, (long) m * n, k / bk);
-        java.nio.ByteBuffer addParams = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var params = gemmParams(m, n, k, lda, ldb, n, tilesN, tilesM, strideA, strideB, (long) m * n, k / bk);
+        var addParams = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         addParams.putInt(n).putInt(1).putLong(0).putFloat(alpha).putFloat(beta);
-        byte[] addBytes = addParams.array();
+        var addBytes = addParams.array();
         int gy = wn;
         int gz = wm;
         return p -> {
-            Program.Launch l = p.launchIndexed(kernel, new int[] { 10, 100, 110, 200, 201, 202 }, new boolean[] { false, useOutSource, doAxpby, alignM, alignN, alignK })
+            var l = p.launchIndexed(kernel, new int[] { 10, 100, 110, 200, 201, 202 }, new boolean[] { false, useOutSource, doAxpby, alignM, alignN, alignK })
                     .buffer(0, a).buffer(1, b).buffer(3, out).bytes(4, params);
             if (useOutSource) {
                 l.buffer(2, c).bytes(5, addBytes);
@@ -1774,12 +1774,12 @@ final class MlxKernelRoutes {
                 return null;
             }
             int n = v.size(0);
-            String name = "dot_product_" + MlxMetalKernels.typeName(t) + "_it32_tg512_sg16";
+            var name = "dot_product_" + MlxMetalKernels.typeName(t) + "_it32_tg512_sg16";
             return p -> {
                 long threads = (n + 31) / 32;
                 long blocks = (threads + 511) / 512;
-                Ref partials = p.scratch(4 * blocks);
-                Ref total = p.scratch(4);
+                var partials = p.scratch(4 * blocks);
+                var total = p.scratch(4);
                 p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, partials).i32(3, n).threads(blocks * 512, 512, 1, 1, 1, 1);
                 allReduce(p, "sum", MLX_FLOAT32, blocks, partials, total);
                 p.copy(MLX_FLOAT32, t, 1, total, v.ref(2));
@@ -1808,8 +1808,8 @@ final class MlxKernelRoutes {
         int d = v.intArg(9);
         float scale = v.floatArg(10);
         boolean causal = v.boolArg(11) && lq > 1;
-        String type = cType(t);
-        String architecture = v.architecture();
+        var type = cType(t);
+        var architecture = v.architecture();
         boolean headDim = d == 64 || d == 96 || d == 128 || d == 256;
         if (type == null || architecture == null || architecture.isEmpty() || v.dtype(1) != t || v.dtype(2) != t || v.dtype(3) != t || hkv <= 0 || hq % hkv != 0) {
             return null;
@@ -1827,10 +1827,10 @@ final class MlxKernelRoutes {
         char devc = architecture.charAt(architecture.length() - 1);
         long headStride = hkv == 1 ? (long) hkv * lk * d : (long) lk * d;
         long seqStride = d;
-        Ref q = v.ref(0);
-        Ref k = v.ref(1);
-        Ref vv = v.ref(2);
-        Ref out = v.ref(3);
+        var q = v.ref(0);
+        var k = v.ref(1);
+        var vv = v.ref(2);
+        var out = v.ref(3);
         int[] indices = { 20, 21, 22, 23, 24, 25 };
         Object[] constants = { false, false, causal, false, false, false };
         if (((devc == 'd' || devc == 's') && lk >= 1024) || (hkv < hq && lk >= 4096)) {
@@ -1851,26 +1851,26 @@ final class MlxKernelRoutes {
             } else {
                 blocks = simds >= 4 ? 64 : 32;
             }
-            String override = System.getenv("MLX_SDPA_BLOCKS");
+            var override = System.getenv("MLX_SDPA_BLOCKS");
             if (override != null && !override.isEmpty() && Integer.parseInt(override) > 0) {
                 blocks = (Integer.parseInt(override) + 31) / 32 * 32;
             }
             int finalBlocks = blocks;
-            String first = "sdpa_vector_2pass_1_" + type + "_" + d + "_" + d;
-            String second = "sdpa_vector_2pass_2_" + type + "_" + d;
+            var first = "sdpa_vector_2pass_1_" + type + "_" + d + "_" + d;
+            var second = "sdpa_vector_2pass_2_" + type + "_" + d;
             Object[] withBlocks = { false, false, causal, false, false, false, finalBlocks };
             int[] withBlocksIndices = { 20, 21, 22, 23, 24, 25, 26 };
             long rows = (long) b * hq * lq;
             return p -> {
-                Ref intermediate = p.scratch(rows * finalBlocks * d * MlxMetalKernels.itemSize(t));
-                Ref sums = p.scratch(4L * rows * finalBlocks);
-                Ref maxs = p.scratch(4L * rows * finalBlocks);
+                var intermediate = p.scratch(rows * finalBlocks * d * MlxMetalKernels.itemSize(t));
+                var sums = p.scratch(4L * rows * finalBlocks);
+                var maxs = p.scratch(4L * rows * finalBlocks);
                 p.launchConstants(first, withBlocksIndices, withBlocks).buffer(0, q).buffer(1, k).buffer(2, vv).buffer(3, intermediate).buffer(4, sums).buffer(5, maxs).i32(7, lk)
                         .i64(8, headStride).i64(9, seqStride).i64(10, headStride).i64(11, seqStride).f32(12, scale).threadgroups(hkv, b, finalBlocks, 32, gqa, lq);
                 p.launch(second).buffer(0, intermediate).buffer(1, sums).buffer(2, maxs).buffer(3, out).i32(4, finalBlocks).threadgroups((long) b * hq, lq, 1, 1024, 1, 1);
             };
         }
-        String kernel = "sdpa_vector_" + type + "_" + d + "_" + d;
+        var kernel = "sdpa_vector_" + type + "_" + d + "_" + d;
         return p -> p.launchConstants(kernel, indices, constants).buffer(0, q).buffer(1, k).buffer(2, vv).buffer(3, out).i32(4, gqa).i32(5, lk).i64(6, headStride).i64(7, seqStride)
                 .i64(8, headStride).i64(9, seqStride).f32(10, scale).threadgroups((long) b * hq, lq, 1, 1024, 1, 1);
     }
@@ -1895,7 +1895,7 @@ final class MlxKernelRoutes {
         float scale = v.floatArg(11);
         boolean causal = v.boolArg(12);
         int lk = start.get(0) + lq;
-        String architecture = v.architecture();
+        var architecture = v.architecture();
         if (cType(t) == null || architecture == null || architecture.isEmpty() || v.dtype(1) != t || v.dtype(2) != t || v.dtype(3) != t || hkv <= 0 || hq % hkv != 0
                 || lq <= 8 || lk > maxLk) {
             return null;
@@ -1920,9 +1920,9 @@ final class MlxKernelRoutes {
         }
         int bq = 32;
         int bk = d < 128 ? 32 : 16;
-        String type = MlxMetalKernels.typeName(t);
+        var type = MlxMetalKernels.typeName(t);
         // MLX 0.32.3 names the value head dimension separately (_bv<d>); earlier releases do not.
-        String withValueDim = "steel_attention_" + type + "_bq" + bq + "_bk" + bk + "_bd" + d + "_bv" + d + "_wm4_wn1_mask" + type;
+        var withValueDim = "steel_attention_" + type + "_bq" + bq + "_bk" + bk + "_bd" + d + "_bv" + d + "_wm4_wn1_mask" + type;
         String kernel = v.hasKernel(withValueDim) ? withValueDim : "steel_attention_" + type + "_bq" + bq + "_bk" + bk + "_bd" + d + "_wm4_wn1_mask" + type;
         boolean alignQ = lq % bq == 0;
         boolean alignK = lk % bk == 0;
@@ -1930,17 +1930,17 @@ final class MlxKernelRoutes {
         int nk = (lk + bk - 1) / bk;
         int nqAligned = lq / bq;
         int nkAligned = lk / bk;
-        java.nio.ByteBuffer params = java.nio.ByteBuffer.allocate(152).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var params = java.nio.ByteBuffer.allocate(152).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         params.putInt(b).putInt(hq).putInt(d).putInt(lq).putInt(lk).putInt(hq / hkv).putFloat(scale).putInt(nq).putInt(nk).putInt(nqAligned).putInt(nkAligned)
                 .putInt(lq - nqAligned * bq).putInt(lk - nkAligned * bk).putInt(lk - lq);
         long[][] strides = { { (long) hq * lq * d, (long) lq * d, d }, { (long) hkv * kvRows * d, (long) kvRows * d, d }, { (long) hkv * kvRows * d, (long) kvRows * d, d },
                 { (long) hq * lq * d, (long) lq * d, d } };
-        for (long[] st : strides) {
+        for (var st : strides) {
             for (long x : st) {
                 params.putLong(x);
             }
         }
-        byte[] paramBytes = params.array();
+        var paramBytes = params.array();
         return p -> p.launchIndexed(kernel, new int[] { 200, 201, 300, 301, 302 }, new boolean[] { alignQ, alignK, false, causal, false }).buffer(0, v.ref(0)).buffer(1, v.ref(1))
                 .buffer(2, v.ref(2)).buffer(3, v.ref(3)).bytes(4, paramBytes).threadgroups(nq, hq, b, 32, 4, 1);
     }
@@ -1951,17 +1951,17 @@ final class MlxKernelRoutes {
             return null;
         }
         int t = v.dtype(0);
-        String type = cType(t);
+        var type = cType(t);
         long elements = (long) v.intArg(3) * v.intArg(4);
         if (type == null || v.intArg(4) % 32 != 0 || v.size(0) != elements || (long) v.size(1) * 4 != elements || v.dtype(2) != MLX_UINT8 || v.size(2) != elements / 32) {
             return null;
         }
-        String kernel = "mxfp8_quantize_" + type + "_gs_32_b_8_hgs_false";
+        var kernel = "mxfp8_quantize_" + type + "_gs_32_b_8_hgs_false";
         if (!v.hasKernel(kernel)) {
             return null;
         }
         return p -> {
-            Program.Launch k = p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2));
+            var k = p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2));
             k.threads(elements, Math.min(elements, k.maxThreads), 1, 1, 1, 1);
         };
     }
@@ -1975,7 +1975,7 @@ final class MlxKernelRoutes {
             return null;
         }
         int t = v.dtype(0);
-        String type = cType(t);
+        var type = cType(t);
         int m = v.intArg(4);
         int k = v.intArg(5);
         int n = v.intArg(6);
@@ -1984,7 +1984,7 @@ final class MlxKernelRoutes {
                 || v.size(3) != m * n || (!quad && m >= 2)) {
             return null;
         }
-        String roundTrip = "mxfp8_quantize_dequantize_" + type + "_gs_32_b_8_hgs_false";
+        var roundTrip = "mxfp8_quantize_dequantize_" + type + "_gs_32_b_8_hgs_false";
         boolean fast = n % 8 == 0 && k % (4 * 2 * 32) == 0;
         String kernel = quad ? "mxfp8_qmv_quad_" + type + "_gs_32_b_8_d_" + k + "_batch_0" : "mxfp8_qmv" + (fast ? "_fast_" : "_") + type + "_gs_32_b_8_batch_0";
         if (!v.hasKernel(roundTrip) || !v.hasKernel(kernel)) {
@@ -1992,8 +1992,8 @@ final class MlxKernelRoutes {
         }
         long elements = (long) m * k;
         return p -> {
-            Ref xhat = p.scratch(elements * MlxMetalKernels.itemSize(t));
-            Program.Launch q = p.launch(roundTrip).buffer(0, v.ref(0)).buffer(2, xhat);
+            var xhat = p.scratch(elements * MlxMetalKernels.itemSize(t));
+            var q = p.launch(roundTrip).buffer(0, v.ref(0)).buffer(2, xhat);
             q.threads(elements, Math.min(elements, q.maxThreads), 1, 1, 1, 1);
             if (quad) {
                 // qmv_quad numbers its arguments in sequence, so without biases x follows the scales directly.
@@ -2025,8 +2025,8 @@ final class MlxKernelRoutes {
         int n = v.intArg(11);
         int gs = v.intArg(12);
         int bits = v.intArg(13);
-        String type = cType(t);
-        String architecture = v.architecture();
+        var type = cType(t);
+        var architecture = v.architecture();
         if (type == null || architecture == null || architecture.isEmpty() || !powerOfTwoBits(bits) || gs <= 0 || k % gs != 0 || v.dtype(2) != t || v.dtype(3) != t || v.dtype(6) != t
                 || v.dtype(4) != MLX_INT32 || v.dtype(5) != MLX_INT32 || v.size(4) != batches || v.size(5) != batches || v.size(0) != batches * m * k
                 || (long) v.size(1) * 32 != (long) experts * n * k * bits || v.size(2) != experts * n * (k / gs) || v.size(6) != batches * m * n) {
@@ -2040,21 +2040,21 @@ final class MlxKernelRoutes {
         }
         int words = k * bits / 32;
         int groups = k / gs;
-        byte[] xShape = MlxMetalKernels.intBytes(new int[] { batches, m, k });
-        byte[] wShape = MlxMetalKernels.intBytes(new int[] { experts, n, words });
+        var xShape = MlxMetalKernels.intBytes(new int[] { batches, m, k });
+        var wShape = MlxMetalKernels.intBytes(new int[] { experts, n, words });
         long[] xStrides = { (long) m * k, k, 1 };
         long[] wStrides = { (long) n * words, words, 1 };
         long[] sStrides = { (long) n * groups, groups, 1 };
-        byte[] indexShape = MlxMetalKernels.intBytes(new int[] { batches });
+        var indexShape = MlxMetalKernels.intBytes(new int[] { batches });
         if (matrix) {
-            String kernel = "affine_gather_qmm_t_" + type + "_gs_" + gs + "_b_" + bits + (n % 32 == 0 ? "_alN_true" : "_alN_false");
+            var kernel = "affine_gather_qmm_t_" + type + "_gs_" + gs + "_b_" + bits + (n % 32 == 0 ? "_alN_true" : "_alN_false");
             return p -> p.launch(kernel).buffer(0, v.ref(1)).buffer(1, v.ref(2)).buffer(2, v.ref(3)).buffer(3, v.ref(0)).buffer(4, v.ref(4)).buffer(5, v.ref(5)).buffer(6, v.ref(6))
                     .i32(7, k).i32(8, n).i32(9, m).i32(10, 1).bytes(11, xShape).i64(12, xStrides).i32(13, 1).bytes(14, wShape).i64(15, wStrides).i64(16, sStrides).i64(17, sStrides)
                     .i32(18, 1).bytes(19, indexShape).i64(20, 1).i64(21, 1).threadgroups((n + 31) / 32, (m + 31) / 32, batches, 32, 2, 2);
         }
         int alignment = (32 / bits) * (bits == 2 ? 1 : 2) * 32;
         boolean fast = n % 8 == 0 && k % alignment == 0;
-        String kernel = "affine_gather_qmv" + (fast ? "_fast_" : "_") + type + "_gs_" + gs + "_b_" + bits;
+        var kernel = "affine_gather_qmv" + (fast ? "_fast_" : "_") + type + "_gs_" + gs + "_b_" + bits;
         return p -> p.launch(kernel).buffer(0, v.ref(1)).buffer(1, v.ref(2)).buffer(2, v.ref(3)).buffer(3, v.ref(0)).buffer(4, v.ref(4)).buffer(5, v.ref(5)).buffer(6, v.ref(6))
                 .i32(7, k).i32(8, n).i32(9, 1).bytes(10, xShape).i64(11, xStrides).i32(12, 1).bytes(13, wShape).i64(14, wStrides).i64(15, sStrides).i64(16, sStrides).i32(17, 1)
                 .bytes(18, indexShape).i64(19, 1).i64(20, 1).threadgroups(m, (n + 7) / 8, batches, 32, 2, 1);
@@ -2075,7 +2075,7 @@ final class MlxKernelRoutes {
         int k = v.intArg(8);
         int n = v.intArg(9);
         int batches = v.size(2);
-        String architecture = v.architecture();
+        var architecture = v.architecture();
         if (t < 0 || architecture == null || architecture.isEmpty() || m == 1 || n == 1 || v.size(3) != batches || v.size(0) != ba * m * k || v.size(1) != bb * k * n
                 || v.size(4) != batches * m * n) {
             return null;
@@ -2083,23 +2083,23 @@ final class MlxKernelRoutes {
         if (MlxMetalKernels.architectureGeneration(architecture) >= 17) {
             throw naxNotSupported("mlx_gather_mm", architecture);
         }
-        int[] tiles = gemmTiles(architecture.charAt(architecture.length() - 1), t, m, n, k, false, batches);
+        var tiles = gemmTiles(architecture.charAt(architecture.length() - 1), t, m, n, k, false, batches);
         int bm = tiles[0];
         int bn = tiles[1];
         int bk = tiles[2];
         int wm = tiles[3];
         int wn = tiles[4];
-        String type = MlxMetalKernels.typeName(t);
-        String kernel = "steel_gather_mm_nn_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn;
+        var type = MlxMetalKernels.typeName(t);
+        var kernel = "steel_gather_mm_nn_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn;
         if (!v.hasKernel(kernel)) {
             return null;
         }
         int tilesN = (n + bn - 1) / bn;
         int tilesM = (m + bm - 1) / bm;
-        java.nio.ByteBuffer params = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var params = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         params.putInt(m).putInt(n).putInt(k).putInt(k).putInt(n).putInt(n).putInt(tilesN).putInt(tilesM).putLong(1).putLong(1).putLong((long) m * n).putInt(0).putInt(k / bk)
                 .putInt(1);
-        byte[] paramBytes = params.array();
+        var paramBytes = params.array();
         boolean[] constants = { false, m % bm == 0, n % bn == 0, k % bk == 0 };
         int gy = wn;
         int gz = wm;
@@ -2119,26 +2119,26 @@ final class MlxKernelRoutes {
         int k = v.intArg(5);
         int n = v.intArg(6);
         int segments = v.size(2) / 2;
-        String architecture = v.architecture();
+        var architecture = v.architecture();
         if (t < 0 || architecture == null || architecture.isEmpty() || v.size(0) != m * k || v.size(1) != k * n || v.size(3) != segments * m * n) {
             return null;
         }
         if (MlxMetalKernels.architectureGeneration(architecture) >= 17) {
             throw naxNotSupported("mlx_segmented_mm", architecture);
         }
-        int[] tiles = gemmTiles(architecture.charAt(architecture.length() - 1), t, m, n, k, false, segments);
+        var tiles = gemmTiles(architecture.charAt(architecture.length() - 1), t, m, n, k, false, segments);
         int bm = tiles[0];
         int bn = tiles[1];
-        String type = MlxMetalKernels.typeName(t);
-        String kernel = "steel_segmented_mm_nn_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + tiles[2] + "_wm" + tiles[3] + "_wn" + tiles[4];
+        var type = MlxMetalKernels.typeName(t);
+        var kernel = "steel_segmented_mm_nn_" + type + "_" + type + "_bm" + bm + "_bn" + bn + "_bk" + tiles[2] + "_wm" + tiles[3] + "_wn" + tiles[4];
         if (!v.hasKernel(kernel)) {
             return null;
         }
         int tilesN = (n + bn - 1) / bn;
         int tilesM = (m + bm - 1) / bm;
-        java.nio.ByteBuffer params = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var params = java.nio.ByteBuffer.allocate(72).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         params.putInt(m).putInt(n).putInt(k).putInt(k).putInt(n).putInt(n).putInt(tilesN).putInt(tilesM).putLong(0).putLong(0).putLong((long) m * n).putInt(0).putInt(0).putInt(0);
-        byte[] paramBytes = params.array();
+        var paramBytes = params.array();
         boolean[] constants = { true, m % bm == 0, n % bn == 0 };
         int gy = tiles[4];
         int gz = tiles[3];
@@ -2195,18 +2195,18 @@ final class MlxKernelRoutes {
         int n = v.intArg(7);
         int gs = v.intArg(8);
         int bits = v.intArg(9);
-        String architecture = v.architecture();
-        String type = cType(t);
+        var architecture = v.architecture();
+        var type = cType(t);
         if (type == null || architecture == null || architecture.isEmpty() || !powerOfTwoBits(bits) || v.dtype(2) != t || v.dtype(3) != t || v.dtype(4) != t
                 || v.size(0) != m * k || v.size(4) != m * n || (long) v.size(1) * 32 != (long) n * k * bits || gs <= 0 || v.size(2) != n * (k / gs)) {
             return null;
         }
         int gen = MlxMetalKernels.architectureGeneration(architecture);
-        Ref w = v.ref(1);
-        Ref scales = v.ref(2);
-        Ref biases = v.ref(3);
-        Ref x = v.ref(0);
-        Ref out = v.ref(4);
+        var w = v.ref(1);
+        var scales = v.ref(2);
+        var biases = v.ref(3);
+        var x = v.ref(0);
+        var out = v.ref(4);
         if (m >= qmvBatchLimit(k, n, architecture)) {
             if (gen >= 17) {
                 throw naxNotSupported("mlx_quantized_matmul", architecture);
@@ -2214,7 +2214,7 @@ final class MlxKernelRoutes {
             return quantizedPrefill(t, type, m, k, n, gs, bits, w, scales, biases, x, out);
         }
         if (k == 64 || k == 128) {
-            String kernel = "affine_qmv_quad_" + type + "_gs_" + gs + "_b_" + bits + "_d_" + k + "_batch_0";
+            var kernel = "affine_qmv_quad_" + type + "_gs_" + gs + "_b_" + bits + "_d_" + k + "_batch_0";
             return p -> p.launch(kernel).buffer(0, w).buffer(1, scales).buffer(2, biases).buffer(3, x).buffer(4, out).i32(5, k).i32(6, n).threadgroups(m, (n + 63) / 64, 1, 32, 1, 1);
         }
         if (m >= 2) {
@@ -2222,12 +2222,12 @@ final class MlxKernelRoutes {
             int tiles = (m + 4) / 5;
             int vecs = (m + tiles - 1) / tiles;
             int groups = (m + vecs - 1) / vecs;
-            String kernel = "affine_qmv_wide_" + type + "_gs_" + gs + "_b_" + bits + "_nv_" + vecs + "_kl_8_batch_0";
+            var kernel = "affine_qmv_wide_" + type + "_gs_" + gs + "_b_" + bits + "_nv_" + vecs + "_kl_8_batch_0";
             return p -> p.launch(kernel).buffer(0, w).buffer(1, scales).buffer(2, biases).buffer(3, x).buffer(4, out).i32(5, k).i32(6, n).i32(7, m).threadgroups(groups, (n + 7) / 8, 1, 32, 2, 1);
         }
         int alignment = (32 / bits) * (bits == 2 ? 1 : 2) * 32;
         boolean fast = n % 8 == 0 && k % alignment == 0;
-        String kernel = "affine_qmv" + (fast ? "_fast_" : "_") + type + "_gs_" + gs + "_b_" + bits + "_batch_0";
+        var kernel = "affine_qmv" + (fast ? "_fast_" : "_") + type + "_gs_" + gs + "_b_" + bits + "_batch_0";
         return p -> p.launch(kernel).buffer(0, w).buffer(1, scales).buffer(2, biases).buffer(3, x).buffer(4, out).i32(5, k).i32(6, n).threadgroups(m, (n + 7) / 8, 1, 32, 2, 1);
     }
 
@@ -2246,7 +2246,7 @@ final class MlxKernelRoutes {
         }
         String aligned = n % 32 == 0 ? "_alN_true" : "_alN_false";
         if (split <= 1) {
-            String kernel = "affine_qmm_t_" + type + "_gs_" + gs + "_b_" + bits + aligned + "_batch_0";
+            var kernel = "affine_qmm_t_" + type + "_gs_" + gs + "_b_" + bits + aligned + "_batch_0";
             return p -> p.launch(kernel).buffer(0, w).buffer(1, scales).buffer(2, biases).buffer(3, x).buffer(4, out).i32(5, k).i32(6, n).i32(7, m)
                     .threadgroups(nTiles, mTiles, 1, 32, 2, 2);
         }
@@ -2256,9 +2256,9 @@ final class MlxKernelRoutes {
             return null;
         }
         int finalSplit = split;
-        String kernel = "affine_qmm_t_splitk_" + type + "_gs_" + gs + "_b_" + bits + aligned;
+        var kernel = "affine_qmm_t_splitk_" + type + "_gs_" + gs + "_b_" + bits + aligned;
         return p -> {
-            Ref partial = p.scratch(finalSplit * stride * MlxMetalKernels.itemSize(t));
+            var partial = p.scratch(finalSplit * stride * MlxMetalKernels.itemSize(t));
             p.launch(kernel).buffer(0, w).buffer(1, scales).buffer(2, biases).buffer(3, x).buffer(4, partial).i32(5, k).i32(6, n).i32(7, m).i32(8, k / finalSplit)
                     .i32(9, (int) stride).threadgroups(nTiles, mTiles, finalSplit, 32, 2, 2);
             columnReduce(p, "sum", t, finalSplit, stride, partial, out);
@@ -2270,7 +2270,7 @@ final class MlxKernelRoutes {
      * col_reduce_small below 32 rows, col_reduce_looped otherwise (the shapes split-K produces).
      */
     private static void columnReduce(Program p, String op, int t, long size, long stride, Ref in, Ref out) {
-        String type = MlxMetalKernels.typeName(reduceTypes(t, op)[0]);
+        var type = MlxMetalKernels.typeName(reduceTypes(t, op)[0]);
         Program.Launch k;
         if (size < 32) {
             k = p.launch("col_reduce_small_1_reduce_" + op + type);
@@ -2301,7 +2301,7 @@ final class MlxKernelRoutes {
         int gs = v.intArg(6);
         int bits = v.intArg(7);
         int t = dequantize ? v.dtype(3) : v.dtype(0);
-        String type = cType(t);
+        var type = cType(t);
         if (type == null || !powerOfTwoBits(bits) || gs <= 0 || cols % gs != 0) {
             return null;
         }
@@ -2316,18 +2316,18 @@ final class MlxKernelRoutes {
                 || !v.is(biasesIndex, t, groups)) {
             return null;
         }
-        String kernel = "affine_" + (dequantize ? "dequantize" : "quantize") + "_" + type + "_gs_" + gs + "_b_" + bits;
+        var kernel = "affine_" + (dequantize ? "dequantize" : "quantize") + "_" + type + "_gs_" + gs + "_b_" + bits;
         int packsPerInt = 8 / bits;
         long threads = dequantize ? elements / packsPerInt : elements / Math.max(gs / 32, 1);
         return p -> {
             // Both kernels take their four arrays in argument order: (w, wq, scales, biases) or (wq, scales, biases, w).
-            Program.Launch k = p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).buffer(3, v.ref(3));
+            var k = p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).buffer(3, v.ref(3));
             k.threads(threads, Math.min(threads, k.maxThreads), 1, 1, 1, 1);
         };
     }
 
     private static Encoder matmulRoute(View v, boolean transposed) {
-        String architecture = v.architecture();
+        var architecture = v.architecture();
         return architecture == null ? null : matmul(v, 0, 1, 2, v.intArg(3), v.intArg(4), v.intArg(5), transposed, architecture);
     }
 
@@ -2348,11 +2348,11 @@ final class MlxKernelRoutes {
             return null;
         }
         boolean contiguous = inner == 1;
-        String type = MlxMetalKernels.typeName(t);
-        String name = (contiguous ? "contig_" : "strided_") + "scan_" + (reverse ? "reverse_" : "") + (inclusive ? "inclusive_" : "exclusive_") + op + "_" + type + "_" + type;
+        var type = MlxMetalKernels.typeName(t);
+        var name = (contiguous ? "contig_" : "strided_") + "scan_" + (reverse ? "reverse_" : "") + (inclusive ? "inclusive_" : "exclusive_") + op + "_" + type + "_" + type;
         int nReads = MlxMetalKernels.itemSize(t) <= 4 ? 4 : 2;
         return p -> {
-            Program.Launch k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i64(2, len);
+            var k = p.launch(name).buffer(0, v.ref(0)).buffer(1, v.ref(1)).i64(2, len);
             if (contiguous) {
                 long perSimd = nReads * 32L;
                 long group = k.maxThreads;
@@ -2373,7 +2373,7 @@ final class MlxKernelRoutes {
 
     private static void registerScanRoutes() {
         String[][] scans = { { "cumsum", "sum" }, { "cumprod", "prod" }, { "cummax", "max" }, { "cummin", "min" }, { "logcumsumexp", "logaddexp" } };
-        for (String[] sc : scans) {
+        for (var sc : scans) {
             ROUTES.put("mlx_" + sc[0], v -> scan(v, sc[1]));
         }
     }
@@ -2394,12 +2394,12 @@ final class MlxKernelRoutes {
         long perBlock = (long) bn * tn;
         long blocks = (len + perBlock - 1) / perBlock;
         long rows = outer * inner;
-        String type = MlxMetalKernels.typeName(t);
+        var type = MlxMetalKernels.typeName(t);
         String outType = argsort ? "uint32" : type;
         if (blocks == 1) {
             boolean contiguous = inner == 1;
-            String name = (contiguous ? "c" : "nc") + (argsort ? "arg" : "") + "_block_sort_" + type + "_" + outType + "_bn" + bn + "_tn" + tn;
-            Program.Launch k = p.launch(name).buffer(0, in).buffer(1, out).i32(2, (int) len).i32(3, (int) inner).i32(4, (int) inner);
+            var name = (contiguous ? "c" : "nc") + (argsort ? "arg" : "") + "_block_sort_" + type + "_" + outType + "_bn" + bn + "_tn" + tn;
+            var k = p.launch(name).buffer(0, in).buffer(1, out).i32(2, (int) len).i32(3, (int) inner).i32(4, (int) inner);
             if (contiguous) {
                 int segment = outer > 1 ? (int) len : Integer.MAX_VALUE;
                 k.i32(5, segment).i32(6, segment);
@@ -2410,13 +2410,13 @@ final class MlxKernelRoutes {
             return;
         }
         int valueSize = MlxMetalKernels.itemSize(t);
-        Ref vals0 = p.scratch(rows * len * valueSize);
-        Ref vals1 = p.scratch(rows * len * valueSize);
-        Ref idxs0 = p.scratch(rows * len * 4);
-        Ref idxs1 = p.scratch(rows * len * 4);
-        Ref partitions = p.scratch(rows * (blocks + 1) * 4);
-        String suffix = "_" + type + "_uint32_bn" + bn + "_tn" + tn;
-        Program.Launch k = p.launch("sort_mbsort" + suffix).buffer(0, in).buffer(1, vals0).buffer(2, idxs0).i32(3, (int) len).i32(4, (int) inner);
+        var vals0 = p.scratch(rows * len * valueSize);
+        var vals1 = p.scratch(rows * len * valueSize);
+        var idxs0 = p.scratch(rows * len * 4);
+        var idxs1 = p.scratch(rows * len * 4);
+        var partitions = p.scratch(rows * (blocks + 1) * 4);
+        var suffix = "_" + type + "_uint32_bn" + bn + "_tn" + tn;
+        var k = p.launch("sort_mbsort" + suffix).buffer(0, in).buffer(1, vals0).buffer(2, idxs0).i32(3, (int) len).i32(4, (int) inner);
         if (inner == 1 && outer == 1) {
             k.i32(5, 0).bytes(6, MlxMetalKernels.intBytes(new int[] { 0 })).i64(7, 1);
         } else {
@@ -2424,8 +2424,8 @@ final class MlxKernelRoutes {
         }
         k.threadgroups(blocks, rows, 1, bn, 1, 1);
         boolean ping = false;
-        Ref valsOut = vals1;
-        Ref idxsOut = idxs1;
+        var valsOut = vals1;
+        var idxsOut = idxs1;
         long partitionThreads = Math.min(blocks + 1, 1024);
         for (long tiles = 2; tiles / 2 < blocks; tiles *= 2) {
             Ref valsIn = ping ? vals1 : vals0;
@@ -2476,7 +2476,7 @@ final class MlxKernelRoutes {
                 p.copy(t, t, (int) (rows * cols), v.ref(0), v.ref(1));
                 return;
             }
-            Ref sorted = p.scratch(rows * cols * MlxMetalKernels.itemSize(t));
+            var sorted = p.scratch(rows * cols * MlxMetalKernels.itemSize(t));
             mergeSort(p, t, rows, cols, 1, v.ref(0), sorted, false);
             block(p, t, sorted, (int) cols, cols - k, v.ref(1), k, 0, (int) rows, k);
         };
@@ -2581,7 +2581,7 @@ final class MlxKernelRoutes {
             }
             int n = v.size(2);
             return p -> {
-                Ref scale = p.scratch(4L * n);
+                var scale = p.scratch(4L * n);
                 symmetricUniform(p, seedArg(v, 3), n, v.ref(2), p.scratch(4L * n));
                 p.binaryScalarLeft("Multiply", F32, n, (float) Math.sqrt(2.0), v.ref(1), scale);
                 p.unary("ErfInv", F32, F32, n, v.ref(2), v.ref(2));
@@ -2597,8 +2597,8 @@ final class MlxKernelRoutes {
             int n = v.size(0);
             float upper = Math.nextUp((float) 4294967295.0);
             return p -> {
-                Ref bits = p.scratch(4L * n);
-                Ref threshold = p.scratch(4L * n);
+                var bits = p.scratch(4L * n);
+                var threshold = p.scratch(4L * n);
                 randomBits(p, seedArg(v, 2), n, bits);
                 p.binaryScalarRight("Multiply", F32, n, v.ref(0), upper, threshold);
                 p.copy(MlxMetalKernels.MLX_UINT32, F32, n, bits, bits);
@@ -2614,7 +2614,7 @@ final class MlxKernelRoutes {
             int high = v.intArg(2);
             int n = v.size(0);
             return p -> {
-                Ref u = p.scratch(4L * n);
+                var u = p.scratch(4L * n);
                 uniform(p, seedArg(v, 3), n, null, null, (float) low, (float) high - (float) low, u, p.scratch(4L * n));
                 p.unary("Floor", F32, F32, n, u, u);
                 p.copy(F32, MLX_INT32, n, u, v.ref(0));
@@ -2632,10 +2632,10 @@ final class MlxKernelRoutes {
             float sqrt2 = (float) Math.sqrt(2.0);
             int n = v.size(0);
             return p -> {
-                Ref bounds = p.scratch(16);
-                Ref a = bounds;
-                Ref b = bounds.plus(1, F32);
-                Ref range = bounds.plus(2, F32);
+                var bounds = p.scratch(16);
+                var a = bounds;
+                var b = bounds.plus(1, F32);
+                var range = bounds.plus(2, F32);
                 p.fill(F32, 1, lower, a);
                 p.fill(F32, 1, upper, b);
                 p.binaryScalarRight("Divide", F32, 1, a, sqrt2, a);
@@ -2667,7 +2667,7 @@ final class MlxKernelRoutes {
             float scale = v.floatArg(2);
             int n = v.size(0);
             return p -> {
-                Ref sign = p.scratch(4L * n);
+                var sign = p.scratch(4L * n);
                 symmetricUniform(p, seedArg(v, 3), n, v.ref(0), p.scratch(4L * n));
                 p.unary("Sign", F32, F32, n, v.ref(0), sign);
                 p.unary("Abs", F32, F32, n, v.ref(0), v.ref(0));
@@ -2689,7 +2689,7 @@ final class MlxKernelRoutes {
             }
             int n = v.size(0);
             return p -> {
-                Ref bits = p.scratch(4L * n);
+                var bits = p.scratch(4L * n);
                 randomBits(p, seedArg(v, 1), n, bits);
                 mergeSort(p, MlxMetalKernels.MLX_UINT32, 1, n, 1, bits, v.ref(0), true);
             };
@@ -2737,7 +2737,7 @@ final class MlxKernelRoutes {
         }
         long total = (long) rows * classes * samples;
         return p -> {
-            Ref noisy = p.scratch(4L * total);
+            var noisy = p.scratch(4L * total);
             gumbel(p, seed, (int) total, noisy, p.scratch(4L * total));
             if (shapeForm) {
                 // noise [samples, rows, classes] + logits[None, rows, classes], argmax over the last axis.
@@ -2806,9 +2806,9 @@ final class MlxKernelRoutes {
             }
             int n = v.size(0);
             return p -> {
-                Ref tmp = p.scratch(4L * n);
+                var tmp = p.scratch(4L * n);
                 if (ord == 0.0) {
-                    Ref counts = p.scratch(4 * r);
+                    var counts = p.scratch(4 * r);
                     p.binaryScalarRight("NotEqual", F32, n, v.ref(0), 0.0, tmp);
                     rowReduce(p, "sum", MLX_BOOL, r, c, tmp, counts);
                     p.copy(MLX_INT32, F32, (int) r, counts, v.ref(1));
@@ -2855,11 +2855,11 @@ final class MlxKernelRoutes {
             int count = v.intArg(3);
             return p -> {
                 int item = MlxMetalKernels.itemSize(t);
-                Ref left = p.scratch((long) count * item);
-                Ref right = p.scratch((long) count * item);
+                var left = p.scratch((long) count * item);
+                var right = p.scratch((long) count * item);
                 int[][] terms = { { 1, 2, 2, 1 }, { 2, 0, 0, 2 }, { 0, 1, 1, 0 } };
                 for (int component = 0; component < 3; component++) {
-                    int[] q = terms[component];
+                    var q = terms[component];
                     p.generalBinary("Multiply", t, new int[] { count }, new long[] { 3 }, v.ref(0).plus(q[0], t), new long[] { 3 }, v.ref(1).plus(q[1], t), left);
                     p.generalBinary("Multiply", t, new int[] { count }, new long[] { 3 }, v.ref(0).plus(q[2], t), new long[] { 3 }, v.ref(1).plus(q[3], t), right);
                     p.binary("Subtract", t, count, left, right, left);
@@ -2879,7 +2879,7 @@ final class MlxKernelRoutes {
 
     /** MLX's plan_stockham_fft: steps per radix, or null if n does not factor over the radices. */
     private static int[] stockhamPlan(int n) {
-        int[] plan = new int[RADICES.length];
+        var plan = new int[RADICES.length];
         int remaining = n;
         if (n == 1) {
             return plan;
@@ -2944,7 +2944,7 @@ final class MlxKernelRoutes {
         if (n > 4096) {
             return false;
         }
-        int[] plan = stockhamPlan(n);
+        var plan = stockhamPlan(n);
         if (plan == null) {
             return false;
         }
@@ -2961,8 +2961,8 @@ final class MlxKernelRoutes {
         }
         String inType = real && !inverse ? "float" : "float2";
         String outType = real && inverse ? "float" : "float2";
-        int[] indices = new int[4 + 2 * RADICES.length];
-        Object[] values = new Object[indices.length];
+        var indices = new int[4 + 2 * RADICES.length];
+        var values = new Object[indices.length];
         indices[0] = 0;
         values[0] = inverse;
         indices[1] = 1;
@@ -3050,10 +3050,10 @@ final class MlxKernelRoutes {
      * with the strides MLX gives it.
      */
     private static FftArray fftAxisPass(Program p, FftArray in, int axis, boolean inverse, boolean real, int n, int inType, Ref outBuffer) {
-        boolean[] c = contiguity(in.shape(), in.strides());
-        FftArray source = in;
+        var c = contiguity(in.shape(), in.strides());
+        var source = in;
         if (!(in.strides()[axis] == 1 && (c[0] || c[1]))) {
-            long[] strides = new long[in.shape().length];
+            var strides = new long[in.shape().length];
             long current = in.shape()[axis];
             for (int d = 0; d < strides.length; d++) {
                 if (d == axis) {
@@ -3063,15 +3063,15 @@ final class MlxKernelRoutes {
                     current *= in.shape()[d];
                 }
             }
-            Ref copy = p.scratch(in.size() * MlxMetalKernels.itemSize(inType));
+            var copy = p.scratch(in.size() * MlxMetalKernels.itemSize(inType));
             p.generalCopy(inType, inType, in.shape(), in.strides(), in.ref(), strides, copy, null);
             source = new FftArray(copy, in.shape(), strides);
         }
         int inLen = in.shape()[axis];
         int outLen = real ? (inverse ? n : n / 2 + 1) : inLen;
-        int[] outShape = in.shape().clone();
+        var outShape = in.shape().clone();
         outShape[axis] = outLen;
-        long[] outStrides = source.strides().clone();
+        var outStrides = source.strides().clone();
         if (inLen != outLen) {
             for (int d = 0; d < outStrides.length; d++) {
                 if (outStrides[d] != 1) {
@@ -3092,13 +3092,13 @@ final class MlxKernelRoutes {
         if (v.args() < 4 + dims || !v.isArray(0) || !v.isArray(1) || v.dtype(0) != F32 || v.dtype(1) != F32) {
             return null;
         }
-        int[] sizes = new int[dims + 1];
+        var sizes = new int[dims + 1];
         for (int i = 0; i <= dims; i++) {
             sizes[i] = v.intArg(2 + i);
         }
         int norm = v.intArg(3 + dims);
-        int[] inShape = sizes.clone();
-        int[] outShape = sizes.clone();
+        var inShape = sizes.clone();
+        var outShape = sizes.clone();
         if (real && inverse) {
             inShape[dims] = sizes[dims] / 2 + 1;
         }
@@ -3127,7 +3127,7 @@ final class MlxKernelRoutes {
         int c64 = MLX_COMPLEX64;
         int outElements = (int) outCount;
         return p -> {
-            FftArray current = new FftArray(v.ref(0), inShape, MlxMetalKernels.contiguousStrides(inShape));
+            var current = new FftArray(v.ref(0), inShape, MlxMetalKernels.contiguousStrides(inShape));
             int currentType = complexIn ? c64 : F32;
             for (int i = dims - 1; i >= 0; i--) {
                 int reverse = dims - i - 1;
@@ -3140,7 +3140,7 @@ final class MlxKernelRoutes {
                 for (int d = 0; d <= dims; d++) {
                     passOut *= d == axis ? (stepReal ? (inverse ? n : n / 2 + 1) : current.shape()[d]) : current.shape()[d];
                 }
-                Ref buffer = p.scratch(passOut * MlxMetalKernels.itemSize(passOutType));
+                var buffer = p.scratch(passOut * MlxMetalKernels.itemSize(passOutType));
                 current = fftAxisPass(p, current, axis, inverse, stepReal, n, currentType, buffer);
                 currentType = passOutType;
             }
@@ -3174,13 +3174,13 @@ final class MlxKernelRoutes {
     private record Conv2(int n, int c, int o, int[] is, int[] ws, int[] os, int[] str, int[] pad, int[] kdil, int[] idil, long[] inStrides, long[] wtStrides, long[] outStrides,
             int groups, boolean flip) {
         byte[] bytes() {
-            java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(176).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            var b = java.nio.ByteBuffer.allocate(176).order(java.nio.ByteOrder.LITTLE_ENDIAN);
             b.putInt(n).putInt(c).putInt(o);
-            for (int[] a : new int[][] { is, ws, os, str, pad, kdil, idil }) {
+            for (var a : new int[][] { is, ws, os, str, pad, kdil, idil }) {
                 b.putInt(a[0]).putInt(a[1]);
             }
             b.putInt(0);
-            for (long[] a : new long[][] { inStrides, wtStrides, outStrides }) {
+            for (var a : new long[][] { inStrides, wtStrides, outStrides }) {
                 for (long x : a) {
                     b.putLong(x);
                 }
@@ -3225,15 +3225,15 @@ final class MlxKernelRoutes {
         int jumpW = sign * ijw;
         int jumpH = sign * (ijh - (cp.ws()[1] - 1) * ijw);
         int jumpC = bk - sign * (cp.ws()[0] - 1) * ijh - sign * (cp.ws()[1] - 1) * ijw;
-        String kernel = "implicit_gemm_conv_2d_" + MlxMetalKernels.typeName(t) + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn + "_channel_"
+        var kernel = "implicit_gemm_conv_2d_" + MlxMetalKernels.typeName(t) + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm" + wm + "_wn" + wn + "_channel_"
                 + (channelSpecialization > 0 ? Integer.toString(channelSpecialization) : "l") + "_filter_" + (smallFilter ? "s" : "l");
         if (implicitM > Integer.MAX_VALUE || !v.hasKernel(kernel)) {
             return null;
         }
-        java.nio.ByteBuffer gemm = java.nio.ByteBuffer.allocate(40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var gemm = java.nio.ByteBuffer.allocate(40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         gemm.putInt((int) implicitM).putInt(implicitN).putInt(implicitK).putInt(kIters).putInt(jumpW).putInt(jumpH).putInt(jumpC).putInt(tn).putInt(tm).putInt(0);
-        byte[] gemmBytes = gemm.array();
-        byte[] convBytes = cp.bytes();
+        var gemmBytes = gemm.array();
+        var convBytes = cp.bytes();
         int gy = wn;
         int gz = wm;
         return p -> p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).bytes(3, convBytes).bytes(4, gemmBytes).threadgroups(tn, tm, cp.groups(), 32, gy, gz);
@@ -3299,7 +3299,7 @@ final class MlxKernelRoutes {
         int jumpW = cp.flip() ? -cp.kdil()[1] : cp.kdil()[1];
         int initH = cp.flip() ? (cp.ws()[0] - 1) * cp.kdil()[0] : 0;
         int initW = cp.flip() ? (cp.ws()[1] - 1) * cp.kdil()[1] : 0;
-        int[] baseH = new int[2 * outJumpH];
+        var baseH = new int[2 * outJumpH];
         for (int i = 0; i < outJumpH; i++) {
             int ih = i * cp.str()[0] - cp.pad()[0] + initH;
             int base = 0;
@@ -3310,7 +3310,7 @@ final class MlxKernelRoutes {
             baseH[2 * i] = base;
             baseH[2 * i + 1] = ((cp.ws()[0] - base) + wgtJumpH - 1) / wgtJumpH;
         }
-        int[] baseW = new int[2 * outJumpW];
+        var baseW = new int[2 * outJumpW];
         for (int j = 0; j < outJumpW; j++) {
             int iw = j * cp.str()[1] - cp.pad()[1] + initW;
             int base = 0;
@@ -3330,16 +3330,16 @@ final class MlxKernelRoutes {
         int sign = cp.flip() ? -1 : 1;
         int ijw = (int) (cp.inStrides()[2] * cp.kdil()[1]);
         int ijh = (int) (cp.inStrides()[1] * cp.kdil()[0]);
-        String kernel = "implicit_gemm_conv_2d_general_" + MlxMetalKernels.typeName(t) + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm2_wn2";
+        var kernel = "implicit_gemm_conv_2d_general_" + MlxMetalKernels.typeName(t) + "_bm" + bm + "_bn" + bn + "_bk" + bk + "_wm2_wn2";
         if (implicitM > Integer.MAX_VALUE || !v.hasKernel(kernel)) {
             return null;
         }
-        java.nio.ByteBuffer gemm = java.nio.ByteBuffer.allocate(40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var gemm = java.nio.ByteBuffer.allocate(40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         gemm.putInt((int) implicitM).putInt(implicitN).putInt(implicitK).putInt((cp.c() + bk - 1) / bk).putInt(sign * ijw).putInt(sign * (ijh - (cp.ws()[1] - 1) * ijw))
                 .putInt(bk - sign * (cp.ws()[0] - 1) * ijh - sign * (cp.ws()[1] - 1) * ijw).putInt(tn).putInt(tm).putInt(0);
-        byte[] gemmBytes = gemm.array();
-        byte[] jumpBytes = MlxMetalKernels.intBytes(new int[] { wgtJumpH, wgtJumpW, outJumpH, outJumpW, adjOutH, adjOutW, adjOutHw, adjM });
-        byte[] convBytes = cp.bytes();
+        var gemmBytes = gemm.array();
+        var jumpBytes = MlxMetalKernels.intBytes(new int[] { wgtJumpH, wgtJumpW, outJumpH, outJumpW, adjOutH, adjOutW, adjOutHw, adjM });
+        var convBytes = cp.bytes();
         int phases = outJumpH * outJumpW;
         return p -> p.launchIndexed(kernel, new int[] { 200 }, new boolean[] { alignC }).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).bytes(3, convBytes)
                 .bytes(4, gemmBytes).bytes(5, jumpBytes).bytes(6, MlxMetalKernels.intBytes(baseH)).bytes(7, MlxMetalKernels.intBytes(baseW)).threadgroups(tn, tm, phases, 32, 2, 2);
@@ -3373,7 +3373,7 @@ final class MlxKernelRoutes {
                 return null;
             }
             if (groups == c && groups == o && stride == 1 && dil == 1 && pad == 0) {
-                String kernel = "depthwise_conv_1d_" + MlxMetalKernels.typeName(t);
+                var kernel = "depthwise_conv_1d_" + MlxMetalKernels.typeName(t);
                 return p -> p.launch(kernel).buffer(0, v.ref(0)).buffer(1, v.ref(1)).buffer(2, v.ref(2)).bytes(3, MlxMetalKernels.intBytes(new int[] { len * c, c, 1 })).i32(4, k)
                         .blocks(c, outLen, n);
             }
@@ -3382,7 +3382,7 @@ final class MlxKernelRoutes {
             if (!((cpg <= 4 || cpg % 16 == 0) && (opg <= 16 || opg % 16 == 0))) {
                 return null;
             }
-            Conv2 cp = new Conv2(n, c, o, new int[] { len, 1 }, new int[] { k, 1 }, new int[] { outLen, 1 }, new int[] { stride, 1 }, new int[] { pad, 0 }, new int[] { dil, 1 },
+            var cp = new Conv2(n, c, o, new int[] { len, 1 }, new int[] { k, 1 }, new int[] { outLen, 1 }, new int[] { stride, 1 }, new int[] { pad, 0 }, new int[] { dil, 1 },
                     new int[] { 1, 1 }, new long[] { (long) len * c, c, 0, 1 }, new long[] { (long) k * cpg, cpg, 0, 1 }, new long[] { (long) outLen * o, o, 0, 1 }, groups, false);
             return dispatchConv2(v, t, cp);
         });
@@ -3410,7 +3410,7 @@ final class MlxKernelRoutes {
                     || v.size(2) != n * outLen * o || !((cpg <= 4 || cpg % 16 == 0) && (opg <= 16 || opg % 16 == 0))) {
                 return null;
             }
-            Conv2 cp = new Conv2(n, c, o, new int[] { len, 1 }, new int[] { k, 1 }, new int[] { outLen, 1 }, new int[] { 1, 1 }, new int[] { lo, 0 }, new int[] { dil, 1 },
+            var cp = new Conv2(n, c, o, new int[] { len, 1 }, new int[] { k, 1 }, new int[] { outLen, 1 }, new int[] { 1, 1 }, new int[] { lo, 0 }, new int[] { dil, 1 },
                     new int[] { 1, 1 }, new long[] { (long) len * c, c, 0, 1 }, new long[] { (long) k * cpg, cpg, 0, 1 }, new long[] { (long) outLen * o, o, 0, 1 }, groups, true);
             return dispatchConv2(v, t, cp);
         });
@@ -3464,7 +3464,7 @@ final class MlxKernelRoutes {
         if (oh <= 0 || ow <= 0 || v.size(0) != n * h * w * c || v.size(1) != o * kh * kw * cpg || v.size(2) != n * oh * ow * o) {
             return null;
         }
-        Conv2 cp = new Conv2(n, c, o, new int[] { h, w }, new int[] { kh, kw }, new int[] { oh, ow }, new int[] { stride, stride }, new int[] { padLo, padLo },
+        var cp = new Conv2(n, c, o, new int[] { h, w }, new int[] { kh, kw }, new int[] { oh, ow }, new int[] { stride, stride }, new int[] { padLo, padLo },
                 new int[] { kdil, kdil }, new int[] { idil, idil }, new long[] { (long) h * w * c, (long) w * c, c, 1 }, new long[] { (long) kh * kw * cpg, (long) kw * cpg, cpg, 1 },
                 new long[] { (long) oh * ow * o, (long) ow * o, o, 1 }, groups, flip);
         return dispatchConv2(v, t, cp);
@@ -3500,8 +3500,8 @@ final class MlxKernelRoutes {
             return null;
         }
         return p -> {
-            Ref a = p.scratch(n);
-            Ref b = p.scratch(n);
+            var a = p.scratch(n);
+            var b = p.scratch(n);
             p.copy(ta, MLX_BOOL, n, v.ref(0), a);
             p.copy(tb, MLX_BOOL, n, v.ref(1), b);
             p.binary(op, MLX_BOOL, n, a, b, v.ref(2));
@@ -3539,11 +3539,11 @@ final class MlxKernelRoutes {
     /** The kernels of isclose (float32) writing MLX bools to {@code out}. */
     private static void iscloseKernels(Program p, int n, Ref a, Ref b, Ref out, double rtol, double atol, boolean equalNan) {
         int t = MLX_FLOAT32;
-        Ref rhs = p.scratch(4L * n);
-        Ref lhs = p.scratch(4L * n);
-        Ref m1 = p.scratch(n);
-        Ref m2 = p.scratch(n);
-        Ref m3 = p.scratch(n);
+        var rhs = p.scratch(4L * n);
+        var lhs = p.scratch(4L * n);
+        var m1 = p.scratch(n);
+        var m2 = p.scratch(n);
+        var m3 = p.scratch(n);
         p.unary("Abs", t, t, n, b, rhs);
         p.binaryScalarLeft("Multiply", t, n, rtol, rhs, rhs);
         p.binaryScalarLeft("Add", t, n, atol, rhs, rhs);
@@ -3584,16 +3584,16 @@ final class MlxKernelRoutes {
 
     /** Runs {@code functionName} in place if it has a route that takes these arguments; false otherwise. */
     static boolean dispatch(String functionName, LibraryInvocation invocation) {
-        Route route = ROUTES.get(functionName);
+        var route = ROUTES.get(functionName);
         if (route == null || invocation.isCapturing() || !(invocation.getDevice() instanceof TornadoNativeStreamSupport streams)) {
             return false;
         }
-        View view = new View(invocation);
-        String architecture = view.architecture();
+        var view = new View(invocation);
+        var architecture = view.architecture();
         if (architecture != null && MlxMetalKernels.architectureGeneration(architecture) < MIN_GENERATION) {
             throw new TornadoLibraryTaskNotSupported("MLX library tasks need an Apple GPU of generation " + MIN_GENERATION + " (M4) or newer; this device is " + architecture);
         }
-        Encoder encoder = route.plan(view);
+        var encoder = route.plan(view);
         if (encoder == null) {
             return false;
         }
@@ -3601,7 +3601,7 @@ final class MlxKernelRoutes {
         if (queue == 0) {
             return false;
         }
-        try (Program program = new Program(queue)) {
+        try (var program = new Program(queue)) {
             encoder.encode(program);
         }
         DISPATCHES.incrementAndGet();

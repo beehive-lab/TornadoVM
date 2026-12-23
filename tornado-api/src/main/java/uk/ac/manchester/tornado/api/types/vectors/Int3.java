@@ -185,7 +185,7 @@ public final class Int3 implements TornadoVectorsInterface<IntBuffer> {
      * @return {@link Int3}
      */
     public Int3 duplicate() {
-        Int3 vector = new Int3();
+        var vector = new Int3();
         vector.set(this);
         return vector;
     }

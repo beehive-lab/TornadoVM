@@ -65,7 +65,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
      * * Operations on Half8 vectors.
      */
     public static Half8 add(Half8 a, Half8 b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.add(a.get(i), b.get(i)));
         }
@@ -73,7 +73,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 add(Half8 a, HalfFloat b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.add(a.get(i), b));
         }
@@ -81,7 +81,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 sub(Half8 a, Half8 b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.sub(a.get(i), b.get(i)));
         }
@@ -89,7 +89,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 sub(Half8 a, HalfFloat b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.sub(a.get(i), b));
         }
@@ -97,7 +97,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 div(Half8 a, Half8 b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.div(a.get(i), b.get(i)));
         }
@@ -105,7 +105,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 div(Half8 a, HalfFloat value) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.div(a.get(i), value));
         }
@@ -113,7 +113,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 mult(Half8 a, Half8 b) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.mult(a.get(i), b.get(i)));
         }
@@ -121,7 +121,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half8 mult(Half8 a, HalfFloat value) {
-        final Half8 result = new Half8();
+        final var result = new Half8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.mult(a.get(i), value));
         }
@@ -129,7 +129,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static HalfFloat dot(Half8 a, Half8 b) {
-        final Half8 m = mult(a, b);
+        final var m = mult(a, b);
         return HalfFloat.add(HalfFloat.add(HalfFloat.add(m.getS0(), m.getS1()), HalfFloat.add(m.getS2(), m.getS3())), HalfFloat.add(HalfFloat.add(m.getS4(), m.getS5()), HalfFloat.add(m.getS6(), m
                 .getS7())));
     }
@@ -230,7 +230,7 @@ public final class Half8 implements TornadoVectorsInterface<ShortBuffer> {
      * @return {@link Float8}
      */
     public Half8 duplicate() {
-        Half8 vector = new Half8();
+        var vector = new Half8();
         vector.set(this);
         return vector;
     }
