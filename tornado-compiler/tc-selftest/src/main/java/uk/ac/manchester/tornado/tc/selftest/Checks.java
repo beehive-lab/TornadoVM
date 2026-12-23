@@ -65,7 +65,7 @@ final class Checks {
                 // ---- types
                 Check.of("types", "int64", "64-bit integer arithmetic with Java wrap-around", Checks::int64),
                 new Check("types", "fp64", "double precision", TargetCaps::fp64, "double precision", Checks::fp64),
-                new Check("types", "fp16", "half precision, rounded per operation as HalfFloat does", caps -> caps.fp16() || caps.dialect() == TargetCaps.Dialect.OPENCL, "half precision",
+                new Check("types", "fp16", "half precision, strict: rounded per operation as HalfFloat does", caps -> caps.fp16() || caps.dialect() == TargetCaps.Dialect.OPENCL, "half precision",
                         Checks::fp16),
                 // ---- Java semantics where C differs
                 Check.of("java", "integers", "MIN_VALUE / -1, remainders, shifts and overflow as Java defines them", Checks::integers),
@@ -311,7 +311,8 @@ final class Checks {
         var out = new HalfFloatArray(n);
         var graph = new TaskGraph("fp16").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b).task("t", Kernels::halves, a, b, out)
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
-        run(device, graph, null, false);
+        // A plan that is not strict may fuse the multiply and the add, which rounds once.
+        run(device, graph, null, true);
         var expected = new HalfFloatArray(n);
         Kernels.halves(a, b, expected);
         for (int i = 0; i < n; i++) {
