@@ -270,22 +270,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         taskToPersistentObjectMap = new HashMap<>();
     }
 
-    static void performStreamInObject(TaskGraph task, Object inputObject, final int dataTransferMode) {
-        task.transferToDevice(dataTransferMode, inputObject);
-    }
-
-    static void performStreamInObject(TaskGraph task, List<Object> inputObjects, final int dataTransferMode) {
-        task.transferToDevice(dataTransferMode, inputObjects.toArray());
-    }
-
-    static void performStreamOutThreads(final int mode, TaskGraph task, Object outputObject) {
-        task.transferToHost(mode, outputObject);
-    }
-
-    static void performStreamOutThreads(final int mode, TaskGraph task, List<Object> outputArrays) {
-        task.transferToHost(mode, outputArrays.toArray());
-    }
-
     @Override
     public String getTaskGraphName() {
         return taskGraphName;
