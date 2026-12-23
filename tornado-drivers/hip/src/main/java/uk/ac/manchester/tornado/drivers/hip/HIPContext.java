@@ -106,7 +106,7 @@ public class HIPContext implements HIPContextInterface {
             try {
                 contextIDs[deviceIndex] = HIPPlatform.retainPrimaryContext(devices.get(deviceIndex).getDevicePointer());
             } catch (HIPException e) {
-                throw new TornadoBailoutRuntimeException(e.getMessage());
+                throw new TornadoBailoutRuntimeException(e.getMessage(), e);
             }
         }
         return contextIDs[deviceIndex];
@@ -483,15 +483,11 @@ public class HIPContext implements HIPContextInterface {
     }
 
     public HIPProgram createProgramWithSource(byte[] source, long[] lengths, HIPDeviceContext deviceContext) {
-        HIPProgram program = null;
-
         try {
-            program = new HIPProgram(clCreateProgramWithSource(getContextId(deviceContext.getDeviceIndex()), source, lengths), deviceContext);
+            return new HIPProgram(clCreateProgramWithSource(getContextId(deviceContext.getDeviceIndex()), source, lengths), deviceContext);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from source: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public HIPProgram createProgramWithIL(byte[] spirvBinary, long[] lengths, HIPDeviceContext deviceContext) {
@@ -510,15 +506,11 @@ public class HIPContext implements HIPContextInterface {
     }
 
     public HIPProgram createProgramWithBinary(long deviceId, byte[] binary, long[] lengths, HIPDeviceContext deviceContext) {
-        HIPProgram program = null;
-
         try {
-            program = new HIPProgram(clCreateProgramWithBinary(getContextId(deviceContext.getDeviceIndex()), deviceId, binary, lengths), deviceContext);
+            return new HIPProgram(clCreateProgramWithBinary(getContextId(deviceContext.getDeviceIndex()), deviceId, binary, lengths), deviceContext);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from a binary: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public void cleanup() {
@@ -557,8 +549,7 @@ public class HIPContext implements HIPContextInterface {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException(e.getMessage());
+            throw new TornadoRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -595,9 +586,8 @@ public class HIPContext implements HIPContextInterface {
             logger.info("buffer allocated %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(bytes, false), result.getBuffer());
             return result;
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoOutOfMemoryException("Unable to allocate " + RuntimeUtilities.humanReadableByteCount(bytes, false) + " on the HIP device: " + e.getMessage(), e);
         }
-        return null;
     }
 
     public void releaseBuffer(int deviceIndex, long bufferId) {

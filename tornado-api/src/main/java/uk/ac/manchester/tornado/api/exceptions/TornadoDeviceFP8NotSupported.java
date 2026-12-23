@@ -31,10 +31,14 @@ package uk.ac.manchester.tornado.api.exceptions;
  * unit-test harness can report Unsupported instead of Failed - mirroring
  * {@link TornadoDeviceMMANotSupported}.</p>
  */
-public class TornadoDeviceFP8NotSupported extends RuntimeException {
+public class TornadoDeviceFP8NotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceFP8NotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.FP8_NOT_SUPPORTED.code();
+    }
 }

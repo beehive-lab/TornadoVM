@@ -17,9 +17,14 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoNoMetalPlatformException extends RuntimeException {
+public class TornadoNoMetalPlatformException extends RuntimeException implements TornadoError {
 
     public TornadoNoMetalPlatformException(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.NO_METAL_PLATFORM.code();
     }
 }

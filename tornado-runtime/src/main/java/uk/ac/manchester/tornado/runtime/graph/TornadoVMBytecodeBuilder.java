@@ -35,7 +35,6 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.CopyInNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.CopyOutNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.DeallocateNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.DependentReadNode;
-import uk.ac.manchester.tornado.runtime.graph.nodes.ObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.OnDeviceObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.PersistedObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.StreamInNode;
@@ -121,7 +120,7 @@ public class TornadoVMBytecodeBuilder {
         } else if (node instanceof AllocateNode allocateNode) {
             new TornadoLogger().info("[%s]: Skipping deprecated node %s", getClass().getSimpleName(), AllocateNode.class.getSimpleName());
         } else if (node instanceof CopyOutNode copyOutNode) {
-            ObjectNode value = copyOutNode.getValue().getValue();
+            var value = copyOutNode.getValue().getValue();
             bitcodeASM.transferToHost(value.getIndex(), dependencyBC, offset, batchSize);
         } else if (node instanceof StreamInNode streamInNode) {
             bitcodeASM.transferToDeviceAlways(streamInNode.getValue().getIndex(), dependencyBC, offset, batchSize);
@@ -130,7 +129,7 @@ public class TornadoVMBytecodeBuilder {
         } else if (node instanceof PersistedObjectNode persistedObjectNode) {
             bitcodeASM.persist(persistedObjectNode.getValue().getIndex(), dependencyBC);
         } else if (node instanceof TaskNode taskNodee) {
-            final TaskNode taskNode = taskNodee;
+            final var taskNode = taskNodee;
             bitcodeASM.launch(taskNode.getContext().getDeviceIndex(), taskNode.getTaskIndex(), taskNode.getNumArgs(), dependencyBC, offset, nThreads);
             emitArgList(taskNode);
         }
@@ -139,7 +138,7 @@ public class TornadoVMBytecodeBuilder {
     private void emitArgList(TaskNode taskNode) {
         final int numArgs = taskNode.getNumArgs();
         for (int i = 0; i < numArgs; i++) {
-            final AbstractNode argNode = taskNode.getArg(i);
+            final var argNode = taskNode.getArg(i);
             if (argNode instanceof ConstantNode) {
                 bitcodeASM.constantArg(argNode.getIndex());
             } else if (argNode instanceof CopyInNode copyInNode) {
@@ -242,7 +241,7 @@ public class TornadoVMBytecodeBuilder {
             buffer.put(TornadoVMBytecodes.ALLOC.value);
             buffer.putLong(batchSize);
             buffer.putInt(values.size());
-            for (AbstractNode node : values) {
+            for (var node : values) {
                 buffer.putInt(node.getIndex());
             }
         }

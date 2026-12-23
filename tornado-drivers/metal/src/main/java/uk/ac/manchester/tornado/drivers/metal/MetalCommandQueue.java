@@ -189,8 +189,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             metalFlush(commandQueuePtr);
         } catch (MetalException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -201,8 +200,7 @@ public class MetalCommandQueue extends CommandQueue {
             metalGetCommandQueueInfo(commandQueuePtr, METAL_QUEUE_CONTEXT.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -214,8 +212,7 @@ public class MetalCommandQueue extends CommandQueue {
             metalGetCommandQueueInfo(commandQueuePtr, METAL_QUEUE_DEVICE.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -239,8 +236,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             metalReleaseCommandQueue(commandQueuePtr);
         } catch (MetalException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -253,8 +249,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return metalEnqueueNDRangeKernel(commandQueuePtr, kernel.getMetalKernelID(), dim, (metalVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -263,8 +258,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -273,8 +267,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -283,8 +276,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -293,8 +285,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -303,8 +294,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -313,8 +303,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -323,8 +312,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -333,8 +321,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -343,8 +330,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -353,8 +339,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -363,8 +348,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -373,8 +357,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -383,8 +366,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -393,8 +375,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -403,8 +384,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -413,8 +393,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return readArrayFromDeviceOffHeap(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -422,8 +401,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             metalFinish(commandQueuePtr);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -431,7 +409,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             metalFlush(commandQueuePtr);
         } catch (MetalException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -445,8 +423,7 @@ public class MetalCommandQueue extends CommandQueue {
                 metalEnqueueWaitForEvents(commandQueuePtr, events);
             }
         } catch (MetalException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return 0;
     }
@@ -455,8 +432,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return metalEnqueueBarrierWithWaitList(commandQueuePtr, waitEvents);
         } catch (MetalException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -472,8 +448,7 @@ public class MetalCommandQueue extends CommandQueue {
         try {
             return metalEnqueueMarkerWithWaitList(commandQueuePtr, waitEvents);
         } catch (MetalException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 

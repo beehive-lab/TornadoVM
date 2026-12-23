@@ -28,7 +28,6 @@ import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanRead
 
 import java.io.UnsupportedEncodingException;
 import java.lang.foreign.Arena;
-import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -164,7 +163,7 @@ public class HIPDevice implements HIPTargetDevice {
             return;
         }
         int device = boxed.device();
-        ByteBuffer out = ByteBuffer.wrap(buffer).order(HIPDriver.BYTE_ORDER);
+        var out = ByteBuffer.wrap(buffer).order(HIPDriver.BYTE_ORDER);
 
         if (info == HIPDeviceInfo.CL_DEVICE_TYPE.getValue()) {
             putLong(out, HIPDeviceType.CL_DEVICE_TYPE_GPU.getValue());
@@ -238,8 +237,8 @@ public class HIPDevice implements HIPTargetDevice {
     }
 
     private static int attribute(int device, int attribute) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment value = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var value = FFMSupport.allocateInt(arena);
             if (HIPDriverAPI.hipDeviceGetAttribute(value, attribute, device) != HIPDriverAPI.HIP_SUCCESS) {
                 return 0;
             }
@@ -248,8 +247,8 @@ public class HIPDevice implements HIPTargetDevice {
     }
 
     private static long totalMemory(int device) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment bytes = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var bytes = FFMSupport.allocateLong(arena);
             if (HIPDriverAPI.hipDeviceTotalMem(bytes, device) != HIPDriverAPI.HIP_SUCCESS) {
                 return 0;
             }
@@ -258,8 +257,8 @@ public class HIPDevice implements HIPTargetDevice {
     }
 
     private static String deviceName(int device) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment name = arena.allocate(DEVICE_NAME_BYTES, 1);
+        try (var arena = Arena.ofConfined()) {
+            var name = arena.allocate(DEVICE_NAME_BYTES, 1);
             if (HIPDriverAPI.hipDeviceGetName(name, DEVICE_NAME_BYTES, device) != HIPDriverAPI.HIP_SUCCESS) {
                 return "";
             }
@@ -268,8 +267,8 @@ public class HIPDevice implements HIPTargetDevice {
     }
 
     private static String driverVersion() {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment version = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var version = FFMSupport.allocateInt(arena);
             if (HIPDriverAPI.hipDriverGetVersion(version) != HIPDriverAPI.HIP_SUCCESS) {
                 return "0.0";
             }
@@ -293,7 +292,7 @@ public class HIPDevice implements HIPTargetDevice {
 
     /** Writes a NUL-terminated string; the Java readers substring up to the first NUL. */
     private static void putString(byte[] buffer, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        var bytes = value.getBytes(StandardCharsets.UTF_8);
         int length = Math.min(bytes.length, buffer.length - 1);
         System.arraycopy(bytes, 0, buffer, 0, length);
         buffer[length] = 0;
@@ -664,13 +663,13 @@ public class HIPDevice implements HIPTargetDevice {
 
     @Override
     public String getDeviceInfo() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         sb.append(String.format("id=0x%x, deviceName=%s, type=%s, available=%s\n", devicePtr, getDeviceName(), getDeviceType().toString(), isDeviceAvailable()));
         sb.append(String.format("Freq=%s, max compute units=%d\n", humanReadableFreq(getDeviceMaxClockFrequency()), getDeviceMaxComputeUnits()));
         sb.append(String.format("Global mem. size=%s, local mem. size=%s\n", RuntimeUtilities.humanReadableByteCount(getDeviceGlobalMemorySize(), false), humanReadableByteCount(
                 getDeviceLocalMemorySize(), false)));
         sb.append(String.format("Extensions:\n"));
-        for (String extension : getDeviceExtensions().split(" ")) {
+        for (var extension : getDeviceExtensions().split(" ")) {
             sb.append("\t" + extension + "\n");
         }
         sb.append(String.format("Unified memory   : %s\n", hasDeviceUnifiedMemory()));

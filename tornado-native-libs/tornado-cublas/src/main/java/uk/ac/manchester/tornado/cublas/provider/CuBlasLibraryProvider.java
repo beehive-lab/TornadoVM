@@ -140,11 +140,11 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CuBlasCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuBLAS function not supported: " + functionName);
         }
-        CuBlasContext context = (CuBlasContext) invocation.getContext();
+        var context = (CuBlasContext) invocation.getContext();
         CuBlasOptions options = (invocation.getTuning() instanceof CuBlasOptions cuBlasOptions) ? cuBlasOptions : null;
 
         // The stream belongs to the thread that runs the plan, which need not be the one that
@@ -211,7 +211,7 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CuBlasContext cuBlasContext = (CuBlasContext) context;
+        var cuBlasContext = (CuBlasContext) context;
         if (cuBlasContext.workspacePtr != 0) {
             CuBlasNativeLib.freeDeviceMemory(cuBlasContext.workspacePtr);
             cuBlasContext.workspacePtr = 0;

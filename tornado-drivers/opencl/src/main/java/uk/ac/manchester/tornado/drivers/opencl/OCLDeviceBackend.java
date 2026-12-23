@@ -22,33 +22,40 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl;
 
+import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
+import uk.ac.manchester.tornado.drivers.common.DeviceBackend;
+import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
+import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+
 /**
  * One OpenCL device as the runtime uses it: its device context and the TornadoVM memory regions on
  * it.
  */
-public final class OCLDeviceBackend {
-
-    private final OCLDeviceContextInterface deviceContext;
-    private volatile boolean initialised;
+public final class OCLDeviceBackend extends DeviceBackend<OCLDeviceContextInterface> {
 
     OCLDeviceBackend(OCLDeviceContextInterface deviceContext) {
-        this.deviceContext = deviceContext;
+        super(deviceContext, toDeviceType(deviceContext.getDevice().getDeviceType()));
     }
 
-    public OCLDeviceContextInterface getDeviceContext() {
-        return deviceContext;
+    private static TornadoDeviceType toDeviceType(OCLDeviceType type) {
+        return switch (type) {
+            case CL_DEVICE_TYPE_GPU -> TornadoDeviceType.GPU;
+            case CL_DEVICE_TYPE_CPU -> TornadoDeviceType.CPU;
+            case CL_DEVICE_TYPE_ACCELERATOR -> TornadoDeviceType.ACCELERATOR;
+            case CL_DEVICE_TYPE_CUSTOM -> TornadoDeviceType.CUSTOM;
+            case CL_DEVICE_TYPE_DEFAULT -> TornadoDeviceType.DEFAULT;
+            case CL_DEVICE_TYPE_ALL -> TornadoDeviceType.ALL;
+            case Unknown -> TornadoDeviceType.UNKNOWN;
+        };
     }
 
-    public boolean isInitialised() {
-        return initialised;
+    @Override
+    protected void prepareDevice() {
+        getDeviceContext().getMemoryManager().allocateDeviceMemoryRegions();
     }
 
-    /** Allocates the TornadoVM memory regions on the device (once). */
-    public synchronized void init() {
-        if (initialised) {
-            return;
-        }
-        deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
-        initialised = true;
+    @Override
+    protected TornadoXPUDevice toDevice() {
+        return getDeviceContext().toDevice();
     }
 }

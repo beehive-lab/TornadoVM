@@ -40,7 +40,7 @@ public class OCLTornadoDriverProvider implements TornadoBackendProvider {
 
     @Override
     public TornadoAcceleratorBackend createBackend(TornadoVMConfigAccess vmConfig) {
-        return new OCLBackendImpl(vmConfig);
+        return new OCLBackendImpl();
     }
 
     @Override

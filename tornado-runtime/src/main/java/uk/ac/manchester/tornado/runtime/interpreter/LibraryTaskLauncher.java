@@ -20,14 +20,11 @@
  */
 package uk.ac.manchester.tornado.runtime.interpreter;
 
-import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
-import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
-import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.runtime.tasks.LibraryTask;
 
@@ -67,15 +64,15 @@ final class LibraryTaskLauncher {
      * a capture starts.
      */
     void prepare(LibraryTask task) {
-        final LibraryTaskDescriptor descriptor = task.getDescriptor();
-        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
+        final var descriptor = task.getDescriptor();
+        final var provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
         provider.prepare(descriptor, LibraryRegistry.getOrCreateContext(provider, device, context.getExecutionPlanId()));
         profiler.registerTask(task);
     }
 
     /** Whether the provider only encodes the task on the device's stream, without using its arrays on the host. */
     boolean encodesOnStream(LibraryTask task) {
-        final LibraryTaskDescriptor descriptor = task.getDescriptor();
+        final var descriptor = task.getDescriptor();
         return LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device).encodesOnStream(descriptor);
     }
 
@@ -99,9 +96,9 @@ final class LibraryTaskLauncher {
             device.enqueueMarker(planId, waitList);
         }
 
-        final LibraryTaskDescriptor descriptor = task.getDescriptor();
-        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
-        final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, device, planId);
+        final var descriptor = task.getDescriptor();
+        final var provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
+        final var libraryContext = LibraryRegistry.getOrCreateContext(provider, device, planId);
 
         if (log != null) {
             log.launch(task, batchThreads, 0, dependencySlot);

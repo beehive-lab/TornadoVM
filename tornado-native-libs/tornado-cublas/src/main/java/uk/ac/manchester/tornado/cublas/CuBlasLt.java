@@ -50,7 +50,7 @@ public final class CuBlasLt {
     }
 
     private static Access[] readOnlyExcept(int numArgs, int outputIndex, float beta) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         accesses[outputIndex] = (beta != 0.0f) ? Access.READ_WRITE : Access.WRITE_ONLY;
         return accesses;

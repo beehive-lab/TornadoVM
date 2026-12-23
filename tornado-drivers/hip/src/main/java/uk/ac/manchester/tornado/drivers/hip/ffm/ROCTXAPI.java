@@ -90,7 +90,7 @@ public final class ROCTXAPI {
         if (ROCTX_RANGE_PUSH_A == null || name == null) {
             return;
         }
-        MemorySegment label = LABELS.get(name);
+        var label = LABELS.get(name);
         if (label != null) {
             push(label);
             return;
@@ -100,7 +100,7 @@ public final class ROCTXAPI {
             push(label);
             return;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             push(FFMSupport.allocateCString(arena, name));
         }
     }
@@ -128,8 +128,8 @@ public final class ROCTXAPI {
         if (ROCTX_NAME_HIP_STREAM == null || name == null || stream == 0) {
             return;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment text = FFMSupport.allocateCString(arena, name);
+        try (var arena = Arena.ofConfined()) {
+            var text = FFMSupport.allocateCString(arena, name);
             int ignored = (int) ROCTX_NAME_HIP_STREAM.invokeExact(text, stream);
         } catch (Throwable t) {
             throw new IllegalStateException(t);

@@ -162,7 +162,7 @@ public class OCLPlatform implements TornadoPlatformInterface {
             long contextPtr = clCreateContext(oclPlatformPtr, deviceIds.array());
             contextObject = new OCLContext(this, contextPtr, devices);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return contextObject;
     }

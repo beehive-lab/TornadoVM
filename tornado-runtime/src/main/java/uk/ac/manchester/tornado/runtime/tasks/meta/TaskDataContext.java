@@ -30,7 +30,6 @@ import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.TornadoEvents;
@@ -82,7 +81,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     private static String formatWorkDimensionArray(final long[] array, final String defaults) {
-        final StringBuilder sb = new StringBuilder();
+        final var sb = new StringBuilder();
         if (array == null || array.length == 0) {
             sb.append("[").append(defaults).append("]");
         } else {
@@ -92,13 +91,13 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     private void inspectLocalWork() {
-        Optional<String> configured = TaskFlags.LOCAL_WORK_SIZE.lookup(getId());
+        var configured = TaskFlags.LOCAL_WORK_SIZE.lookup(getId());
         localWorkDefined = configured.isPresent();
         configured.ifPresent(values -> localWork = parseWorkSizes(values));
     }
 
     private void inspectGlobalWork() {
-        Optional<String> configured = TaskFlags.GLOBAL_WORK_SIZE.lookup(getId());
+        var configured = TaskFlags.GLOBAL_WORK_SIZE.lookup(getId());
         globalWorkDefined = configured.isPresent();
         configured.ifPresent(values -> globalWork = parseWorkSizes(values));
     }
@@ -163,7 +162,7 @@ public class TaskDataContext extends AbstractRTContext {
     public void setDomain(final DomainTree value) {
 
         domain = value;
-        Coarseness coarseness = new Coarseness(domain.getDepth());
+        var coarseness = new Coarseness(domain.getDepth());
 
         TaskFlags.COARSENESS.lookup(getId()).filter(config -> !config.isEmpty()).ifPresent(coarseness::applyConfig);
 
@@ -232,7 +231,7 @@ public class TaskDataContext extends AbstractRTContext {
     @Override
     public List<TornadoEvents> getProfiles(long executionPlanId) {
         final List<TornadoEvents> result = new ArrayList<>(profiles.keySet().size());
-        for (TornadoXPUDevice device : profiles.keySet()) {
+        for (var device : profiles.keySet()) {
             result.add(new EventSet(device, profiles.get(device), executionPlanId));
         }
         return result;
@@ -252,7 +251,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     private long[] calculateNumberOfWorkgroupsFromDomain(DomainTree domain) {
-        long[] numOfWorkgroups = new long[domain.getDepth()];
+        var numOfWorkgroups = new long[domain.getDepth()];
         if (globalWork != null && localWork != null) {
             for (int i = 0; i < numOfWorkgroups.length; i++) {
                 numOfWorkgroups[i] = globalWork[i] / localWork[i];
@@ -262,7 +261,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     public void printThreadDims() {
-        StringBuilder deviceDebug = new StringBuilder();
+        var deviceDebug = new StringBuilder();
         deviceDebug.append("Task info: " + getId() + "\n");
         deviceDebug.append("\tBackend           : " + getXPUDevice().getTornadoVMBackend().name() + "\n");
         deviceDebug.append("\tDevice            : " + getXPUDevice().getDescription() + "\n");

@@ -63,7 +63,7 @@ public class OCLScheduler {
     }
 
     private static OCLKernelScheduler getInstanceGPUScheduler(final OCLDeviceContext context) {
-        OCLTargetDevice device = context.getDevice();
+        var device = context.getDevice();
         if (device.getDeviceVendor().contains(SUPPORTED_VENDORS.AMD.getName())) {
             return new OCLAMDScheduler(context);
         } else if (device.getDeviceVendor().contains(SUPPORTED_VENDORS.NVIDIA.getName())) {
@@ -95,7 +95,7 @@ public class OCLScheduler {
 
     public static OCLKernelScheduler create(final OCLDeviceContext context) {
         if (context.getDevice().getDeviceType() != null) {
-            OCLDeviceType type = context.getDevice().getDeviceType();
+            var type = context.getDevice().getDeviceType();
             return instanceScheduler(type, context);
         }
         return null;

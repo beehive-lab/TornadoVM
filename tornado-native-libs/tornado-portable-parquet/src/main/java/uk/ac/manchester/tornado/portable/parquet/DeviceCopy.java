@@ -24,7 +24,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
 
@@ -61,8 +60,8 @@ abstract class DeviceCopy {
     abstract long createStream();
 
     static long allocateWith(MethodHandle alloc, long bytes, String what) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(C_LONG);
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(C_LONG);
             check(invoke(alloc, out, Math.max(bytes, 8)), what);
             return out.get(C_LONG, 0);
         }
@@ -104,7 +103,7 @@ abstract class DeviceCopy {
         private final MethodHandle streamCreate;
 
         private Cuda() {
-            SymbolLookup cuda = FFMSupport.loadLibrary("libcuda.so.1", "libcuda.so", "nvcuda.dll");
+            var cuda = FFMSupport.loadLibrary("libcuda.so.1", "libcuda.so", "nvcuda.dll");
             htod = cuda == null ? null : FFMSupport.downcall(cuda, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG), "cuMemcpyHtoDAsync_v2", "cuMemcpyHtoDAsync");
             dtoh = cuda == null ? null : FFMSupport.downcall(cuda, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG), "cuMemcpyDtoHAsync_v2", "cuMemcpyDtoHAsync");
             sync = cuda == null ? null : FFMSupport.downcall(cuda, FunctionDescriptor.of(C_INT, C_LONG), "cuStreamSynchronize");
@@ -117,8 +116,8 @@ abstract class DeviceCopy {
 
         @Override
         long createStream() {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment out = arena.allocate(C_LONG);
+            try (var arena = Arena.ofConfined()) {
+                var out = arena.allocate(C_LONG);
                 check(invoke(streamCreate, out, 1), "cuStreamCreate");
                 return out.get(C_LONG, 0);
             }
@@ -183,7 +182,7 @@ abstract class DeviceCopy {
         private final MethodHandle streamCreate;
 
         private Hip() {
-            SymbolLookup hip = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
+            var hip = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
             copy = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_INT, C_LONG), "hipMemcpyAsync");
             sync = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_LONG), "hipStreamSynchronize");
             alloc = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG), "hipMalloc");
@@ -195,8 +194,8 @@ abstract class DeviceCopy {
 
         @Override
         long createStream() {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment out = arena.allocate(C_LONG);
+            try (var arena = Arena.ofConfined()) {
+                var out = arena.allocate(C_LONG);
                 check(invoke(streamCreate, out, 1), "hipStreamCreateWithFlags");
                 return out.get(C_LONG, 0);
             }

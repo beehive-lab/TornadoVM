@@ -48,6 +48,7 @@ import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
 import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -115,7 +116,7 @@ public class OCLFieldBuffer implements XPUBuffer {
                 TornadoNativeArray nativeArray = (TornadoNativeArray) TornadoUtils.getObjectFromField(reflectedField, object);
                 wrappedField = new OCLMemorySegmentWrapper(nativeArray.getNumBytesOfSegment(), device, 0, access, nativeArray.getElementSize());
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                wrappedField = new OCLVectorWrapper(device, object, 0, access);
+                wrappedField = new VectorWrapper(device, object, 0, access);
             } else if (!type.isPrimitive()) {
                 // We capture the field by the scope definition of the input
                 // lambda expression
@@ -183,7 +184,7 @@ public class OCLFieldBuffer implements XPUBuffer {
             try {
                 PrimitiveSerialiser.put(buffer, FieldLayout.get(field, obj));
             } catch (IllegalArgumentException e) {
-                shouldNotReachHere("unable to write primitive to buffer: ", e.getMessage());
+                shouldNotReachHere("unable to write primitive to buffer: %s", e.getMessage());
             }
         } else if (wrappedFields[index] != null) {
             FieldLayout.putReference(buffer, field, obj, wrappedFields[index].getBufferOffset() - this.bufferOffset);

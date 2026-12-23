@@ -83,8 +83,8 @@ public final class ComposableKernelLibraryProvider implements TornadoLibraryProv
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        Object[] p = descriptor.getParameters();
-        String functionName = descriptor.getFunctionName();
+        var p = descriptor.getParameters();
+        var functionName = descriptor.getFunctionName();
         int m = (int) p[0];
         int n = (int) p[1];
         int k = (int) p[2];
@@ -118,7 +118,7 @@ public final class ComposableKernelLibraryProvider implements TornadoLibraryProv
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CkContext context = (CkContext) invocation.getContext();
+        var context = (CkContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -161,7 +161,7 @@ public final class ComposableKernelLibraryProvider implements TornadoLibraryProv
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CkContext ckContext = (CkContext) context;
+        var ckContext = (CkContext) context;
         if (ckContext.workspacePtr != 0) {
             ComposableKernelNativeLib.freeDeviceMemory(ckContext.workspacePtr);
             ckContext.workspacePtr = 0;

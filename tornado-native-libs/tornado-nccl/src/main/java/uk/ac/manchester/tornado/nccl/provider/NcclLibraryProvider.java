@@ -57,14 +57,14 @@ public final class NcclLibraryProvider implements TornadoLibraryProvider {
 
     private static Side side(NcclContext context, long communicator, int tag) {
         return SIDES.computeIfAbsent((context.lib().isRccl() ? "rccl/" : "nccl/") + context.ordinal() + "/" + communicator + "/" + tag, k -> {
-            long[] h = context.lib().createSideChannel();
+            var h = context.lib().createSideChannel();
             return new Side(h[0], h[1], h[2]);
         });
     }
 
     @Override
     public void prepare(uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor descriptor, LibraryContext context) {
-        Object[] p = descriptor.getParameters();
+        var p = descriptor.getParameters();
         switch (descriptor.getFunctionName()) {
             case "allReduceInPlaceStart" -> side((NcclContext) context, (long) p[0], (int) p[5]);
             case "allReduceWait" -> side((NcclContext) context, (long) p[0], (int) p[2]);
@@ -97,15 +97,15 @@ public final class NcclLibraryProvider implements TornadoLibraryProvider {
     /** Called with the device's context current, so the CUDA runtime reports this device's ordinal. */
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
-        NcclNativeLib lib = NcclNativeLib.forBackend(device.getTornadoVMBackend());
+        var lib = NcclNativeLib.forBackend(device.getTornadoVMBackend());
         lib.load();
         return new NcclContext(lib.currentDeviceOrdinal(), lib);
     }
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        NcclContext context = (NcclContext) invocation.getContext();
-        NcclNativeLib lib = context.lib();
+        var context = (NcclContext) invocation.getContext();
+        var lib = context.lib();
         long comm = NcclCommunicator.fromHandle((long) invocation.getArg(0)).commForOrdinal(context.ordinal());
         // Looked up on every call rather than cached: the stream belongs to the thread that runs the plan.
         long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
@@ -119,7 +119,7 @@ public final class NcclLibraryProvider implements TornadoLibraryProvider {
             }
             case "allReduceInPlaceStart" -> {
                 long buffer = invocation.getDevicePointer(1);
-                Side s = side(context, (long) invocation.getArg(0), (int) invocation.getArg(5));
+                var s = side(context, (long) invocation.getArg(0), (int) invocation.getArg(5));
                 // fork: the side stream starts after everything enqueued so far; join: recorded when the collective ends
                 lib.eventRecord(s.fork(), stream);
                 lib.streamWaitEvent(s.stream(), s.fork());
@@ -153,7 +153,7 @@ public final class NcclLibraryProvider implements TornadoLibraryProvider {
         try {
             int index = 2;
             for (int n = 0; n < operations; n++) {
-                NcclGroup.Kind kind = NcclGroup.Kind.values()[(int) invocation.getArg(index)];
+                var kind = NcclGroup.Kind.values()[(int) invocation.getArg(index)];
                 int a = (int) invocation.getArg(index + 1);
                 int b = (int) invocation.getArg(index + 2);
                 int dataType = (int) invocation.getArg(index + 3);

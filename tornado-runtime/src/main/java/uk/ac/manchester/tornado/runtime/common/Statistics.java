@@ -61,7 +61,7 @@ public class Statistics {
     }
 
     public double median() {
-        final double[] b = new double[data.length];
+        final var b = new double[data.length];
         System.arraycopy(data, 0, b, 0, b.length);
         Arrays.sort(b);
 

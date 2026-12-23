@@ -95,7 +95,7 @@ final class EventLists {
 
     /** Appends an event to a slot's wait-list. */
     void append(int slot, int event) {
-        int[] waitList = waitLists[slot];
+        var waitList = waitLists[slot];
         if (waitList == null) {
             waitList = new int[maxEvents];
             Arrays.fill(waitList, NO_EVENT);

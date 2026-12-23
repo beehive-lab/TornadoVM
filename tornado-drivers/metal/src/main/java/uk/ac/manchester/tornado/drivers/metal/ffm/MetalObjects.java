@@ -360,17 +360,25 @@ public final class MetalObjects {
 
     // ------------------------------------------------------------------ buffers
 
-    /** Returns {@code [bufferPtr, cpuAddress, status]} for a fresh shared-storage buffer. */
-    public static long[] createBuffer(long context, long size) {
+    /**
+     * A shared-storage buffer: its handle and the address of its contents on the CPU. The status is 0, or -1 if the buffer
+     * could not be created.
+     */
+    public record SharedBuffer(long handle, long cpuAddress, int status) {
+
+        private static final SharedBuffer FAILED = new SharedBuffer(0, 0, -1);
+    }
+
+    public static SharedBuffer createBuffer(long context, long size) {
         long device = MetalAPI.queueDevice(context);
         if (device == 0) {
-            return new long[] { 0, 0, -1 };
+            return SharedBuffer.FAILED;
         }
         long buffer = MetalAPI.newBufferWithLength(device, size, MetalAPI.MTL_RESOURCE_STORAGE_MODE_SHARED);
         if (buffer == 0) {
-            return new long[] { 0, 0, -1 };
+            return SharedBuffer.FAILED;
         }
-        return new long[] { buffer, MetalAPI.bufferContents(buffer), 0 };
+        return new SharedBuffer(buffer, MetalAPI.bufferContents(buffer), 0);
     }
 
     public static void releaseMemObject(long buffer) {

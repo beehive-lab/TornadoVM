@@ -22,6 +22,7 @@
  */
 package uk.ac.manchester.tornado.runtime.tasks;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -81,7 +82,7 @@ class ReduceTaskGraph {
     private List<Object> streamInObjects;
     private Map<Object, Object> originalReduceVariables;
     private Map<Object, Object> hostHybridVariables;
-    private List<Thread> threadSequentialExecution;
+    private List<SequentialExecutionThread> threadSequentialExecution;
     private List<HybridThreadMeta> hybridThreadMetas;
     private Map<Object, Object> neutralElementsNew = new HashMap<>();
     private Map<Object, Object> neutralElementsOriginal = new HashMap<>();
@@ -281,15 +282,24 @@ class ReduceTaskGraph {
     }
 
     private void joinHostThreads() {
-        if (threadSequentialExecution != null && !threadSequentialExecution.isEmpty()) {
-            threadSequentialExecution.forEach(thread -> {
-                try {
-                    thread.join();
-                    hybridInitialized = false;
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            });
+        if (threadSequentialExecution == null || threadSequentialExecution.isEmpty()) {
+            return;
+        }
+        Throwable failure = null;
+        for (SequentialExecutionThread thread : threadSequentialExecution) {
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new TornadoRuntimeException("Interrupted while waiting for the host part of a reduction", e);
+            }
+            if (failure == null) {
+                failure = thread.failure;
+            }
+        }
+        hybridInitialized = false;
+        if (failure != null) {
+            throw new TornadoRuntimeException("The host part of a reduction failed: " + failure, failure);
         }
     }
 
@@ -323,8 +333,8 @@ class ReduceTaskGraph {
             TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, streamInObjects, DataTransferMode.EVERY_EXECUTION);
 
             for (StreamingObject so : inputModeObjects) {
-                if (so.getMode() == DataTransferMode.FIRST_EXECUTION) {
-                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.getObject(), DataTransferMode.FIRST_EXECUTION);
+                if (so.mode() == DataTransferMode.FIRST_EXECUTION) {
+                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.object(), DataTransferMode.FIRST_EXECUTION);
                 }
             }
 
@@ -367,7 +377,7 @@ class ReduceTaskGraph {
 
         assert metaReduceTable != null;
 
-        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.getTable();
+        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.table();
 
         String taskScheduleReduceName = TornadoTaskGraph.GENERATED_TASK_GRAPH_PREFIX + counterName.get();
         String graphName = idTaskGraph;
@@ -477,7 +487,7 @@ class ReduceTaskGraph {
         }
 
         rewrittenTaskGraph = new TaskGraph(taskScheduleReduceName);
-        updateStreamInOutVariables(metaReduceTable.getTable());
+        updateStreamInOutVariables(metaReduceTable.table());
 
         // Compose Task Schedule
         for (int taskNumber = 0; taskNumber < taskPackages.size(); taskNumber++) {
@@ -798,6 +808,8 @@ class ReduceTaskGraph {
         private final TaskPackage taskPackage;
         private final Map<Object, Object> hostHybridVariables;
         private final int sizeTargetDevice;
+        /** What stopped the host reduction, if anything; read after {@link #join()}. */
+        private Throwable failure;
 
         SequentialExecutionThread(TaskPackage taskPackage, Map<Object, Object> hostHybridVariables, int sizeTargetDevice) {
             this.taskPackage = taskPackage;
@@ -829,8 +841,10 @@ class ReduceTaskGraph {
                 // reduction's neutral element so the unmodified reduction method (which loops the full
                 // size) reduces only the tail; the output array is already pre-filled with the neutral.
                 runReflectiveTailReduction(taskPackage, args, hostHybridVariables, sizeTargetDevice);
-            } catch (ReflectiveOperationException e) {
-                e.printStackTrace();
+            } catch (InvocationTargetException e) {
+                failure = e.getCause();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                failure = e;
             }
         }
 
