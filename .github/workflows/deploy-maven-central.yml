@@ -109,7 +109,8 @@ jobs:
           fi
           DEPLOY_VERSION="${BASE_VERSION}-${{ matrix.jdk }}"
           echo "Setting Maven version to ${DEPLOY_VERSION} for this deploy only (not committed/pushed)."
-          ./mvnw versions:set -DnewVersion="${DEPLOY_VERSION}" -DgenerateBackupPoms=false
+          # The time stamp in the jars stays the one of the release commit, so that they can be rebuilt from the tag.
+          ./mvnw versions:set -DnewVersion="${DEPLOY_VERSION}" -DgenerateBackupPoms=false -DupdateBuildOutputTimestamp=false
 
       - name: Configure Maven settings
         run: |
@@ -174,7 +175,7 @@ jobs:
           sed -i '/^-T/d' .mvn/maven.config
           mvn clean deploy \
             -P${{ matrix.jdk }},cuda-backend,opencl-backend,metal-backend,hip-backend,release \
-            -pl tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-drivers/opencl,tornado-drivers/metal,tornado-drivers/hip,tornado-native-libs/tornado-cublas,tornado-native-libs/tornado-clblast,tornado-native-libs/tornado-cudnn,tornado-native-libs/tornado-cufft,tornado-native-libs/tornado-curand,tornado-native-libs/tornado-cusparse,tornado-native-libs/tornado-cudf,tornado-native-libs/tornado-cutlass,tornado-native-libs/tornado-cuvs,tornado-native-libs/tornado-nccl,tornado-native-libs/tornado-mlx \
+            -pl tornado-bom,tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-drivers/opencl,tornado-drivers/metal,tornado-drivers/hip,tornado-native-libs/tornado-cublas,tornado-native-libs/tornado-clblast,tornado-native-libs/tornado-cudnn,tornado-native-libs/tornado-cufft,tornado-native-libs/tornado-curand,tornado-native-libs/tornado-cusparse,tornado-native-libs/tornado-cudf,tornado-native-libs/tornado-cutlass,tornado-native-libs/tornado-cuvs,tornado-native-libs/tornado-nccl,tornado-native-libs/tornado-mlx \
             -am \
             -DskipTests \
             --batch-mode
