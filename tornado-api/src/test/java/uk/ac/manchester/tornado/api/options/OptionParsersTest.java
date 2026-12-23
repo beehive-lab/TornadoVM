@@ -47,6 +47,20 @@ public class OptionParsersTest {
         assertEquals(512L, OptionParsers.SIZE.parse("512"));
         assertEquals(64L * 1024 * 1024, OptionParsers.SIZE.parse("64MB"));
         assertEquals(4L * 1024 * 1024 * 1024, OptionParsers.SIZE.parse("4GB"));
+        assertEquals(2L * 1024, OptionParsers.SIZE.parse("2KB"));
+    }
+
+    @Test
+    public void sizesTakePlainBytes() {
+        assertEquals(512L, OptionParsers.SIZE.parse("512B"));
+        assertEquals(7L, OptionParsers.SIZE.parse("7B"));
+    }
+
+    @Test
+    public void sizesNeedANumber() {
+        for (String text : new String[] { "B", "KB", "MB", "1.5GB", "12XB" }) {
+            assertThrows(NumberFormatException.class, () -> OptionParsers.SIZE.parse(text));
+        }
     }
 
     @Test
