@@ -33,6 +33,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 
@@ -268,19 +269,21 @@ public final class LibraryRegistry {
      * device).
      */
     public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing) {
-        giveBack(lease, device, executionPlanId, capturing, false);
+        giveBack(lease, device, executionPlanId, capturing, null);
     }
 
     /**
-     * {@link #giveBack(Lease, TornadoXPUDevice, long, boolean)} after a call that may have failed: a
-     * pooled context whose call failed is taken out of use for other plans (the library may have left
-     * the handle in a state the next call trips over); it is destroyed with its pool.
+     * {@link #giveBack(Lease, TornadoXPUDevice, long, boolean)} after a call that threw
+     * {@code failure} (null: it did not). A pooled context whose call failed in the library or on the
+     * device ({@link TornadoLibraryCallException}) is taken out of use (the handle may be left in a
+     * state the next call trips over) and destroyed as soon as no plan is bound to it; any other
+     * failure leaves it in use.
      */
-    public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing, boolean failed) {
+    public static void giveBack(Lease lease, TornadoXPUDevice device, long executionPlanId, boolean capturing, Throwable failure) {
         if (lease.pool == null) {
             return;
         }
-        if (failed) {
+        if (failure instanceof TornadoLibraryCallException) {
             lease.pool.markBroken(lease.entry);
         }
         Object fence = null;
@@ -290,7 +293,7 @@ public final class LibraryRegistry {
                 if (lease.pool.inForeignRun(lease.entry, executionPlanId)) {
                     // outside the pool's monitor: the call finishes before another run's work
                     try {
-                        device.awaitFence(fence);
+                        lease.pool.awaitOwnFence(lease.entry, fence, executionPlanId);
                     } finally {
                         device.releaseFence(fence);
                         fence = null;
@@ -299,6 +302,20 @@ public final class LibraryRegistry {
             }
         } finally {
             lease.pool.giveBack(lease.entry, executionPlanId, fence);
+            destroyBroken(lease.pool, failure);
+        }
+    }
+
+    /** Destroys the broken contexts nothing uses any more, without hiding the failure that broke one. */
+    private static void destroyBroken(ContextPool pool, Throwable failure) {
+        try {
+            destroy(pool, pool.removeBroken());
+        } catch (RuntimeException destroyFailure) {
+            if (failure != null) {
+                failure.addSuppressed(destroyFailure);
+            } else {
+                System.err.println("[TornadoVM] destroying a failed " + pool.provider().libraryName() + " context failed: " + destroyFailure.getMessage());
+            }
         }
     }
 
@@ -313,7 +330,7 @@ public final class LibraryRegistry {
             try {
                 device.sync(executionPlanId);
             } catch (RuntimeException | Error syncFailure) {
-                pool.markBroken(entry);
+                pool.markUnsynced(entry, executionPlanId);
                 failure.addSuppressed(syncFailure);
             }
             throw failure;

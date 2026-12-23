@@ -26,6 +26,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
@@ -229,7 +230,7 @@ final class CuFftNativeLib {
 
     static void checkResult(int result, String function) {
         if (result != 0) {
-            throw new TornadoRuntimeException("[ERROR] " + function + " failed with result: " + decodeResult(result));
+            throw new TornadoLibraryCallException("[ERROR] " + function + " failed with result: " + decodeResult(result));
         }
     }
 }

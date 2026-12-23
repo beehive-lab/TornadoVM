@@ -49,15 +49,13 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
 
         private void growWorkspace(long required) {
             if (required > workspaceBytes) {
-                if (workspacePtr != 0) {
-                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
-                    retiredWorkspaces.add(workspacePtr);
-                    workspacePtr = 0;
-                    workspaceBytes = 0;
-                }
                 long ptr = CutlassNativeLib.allocateDeviceMemory(required);
                 if (ptr == 0) {
                     throw new TornadoRuntimeException("[ERROR] Unable to allocate CUTLASS workspace of " + required + " bytes");
+                }
+                if (workspacePtr != 0) {
+                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+                    retiredWorkspaces.add(workspacePtr);
                 }
                 workspacePtr = ptr;
                 workspaceBytes = required;

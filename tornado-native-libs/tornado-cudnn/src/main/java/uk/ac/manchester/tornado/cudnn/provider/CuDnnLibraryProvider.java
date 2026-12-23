@@ -65,16 +65,15 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
 
         private void growWorkspace(long required) {
             if (required > workspaceBytes) {
-                if (workspacePtr != 0) {
-                    // a CUDA graph captured earlier in this plan may point at it
-                    retiredWorkspaces.add(workspacePtr);
-                    workspacePtr = 0;
-                }
                 // whole powers of two: the retired workspaces together stay smaller than the live one
                 required = required <= 1 ? 1 : Long.highestOneBit(required - 1) << 1;
                 long ptr = CuDnnNativeLib.allocateDeviceMemory(required);
                 if (ptr == 0) {
                     throw new TornadoRuntimeException("[ERROR] Unable to allocate cuDNN workspace of " + required + " bytes");
+                }
+                if (workspacePtr != 0) {
+                    // a CUDA graph captured earlier in this plan may point at it
+                    retiredWorkspaces.add(workspacePtr);
                 }
                 workspacePtr = ptr;
                 workspaceBytes = required;

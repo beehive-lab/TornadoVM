@@ -236,15 +236,13 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         if (bytes <= context.workspaceBytes) {
             return;
         }
-        if (context.workspacePtr != 0) {
-            // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
-            context.retiredWorkspaces.add(context.workspacePtr);
-            context.workspacePtr = 0;
-            context.workspaceBytes = 0;
-        }
         long ptr = CuBlasNativeLib.allocateDeviceMemory(bytes);
         if (ptr == 0) {
             throw new TornadoRuntimeException("[ERROR] Unable to allocate cuBLAS workspace of " + bytes + " bytes");
+        }
+        if (context.workspacePtr != 0) {
+            // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+            context.retiredWorkspaces.add(context.workspacePtr);
         }
         context.workspacePtr = ptr;
         context.workspaceBytes = bytes;

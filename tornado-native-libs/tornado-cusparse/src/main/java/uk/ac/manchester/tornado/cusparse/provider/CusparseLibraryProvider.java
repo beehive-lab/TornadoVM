@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.cusparse.provider;
 
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -65,15 +66,13 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
                     throw new TornadoRuntimeException("[ERROR] cuSPARSE needs a " + required + " byte workspace but only " + workspaceBytes
                             + " bytes were pre-allocated, and the workspace cannot grow while capturing a CUDA graph. Run this task graph once without CUDA graphs, or reduce the problem size.");
                 }
-                if (workspacePtr != 0) {
-                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
-                    retiredWorkspaces.add(workspacePtr);
-                    workspacePtr = 0;
-                    workspaceBytes = 0;
-                }
                 long ptr = CusparseNativeLib.allocateDeviceMemory(required);
                 if (ptr == 0) {
                     throw new TornadoRuntimeException("[ERROR] Unable to allocate cuSPARSE workspace of " + required + " bytes");
+                }
+                if (workspacePtr != 0) {
+                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+                    retiredWorkspaces.add(workspacePtr);
                 }
                 workspacePtr = ptr;
                 workspaceBytes = required;
@@ -180,7 +179,7 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
         long dY = invocation.getDevicePointer(9);
         long needed = CusparseNativeLib.spmvBufferSize(context.handle, rows, cols, nnz, dRow, dCol, dVal, dX, dY, alpha, beta);
         if (needed < 0) {
-            throw new TornadoRuntimeException("[ERROR] cusparseSpMV_bufferSize failed");
+            throw new TornadoLibraryCallException("[ERROR] cusparseSpMV_bufferSize failed");
         }
         context.growWorkspace(needed, invocation.isCapturing());
         return CusparseNativeLib.spmv(context.handle, rows, cols, nnz, dRow, dCol, dVal, dX, dY, alpha, beta, context.workspacePtr);
@@ -201,7 +200,7 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
         long dC = invocation.getDevicePointer(10);
         long needed = CusparseNativeLib.spmmBufferSize(context.handle, rows, k, n, nnz, dRow, dCol, dVal, dB, dC, alpha, beta);
         if (needed < 0) {
-            throw new TornadoRuntimeException("[ERROR] cusparseSpMM_bufferSize failed");
+            throw new TornadoLibraryCallException("[ERROR] cusparseSpMM_bufferSize failed");
         }
         context.growWorkspace(needed, invocation.isCapturing());
         return CusparseNativeLib.spmm(context.handle, rows, k, n, nnz, dRow, dCol, dVal, dB, dC, alpha, beta, context.workspacePtr);

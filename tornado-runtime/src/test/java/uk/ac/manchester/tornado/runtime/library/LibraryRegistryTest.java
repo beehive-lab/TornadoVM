@@ -48,6 +48,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 
 /**
@@ -78,13 +79,24 @@ public class LibraryRegistryTest {
     private static final class FakeDevice {
         final List<FakeFence> fences = Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger deviceWaits = new AtomicInteger();
+        /** recordFence and sync throw. */
+        volatile boolean failing;
         final TornadoXPUDevice device = (TornadoXPUDevice) Proxy.newProxyInstance(LibraryRegistryTest.class.getClassLoader(), new Class<?>[] { TornadoXPUDevice.class },
                 (proxy, method, args) -> switch (method.getName()) {
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
                     case "toString", "getDeviceName" -> "fake device";
                     case "getTornadoVMBackend" -> TornadoVMBackendType.CUDA;
+                    case "sync" -> {
+                        if (failing) {
+                            throw new TornadoRuntimeException("sync failed");
+                        }
+                        yield null;
+                    }
                     case "recordFence" -> {
+                        if (failing) {
+                            throw new TornadoRuntimeException("no event");
+                        }
                         FakeFence fence = new FakeFence();
                         fences.add(fence);
                         yield fence;
@@ -641,13 +653,119 @@ public class LibraryRegistryTest {
         LibraryRegistry.usePooling(true);
         FakeDevice device = new FakeDevice();
         LibraryRegistry.Lease failing = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
-        LibraryRegistry.giveBack(failing, device.device, 1, false, true);
-        device.completeAll();
+        LibraryRegistry.giveBack(failing, device.device, 1, false, new TornadoLibraryCallException("status 4"));
+        assertEquals(List.of(failing.context()), pooled.destroyed, "destroyed at once, the plan still open");
+        assertTrue(device.fences.stream().allMatch(fence -> fence.complete && fence.released), "after the failed call's device work");
+        assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).size());
         assertNotSame(failing.context(), call(pooled, device, 2));
         assertNotSame(failing.context(), call(pooled, device, 1));
-        LibraryRegistry.destroyContexts(1);
+    }
+
+    @Test
+    public void testAJavaSideFailureKeepsTheContext() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        LibraryRegistry.Lease failing = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
+        LibraryRegistry.giveBack(failing, device.device, 1, false, new TornadoRuntimeException("function not supported"));
+        device.completeAll();
+        assertSame(failing.context(), call(pooled, device, 2));
+        assertTrue(pooled.destroyed.isEmpty());
+    }
+
+    /** A plan bound to a failed context cannot move (its graphs point at it): it fails until closed. */
+    @Test
+    public void testAPlanBoundToABrokenContextFails() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        for (long plan = 1; plan <= 2; plan++) {
+            LibraryRegistry.beginGraphRun(plan);
+            LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, plan, true, false);
+            LibraryRegistry.giveBack(lease, device.device, plan, false,
+                    plan == 2 ? new TornadoLibraryCallException("status 4") : null);
+            LibraryRegistry.endGraphRun(plan);
+        }
+        assertTrue(pooled.destroyed.isEmpty(), "graphs of both plans point at its workspace");
+        TornadoRuntimeException failure = assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.borrow(pooled, device.device, 1, true, false));
+        assertTrue(failure.getMessage().contains("Close the execution plan"), failure.getMessage());
+        // a replay makes no library call and still runs
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.endGraphRun(1);
         LibraryRegistry.destroyContexts(2);
-        assertTrue(pooled.destroyed.contains(failing.context()), "destroyed with the pool");
+        assertTrue(pooled.destroyed.isEmpty(), "plan 1 is still bound");
+        // a third plan keeps the pool alive: the broken context goes with its last binder, not with the pool
+        call(pooled, device, 3);
+        LibraryRegistry.destroyContexts(1);
+        assertEquals(1, pooled.destroyed.size());
+        assertEquals(1, LibraryRegistry.poolOf(pooled, device.device).size());
+    }
+
+    /** Recording the fence and waiting for the plan both fail: the call may still be writing the workspace. */
+    @Test
+    public void testAContextWithUnknownDeviceWorkIsDestroyedOnlyAfterAWaitAtClose() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        device.failing = true;
+        LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
+        assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.giveBack(lease, device.device, 1, false));
+        assertTrue(pooled.destroyed.isEmpty(), "the workspace may still be written");
+        device.failing = false;
+        assertNotSame(lease.context(), call(pooled, device, 2));
+        assertTrue(pooled.destroyed.isEmpty(), "no wait on the hot path");
+        LibraryRegistry.destroyContexts(1);
+        assertEquals(List.of(lease.context()), pooled.destroyed, "closing the plan on the failing thread waits, then destroys");
+    }
+
+    /** A bound plan that waits for the context's holder sees the holder's failure. */
+    @Test
+    public void testAPlanThatWaitedForTheHolderOfABrokenContextFails() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        for (long plan = 1; plan <= 2; plan++) {
+            LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, plan, true, false);
+            LibraryRegistry.giveBack(lease, device.device, plan, false);
+        }
+        LibraryRegistry.Lease holder = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread waiter = new Thread(() -> {
+            try {
+                LibraryRegistry.borrow(pooled, device.device, 2, true, false);
+            } catch (TornadoRuntimeException e) {
+                thrown.set(e);
+            }
+        });
+        waiter.start();
+        ContextPool pool = LibraryRegistry.poolOf(pooled, device.device);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (pool.hostWaits() == 0 && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+        }
+        LibraryRegistry.giveBack(holder, device.device, 1, false, new TornadoLibraryCallException("status 4"));
+        waiter.join(TimeUnit.SECONDS.toMillis(10));
+        assertTrue(thrown.get() != null, "the waiter must not call the library on the failed context");
+    }
+
+    @Test
+    public void testAContextWithUnknownDeviceWorkIsKeptOnceItsPlanIsClosed() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        device.failing = true;
+        LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
+        assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.giveBack(lease, device.device, 1, false));
+        LibraryRegistry.destroyContexts(1);
+        device.failing = false;
+        LibraryRegistry.shutdown(TornadoVMBackendType.CUDA);
+        assertTrue(pooled.destroyed.isEmpty(), "its stream is gone: never known to have finished");
+        assertEquals(1, LibraryRegistry.poolOf(pooled, device.device).size());
     }
 
     @Test

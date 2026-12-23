@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
@@ -89,6 +90,10 @@ final class ContextPool {
         WeakReference<Thread> affinity;
         /** See {@link ContextPool#markBroken}. */
         boolean broken;
+        /** The plan whose last call's device work is not known to have finished, or {@link #NONE}. */
+        long unsyncedPlan = NONE;
+        /** The thread on whose stream that work runs; {@link #NONE} when nothing can wait for it any more. */
+        long unsyncedThread = NONE;
 
         Entry(LibraryContext context) {
             this.context = context;
@@ -131,6 +136,9 @@ final class ContextPool {
      *     the plan is between {@link #beginRun} and {@link #endRun}
      * @param capturing
      *     a CUDA-graph capture is open on the plan's stream: no device-side wait may be enqueued
+     * @throws TornadoRuntimeException
+     *     the context the plan is bound to is broken: its graphs point at that context, so it
+     *     cannot move to another one
      */
     synchronized Entry borrow(long planId, boolean graph, boolean inRun, boolean capturing) {
         final long thread = Thread.currentThread().threadId();
@@ -142,6 +150,11 @@ final class ContextPool {
                 while (bound.held) {
                     hostWaits++;
                     waitUninterruptibly();
+                }
+                // after the wait: the call that held it may have failed
+                if (bound.broken) {
+                    throw new TornadoRuntimeException("[ERROR] The " + provider.libraryName() + " context this execution plan captured with failed in an earlier call. " //
+                            + "Close the execution plan and create a new one.");
                 }
                 if (bound.runPlan != planId && !capturing && !isReady(bound, planId, thread, true)) {
                     // outside its run (a warm-up's prepare): order after the last use on the device
@@ -217,7 +230,7 @@ final class ContextPool {
                 if (inForeignRun(entry, planId)) {
                     // (rare: the caller checked before) another plan's run took the context meanwhile
                     try {
-                        device.awaitFence(fence);
+                        awaitOwnFence(entry, fence, planId);
                     } finally {
                         device.releaseFence(fence);
                     }
@@ -232,6 +245,24 @@ final class ContextPool {
     }
 
     /**
+     * Waits on the host for {@code fence}, the last call of {@code planId}; when that fails, for the
+     * plan's stream, and when that fails too the context's device work is unknown.
+     */
+    void awaitOwnFence(Entry entry, Object fence, long planId) {
+        try {
+            device.awaitFence(fence);
+        } catch (RuntimeException | Error failure) {
+            try {
+                device.sync(planId);
+            } catch (RuntimeException | Error syncFailure) {
+                markUnsynced(entry, planId);
+                failure.addSuppressed(syncFailure);
+            }
+            throw failure;
+        }
+    }
+
+    /**
      * Whether another plan's run holds {@code entry}, which {@code planId} borrowed outside its own
      * run (a bound plan's prepare): that run's fence will not cover the call, so the caller lets the
      * call finish on the host before giving the context back.
@@ -241,12 +272,60 @@ final class ContextPool {
     }
 
     /**
-     * No other plan may borrow or bind {@code entry} from now on: a call on it failed, or the device
-     * work of its last call is not known to have finished and no fence marks it (recording one failed
-     * and so did waiting for the plan). Plans already bound to it keep it (their graphs point at it).
+     * Nothing may borrow or bind {@code entry} from now on, and no plan bound to it may call the
+     * library on it: a call on it failed. Graphs captured with it still replay (they point at its
+     * workspace), so it is destroyed only once no plan is bound to it ({@link #removeBroken}).
      */
     synchronized void markBroken(Entry entry) {
         entry.broken = true;
+    }
+
+    /**
+     * {@link #markBroken} when, besides, the device work of {@code planId}'s last call on this
+     * thread's stream is not known to have finished and no fence marks it (recording one failed and
+     * so did waiting for the plan). The context, whose workspace that work may still write, is
+     * destroyed only if waiting for that stream succeeds when the plan closes on the same thread;
+     * otherwise, or if two streams have such work, never.
+     */
+    synchronized void markUnsynced(Entry entry, long planId) {
+        final long thread = Thread.currentThread().threadId();
+        entry.broken = true;
+        if (entry.unsyncedPlan == NONE) {
+            entry.unsyncedPlan = planId;
+            entry.unsyncedThread = thread;
+        } else if (entry.unsyncedPlan != planId || entry.unsyncedThread != thread) {
+            entry.unsyncedThread = NONE;
+        }
+    }
+
+    /** Removes the broken contexts nothing uses any more and returns them for the caller to destroy. */
+    synchronized List<Entry> removeBroken() {
+        List<Entry> removed = new ArrayList<>();
+        entries.removeIf(entry -> {
+            if (!entry.broken || entry.held || entry.binders > 0 || entry.runPlan != NONE || entry.unsyncedPlan != NONE) {
+                return false;
+            }
+            removed.add(entry);
+            return true;
+        });
+        return removed;
+    }
+
+    /**
+     * The last chance to wait for the unfenced work of a closing plan, whose streams are destroyed
+     * next. Only the thread whose stream it is can wait for it.
+     */
+    private void settle(long closingPlan) {
+        for (Entry entry : entries) {
+            if (entry.unsyncedPlan == closingPlan && entry.unsyncedThread == Thread.currentThread().threadId()) {
+                try {
+                    device.sync(closingPlan);
+                    entry.unsyncedPlan = NONE;
+                } catch (RuntimeException | Error stillFailing) {
+                    // kept: the work may still be running
+                }
+            }
+        }
     }
 
     /** Whether giving {@code entry} back after a call of {@code planId} needs a fence of the call. */
@@ -312,23 +391,34 @@ final class ContextPool {
                 notifyAll();
             }
         }
+        // while the plan's streams still exist
+        settle(planId);
+        // broken contexts go now, not with the pool: no detach for them
+        List<Entry> removed = removeBroken();
         for (Entry entry : entries) {
+            if (entry.unsyncedPlan == planId) {
+                // the stream goes away with the plan: a later wait on it would succeed vacuously
+                entry.unsyncedThread = NONE;
+            }
             if (!entry.held && entry.streamPlan == planId) {
                 provider.unbindStream(entry.context);
                 entry.streamPlan = NONE;
             }
         }
         if (users.isEmpty() && creating == 0) {
-            return drain();
+            removed.addAll(drain());
         }
-        return List.of();
+        return removed;
     }
 
-    /** Empties the pool of every context no call holds and returns them for the caller to destroy. */
+    /**
+     * Empties the pool of every context no call holds and no unfenced work may use, and returns them
+     * for the caller to destroy.
+     */
     synchronized List<Entry> drain() {
         List<Entry> drained = new ArrayList<>();
         entries.removeIf(entry -> {
-            if (entry.held) {
+            if (entry.held || entry.unsyncedPlan != NONE) {
                 return false;
             }
             drained.add(entry);
