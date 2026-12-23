@@ -50,7 +50,6 @@ import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.api.options.ProfilerFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.memory.HostMemory;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
@@ -102,7 +101,6 @@ import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraph;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraphBuilder;
-import uk.ac.manchester.tornado.runtime.profiler.EmptyProfiler;
 import uk.ac.manchester.tornado.runtime.profiler.TimeProfiler;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
 
@@ -116,13 +114,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private static final String RESET = "\u001B[0m";
     private static final String RED = "\u001B[31m";
     private static final String WARNING_DEOPT_MESSAGE = RED + "WARNING: Code Bailout to Java sequential. Use --debug to see the reason" + RESET;
-    private static final String WARNING_APPLE_OPENCL_PROFILER_MESSAGE = RED
-            + "WARNING: Profiling the OpenCL backend on Apple's OpenCL platform. Apple's OpenCL driver is deprecated and "
-            + "does not provide reliable event-profiling timestamps: TOTAL_KERNEL_TIME, TOTAL_DISPATCH_KERNEL_TIME, and the "
-            + "copy timers can report values that are not physically possible on the underlying hardware. "
-            + "TOTAL_TASK_GRAPH_TIME is unaffected and remains a reliable end-to-end measurement. "
-            + "Prefer the Metal backend for absolute or cross-backend timing on Apple Silicon." + RESET;
-    private static boolean appleOpenCLProfilerWarningShown = false;
 
     private static final Pattern SIZE_PATTERN = Pattern.compile("(\\d+)(MB|mg|gb|GB)");
     private static final String DEVICE_VIEWS_REFUSE_BATCH = "Device views do not support withBatch memory chunking: bind one view per batch instead";
@@ -177,7 +168,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean unifiedMemoryDeclared;
     private List<StreamingObject> inputModesObjects; // List of objects with its data transfer mode (IN)
     private List<StreamingObject> outputModeObjects; // List of objects with its data transfer mode (OUT)
-    private StringBuilder bufferLogProfiler = new StringBuilder();
 
     /**
      * Options for new reductions - experimental.
@@ -185,15 +175,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean reduceExpressionRewritten = false;
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
-    private TornadoProfiler timeProfiler;
-    /**
-     * Reused while profiling is off: {@link EmptyProfiler} keeps no state. Created with the graph, so two threads
-     * running a first execute at once cannot race on its initialisation.
-     */
-    private final EmptyProfiler emptyProfiler = new EmptyProfiler();
+    private final TaskGraphProfiler profiler = new TaskGraphProfiler();
     private boolean isFinished;
     private GridScheduler gridScheduler;
-    private ProfilerMode profilerMode;
     private boolean isConcurrentDevicesEnabled;
     private long executionPlanId;
     private boolean bailout;
@@ -334,11 +318,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         newTaskGraph.reduceTaskGraph = this.reduceTaskGraph;
         newTaskGraph.analysisTaskGraph = this.analysisTaskGraph;
 
-        newTaskGraph.timeProfiler = this.timeProfiler;
+        newTaskGraph.profiler.continueWith(this.profiler);
         newTaskGraph.gridScheduler = this.gridScheduler;
 
         // Pass the profiler to the execution context
-        newTaskGraph.executionContext.withProfiler(timeProfiler);
+        newTaskGraph.executionContext.withProfiler(profiler.current());
 
         // The graph object is used when rewriting task-graphs (e.g., reductions)
 
@@ -347,33 +331,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void enableProfiler(ProfilerMode profilerMode) {
-        this.profilerMode = profilerMode;
-        ProfilerActivation.enableFromApi(profilerMode == ProfilerMode.SILENT);
-    }
-
-    /**
-     * Apple's OpenCL implementation on macOS is deprecated and its event-profiling timestamps are not
-     * reliable (kernel/dispatch/copy timers can report values that are not physically possible on the
-     * underlying hardware). Warn the user once per JVM run so profiler-based conclusions on this
-     * platform are not taken at face value.
-     */
-    private void warnIfAppleOpenCLProfiler() {
-        if (appleOpenCLProfilerWarningShown) {
-            return;
-        }
-        try {
-            TornadoDevice device = executionContext.getDeviceOfFirstTask();
-            if (device == null || device.getTornadoVMBackend() != TornadoVMBackendType.OPENCL) {
-                return;
-            }
-            String platformName = device.getPlatformName();
-            if (platformName != null && platformName.toLowerCase().contains("apple")) {
-                appleOpenCLProfilerWarningShown = true;
-                System.out.println(WARNING_APPLE_OPENCL_PROFILER_MESSAGE);
-            }
-        } catch (Exception e) {
-            // Best-effort diagnostic only; never let it interfere with execution.
-        }
+        profiler.enable(profilerMode);
     }
 
     @Override
@@ -383,9 +341,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void disableProfiler() {
-        ProfilerActivation.disableFromApi();
-        this.timeProfiler = null;
-        this.profilerMode = null;
+        profiler.disable();
     }
 
     @Override
@@ -909,21 +865,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         code.launch();
     }
 
-    private void logTaskMethodHandle(SchedulableTask task) {
-        if ((task.getTaskName() != null) && (task.getId() != null)) {
-            String methodName;
-            if (task instanceof PrebuiltTask prebuiltTask) {
-                methodName = prebuiltTask.getFilename();
-            } else if (task instanceof LibraryTask libraryTask) {
-                methodName = libraryTask.getDescriptor().getFunctionName();
-            } else {
-                methodName = ((CompilableTask) task).getMethod().getDeclaringClass().getSimpleName() + "." + task.getTaskName();
-            }
-            timeProfiler.registerMethodHandle(ProfilerType.METHOD, task.getId(), methodName);
-        }
-
-    }
-
     private void updateDeviceContext() {
         executionContext.setDevice(meta().getXPUDevice());
     }
@@ -961,7 +902,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         // TornadoVM byte-code generation
-        TornadoVM tornadoVM = new TornadoVM(executionContext, tornadoGraph, timeProfiler);
+        TornadoVM tornadoVM = new TornadoVM(executionContext, tornadoGraph, profiler.current());
 
         if (meta().isDebug()) {
             executionContext.dumpExecutionContextMeta();
@@ -1001,11 +942,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean compileComputeGraphToTornadoVMBytecode() {
         CompileInfo compileInfo = extractCompileInfo();
         if (compileInfo.compile) {
-            timeProfiler.start(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
+            profiler.current().start(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
             executionContext.scheduleTaskToDevices();
             TornadoVM tornadoVM = compileGraphAndBuildVM(compileInfo.updateDevice);
             vmTable.put(meta().getXPUDevice(), tornadoVM);
-            timeProfiler.stop(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
+            profiler.current().stop(ProfilerType.TOTAL_BYTE_CODE_GENERATION);
         }
         executionContext.addLastDevice(meta().getXPUDevice());
 
@@ -1022,25 +963,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
         executionContext.newCallWrapper(compileInfo.updateDevice);
         return compileInfo.compile;
-    }
-
-    private void updateProfiler() {
-        if (!ProfilerActivation.isEnabled()) {
-            return;
-        }
-
-        warnIfAppleOpenCLProfiler();
-
-        if (!ProfilerActivation.keepsReport()) {
-            timeProfiler.dumpJson(new StringBuilder(), this.getId());
-        } else {
-            bufferLogProfiler.append(timeProfiler.createJson(new StringBuilder(), this.getId()));
-        }
-
-        if (!ProfilerFlags.PROFILER_DUMP_DIR.get().isEmpty()) {
-            String jsonFile = timeProfiler.createJson(new StringBuilder(), this.getId());
-            RuntimeUtilities.profilerFileWriter(jsonFile);
-        }
     }
 
     private void dumpDeoptimisationReason(TornadoBailoutRuntimeException e) {
@@ -1115,9 +1037,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     private void prepareForDataTransfers(ExecutorFrame executionPackage) {
-        setupProfiler();
+        profiler.install(executionContext);
         getDevice().getDeviceContext().setResetToFalse(executionPackage.getExecutionPlanId());
-        timeProfiler.clean();
+        profiler.current().clean();
 
         compileComputeGraphToTornadoVMBytecode();
         executionPlanId = executionPackage.getExecutionPlanId();
@@ -1135,9 +1057,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         compileComputeGraphToTornadoVMBytecode();
 
         try {
-            event = vm.execute(isConcurrentDevicesEnabled, timeProfiler);
-            timeProfiler.stop(ProfilerType.TOTAL_TASK_GRAPH_TIME);
-            updateProfiler();
+            event = vm.execute(isConcurrentDevicesEnabled, profiler.current());
+            profiler.current().stop(ProfilerType.TOTAL_TASK_GRAPH_TIME);
+            profiler.report(executionContext);
         } catch (TornadoBailoutRuntimeException e) {
             if (RuntimeFlags.RECOVER_BAILOUT.get()) {
                 deoptimiseToSequentialJava(e);
@@ -1505,9 +1427,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     @Override
     public void withPreCompilation(ExecutorFrame executionPackage) {
-        setupProfiler();
+        profiler.install(executionContext);
         getDevice().getDeviceContext().setResetToFalse(executionPackage.getExecutionPlanId());
-        timeProfiler.clean();
+        profiler.current().clean();
 
         compileComputeGraphToTornadoVMBytecode();
         executionPlanId = executionPackage.getExecutionPlanId();
@@ -1515,7 +1437,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         vm.withPreCompilation();
 
         if (ProfilerActivation.isEnabled() && !ProfilerActivation.keepsReport()) {
-            timeProfiler.dumpJson(new StringBuilder(), this.getId());
+            profiler.current().dumpJson(new StringBuilder(), this.getId());
         }
     }
 
@@ -1695,13 +1617,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private void syncField(Object object) {
         // Clean the profiler: it avoids the possibility of reporting
         // the `execute` profiling information twice.
-        timeProfiler.clean();
+        profiler.current().clean();
 
         // sync all objects from the context
         executionContext.sync();
 
         // update the profiler if needed
-        updateProfiler();
+        profiler.report(executionContext);
     }
 
     /**
@@ -1834,22 +1756,22 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
              * Clean the profiler. It avoids the possibility of reporting the `execute`
              * profiling information twice.
              */
-            timeProfiler.clean();
+            profiler.current().clean();
             for (int i = 0; i < events.size(); i++) {
                 Event eventParameter = events.get(i);
                 if (eventParameter == null) {
                     continue;
                 }
-                long value = timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
+                long value = profiler.current().getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
                 eventParameter.waitForEvents(executionPlanId);
                 value += eventParameter.getElapsedTime();
-                timeProfiler.setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
+                profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
                 Access objectAccess = getObjectAccess(objects[i]);
                 LocalObjectState localState = executionContext.getLocalStateObject(objects[i], objectAccess);
                 XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
-                timeProfiler.addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
+                profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
             }
-            updateProfiler();
+            profiler.report(executionContext);
         }
     }
 
@@ -1875,17 +1797,17 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         if (ProfilerActivation.isEnabled()) {
-            timeProfiler.clean();
+            profiler.current().clean();
             if (event != null) {
-                long value = timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
+                long value = profiler.current().getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
                 event.waitForEvents(executionPlanId);
                 value += event.getElapsedTime();
-                timeProfiler.setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
+                profiler.current().setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
                 Access objectAccess = getObjectAccess(object);
                 LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
                 XPUDeviceBufferState deviceObjectState = localState.getDataObjectState().getDeviceBufferState(meta().getXPUDevice());
-                timeProfiler.addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
-                updateProfiler();
+                profiler.current().addValueToMetric(ProfilerType.COPY_OUT_SIZE_BYTES_SYNC, TimeProfiler.NO_TASK_NAME, deviceObjectState.getXPUBuffer().size());
+                profiler.report(executionContext);
             }
         }
     }
@@ -2005,27 +1927,13 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
     }
 
-    private void setupProfiler() {
-        if (!isProfilerEnabled()) {
-            // EmptyProfiler ignores every call: reuse one per graph and skip the task-name registration.
-            this.timeProfiler = emptyProfiler;
-            executionContext.withProfiler(timeProfiler);
-            return;
-        }
-        this.timeProfiler = new TimeProfiler();
-        executionContext.withProfiler(timeProfiler);
-        for (SchedulableTask task : executionContext.getTasks()) {
-            logTaskMethodHandle(task);
-        }
-    }
-
     /**
      * Test probe, package-private: runs the per-execute profiler setup alone, without executing, and returns the
      * profiler it installed.
      */
     TornadoProfiler setupProfilerForTest() {
-        setupProfiler();
-        return timeProfiler;
+        profiler.install(executionContext);
+        return profiler.current();
     }
 
     /**
@@ -2079,9 +1987,9 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         isFinished = false;
-        setupProfiler();
-        timeProfiler.clean();
-        timeProfiler.start(ProfilerType.TOTAL_TASK_GRAPH_TIME);
+        profiler.install(executionContext);
+        profiler.current().clean();
+        profiler.current().start(ProfilerType.TOTAL_TASK_GRAPH_TIME);
 
         // Single context ID per execution plan.
         // This is used to create/obtain low-level command queues from the driver
@@ -2358,52 +2266,17 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return getProfilerValue(TOTAL_KERNEL_TIME);
     }
 
-    private long getProfilerValueFromReduceTaskGraph(ProfilerType profilerType) {
-        return switch (profilerType) {
-            case TOTAL_KERNEL_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getDeviceKernelTime();
-            case TOTAL_DISPATCH_KERNEL_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getKernelDispatchTime();
-            case TOTAL_DISPATCH_DATA_TRANSFERS_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getDataTransferDispatchTime();
-            case COPY_OUT_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getDeviceReadTime();
-            case COPY_IN_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getDeviceWriteTime();
-            case TOTAL_DRIVER_COMPILE_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getDriverInstallTime();
-            case TOTAL_GRAAL_COMPILE_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getTornadoCompilerTime();
-            case TOTAL_TASK_GRAPH_TIME -> reduceTaskGraph.getExecutionResult().getProfilerResult().getTotalTime();
-            case TOTAL_COPY_IN_SIZE_BYTES -> reduceTaskGraph.getExecutionResult().getProfilerResult().getTotalBytesCopyIn();
-            case TOTAL_COPY_OUT_SIZE_BYTES -> reduceTaskGraph.getExecutionResult().getProfilerResult().getTotalBytesCopyOut();
-            case ALLOCATION_BYTES -> reduceTaskGraph.getExecutionResult().getProfilerResult().getTotalDeviceMemoryUsage();
-            default -> 0L;
-        };
-    }
-
-    private long __getProfilerValue(ProfilerType profilerType) {
-        return switch (profilerType) {
-            case TOTAL_KERNEL_TIME -> timeProfiler.getTimer(TOTAL_KERNEL_TIME);
-            case TOTAL_DISPATCH_KERNEL_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_KERNEL_TIME);
-            case TOTAL_DISPATCH_DATA_TRANSFERS_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME);
-            case COPY_OUT_TIME -> timeProfiler.getTimer(ProfilerType.COPY_OUT_TIME);
-            case COPY_IN_TIME -> timeProfiler.getTimer(ProfilerType.COPY_IN_TIME);
-            case TOTAL_DRIVER_COMPILE_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_DRIVER_COMPILE_TIME);
-            case TOTAL_GRAAL_COMPILE_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_GRAAL_COMPILE_TIME);
-            case TOTAL_TC_COMPILE_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_TC_COMPILE_TIME);
-            case TOTAL_TASK_GRAPH_TIME -> timeProfiler.getTimer(ProfilerType.TOTAL_TASK_GRAPH_TIME);
-            case TOTAL_COPY_IN_SIZE_BYTES -> timeProfiler.getSize(ProfilerType.TOTAL_COPY_IN_SIZE_BYTES);
-            case TOTAL_COPY_OUT_SIZE_BYTES -> timeProfiler.getSize(ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES);
-            case ALLOCATION_BYTES -> timeProfiler.getSize(ProfilerType.ALLOCATION_BYTES);
-            default -> 0L;
-        };
-    }
-
     private long getProfilerValue(ProfilerType profilerType) {
         if (reduceTaskGraph != null) {
-            return getProfilerValueFromReduceTaskGraph(profilerType);
+            return TaskGraphProfiler.value(reduceTaskGraph.getExecutionResult().getProfilerResult(), profilerType);
         } else {
-            return __getProfilerValue(profilerType);
+            return profiler.value(profilerType);
         }
     }
 
     @Override
     public String getProfileLog() {
-        return bufferLogProfiler.toString();
+        return profiler.log();
     }
 
     @Override
@@ -2417,11 +2290,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     }
 
     boolean isProfilerEnabled() {
-        return (getProfilerMode() != null || ProfilerActivation.isEnabled());
+        return profiler.isEnabled();
     }
 
     ProfilerMode getProfilerMode() {
-        return profilerMode;
+        return profiler.mode();
     }
 
     private record CompileInfo(boolean compile, boolean updateDevice) {
