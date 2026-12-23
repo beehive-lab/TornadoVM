@@ -35,7 +35,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -261,7 +260,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         event = null;
         this.taskGraphName = taskScheduleName;
         vmTable = new HashMap<>();
-        argumentsLookUp = new HashSet<>();
+        argumentsLookUp = Collections.newSetFromMap(new IdentityHashMap<>());
         taskPackages = new ArrayList<>();
         streamOutObjects = new ArrayList<>();
         streamInObjects = new ArrayList<>();
@@ -569,7 +568,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void updateObjectAccess() {
         // iterate over stream-in and stream-out objects and, if the mode is UNDER_DEMAND, update their Access to READ-WRITE
-        HashMap<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
+        Map<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
 
         for (StreamingObject inputStreamObject : inputModesObjects) {
             if (inputStreamObject.mode() == DataTransferMode.UNDER_DEMAND) {
