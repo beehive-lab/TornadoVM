@@ -565,6 +565,39 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         }
     }
 
+    public static void reciprocalSquareRoot(DoubleArray a, FloatArray b, DoubleArray out, FloatArray outF) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            out.set(i, 1.0 / Math.sqrt(a.get(i)));
+            outF.set(i, 1.0f / (float) Math.sqrt(b.get(i)));
+        }
+    }
+
+    /**
+     * Under withStrictFloatingPoint() {@code 1 / Math.sqrt(x)} is an IEEE square root followed by an IEEE
+     * division, as on the host: the rsqrt rewrite of tornado.enable.math.optimizations, an approximation
+     * accurate to a few ulps, does not apply to a strict plan.
+     */
+    @Test
+    public void testStrictFloatingPointKeepsReciprocalSquareRootExact() throws TornadoExecutionPlanException {
+        final int n = 4096;
+        DoubleArray a = new DoubleArray(n);
+        FloatArray b = new FloatArray(n);
+        for (int i = 0; i < n; i++) {
+            a.set(i, 1.0 + i * 0.7310585786300049);
+            b.set(i, 1.0f + i * 0.37f);
+        }
+        DoubleArray out = new DoubleArray(n);
+        FloatArray outF = new FloatArray(n);
+        TaskGraph graph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                .task("t0", TestTcCompilerBugs::reciprocalSquareRoot, a, b, out, outF) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out, outF);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withStrictFloatingPoint().execute();
+        }
+        for (int i = 0; i < n; i++) {
+            assertEquals(Double.doubleToRawLongBits(1.0 / Math.sqrt(a.get(i))), Double.doubleToRawLongBits(out.get(i)), "double, input " + a.get(i));
+            assertEquals(Float.floatToRawIntBits(1.0f / (float) Math.sqrt(b.get(i))), Float.floatToRawIntBits(outF.get(i)), "float, input " + b.get(i));
     public static void strictMath(DoubleArray a, DoubleArray out) {
         for (@Parallel int i = 0; i < a.getSize(); i++) {
             double x = a.get(i);
