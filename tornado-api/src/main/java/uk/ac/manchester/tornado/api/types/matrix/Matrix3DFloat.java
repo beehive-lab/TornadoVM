@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.matrix;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -49,7 +50,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
     public Matrix3DFloat(int rows, int columns, int depth, FloatArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -61,7 +62,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
      *     number of columns
      */
     public Matrix3DFloat(int rows, int columns, int depth) {
-        this(rows, columns, depth, new FloatArray(rows * columns * depth));
+        this(rows, columns, depth, new FloatArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DFloat(float[][][] matrix) {

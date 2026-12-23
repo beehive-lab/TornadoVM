@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.api.types.utils.LongOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -49,7 +50,7 @@ public final class Matrix3DLong extends Matrix3DType implements TornadoMatrixInt
     public Matrix3DLong(int rows, int columns, int depth, LongArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -61,7 +62,7 @@ public final class Matrix3DLong extends Matrix3DType implements TornadoMatrixInt
      *     number of columns
      */
     public Matrix3DLong(int rows, int columns, int depth) {
-        this(rows, columns, depth, new LongArray(rows * columns * depth));
+        this(rows, columns, depth, new LongArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DLong(long[][][] matrix) {

@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.utils.StorageFormats.toRowMajor
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorDouble;
 import uk.ac.manchester.tornado.api.types.utils.DoubleOps;
@@ -51,7 +52,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
     public Matrix2DDouble(int rows, int columns, DoubleArray array) {
         super(rows, columns);
         storage = array;
-        numElements = columns * rows;
+        numElements = ElementCount.of(columns, rows);
     }
 
     /**
@@ -64,7 +65,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
      *
      */
     public Matrix2DDouble(int rows, int columns) {
-        this(rows, columns, new DoubleArray(rows * columns));
+        this(rows, columns, new DoubleArray(ElementCount.of(rows, columns)));
     }
 
     public Matrix2DDouble(double[][] matrix) {
