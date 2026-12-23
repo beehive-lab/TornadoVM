@@ -114,7 +114,7 @@ public final class MIOpenLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void prepare(LibraryTaskDescriptor descriptor, LibraryContext context) {
-        Object[] p = descriptor.getParameters();
+        var p = descriptor.getParameters();
         switch (descriptor.getFunctionName()) {
             case "cudnnConv2d", "cudnnConv2dFP16", "cudnnConv2dNHWC", "cudnnConv2dNHWCFP16", "cudnnConv2dBackwardData", "cudnnConv2dBackwardDataFP16", "cudnnConv2dBackwardFilter",
                     "cudnnConv2dBackwardFilterFP16" -> getOrCreateConvPlan((MIOpenContext) context, (int) p[3], (int) p[4], (int) p[5], (int) p[6], (int) p[7], (int) p[8], (int) p[9], (int) p[10],
@@ -133,7 +133,7 @@ public final class MIOpenLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        MIOpenContext context = (MIOpenContext) invocation.getContext();
+        var context = (MIOpenContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -303,8 +303,8 @@ public final class MIOpenLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static long getOrCreateConvPlan(MIOpenContext context, int n, int c, int h, int w, int k, int r, int s, int pad, int stride, boolean half, boolean nhwc, int direction) {
-        String planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : ":f32") + (nhwc ? ":nhwc" : ":nchw") + ":" + direction;
-        Long plan = context.convPlanCache.get(planKey);
+        var planKey = n + ":" + c + ":" + h + ":" + w + ":" + k + ":" + r + ":" + s + ":" + pad + ":" + stride + (half ? ":f16" : ":f32") + (nhwc ? ":nhwc" : ":nchw") + ":" + direction;
+        var plan = context.convPlanCache.get(planKey);
         if (plan == null) {
             plan = MIOpenNativeLib.createConvPlan(context.handle, n, c, h, w, k, r, s, pad, stride, half, nhwc, direction);
             if (plan == 0) {
@@ -318,8 +318,8 @@ public final class MIOpenLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        MIOpenContext miopenContext = (MIOpenContext) context;
-        for (Long plan : miopenContext.convPlanCache.values()) {
+        var miopenContext = (MIOpenContext) context;
+        for (var plan : miopenContext.convPlanCache.values()) {
             MIOpenNativeLib.destroyConvPlan(plan);
         }
         miopenContext.convPlanCache.clear();

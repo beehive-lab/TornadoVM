@@ -29,9 +29,14 @@ package uk.ac.manchester.tornado.api.exceptions;
  * rather than discovering the problem when a kernel reads from an address the device cannot use.
  * </p>
  */
-public class TornadoDeviceViewNotSupported extends RuntimeException {
+public class TornadoDeviceViewNotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceViewNotSupported(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.DEVICE_VIEW_NOT_SUPPORTED.code();
     }
 }

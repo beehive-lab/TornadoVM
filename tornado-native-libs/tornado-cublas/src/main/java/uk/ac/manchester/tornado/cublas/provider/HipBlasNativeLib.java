@@ -154,7 +154,7 @@ final class HipBlasNativeLib {
 
     /** Writes alpha and beta into the per-thread scalar scratch and returns it. */
     private static MemorySegment scalars(float alpha, float beta) {
-        MemorySegment segment = SCALARS.forBytes(2L * Float.BYTES);
+        var segment = SCALARS.forBytes(2L * Float.BYTES);
         segment.set(FFMSupport.C_FLOAT, 0, alpha);
         segment.set(FFMSupport.C_FLOAT, Float.BYTES, beta);
         return segment;
@@ -162,15 +162,15 @@ final class HipBlasNativeLib {
 
     /** Writes a double alpha and beta into the per-thread scalar scratch and returns it. */
     private static MemorySegment scalars(double alpha, double beta) {
-        MemorySegment segment = SCALARS.forBytes(2L * Double.BYTES);
+        var segment = SCALARS.forBytes(2L * Double.BYTES);
         segment.set(FFMSupport.C_DOUBLE, 0, alpha);
         segment.set(FFMSupport.C_DOUBLE, Double.BYTES, beta);
         return segment;
     }
 
     static long hipblasCreate() {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) HIPBLAS_CREATE.invokeExact(handle) != HIPBLAS_STATUS_SUCCESS) {
                 return 0;
             }
@@ -228,8 +228,8 @@ final class HipBlasNativeLib {
         if (HIP_MALLOC == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) HIP_MALLOC.invokeExact(pointer, bytes) != HIP_SUCCESS) {
                 return 0;
             }
@@ -329,7 +329,7 @@ final class HipBlasNativeLib {
     }
 
     static int hipblasSgemv(long handle, int trans, int m, int n, float alpha, long dA, int lda, long dX, int incx, float beta, long dY, int incy) {
-        MemorySegment scalars = scalars(alpha, beta);
+        var scalars = scalars(alpha, beta);
         try {
             return (int) HIPBLAS_SGEMV.invokeExact(handle, trans, m, n, scalars.asSlice(0, Float.BYTES), dA, lda, dX, incx, scalars.asSlice(Float.BYTES, Float.BYTES), dY, incy);
         } catch (Throwable t) {
@@ -338,7 +338,7 @@ final class HipBlasNativeLib {
     }
 
     static int hipblasSgemm(long handle, int transa, int transb, int m, int n, int k, float alpha, long dA, int lda, long dB, int ldb, float beta, long dC, int ldc) {
-        MemorySegment scalars = scalars(alpha, beta);
+        var scalars = scalars(alpha, beta);
         try {
             return (int) HIPBLAS_SGEMM.invokeExact(handle, transa, transb, m, n, k, scalars.asSlice(0, Float.BYTES), dA, lda, dB, ldb, scalars.asSlice(Float.BYTES, Float.BYTES), dC, ldc);
         } catch (Throwable t) {
@@ -347,7 +347,7 @@ final class HipBlasNativeLib {
     }
 
     static int hipblasDgemm(long handle, int transa, int transb, int m, int n, int k, double alpha, long dA, int lda, long dB, int ldb, double beta, long dC, int ldc) {
-        MemorySegment scalars = scalars(alpha, beta);
+        var scalars = scalars(alpha, beta);
         try {
             return (int) HIPBLAS_DGEMM.invokeExact(handle, transa, transb, m, n, k, scalars.asSlice(0, Double.BYTES), dA, lda, dB, ldb, scalars.asSlice(Double.BYTES, Double.BYTES), dC, ldc);
         } catch (Throwable t) {
@@ -357,7 +357,7 @@ final class HipBlasNativeLib {
 
     static int hipblasSgemmStridedBatched(long handle, int transa, int transb, int m, int n, int k, float alpha, long dA, int lda, long strideA, long dB, int ldb, long strideB, float beta, long dC,
             int ldc, long strideC, int batchCount) {
-        MemorySegment scalars = scalars(alpha, beta);
+        var scalars = scalars(alpha, beta);
         try {
             return (int) HIPBLAS_SGEMM_STRIDED_BATCHED.invokeExact(handle, transa, transb, m, n, k, scalars.asSlice(0, Float.BYTES), dA, lda, strideA, dB, ldb, strideB,
                     scalars.asSlice(Float.BYTES, Float.BYTES), dC, ldc, strideC, batchCount);
@@ -372,7 +372,7 @@ final class HipBlasNativeLib {
      */
     static int hipblasGemmEx(long handle, int transa, int transb, int m, int n, int k, float alpha, long dA, int aType, int lda, long dB, int bType, int ldb, float beta, long dC, int cType, int ldc,
             int computeType, int algo) {
-        MemorySegment scalars = scalars(alpha, beta);
+        var scalars = scalars(alpha, beta);
         try {
             return (int) HIPBLAS_GEMM_EX.invokeExact(handle, transa, transb, m, n, k, scalars.asSlice(0, Float.BYTES), dA, aType, lda, dB, bType, ldb, scalars.asSlice(Float.BYTES, Float.BYTES), dC,
                     cType, ldc, computeType, algo);

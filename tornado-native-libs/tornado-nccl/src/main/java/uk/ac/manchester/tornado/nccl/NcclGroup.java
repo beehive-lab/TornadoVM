@@ -103,12 +103,12 @@ public final class NcclGroup {
     }
 
     private NcclGroup add(Kind kind, int a, int b, int dataType, long count, TornadoNativeArray[] arrays, Access[] access) {
-        for (TornadoNativeArray array : arrays) {
+        for (var array : arrays) {
             if (buffers.containsKey(array)) {
                 throw new TornadoRuntimeException("[ERROR] NCCL group: a buffer may appear only once in a group (" + kind + ")");
             }
         }
-        for (TornadoNativeArray array : arrays) {
+        for (var array : arrays) {
             buffers.put(array, Boolean.TRUE);
         }
         operations.add(new Operation(kind, a, b, dataType, count, arrays, access));

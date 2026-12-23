@@ -19,12 +19,21 @@ package uk.ac.manchester.tornado.api.exceptions;
 
 import java.io.Serial;
 
-public class TornadoOutOfMemoryException extends RuntimeException {
+public class TornadoOutOfMemoryException extends RuntimeException implements TornadoError {
 
     @Serial
     private static final long serialVersionUID = 8861358557469551291L;
 
     public TornadoOutOfMemoryException(final String msg) {
         super(msg);
+    }
+
+    public TornadoOutOfMemoryException(final String msg, final Throwable cause) {
+        super(msg, cause);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.OUT_OF_MEMORY.code();
     }
 }

@@ -144,7 +144,7 @@ final class MIOpenNativeLib {
             // the three directions take the same argument types, the descriptors in their own order
             String[] directions = { "Forward", "BackwardData", "BackwardWeights" };
             for (int i = 0; i < directions.length; i++) {
-                String prefix = "miopenConvolution" + directions[i];
+                var prefix = "miopenConvolution" + directions[i];
                 GET_SOLUTION_COUNT[i] = FFMSupport.downcall(LIBMIOPEN, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_POINTER), prefix + "GetSolutionCount");
                 GET_SOLUTION[i] = FFMSupport.downcall(LIBMIOPEN, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_POINTER, C_POINTER), prefix + "GetSolution");
                 COMPILE_SOLUTION[i] = FFMSupport.downcall(LIBMIOPEN, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG), prefix + "CompileSolution");
@@ -186,14 +186,14 @@ final class MIOpenNativeLib {
 
     /** alpha = 1, beta = 0, the scaling every op here uses, in one reusable native pair. */
     private static MemorySegment unitScalars() {
-        MemorySegment segment = SCALARS.forBytes(2L * Float.BYTES);
+        var segment = SCALARS.forBytes(2L * Float.BYTES);
         segment.set(FFMSupport.C_FLOAT, 0, 1.0f);
         segment.set(FFMSupport.C_FLOAT, Float.BYTES, 0.0f);
         return segment;
     }
 
     private static long createDescriptor(Arena arena, MethodHandle constructor) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         return (int) constructor.invokeExact(out) == MIOPEN_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
@@ -213,8 +213,8 @@ final class MIOpenNativeLib {
      * of channels-last data (MIOpen infers the layout from the strides).
      */
     private static int setTensor4d(Arena arena, long descriptor, int dataType, int n, int c, int h, int w, boolean nhwc) throws Throwable {
-        MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);
-        MemorySegment strides = FFMSupport.allocateArray(arena, C_INT, 4);
+        var dims = FFMSupport.allocateArray(arena, C_INT, 4);
+        var strides = FFMSupport.allocateArray(arena, C_INT, 4);
         int[] d = { n, c, h, w };
         int[] s = nhwc ? new int[] { h * w * c, 1, w * c, c } : new int[] { c * h * w, h * w, w, 1 };
         for (int i = 0; i < 4; i++) {
@@ -228,8 +228,8 @@ final class MIOpenNativeLib {
         if (MIOPEN_CREATE == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) MIOPEN_CREATE.invokeExact(handle) != MIOPEN_STATUS_SUCCESS) {
                 return 0;
             }
@@ -263,8 +263,8 @@ final class MIOpenNativeLib {
         if (MIOPEN_GET_VERSION == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment parts = FFMSupport.allocateArray(arena, C_LONG, 3);
+        try (var arena = Arena.ofConfined()) {
+            var parts = FFMSupport.allocateArray(arena, C_LONG, 3);
             int status = (int) MIOPEN_GET_VERSION.invokeExact(parts.asSlice(0, Long.BYTES), parts.asSlice(8, Long.BYTES), parts.asSlice(16, Long.BYTES));
             return status == MIOPEN_STATUS_SUCCESS ? parts.get(C_LONG, 0) * 10000 + parts.get(C_LONG, 8) * 100 + parts.get(C_LONG, 16) : 0;
         } catch (Throwable t) {
@@ -278,14 +278,14 @@ final class MIOpenNativeLib {
             return MIOPEN_STATUS_INTERNAL_ERROR;
         }
         long descriptor = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             descriptor = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             if (descriptor == 0) {
                 return MIOPEN_STATUS_INTERNAL_ERROR;
             }
             int status = setTensor4d(arena, descriptor, MIOPEN_FLOAT, n, c, h, w, false);
             if (status == MIOPEN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) SOFTMAX_FORWARD.invokeExact(handle, scalars.asSlice(0, Float.BYTES), descriptor, dIn, scalars.asSlice(Float.BYTES, Float.BYTES), descriptor, dOut,
                         MIOPEN_SOFTMAX_ACCURATE, MIOPEN_SOFTMAX_MODE_INSTANCE);
             }
@@ -307,7 +307,7 @@ final class MIOpenNativeLib {
         }
         long descriptor = 0;
         long activation = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             descriptor = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             activation = descriptor == 0 ? 0 : createDescriptor(arena, CREATE_ACTIVATION_DESCRIPTOR);
             if (activation == 0) {
@@ -318,7 +318,7 @@ final class MIOpenNativeLib {
                 status = (int) SET_ACTIVATION_DESCRIPTOR.invokeExact(activation, mode, 1.0d, 1.0d, 1.0d);
             }
             if (status == MIOPEN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) ACTIVATION_FORWARD.invokeExact(handle, activation, scalars.asSlice(0, Float.BYTES), descriptor, dIn, scalars.asSlice(Float.BYTES, Float.BYTES), descriptor, dOut);
             }
             return status;
@@ -341,7 +341,7 @@ final class MIOpenNativeLib {
         long inputDesc = 0;
         long outputDesc = 0;
         long poolingDesc = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             inputDesc = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             outputDesc = inputDesc == 0 ? 0 : createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             poolingDesc = outputDesc == 0 ? 0 : createDescriptor(arena, CREATE_POOLING_DESCRIPTOR);
@@ -358,7 +358,7 @@ final class MIOpenNativeLib {
                 status = (int) SET_POOLING_2D_DESCRIPTOR.invokeExact(poolingDesc, MIOPEN_POOLING_MAX, window, window, 0, 0, stride, stride);
             }
             if (status == MIOPEN_STATUS_SUCCESS) {
-                MemorySegment scalars = unitScalars();
+                var scalars = unitScalars();
                 status = (int) POOLING_FORWARD.invokeExact(handle, poolingDesc, scalars.asSlice(0, Float.BYTES), inputDesc, dIn, scalars.asSlice(Float.BYTES, Float.BYTES), outputDesc, dOut,
                         false, 0L, 0L);
             }
@@ -402,7 +402,7 @@ final class MIOpenNativeLib {
         long convDesc = 0;
         long outputDesc = 0;
         boolean keep = false;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             inputDesc = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             filterDesc = createDescriptor(arena, CREATE_TENSOR_DESCRIPTOR);
             convDesc = createDescriptor(arena, CREATE_CONVOLUTION_DESCRIPTOR);
@@ -421,7 +421,7 @@ final class MIOpenNativeLib {
             if (status == MIOPEN_STATUS_SUCCESS && LibraryFlags.CUDNN_DETERMINISTIC.get()) {
                 status = (int) SET_CONVOLUTION_ATTRIBUTE.invokeExact(convDesc, MIOPEN_CONVOLUTION_ATTRIB_DETERMINISTIC, 1);
             }
-            MemorySegment dims = FFMSupport.allocateArray(arena, C_INT, 4);
+            var dims = FFMSupport.allocateArray(arena, C_INT, 4);
             if (status == MIOPEN_STATUS_SUCCESS) {
                 status = (int) GET_CONVOLUTION_FORWARD_OUTPUT_DIM.invokeExact(convDesc, inputDesc, filterDesc, dims.asSlice(0, Integer.BYTES), dims.asSlice(4, Integer.BYTES),
                         dims.asSlice(8, Integer.BYTES), dims.asSlice(12, Integer.BYTES));
@@ -438,8 +438,8 @@ final class MIOpenNativeLib {
                 case CuDnnNativeLib.CONV_BACKWARD_FILTER -> new long[] { outputDesc, inputDesc, filterDesc };
                 default -> new long[] { filterDesc, inputDesc, outputDesc };
             };
-            MemorySegment count = FFMSupport.allocateLong(arena);
-            MemorySegment solutions = arena.allocate((long) SOLUTION_BYTES * SOLUTION_COUNT, 8);
+            var count = FFMSupport.allocateLong(arena);
+            var solutions = arena.allocate((long) SOLUTION_BYTES * SOLUTION_COUNT, 8);
             status = (int) GET_SOLUTION[direction].invokeExact(handle, order[0], order[1], convDesc, order[2], (long) SOLUTION_COUNT, count, solutions);
             if (status != MIOPEN_STATUS_SUCCESS || count.get(C_LONG, 0) == 0) {
                 return 0;
@@ -467,12 +467,12 @@ final class MIOpenNativeLib {
     }
 
     static long convPlanWorkspaceBytes(long planPtr) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         return plan == null ? 0 : plan.workspaceBytes;
     }
 
     private static int immediate(long handle, long planPtr, int direction, long desc1, long desc2, long desc3, long ptr1, long ptr2, long ptr3, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null || plan.direction != direction) {
             return MIOPEN_STATUS_INTERNAL_ERROR;
         }
@@ -484,7 +484,7 @@ final class MIOpenNativeLib {
     }
 
     static int convForward(long handle, long planPtr, long dIn, long dFilter, long dOut, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null) {
             return MIOPEN_STATUS_INTERNAL_ERROR;
         }
@@ -493,7 +493,7 @@ final class MIOpenNativeLib {
 
     /** dInput = the gradient of the input of the plan's forward convolution, from its filter and dOutput. */
     static int convBackwardData(long handle, long planPtr, long dFilter, long dOutput, long dInput, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null) {
             return MIOPEN_STATUS_INTERNAL_ERROR;
         }
@@ -502,7 +502,7 @@ final class MIOpenNativeLib {
 
     /** dFilter = the gradient of the filter of the plan's forward convolution, from its input and dOutput. */
     static int convBackwardFilter(long handle, long planPtr, long dInput, long dOutput, long dFilter, long workspacePtr, long workspaceBytes) {
-        ConvPlan plan = CONV_PLANS.get(planPtr);
+        var plan = CONV_PLANS.get(planPtr);
         if (plan == null) {
             return MIOPEN_STATUS_INTERNAL_ERROR;
         }
@@ -510,7 +510,7 @@ final class MIOpenNativeLib {
     }
 
     static void destroyConvPlan(long planPtr) {
-        ConvPlan plan = CONV_PLANS.remove(planPtr);
+        var plan = CONV_PLANS.remove(planPtr);
         if (plan == null) {
             return;
         }
@@ -524,8 +524,8 @@ final class MIOpenNativeLib {
         if (HIP_MALLOC == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) HIP_MALLOC.invokeExact(pointer, bytes) != 0) {
                 return 0;
             }

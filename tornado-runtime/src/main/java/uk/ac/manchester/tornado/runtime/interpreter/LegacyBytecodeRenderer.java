@@ -33,10 +33,10 @@ final class LegacyBytecodeRenderer {
     }
 
     static String render(BytecodeTrace trace) {
-        final StringBuilder log = new StringBuilder();
+        final var log = new StringBuilder();
         log.append(InterpreterUtilities.debugHighLightHelper("Interpreter instance running bytecodes for: ")).append(trace.device()).append(InterpreterUtilities.debugHighLightHelper(
                 " Running in thread: ")).append(trace.thread()).append("\n");
-        for (Row row : trace.rows()) {
+        for (var row : trace.rows()) {
             if (row.inCapture() && isIndentedInCapture(row.op())) {
                 log.append("\t");
             }
@@ -54,7 +54,7 @@ final class LegacyBytecodeRenderer {
     }
 
     static String line(Row row, TornadoXPUDevice device) {
-        final Object object = row.object();
+        final var object = row.object();
         return switch (row.op()) {
             case ALLOC -> String.format("bc: %s%s on %s, size=%d, batchSize=%d", //
                     InterpreterUtilities.debugHighLightBC("ALLOC"), //

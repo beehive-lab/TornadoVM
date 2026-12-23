@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoOpenCLPlatformException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
@@ -250,15 +251,11 @@ public class OCLContext implements OCLContextInterface {
     }
 
     public OCLProgram createProgramWithSource(byte[] source, long[] lengths, OCLDeviceContext deviceContext) {
-        OCLProgram program = null;
-
         try {
-            program = new OCLProgram(clCreateProgramWithSource(contextID, source, lengths), deviceContext);
+            return new OCLProgram(clCreateProgramWithSource(contextID, source, lengths), deviceContext);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from source: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public OCLProgram createProgramWithIL(byte[] spirvBinary, long[] lengths, OCLDeviceContext deviceContext) {
@@ -277,15 +274,11 @@ public class OCLContext implements OCLContextInterface {
     }
 
     public OCLProgram createProgramWithBinary(long deviceId, byte[] binary, long[] lengths, OCLDeviceContext deviceContext) {
-        OCLProgram program = null;
-
         try {
-            program = new OCLProgram(clCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
+            return new OCLProgram(clCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from a binary: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public void cleanup() {
@@ -299,8 +292,7 @@ public class OCLContext implements OCLContextInterface {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException(e.getMessage());
+            throw new TornadoRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -328,9 +320,8 @@ public class OCLContext implements OCLContextInterface {
             logger.info("buffer allocated %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(bytes, false), result.getBuffer());
             return result;
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoOutOfMemoryException("Unable to allocate " + RuntimeUtilities.humanReadableByteCount(bytes, false) + " on the OpenCL device: " + e.getMessage(), e);
         }
-        return null;
     }
 
     public void releaseBuffer(long bufferId) {

@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.runtime.library;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
@@ -64,7 +63,7 @@ public final class LibraryRegistry {
             synchronized (LibraryRegistry.class) {
                 if (providers == null) {
                     List<TornadoLibraryProvider> discovered = new ArrayList<>();
-                    for (TornadoLibraryProvider provider : ServiceLoader.load(TornadoLibraryProvider.class, LibraryRegistry.class.getClassLoader())) {
+                    for (var provider : ServiceLoader.load(TornadoLibraryProvider.class, LibraryRegistry.class.getClassLoader())) {
                         discovered.add(provider);
                     }
                     providers = discovered;
@@ -90,7 +89,7 @@ public final class LibraryRegistry {
     public static TornadoLibraryProvider findProvider(String libraryName, String functionName, TornadoXPUDevice device) {
         boolean libraryFound = false;
         boolean deviceHandled = false;
-        for (TornadoLibraryProvider provider : getProviders()) {
+        for (var provider : getProviders()) {
             if (provider.libraryName().equals(libraryName)) {
                 libraryFound = true;
                 if (provider.canHandle(device)) {
@@ -139,7 +138,7 @@ public final class LibraryRegistry {
         if (!(device instanceof TornadoXPUDevice xpu)) {
             return false;
         }
-        for (TornadoLibraryProvider provider : getProviders()) {
+        for (var provider : getProviders()) {
             if (provider.libraryName().equals(libraryName) && provider.canHandle(xpu) && (functionName == null || provider.supports(functionName))) {
                 return true;
             }
@@ -161,9 +160,9 @@ public final class LibraryRegistry {
      * Destroys all native library contexts created for the given execution plan.
      */
     public static void destroyContexts(long executionPlanId) {
-        Iterator<Map.Entry<ContextKey, LibraryContext>> iterator = CONTEXTS.entrySet().iterator();
+        var iterator = CONTEXTS.entrySet().iterator();
         while (iterator.hasNext()) {
-            Map.Entry<ContextKey, LibraryContext> entry = iterator.next();
+            var entry = iterator.next();
             if (entry.getKey().executionPlanId() == executionPlanId) {
                 // The provider that created the context
                 makeCurrent(entry.getKey().device());

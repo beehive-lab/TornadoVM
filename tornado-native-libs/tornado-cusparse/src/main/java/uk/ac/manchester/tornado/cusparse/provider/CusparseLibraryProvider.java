@@ -126,7 +126,7 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        CusparseContext context = (CusparseContext) invocation.getContext();
+        var context = (CusparseContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
@@ -186,7 +186,7 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CusparseContext cusparseContext = (CusparseContext) context;
+        var cusparseContext = (CusparseContext) context;
         if (cusparseContext.workspacePtr != 0) {
             CusparseNativeLib.freeDeviceMemory(cusparseContext.workspacePtr);
             cusparseContext.workspacePtr = 0;

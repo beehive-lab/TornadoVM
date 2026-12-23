@@ -37,7 +37,7 @@ public class HIPCommandQueueTable {
 
     public HIPCommandQueue get(HIPTargetDevice device, HIPContext context) {
         if (!deviceCommandMap.containsKey(device)) {
-            ThreadCommandQueueTable table = new ThreadCommandQueueTable();
+            var table = new ThreadCommandQueueTable();
             table.get(Thread.currentThread().threadId(), device, context);
             deviceCommandMap.put(device, table);
         }
@@ -74,7 +74,7 @@ public class HIPCommandQueueTable {
                 } catch (HIPException e) {
                     throw new TornadoRuntimeException(e);
                 }
-                HIPCommandQueue commandQueue = new HIPCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
+                var commandQueue = new HIPCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
                 commandQueueMap.put(threadId, commandQueue);
             }
             return commandQueueMap.get(threadId);
@@ -82,7 +82,7 @@ public class HIPCommandQueueTable {
 
         public void cleanup(long threadId) {
             if (commandQueueMap.containsKey(threadId)) {
-                HIPCommandQueue queue = commandQueueMap.remove(threadId);
+                var queue = commandQueueMap.remove(threadId);
                 queue.cleanup();
             }
         }

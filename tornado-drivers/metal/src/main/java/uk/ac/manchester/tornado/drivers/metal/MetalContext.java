@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoMetalPlatformException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
@@ -72,8 +73,8 @@ public class MetalContext implements MetalContextInterface {
 
     // creates an empty buffer on the device
     public MetalBufferResult createBuffer(long contextId, long flags, long size, long hostPointer) throws MetalException {
-        long[] result = MetalObjects.createBuffer(contextId, size);
-        return new MetalBufferResult(result[0], result[1], (int) result[2]);
+        var buffer = MetalObjects.createBuffer(contextId, size);
+        return new MetalBufferResult(buffer.handle(), buffer.cpuAddress(), buffer.status());
     }
 
     void metalReleaseMemObject(long memId) throws MetalException {
@@ -162,16 +163,12 @@ public class MetalContext implements MetalContextInterface {
      * options Metal compiles with its own default, which has fast math on.
      */
     public MetalProgram createProgramWithSource(byte[] source, long[] lengths, MetalDeviceContext deviceContext, boolean strictFloatingPoint) {
-        MetalProgram program = null;
-
         int compileFlags = strictFloatingPoint ? METAL_COMPILE_STRICT : MetalFlags.FAST_MATH.get() ? METAL_COMPILE_FAST_MATH : 0;
         try {
-            program = new MetalProgram(metalCreateProgramWithSource(contextID, source, lengths, compileFlags), deviceContext);
+            return new MetalProgram(metalCreateProgramWithSource(contextID, source, lengths, compileFlags), deviceContext);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from source: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public MetalProgram createProgramWithIL(byte[] spirvBinary, long[] lengths, MetalDeviceContext deviceContext) {
@@ -190,15 +187,11 @@ public class MetalContext implements MetalContextInterface {
     }
 
     public MetalProgram createProgramWithBinary(long deviceId, byte[] binary, long[] lengths, MetalDeviceContext deviceContext) {
-        MetalProgram program = null;
-
         try {
-            program = new MetalProgram(metalCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
+            return new MetalProgram(metalCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from a binary: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public void cleanup() {
@@ -212,8 +205,7 @@ public class MetalContext implements MetalContextInterface {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException(e.getMessage());
+            throw new TornadoRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -241,9 +233,8 @@ public class MetalContext implements MetalContextInterface {
             logger.info("buffer allocated %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(bytes, false), result.getBuffer());
             return result;
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoOutOfMemoryException("Unable to allocate " + RuntimeUtilities.humanReadableByteCount(bytes, false) + " on the Metal device: " + e.getMessage(), e);
         }
-        return null;
     }
 
     /** Maps the caller's host memory as a Metal buffer without copying it; the memory stays the caller's. */
