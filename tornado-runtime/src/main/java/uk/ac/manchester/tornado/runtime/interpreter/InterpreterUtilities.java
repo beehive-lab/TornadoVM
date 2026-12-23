@@ -43,7 +43,7 @@ public class InterpreterUtilities {
     }
 
     static String debugDeviceBC(TornadoXPUDevice device) {
-        TornadoVMBackendType tornadoVMBackend = device.getTornadoVMBackend();
+        var tornadoVMBackend = device.getTornadoVMBackend();
         if (tornadoVMBackend == TornadoVMBackendType.OPENCL) {
             return ColoursTerminal.CYAN + " " + device + " " + ColoursTerminal.RESET;
         } else if (tornadoVMBackend == TornadoVMBackendType.CUDA || tornadoVMBackend == TornadoVMBackendType.HIP) {

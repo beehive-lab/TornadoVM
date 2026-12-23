@@ -84,7 +84,7 @@ public final class FFMSupport {
      * @return the lookup, or {@code null} if none of the candidates could be loaded.
      */
     public static SymbolLookup loadLibrary(String... sonames) {
-        for (String soname : sonames) {
+        for (var soname : sonames) {
             try {
                 return SymbolLookup.libraryLookup(soname, GLOBAL);
             } catch (IllegalArgumentException e) {
@@ -106,12 +106,12 @@ public final class FFMSupport {
             if (source == null || source.getLocation() == null) {
                 return Optional.empty();
             }
-            Path jar = Path.of(source.getLocation().toURI());
-            Path tornado = jar.getParent();
+            var jar = Path.of(source.getLocation().toURI());
+            var tornado = jar.getParent();
             if (tornado == null || tornado.getParent() == null || tornado.getParent().getParent() == null) {
                 return Optional.empty();
             }
-            Path lib = tornado.getParent().getParent().resolveSibling("lib");
+            var lib = tornado.getParent().getParent().resolveSibling("lib");
             return Files.isDirectory(lib) ? Optional.of(lib) : Optional.empty();
         } catch (SecurityException | java.net.URISyntaxException | IllegalArgumentException | java.nio.file.FileSystemNotFoundException e) {
             return Optional.empty();
@@ -149,13 +149,13 @@ public final class FFMSupport {
      * @return the lookup, or {@code null} if none of the candidates could be loaded.
      */
     public static SymbolLookup loadBundledLibrary(String... sonames) {
-        for (String directory : bundledLibraryDirectories()) {
+        for (var directory : bundledLibraryDirectories()) {
             if (directory.isEmpty()) {
                 continue;
             }
-            for (String soname : sonames) {
+            for (var soname : sonames) {
                 try {
-                    Path candidate = Path.of(directory, soname);
+                    var candidate = Path.of(directory, soname);
                     if (!Files.isRegularFile(candidate)) {
                         continue;
                     }
@@ -178,8 +178,8 @@ public final class FFMSupport {
      * one only as a last resort, which is what a C compilation would have linked against.
      */
     public static MemorySegment findSymbol(SymbolLookup lookup, String... candidates) {
-        for (String candidate : candidates) {
-            MemorySegment symbol = lookup.find(candidate).orElse(null);
+        for (var candidate : candidates) {
+            var symbol = lookup.find(candidate).orElse(null);
             if (symbol != null) {
                 return symbol;
             }
@@ -194,7 +194,7 @@ public final class FFMSupport {
      * the caller degrades instead of failing to load the backend.
      */
     public static MethodHandle downcall(SymbolLookup lookup, FunctionDescriptor descriptor, String... candidates) {
-        MemorySegment symbol = findSymbol(lookup, candidates);
+        var symbol = findSymbol(lookup, candidates);
         return symbol == null ? null : LINKER.downcallHandle(symbol, descriptor);
     }
 
@@ -218,8 +218,8 @@ public final class FFMSupport {
 
     /** Allocates a NUL-terminated copy of {@code value}. */
     public static MemorySegment allocateCString(SegmentAllocator allocator, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        MemorySegment segment = allocator.allocate(bytes.length + 1L, 1);
+        var bytes = value.getBytes(StandardCharsets.UTF_8);
+        var segment = allocator.allocate(bytes.length + 1L, 1);
         MemorySegment.copy(bytes, 0, segment, C_CHAR, 0, bytes.length);
         segment.set(C_CHAR, bytes.length, (byte) 0);
         return segment;
@@ -238,7 +238,7 @@ public final class FFMSupport {
         while (unbounded.get(C_CHAR, length) != 0) {
             length++;
         }
-        byte[] bytes = new byte[(int) length];
+        var bytes = new byte[(int) length];
         MemorySegment.copy(unbounded, C_CHAR, 0, bytes, 0, bytes.length);
         return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -249,7 +249,7 @@ public final class FFMSupport {
         while (length < maxBytes && segment.get(C_CHAR, length) != 0) {
             length++;
         }
-        byte[] bytes = new byte[(int) length];
+        var bytes = new byte[(int) length];
         MemorySegment.copy(segment, C_CHAR, 0, bytes, 0, bytes.length);
         return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -276,56 +276,56 @@ public final class FFMSupport {
 
     /** Scratch slot for a pointer or {@code size_t} out-parameter, zeroed. */
     public static MemorySegment scratchPointer() {
-        MemorySegment slot = SCRATCH.get().asSlice(0, C_POINTER.byteSize());
+        var slot = SCRATCH.get().asSlice(0, C_POINTER.byteSize());
         slot.set(C_POINTER, 0, MemorySegment.NULL);
         return slot;
     }
 
     /** Scratch slot for a {@code long} out-parameter, distinct from {@link #scratchPointer()}. */
     public static MemorySegment scratchLong() {
-        MemorySegment slot = SCRATCH.get().asSlice(8, C_LONG.byteSize());
+        var slot = SCRATCH.get().asSlice(8, C_LONG.byteSize());
         slot.set(C_LONG, 0, 0L);
         return slot;
     }
 
     /** Scratch slot for an {@code int} out-parameter, distinct from the two above. */
     public static MemorySegment scratchInt() {
-        MemorySegment slot = SCRATCH.get().asSlice(16, C_INT.byteSize());
+        var slot = SCRATCH.get().asSlice(16, C_INT.byteSize());
         slot.set(C_INT, 0, 0);
         return slot;
     }
 
     /** Scratch slot for a {@code float} out-parameter, distinct from the three above. */
     public static MemorySegment scratchFloat() {
-        MemorySegment slot = SCRATCH.get().asSlice(24, C_FLOAT.byteSize());
+        var slot = SCRATCH.get().asSlice(24, C_FLOAT.byteSize());
         slot.set(C_FLOAT, 0, 0.0f);
         return slot;
     }
 
     /** Allocates a single pointer-sized out-parameter, zeroed. */
     public static MemorySegment allocatePointer(SegmentAllocator allocator) {
-        MemorySegment segment = allocator.allocate(C_POINTER.byteSize(), C_POINTER.byteAlignment());
+        var segment = allocator.allocate(C_POINTER.byteSize(), C_POINTER.byteAlignment());
         segment.set(C_POINTER, 0, MemorySegment.NULL);
         return segment;
     }
 
     /** Allocates a single {@code int} out-parameter, zeroed. */
     public static MemorySegment allocateInt(SegmentAllocator allocator) {
-        MemorySegment segment = allocator.allocate(C_INT.byteSize(), C_INT.byteAlignment());
+        var segment = allocator.allocate(C_INT.byteSize(), C_INT.byteAlignment());
         segment.set(C_INT, 0, 0);
         return segment;
     }
 
     /** Allocates a single {@code long}/{@code size_t} out-parameter, zeroed. */
     public static MemorySegment allocateLong(SegmentAllocator allocator) {
-        MemorySegment segment = allocator.allocate(C_LONG.byteSize(), C_LONG.byteAlignment());
+        var segment = allocator.allocate(C_LONG.byteSize(), C_LONG.byteAlignment());
         segment.set(C_LONG, 0, 0L);
         return segment;
     }
 
     /** Copies {@code values} into a fresh native {@code long} array. */
     public static MemorySegment allocateLongArray(SegmentAllocator allocator, long[] values) {
-        MemorySegment segment = allocateArray(allocator, C_LONG, Math.max(values.length, 1));
+        var segment = allocateArray(allocator, C_LONG, Math.max(values.length, 1));
         MemorySegment.copy(values, 0, segment, C_LONG, 0, values.length);
         return segment;
     }
@@ -356,7 +356,7 @@ public final class FFMSupport {
 
         /** A zeroed segment of at least {@code byteSize} bytes, owned by the calling thread. */
         public MemorySegment forBytes(long byteSize) {
-            Slot slot = slots.get();
+            var slot = slots.get();
             if (slot.segment == null || slot.segment.byteSize() < byteSize) {
                 if (slot.arena != null) {
                     slot.arena.close();
@@ -365,7 +365,7 @@ public final class FFMSupport {
                 slot.arena = Arena.ofConfined();
                 slot.segment = slot.arena.allocate(Math.max(byteSize, 1), 8);
             }
-            MemorySegment segment = slot.segment.asSlice(0, byteSize);
+            var segment = slot.segment.asSlice(0, byteSize);
             segment.fill((byte) 0);
             return segment;
         }

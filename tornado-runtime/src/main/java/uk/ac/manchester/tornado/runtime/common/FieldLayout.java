@@ -89,11 +89,11 @@ public final class FieldLayout {
             fields.addAll(Arrays.asList(parent.all));
             position = parent.end;
         }
-        List<Field> declared = Arrays.stream(type.getDeclaredFields()) //
+        var declared = Arrays.stream(type.getDeclaredFields()) //
                 .filter(field -> !Modifier.isStatic(field.getModifiers())) //
                 .sorted(Comparator.comparingInt(FieldLayout::sizeOf).reversed().thenComparing(Field::getName)) //
                 .toList();
-        for (Field field : declared) {
+        for (var field : declared) {
             int size = sizeOf(field);
             int alignment = Math.min(size, Long.BYTES);
             position = (position + alignment - 1) / alignment * alignment;
