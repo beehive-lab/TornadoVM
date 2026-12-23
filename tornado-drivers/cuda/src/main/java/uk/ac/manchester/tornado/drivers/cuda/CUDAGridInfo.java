@@ -20,7 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
-
 import uk.ac.manchester.tornado.drivers.common.GridInfo;
 
 public class CUDAGridInfo implements GridInfo {
@@ -34,7 +33,7 @@ public class CUDAGridInfo implements GridInfo {
 
     @Override
     public boolean checkGridDimensions() {
-        long[] blockMaxWorkGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
+        var blockMaxWorkGroupSize = deviceContext.getDevice().getDeviceMaxWorkGroupSize();
         long maxWorkGroupSize = 0;
         for (long dimension : blockMaxWorkGroupSize) {
             maxWorkGroupSize += dimension;

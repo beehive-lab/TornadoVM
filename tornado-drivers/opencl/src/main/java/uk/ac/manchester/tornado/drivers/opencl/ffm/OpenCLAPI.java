@@ -234,7 +234,7 @@ public final class OpenCLAPI {
 
         private static MemorySegment createStub() {
             try {
-                MethodHandle handle = MethodHandles.lookup().findStatic(ContextNotify.class, "onError",
+                var handle = MethodHandles.lookup().findStatic(ContextNotify.class, "onError",
                         MethodType.methodType(void.class, MemorySegment.class, MemorySegment.class, long.class, MemorySegment.class));
                 return FFMSupport.upcallStub(handle, FunctionDescriptor.ofVoid(C_POINTER, C_POINTER, C_LONG, C_POINTER), FFMSupport.GLOBAL);
             } catch (ReflectiveOperationException e) {
@@ -302,7 +302,7 @@ public final class OpenCLAPI {
 
     public static long clCreateContext(MemorySegment properties, int numDevices, MemorySegment devices, MemorySegment callback, MemorySegment userData, MemorySegment errcodeRet) {
         try {
-            MemorySegment context = (MemorySegment) CL_CREATE_CONTEXT.invokeExact(properties, numDevices, devices, callback, userData, errcodeRet);
+            var context = (MemorySegment) CL_CREATE_CONTEXT.invokeExact(properties, numDevices, devices, callback, userData, errcodeRet);
             return context.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -327,7 +327,7 @@ public final class OpenCLAPI {
 
     public static long clCreateCommandQueue(long context, long device, long properties, MemorySegment errcodeRet) {
         try {
-            MemorySegment queue = (MemorySegment) CL_CREATE_COMMAND_QUEUE.invokeExact(context, device, properties, errcodeRet);
+            var queue = (MemorySegment) CL_CREATE_COMMAND_QUEUE.invokeExact(context, device, properties, errcodeRet);
             return queue.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -368,7 +368,7 @@ public final class OpenCLAPI {
 
     public static long clCreateBuffer(long context, long flags, long size, long hostPointer, MemorySegment errcodeRet) {
         try {
-            MemorySegment buffer = (MemorySegment) CL_CREATE_BUFFER.invokeExact(context, flags, size, hostPointer, errcodeRet);
+            var buffer = (MemorySegment) CL_CREATE_BUFFER.invokeExact(context, flags, size, hostPointer, errcodeRet);
             return buffer.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -377,7 +377,7 @@ public final class OpenCLAPI {
 
     public static long clCreateSubBuffer(long buffer, long flags, int createType, MemorySegment createInfo, MemorySegment errcodeRet) {
         try {
-            MemorySegment subBuffer = (MemorySegment) CL_CREATE_SUB_BUFFER.invokeExact(buffer, flags, createType, createInfo, errcodeRet);
+            var subBuffer = (MemorySegment) CL_CREATE_SUB_BUFFER.invokeExact(buffer, flags, createType, createInfo, errcodeRet);
             return subBuffer.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -394,7 +394,7 @@ public final class OpenCLAPI {
 
     public static long clCreateProgramWithSource(long context, int count, MemorySegment strings, MemorySegment lengths, MemorySegment errcodeRet) {
         try {
-            MemorySegment program = (MemorySegment) CL_CREATE_PROGRAM_WITH_SOURCE.invokeExact(context, count, strings, lengths, errcodeRet);
+            var program = (MemorySegment) CL_CREATE_PROGRAM_WITH_SOURCE.invokeExact(context, count, strings, lengths, errcodeRet);
             return program.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -404,7 +404,7 @@ public final class OpenCLAPI {
     public static long clCreateProgramWithBinary(long context, int numDevices, MemorySegment devices, MemorySegment lengths, MemorySegment binaries, MemorySegment binaryStatus,
             MemorySegment errcodeRet) {
         try {
-            MemorySegment program = (MemorySegment) CL_CREATE_PROGRAM_WITH_BINARY.invokeExact(context, numDevices, devices, lengths, binaries, binaryStatus, errcodeRet);
+            var program = (MemorySegment) CL_CREATE_PROGRAM_WITH_BINARY.invokeExact(context, numDevices, devices, lengths, binaries, binaryStatus, errcodeRet);
             return program.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -416,7 +416,7 @@ public final class OpenCLAPI {
             return 0;
         }
         try {
-            MemorySegment program = (MemorySegment) CL_CREATE_PROGRAM_WITH_IL.invokeExact(context, il, length, errcodeRet);
+            var program = (MemorySegment) CL_CREATE_PROGRAM_WITH_IL.invokeExact(context, il, length, errcodeRet);
             return program.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -457,7 +457,7 @@ public final class OpenCLAPI {
 
     public static long clCreateKernel(long program, MemorySegment kernelName, MemorySegment errcodeRet) {
         try {
-            MemorySegment kernel = (MemorySegment) CL_CREATE_KERNEL.invokeExact(program, kernelName, errcodeRet);
+            var kernel = (MemorySegment) CL_CREATE_KERNEL.invokeExact(program, kernelName, errcodeRet);
             return kernel.address();
         } catch (Throwable t) {
             throw rethrow(t);
@@ -516,7 +516,7 @@ public final class OpenCLAPI {
     public static long clEnqueueMapBuffer(long queue, long buffer, int blocking, long mapFlags, long offset, long size, int numEventsInWaitList, MemorySegment eventWaitList, MemorySegment event,
             MemorySegment errcodeRet) {
         try {
-            MemorySegment mapped = (MemorySegment) CL_ENQUEUE_MAP_BUFFER.invokeExact(queue, buffer, blocking, mapFlags, offset, size, numEventsInWaitList, eventWaitList, event, errcodeRet);
+            var mapped = (MemorySegment) CL_ENQUEUE_MAP_BUFFER.invokeExact(queue, buffer, blocking, mapFlags, offset, size, numEventsInWaitList, eventWaitList, event, errcodeRet);
             return mapped.address();
         } catch (Throwable t) {
             throw rethrow(t);

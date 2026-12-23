@@ -32,7 +32,6 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalAPI;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalTornadoDevice;
-import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
@@ -104,11 +103,11 @@ public class Metal {
         if (!initialised) {
             try {
                 int numPlatforms = mtGetPlatformCount();
-                long[] platformPointers = new long[numPlatforms];
+                var platformPointers = new long[numPlatforms];
                 mtGetPlatformIDs(platformPointers);
 
                 for (int i = 0; i < platformPointers.length; i++) {
-                    MetalPlatform platform = new MetalPlatform(i, platformPointers[i]);
+                    var platform = new MetalPlatform(i, platformPointers[i]);
                     platforms.add(platform);
                 }
 
@@ -159,7 +158,7 @@ public class Metal {
     }
 
     private static boolean hasDeviceView(Object... parameters) {
-        for (Object parameter : parameters) {
+        for (var parameter : parameters) {
             if (parameter instanceof TornadoNativeArray array && array.isDeviceView()) {
                 return true;
             }
@@ -171,11 +170,11 @@ public class Metal {
         // Copy-in variables
         ArrayList<XPUDeviceBufferState> states = new ArrayList<>();
         for (int i = 0; i < accesses.length; i++) {
-            Access access = accesses[i];
-            Object object = parameters[i];
+            var access = accesses[i];
+            var object = parameters[i];
 
-            DataObjectState dataObjectState = new DataObjectState();
-            XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(tornadoDevice);
+            var dataObjectState = new DataObjectState();
+            var deviceState = dataObjectState.getDeviceBufferState(tornadoDevice);
 
             switch (access) {
                 case READ_WRITE -> {
@@ -195,7 +194,7 @@ public class Metal {
 
         // Create call wrapper
         final int numArgs = parameters.length;
-        KernelStackFrame callWrapper = tornadoDevice.createKernelStackFrame(executionContextId, numArgs, Access.NONE);
+        var callWrapper = tornadoDevice.createKernelStackFrame(executionContextId, numArgs, Access.NONE);
         callWrapper.reset();
 
         // Fill header of call callWrapper with empty values
@@ -211,12 +210,12 @@ public class Metal {
 
         // Obtain the result
         for (int i = 0; i < accesses.length; i++) {
-            Access access = accesses[i];
+            var access = accesses[i];
             switch (access) {
                 case READ_WRITE:
                 case WRITE_ONLY:
-                    Object object = parameters[i];
-                    XPUDeviceBufferState deviceState = states.get(i);
+                    var object = parameters[i];
+                    var deviceState = states.get(i);
                     tornadoDevice.streamOutBlocking(executionContextId, object, 0, deviceState, null);
                     break;
                 default:
@@ -231,19 +230,19 @@ public class Metal {
 
     public static void exploreAllPlatforms() {
         for (int platformIndex = 0; platformIndex < platforms.size(); platformIndex++) {
-            final TornadoPlatformInterface platform = platforms.get(platformIndex);
+            final var platform = platforms.get(platformIndex);
             System.out.printf("[%d]: platform: %s\n", platformIndex, platform.getName());
-            final MetalContextInterface context = platform.createContext();
+            final var context = platform.createContext();
             for (int deviceIndex = 0; deviceIndex < context.getNumDevices(); deviceIndex++) {
-                MetalDeviceContext deviceContext = (MetalDeviceContext) context.createDeviceContext(deviceIndex);
+                var deviceContext = (MetalDeviceContext) context.createDeviceContext(deviceIndex);
                 System.out.printf("\t[%d:%d] device: %s\n", platformIndex, deviceIndex, deviceContext.getDeviceName());
             }
         }
     }
 
     public static TornadoTargetDevice getDevice(int platformIndex, int deviceIndex) {
-        final TornadoPlatformInterface platform = platforms.get(platformIndex);
-        MetalDeviceContext deviceContext = (MetalDeviceContext) platform.createContext().createDeviceContext(deviceIndex);
+        final var platform = platforms.get(platformIndex);
+        var deviceContext = (MetalDeviceContext) platform.createContext().createDeviceContext(deviceIndex);
         return deviceContext.getDevice();
     }
 
@@ -253,7 +252,7 @@ public class Metal {
         } else if (args.length == 2) {
             final int platformIndex = Integer.parseInt(args[0]);
             final int deviceIndex = Integer.parseInt(args[1]);
-            TornadoTargetDevice device = getDevice(platformIndex, deviceIndex);
+            var device = getDevice(platformIndex, deviceIndex);
             System.out.println(device.getDeviceInfo());
         } else {
             System.out.println("usage: Metal <platform> <device>");

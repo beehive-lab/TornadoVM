@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-import uk.ac.manchester.tornado.drivers.hip.HIPContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 
@@ -76,11 +75,11 @@ public class HIPKernelStackFrame extends HIPByteBuffer implements KernelStackFra
     HIPKernelStackFrame(long bufferId, int numArgs, HIPDeviceContext device) {
         super(device, bufferId, 0, FRAME_BYTES);
         this.callArguments = new ArrayList<>(numArgs);
-        HIPContext platformContext = device.getPlatformContext();
+        var platformContext = device.getPlatformContext();
         // pinned for asynchronous uploads; the buffer of a freed frame is reused (see acquirePinnedFrame)
         this.hostPointer = platformContext.acquirePinnedFrame(FRAME_BYTES, HOST_BUFFER_ALIGNMENT);
         if (hostPointer != 0) {
-            ByteBuffer direct = platformContext.asByteBuffer(hostPointer, FRAME_BYTES);
+            var direct = platformContext.asByteBuffer(hostPointer, FRAME_BYTES);
             direct.order(device.getByteOrder());
             buffer = direct;
         }

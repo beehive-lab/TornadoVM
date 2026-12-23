@@ -128,7 +128,7 @@ public final class ObjCRuntime {
     }
 
     private static boolean isAppleSilicon() {
-        String architecture = System.getProperty("os.arch", "");
+        var architecture = System.getProperty("os.arch", "");
         return architecture.equals("aarch64") || architecture.equals("arm64");
     }
 
@@ -166,8 +166,8 @@ public final class ObjCRuntime {
             return 0;
         }
         return CLASSES.computeIfAbsent(name, key -> {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment result = (MemorySegment) OBJC_GET_CLASS.invokeExact(FFMSupport.allocateCString(arena, key));
+            try (var arena = Arena.ofConfined()) {
+                var result = (MemorySegment) OBJC_GET_CLASS.invokeExact(FFMSupport.allocateCString(arena, key));
                 return result.address();
             } catch (Throwable t) {
                 throw rethrow(t);
@@ -181,8 +181,8 @@ public final class ObjCRuntime {
             return 0;
         }
         return SELECTORS.computeIfAbsent(name, key -> {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment result = (MemorySegment) SEL_REGISTER_NAME.invokeExact(FFMSupport.allocateCString(arena, key));
+            try (var arena = Arena.ofConfined()) {
+                var result = (MemorySegment) SEL_REGISTER_NAME.invokeExact(FFMSupport.allocateCString(arena, key));
                 return result.address();
             } catch (Throwable t) {
                 throw rethrow(t);
@@ -320,9 +320,9 @@ public final class ObjCRuntime {
         if (nsString == 0) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             long allocated = send(nsString, "alloc");
-            MemorySegment utf8 = FFMSupport.allocateCString(arena, value);
+            var utf8 = FFMSupport.allocateCString(arena, value);
             return (long) Sends.LONG_LONG_LONG_POINTER.invokeExact(allocated, sel("initWithUTF8String:"), utf8);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -335,7 +335,7 @@ public final class ObjCRuntime {
             return null;
         }
         try {
-            MemorySegment utf8 = (MemorySegment) Sends.POINTER_LONG_LONG.invokeExact(nsString, sel("UTF8String"));
+            var utf8 = (MemorySegment) Sends.POINTER_LONG_LONG.invokeExact(nsString, sel("UTF8String"));
             return FFMSupport.readCString(utf8);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -379,7 +379,7 @@ public final class ObjCRuntime {
 
     /** Convenience for the common {@code (id, SEL) -> id} shape. */
     public static FunctionDescriptor returningObject(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
@@ -388,7 +388,7 @@ public final class ObjCRuntime {
 
     /** Convenience for the common {@code (id, SEL) -> void} shape. */
     public static FunctionDescriptor returningVoid(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
@@ -397,7 +397,7 @@ public final class ObjCRuntime {
 
     /** Convenience for a selector returning a 32-bit integer. */
     public static FunctionDescriptor returningInt(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
