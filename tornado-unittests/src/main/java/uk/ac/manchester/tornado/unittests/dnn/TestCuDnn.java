@@ -296,6 +296,7 @@ public class TestCuDnn extends DnnLibraryTestBase {
         TaskGraph keeper = new TaskGraph("keeper").transferToDevice(DataTransferMode.EVERY_EXECUTION, x) //
                 .libraryTask("relu", CuDnn::cudnnRelu, x, y, 64) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
+        final int before = cudnnHandles();
         try (TornadoExecutionPlan keep = new TornadoExecutionPlan(keeper.snapshot())) {
             keep.execute();
             for (int i = 0; i < 4; i++) {
@@ -306,7 +307,16 @@ public class TestCuDnn extends DnnLibraryTestBase {
                 assertEquals(Math.max(0.0f, x.get(i)), y.get(i), 0.0f);
             }
             System.out.println("testAClosedPlanLeavesNoPooledHandleOnItsStream: context pools " + uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes());
+            if (Boolean.parseBoolean(System.getProperty("tornado.lib.context.pool", "true"))) {
+                // one handle served all five plans, so each new plan prepared on the handle a closed plan used last
+                assertEquals(Math.max(before, 1), cudnnHandles());
+            }
         }
+    }
+
+    private static int cudnnHandles() {
+        return uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes().entrySet().stream().filter(e -> e.getKey().startsWith(CuDnn.LIBRARY_NAME + "@"))
+                .mapToInt(java.util.Map.Entry::getValue).sum();
     }
 }
 

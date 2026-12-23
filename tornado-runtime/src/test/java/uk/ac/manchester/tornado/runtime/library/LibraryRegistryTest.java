@@ -515,6 +515,33 @@ public class LibraryRegistryTest {
         assertEquals(2, LibraryRegistry.poolOf(pooled, device.device).size());
     }
 
+    /**
+     * A graph plan that binds a context outside its run (a warm-up's prepare) orders after the
+     * context's last device use; inside a capture, where it cannot wait, it takes another context.
+     */
+    @Test
+    public void testAGraphBindingOutsideARunWaitsOnTheDeviceAndACaptureNever() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryContext eager = call(pooled, device, 1);
+        LibraryRegistry.Lease warmUp = LibraryRegistry.borrow(pooled, device.device, 2, true, false);
+        LibraryRegistry.giveBack(warmUp, device.device, 2, false);
+        assertSame(eager, warmUp.context());
+        assertEquals(1, device.deviceWaits.get(), "plan 1's call is still on the device");
+
+        LibraryContext pending = call(pooled, device, 3);
+        assertNotSame(eager, pending);
+        LibraryRegistry.beginGraphRun(4);
+        LibraryRegistry.Lease capture = LibraryRegistry.borrow(pooled, device.device, 4, true, true);
+        LibraryRegistry.giveBack(capture, device.device, 4, true);
+        LibraryRegistry.endGraphRun(4);
+        assertNotSame(pending, capture.context(), "a capture cannot wait for plan 3's call");
+        assertEquals(1, device.deviceWaits.get());
+    }
+
     /** Two graph plans bound to one context: the second's device work starts after the first's last use. */
     @Test
     public void testGraphPlansBoundToOneContextAreOrderedOnTheDevice() throws Exception {

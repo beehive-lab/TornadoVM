@@ -141,6 +141,11 @@ final class ContextPool {
                     hostWaits++;
                     waitUninterruptibly();
                 }
+                if (bound.runPlan != planId && !capturing && !isReady(bound, planId, thread, true)) {
+                    // outside its run (a warm-up's prepare): order after the last use on the device
+                    device.waitFence(planId, bound.fence);
+                    deviceWaits++;
+                }
                 return claim(bound, planId, thread);
             }
         }
@@ -153,7 +158,8 @@ final class ContextPool {
             if (graph ? (entry.runPlan != NONE && entry.runPlan != planId) || !mayBind(entry) : (entry.binders > 0 || entry.runPlan != NONE)) {
                 continue;
             }
-            boolean ready = isReady(entry, planId, thread);
+            // no fence query inside a capture: an unready fence of another queue counts as pending
+            boolean ready = isReady(entry, planId, thread, !capturing);
             if (!ready && (!graph || capturing)) {
                 // an eager call never waits for another plan's device work; a capture cannot
                 continue;
@@ -171,12 +177,13 @@ final class ContextPool {
             return null;
         }
         if (graph) {
-            bind(best, planId, inRun);
-            if (inRun && !isReady(best, planId, thread)) {
+            if (!isReady(best, planId, thread, true)) {
                 // its last device use belongs to another queue: order after it on the device
+                // (never inside a capture: not-ready entries were skipped there)
                 device.waitFence(planId, best.fence);
                 deviceWaits++;
             }
+            bind(best, planId, inRun);
         }
         return claim(best, planId, thread);
     }
@@ -204,7 +211,14 @@ final class ContextPool {
      */
     synchronized void giveBack(Entry entry, long planId, Object fence) {
         if (fence != null) {
-            setFence(entry, fence, planId, Thread.currentThread().threadId());
+            if (entry.runPlan != NONE && entry.runPlan != planId) {
+                // a bound plan's prepare outside its run while another plan's run holds the context:
+                // that run's fence (endRun) will not cover this call, so let the call finish here
+                device.awaitFence(fence);
+                device.releaseFence(fence);
+            } else {
+                setFence(entry, fence, planId, Thread.currentThread().threadId());
+            }
         }
         entry.held = false;
         notifyAll();
@@ -230,7 +244,7 @@ final class ContextPool {
             waitUninterruptibly();
         }
         entry.runPlan = planId;
-        if (!isReady(entry, planId, Thread.currentThread().threadId())) {
+        if (!isReady(entry, planId, Thread.currentThread().threadId(), true)) {
             device.waitFence(planId, entry.fence);
             deviceWaits++;
         }
@@ -250,7 +264,10 @@ final class ContextPool {
             }
             return;
         }
-        setFence(entry, fence, planId, Thread.currentThread().threadId());
+        if (fence != null) {
+            setFence(entry, fence, planId, Thread.currentThread().threadId());
+        }
+        // without a fence (recording failed) the previous one stays: the device is most likely gone
         entry.runPlan = NONE;
         notifyAll();
     }
@@ -349,13 +366,14 @@ final class ContextPool {
 
     /**
      * Whether the context's last device use is complete or ran on the borrower's own queue (in
-     * order with what it enqueues next). A completed fence is released.
+     * order with what it enqueues next). A completed fence is released. Without {@code mayQuery}
+     * (inside a stream capture) the fence is not asked and counts as pending.
      */
-    private boolean isReady(Entry entry, long planId, long thread) {
+    private boolean isReady(Entry entry, long planId, long thread, boolean mayQuery) {
         if (entry.fence == null || (entry.fencePlan == planId && entry.fenceThread == thread)) {
             return true;
         }
-        if (device.isFenceComplete(entry.fence)) {
+        if (mayQuery && device.isFenceComplete(entry.fence)) {
             device.releaseFence(entry.fence);
             entry.fence = null;
             entry.fencePlan = NONE;

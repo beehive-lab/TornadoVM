@@ -357,9 +357,22 @@ public final class LibraryRegistry {
             }
         }
         RUNNING_GRAPH_PLANS.remove(executionPlanId);
+        // every pool forgets the plan (and detaches its streams), even when another pool fails
+        RuntimeException failure = null;
         for (ContextPool pool : poolArray) {
-            makeCurrent(pool.device());
-            destroy(pool, pool.close(executionPlanId));
+            try {
+                makeCurrent(pool.device());
+                destroy(pool, pool.close(executionPlanId));
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 

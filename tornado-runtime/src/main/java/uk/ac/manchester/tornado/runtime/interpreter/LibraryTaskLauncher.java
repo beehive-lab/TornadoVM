@@ -123,10 +123,12 @@ final class LibraryTaskLauncher {
         // a pooled context is this call's alone from here until it is given back after the call
         final LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device, planId, context.isExecutionGraphEnabled(), capturing);
         final LibraryContext libraryContext = lease.context();
-        if (nvtx != null) {
-            nvtx.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
-        }
+        boolean pushed = false;
         try {
+            if (nvtx != null) {
+                nvtx.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
+                pushed = true;
+            }
             if (lease.pooled()) {
                 provider.bindStream(libraryContext, device, planId);
             }
@@ -136,7 +138,7 @@ final class LibraryTaskLauncher {
             try {
                 LibraryRegistry.giveBack(lease, device, planId, capturing);
             } finally {
-                if (nvtx != null) {
+                if (pushed) {
                     nvtx.nvtxRangePop();
                 }
             }

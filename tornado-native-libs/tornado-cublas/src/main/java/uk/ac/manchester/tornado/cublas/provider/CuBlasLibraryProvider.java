@@ -189,8 +189,9 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         // with the kernels that produce its inputs.
         bind(context, ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId()));
 
-        applyOptions(context, options);
         try {
+            // inside the try: a failure after the math mode is set must still restore it (the handle may serve other plans)
+            applyOptions(context, options);
             CuBlasNativeLib.checkStatus(call.invoke(context.handle, invocation), functionName);
         } finally {
             resetOptions(context, options);
