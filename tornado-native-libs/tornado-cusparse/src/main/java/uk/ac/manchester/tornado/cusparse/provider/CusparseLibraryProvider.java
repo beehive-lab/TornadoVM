@@ -48,6 +48,8 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
         private long stream;
         private long workspacePtr;
         private long workspaceBytes;
+        /** Workspaces outgrown, kept until the context is destroyed: a CUDA graph captured earlier may point at one. */
+        private final java.util.List<Long> retiredWorkspaces = new java.util.ArrayList<>();
 
         private CusparseContext(long handle, long stream) {
             this.handle = handle;
@@ -64,7 +66,8 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
                             + " bytes were pre-allocated, and the workspace cannot grow while capturing a CUDA graph. Run this task graph once without CUDA graphs, or reduce the problem size.");
                 }
                 if (workspacePtr != 0) {
-                    CusparseNativeLib.freeDeviceMemory(workspacePtr);
+                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+                    retiredWorkspaces.add(workspacePtr);
                     workspacePtr = 0;
                     workspaceBytes = 0;
                 }
@@ -104,6 +107,12 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
     }
 
+    /** Pooled across execution plans: the borrowing plan's stream is bound at every call, outgrown workspaces are kept. */
+    @Override
+    public boolean poolable() {
+        return true;
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CusparseNativeLib.load();
@@ -125,16 +134,30 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
     }
 
     @Override
+    public void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
+        bind((CusparseContext) context, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+    }
+
+    @Override
+    public void unbindStream(LibraryContext context) {
+        bind((CusparseContext) context, 0L);
+    }
+
+    /** Binds the handle to {@code stream} if it is bound to another. */
+    private static void bind(CusparseContext context, long stream) {
+        if (stream != context.stream) {
+            CusparseNativeLib.checkStatus(CusparseNativeLib.cusparseSetStreamNative(context.handle, stream), "cusparseSetStream");
+            context.stream = stream;
+        }
+    }
+
+    @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
         var context = (CusparseContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
-        long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            CusparseNativeLib.checkStatus(CusparseNativeLib.cusparseSetStreamNative(context.handle, stream), "cusparseSetStream");
-            context.stream = stream;
-        }
+        bind(context, ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId()));
         int status = switch (functionName) {
             case "cusparseSpMV" -> spmv(context, invocation);
             case "cusparseSpMM" -> spmm(context, invocation);
@@ -187,6 +210,10 @@ public final class CusparseLibraryProvider implements TornadoLibraryProvider {
     @Override
     public void destroyContext(LibraryContext context) {
         var cusparseContext = (CusparseContext) context;
+        for (long retired : cusparseContext.retiredWorkspaces) {
+            CusparseNativeLib.freeDeviceMemory(retired);
+        }
+        cusparseContext.retiredWorkspaces.clear();
         if (cusparseContext.workspacePtr != 0) {
             CusparseNativeLib.freeDeviceMemory(cusparseContext.workspacePtr);
             cusparseContext.workspacePtr = 0;

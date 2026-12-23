@@ -1143,4 +1143,115 @@ public class TestCuBlas extends TornadoTestBase {
             }
         }
     }
+
+    /** One plan of {@link #testTwoThreadsRunLibraryPlansAtOnce}: a slow kernel fills {@code a}, then a GEMM copies it to {@code c}. */
+    private record PooledPlan(TornadoExecutionPlan plan, FloatArray value, FloatArray c) {
+    }
+
+    private static PooledPlan pooledPlan(String name, boolean tf32, boolean cudaGraph) {
+        final int n = 256;
+        FloatArray a = new FloatArray(n * n);
+        FloatArray identity = new FloatArray(n * n);
+        FloatArray c = new FloatArray(n * n);
+        for (int i = 0; i < n; i++) {
+            identity.set(i * n + i, 1.0f);
+        }
+        FloatArray value = new FloatArray(1);
+        TaskGraph taskGraph = new TaskGraph(name) //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, identity) //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, value) //
+                .task("fill", TestCuBlas::slowFill, new KernelContext(), a, value, 20000);
+        if (tf32) {
+            taskGraph.libraryTask("sgemm", CuBlas::cublasSgemmTF32, CuBlasOperation.CUBLAS_OP_N.operation(), CuBlasOperation.CUBLAS_OP_N.operation(), //
+                    n, n, n, 1.0f, identity, n, a, n, 0.0f, c, n);
+        } else {
+            taskGraph.libraryTask("sgemm", CuBlas::cublasSgemm, CuBlasOperation.CUBLAS_OP_N.operation(), CuBlasOperation.CUBLAS_OP_N.operation(), //
+                    n, n, n, 1.0f, identity, n, a, n, 0.0f, c, n);
+        }
+        taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        WorkerGrid worker = new WorkerGrid1D(n * n);
+        worker.setLocalWork(256, 1, 1);
+        TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot());
+        plan.withGridScheduler(new GridScheduler(name + ".fill", worker));
+        if (cudaGraph) {
+            plan.withCUDAGraph();
+        }
+        return new PooledPlan(plan, value, c);
+    }
+
+    /** The values the plans are filled with: low mantissa bits that TF32 drops, so a GEMM run in the other plan's math mode gives other bits. */
+    private static float pooledValue(int iteration) {
+        return (1.0f + 0x1.0p-20f) * (1 + iteration % 4);
+    }
+
+    /**
+     * Two threads run plans with cuBLAS calls at once, one in FP32 and one in TF32 math mode, each
+     * after a slow kernel on its own stream. The plans borrow cuBLAS handles from one pool (unless
+     * {@code -Dtornado.lib.context.pool=false}): each result must still be bit for bit what the plan
+     * gives when it runs alone, as with a handle per plan. A call issued on the other plan's stream
+     * reads its input before the kernel has written it, and a call that runs in the other plan's
+     * math mode gives other low bits. Eager and replayed as CUDA graphs.
+     */
+    @Test
+    public void testTwoThreadsRunLibraryPlansAtOnce() throws Exception {
+        if (getTornadoRuntime().getDefaultDevice().getTornadoVMBackend() == TornadoVMBackendType.HIP) {
+            throw new TornadoVMHIPNotSupported("TF32 math mode and pooled handles are CUDA only");
+        }
+        for (boolean cudaGraph : new boolean[] { false, true }) {
+            PooledPlan[] plans = { pooledPlan("pooledFp32" + cudaGraph, false, cudaGraph), pooledPlan("pooledTf32" + cudaGraph, true, cudaGraph) };
+            try {
+                // each plan alone, one value after the other
+                float[][][] alone = new float[2][4][];
+                for (int p = 0; p < 2; p++) {
+                    for (int v = 0; v < 4; v++) {
+                        plans[p].value().set(0, pooledValue(v));
+                        plans[p].plan().execute();
+                        alone[p][v] = plans[p].c().toHeapArray();
+                    }
+                }
+                for (int v = 0; v < 4; v++) {
+                    assertEquals(false, java.util.Arrays.equals(alone[0][v], alone[1][v]), "TF32 and FP32 must give other bits, or the test cannot see a leaked math mode");
+                }
+                // both at once
+                final int iterations = 60;
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+                String[] failures = new String[2];
+                Thread[] threads = new Thread[2];
+                for (int p = 0; p < 2; p++) {
+                    final int index = p;
+                    threads[p] = new Thread(() -> {
+                        try {
+                            start.await();
+                            for (int it = 0; it < iterations && failures[index] == null; it++) {
+                                plans[index].value().set(0, pooledValue(it));
+                                plans[index].plan().execute();
+                                float[] got = plans[index].c().toHeapArray();
+                                if (!java.util.Arrays.equals(alone[index][it % 4], got)) {
+                                    int mismatches = 0;
+                                    for (int i = 0; i < got.length; i++) {
+                                        mismatches += Float.floatToRawIntBits(got[i]) == Float.floatToRawIntBits(alone[index][it % 4][i]) ? 0 : 1;
+                                    }
+                                    failures[index] = (index == 0 ? "FP32" : "TF32") + " plan, iteration " + it + ": " + mismatches + " elements differ from the plan run alone";
+                                }
+                            }
+                        } catch (Throwable t) {
+                            failures[index] = t.toString();
+                        }
+                    });
+                    threads[p].start();
+                }
+                for (Thread thread : threads) {
+                    thread.join();
+                }
+                System.out.println("testTwoThreadsRunLibraryPlansAtOnce cudaGraph=" + cudaGraph + ": context pools " + uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes());
+                assertEquals(null, failures[0], "cudaGraph=" + cudaGraph);
+                assertEquals(null, failures[1], "cudaGraph=" + cudaGraph);
+            } finally {
+                for (PooledPlan plan : plans) {
+                    plan.plan().close();
+                }
+            }
+        }
+    }
 }
+

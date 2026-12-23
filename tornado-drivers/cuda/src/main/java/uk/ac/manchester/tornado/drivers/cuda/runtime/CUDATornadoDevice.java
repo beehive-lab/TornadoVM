@@ -708,6 +708,14 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
+    public boolean isFenceComplete(Object fence) {
+        if (fence instanceof Long handle) {
+            return CUDADeviceContext.isFenceComplete(handle);
+        }
+        return fence == null;
+    }
+
+    @Override
     public void releaseFence(Object fence) {
         if (fence instanceof Long handle) {
             CUDADeviceContext.releaseFence(handle);

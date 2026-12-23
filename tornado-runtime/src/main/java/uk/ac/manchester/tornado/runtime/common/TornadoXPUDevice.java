@@ -411,6 +411,18 @@ public interface TornadoXPUDevice extends TornadoDevice {
     }
 
     /**
+     * Whether the fence has completed, without blocking. A backend that cannot ask answers true only
+     * for the {@code null} fence (already complete when it was recorded), so a caller that would
+     * otherwise reuse a resource the fence guards takes another one instead.
+     *
+     * @param fence
+     *     a fence returned by {@link #recordFence}
+     */
+    default boolean isFenceComplete(Object fence) {
+        return fence == null;
+    }
+
+    /**
      * Releases the backend resources of a fence that nothing will wait on any more. Waits already
      * enqueued with {@link #waitFence} are not affected.
      *

@@ -29,12 +29,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
@@ -43,7 +52,9 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 
 /**
  * Per-function provider selection: several providers may serve one library on one device, each for
- * some of its functions, and each gets its own context.
+ * some of its functions, and each gets its own context. Context pools of poolable providers: reuse,
+ * growth only while every context is in use, plans replayed as CUDA graphs, opt-out providers,
+ * closing and shutdown.
  */
 public class LibraryRegistryTest {
 
@@ -57,11 +68,56 @@ public class LibraryRegistryTest {
                 default -> null;
             });
 
-    private static final class Provider implements TornadoLibraryProvider {
+    /** A fence of {@link FakeDevice}: complete when the test says so. */
+    private static final class FakeFence {
+        volatile boolean complete;
+        volatile boolean released;
+    }
+
+    /** A device whose fences the test completes; counts device-side waits. */
+    private static final class FakeDevice {
+        final List<FakeFence> fences = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger deviceWaits = new AtomicInteger();
+        final TornadoXPUDevice device = (TornadoXPUDevice) Proxy.newProxyInstance(LibraryRegistryTest.class.getClassLoader(), new Class<?>[] { TornadoXPUDevice.class },
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    case "toString", "getDeviceName" -> "fake device";
+                    case "getTornadoVMBackend" -> TornadoVMBackendType.CUDA;
+                    case "recordFence" -> {
+                        FakeFence fence = new FakeFence();
+                        fences.add(fence);
+                        yield fence;
+                    }
+                    case "isFenceComplete" -> args[0] == null || ((FakeFence) args[0]).complete;
+                    case "waitFence" -> {
+                        deviceWaits.incrementAndGet();
+                        yield null;
+                    }
+                    case "awaitFence" -> {
+                        ((FakeFence) args[0]).complete = true;
+                        yield null;
+                    }
+                    case "releaseFence" -> {
+                        ((FakeFence) args[0]).released = true;
+                        yield null;
+                    }
+                    default -> null;
+                });
+
+        void completeAll() {
+            synchronized (fences) {
+                fences.forEach(fence -> fence.complete = true);
+            }
+        }
+    }
+
+    private static class Provider implements TornadoLibraryProvider {
         private final String name;
         private final boolean handles;
         private final Set<String> functions;
-        private final List<LibraryContext> destroyed = new ArrayList<>();
+        final List<LibraryContext> destroyed = Collections.synchronizedList(new ArrayList<>());
+        final List<LibraryContext> unbound = Collections.synchronizedList(new ArrayList<>());
 
         /** {@code functions} null: the whole library (the default {@link #supports}). */
         Provider(String name, boolean handles, Set<String> functions) {
@@ -103,11 +159,36 @@ public class LibraryRegistryTest {
         public void destroyContext(LibraryContext context) {
             destroyed.add(context);
         }
+
+        @Override
+        public void unbindStream(LibraryContext context) {
+            unbound.add(context);
+        }
+    }
+
+    /** A provider whose contexts may serve several plans. */
+    private static final class PooledProvider extends Provider {
+        PooledProvider(String name) {
+            super(name, true, null);
+        }
+
+        @Override
+        public boolean poolable() {
+            return true;
+        }
     }
 
     @AfterEach
     public void restore() {
+        LibraryRegistry.usePooling(null);
         LibraryRegistry.useProviders(null);
+    }
+
+    /** An eager call: borrow, then give back after the call (as LibraryTaskLauncher does). */
+    private static LibraryContext call(Provider provider, FakeDevice device, long plan) {
+        LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device.device, plan, false, false);
+        LibraryRegistry.giveBack(lease, device.device, plan, false);
+        return lease.context();
     }
 
     @Test
@@ -184,5 +265,287 @@ public class LibraryRegistryTest {
         LibraryRegistry.destroyContexts(plan);
         assertEquals(List.of(readContext), reads.destroyed);
         assertEquals(List.of(sortContext), computes.destroyed);
+    }
+
+    @Test
+    public void testPlansThatCallOneAfterAnotherShareOneContext() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryContext first = call(pooled, device, 1);
+        device.completeAll();
+        for (long plan = 2; plan <= 50; plan++) {
+            assertSame(first, call(pooled, device, plan), "plan " + plan + ": the call of the plan before has completed on the device");
+            device.completeAll();
+        }
+        assertEquals(1, LibraryRegistry.poolOf(pooled, device.device).size());
+        assertEquals(0, device.deviceWaits.get());
+    }
+
+    @Test
+    public void testThePoolGrowsInsteadOfWaiting() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        // two calls held on the host at once
+        LibraryRegistry.Lease one = LibraryRegistry.borrow(pooled, device.device, 1, false, false);
+        LibraryRegistry.Lease two = LibraryRegistry.borrow(pooled, device.device, 2, false, false);
+        assertNotSame(one.context(), two.context());
+        assertTrue(one.pooled() && two.pooled());
+        LibraryRegistry.giveBack(one, device.device, 1, false);
+        LibraryRegistry.giveBack(two, device.device, 2, false);
+
+        // both still run on the device: a third plan gets a third context rather than wait
+        LibraryContext third = call(pooled, device, 3);
+        assertNotSame(one.context(), third);
+        assertNotSame(two.context(), third);
+        // a plan's own queue is in order: plan 1, on this thread, takes its context back at once
+        assertSame(one.context(), call(pooled, device, 1));
+        assertEquals(3, LibraryRegistry.poolOf(pooled, device.device).size());
+
+        device.completeAll();
+        for (long plan = 4; plan < 20; plan++) {
+            call(pooled, device, plan);
+            device.completeAll();
+        }
+        assertEquals(3, LibraryRegistry.poolOf(pooled, device.device).size(), "settled: no growth once calls complete");
+        assertEquals(0, device.deviceWaits.get(), "eager calls never wait on the device either");
+    }
+
+    @Test
+    public void testConcurrentCallsNeverShareAContextAndThePoolStaysAtTheirNumber() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        final int threads = 6;
+        final int calls = 2000;
+        Map<LibraryContext, Thread> inUse = Collections.synchronizedMap(new IdentityHashMap<>());
+        AtomicReference<String> failure = new AtomicReference<>();
+        CyclicBarrier start = new CyclicBarrier(threads);
+        List<Thread> workers = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            final long plan = 100 + t;
+            Thread worker = new Thread(() -> {
+                try {
+                    start.await();
+                    for (int i = 0; i < calls; i++) {
+                        LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, plan, false, false);
+                        Thread previous = inUse.put(lease.context(), Thread.currentThread());
+                        if (previous != null) {
+                            failure.compareAndSet(null, "context " + lease.context() + " borrowed by two threads at once");
+                        }
+                        inUse.remove(lease.context());
+                        LibraryRegistry.giveBack(lease, device.device, plan, false);
+                        // the device finishes the call at once
+                        device.completeAll();
+                    }
+                } catch (Exception e) {
+                    failure.compareAndSet(null, e.toString());
+                }
+            });
+            workers.add(worker);
+            worker.start();
+        }
+        for (Thread worker : workers) {
+            worker.join();
+        }
+        assertEquals(null, failure.get());
+        int size = LibraryRegistry.poolOf(pooled, device.device).size();
+        assertTrue(size >= 1 && size <= threads, "at most one context per thread calling at once: " + size);
+        assertEquals(LibraryRegistry.contextPoolSizes().get(LIBRARY + "@fake device"), size);
+    }
+
+    @Test
+    public void testAProviderThatIsNotPoolableKeepsOneContextPerPlan() {
+        Provider own = new Provider("own", true, null);
+        LibraryRegistry.useProviders(List.of(own));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryContext one = call(own, device, 1);
+        LibraryContext two = call(own, device, 2);
+        assertNotSame(one, two);
+        assertSame(one, call(own, device, 1));
+        assertFalse(LibraryRegistry.borrow(own, device.device, 1, false, false).pooled());
+        assertEquals(null, LibraryRegistry.poolOf(own, device.device));
+        assertTrue(device.fences.isEmpty(), "no fences for a plan's own context");
+        LibraryRegistry.destroyContexts(1);
+        assertEquals(List.of(one), own.destroyed);
+    }
+
+    @Test
+    public void testPoolingOffGivesEveryPlanItsOwnContext() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(false);
+        FakeDevice device = new FakeDevice();
+        LibraryContext one = call(pooled, device, 1);
+        device.completeAll();
+        assertNotSame(one, call(pooled, device, 2));
+        assertEquals(null, LibraryRegistry.poolOf(pooled, device.device));
+    }
+
+    /**
+     * A plan replayed as a CUDA graph keeps the context it captured with; eager calls leave it alone;
+     * a second graph plan that captures while the first one's run holds the context gets another
+     * one, so the two never wait for each other afterwards.
+     */
+    @Test
+    public void testGraphPlansKeepTheirContextAndConcurrentOnesGetAnother() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease captured = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(captured, device.device, 1, false);
+        assertTrue(device.fences.isEmpty(), "inside its run, a graph plan's calls are fenced once at the end of the run");
+
+        // plan 2 captures on another thread while plan 1's run holds the context
+        AtomicReference<LibraryContext> second = new AtomicReference<>();
+        Thread other = new Thread(() -> {
+            LibraryRegistry.beginGraphRun(2);
+            try {
+                LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, 2, true, false);
+                LibraryRegistry.giveBack(lease, device.device, 2, false);
+                second.set(lease.context());
+            } finally {
+                LibraryRegistry.endGraphRun(2);
+            }
+        });
+        other.start();
+        other.join(TimeUnit.SECONDS.toMillis(10));
+        assertFalse(other.isAlive(), "a capture never waits for another plan's run");
+        assertNotSame(captured.context(), second.get());
+        LibraryRegistry.endGraphRun(1);
+
+        // eager calls take neither bound context while their graphs' work is in flight, nor once it completed
+        LibraryContext eager = call(pooled, device, 3);
+        device.completeAll();
+        assertNotSame(captured.context(), eager);
+        assertNotSame(second.get(), eager);
+        assertNotSame(captured.context(), call(pooled, device, 4));
+
+        // later runs replay with the bound context
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.Lease replay = LibraryRegistry.borrow(pooled, device.device, 1, true, false);
+        LibraryRegistry.giveBack(replay, device.device, 1, false);
+        assertSame(captured.context(), replay.context());
+        LibraryRegistry.endGraphRun(1);
+        assertEquals(3, LibraryRegistry.poolOf(pooled, device.device).size());
+        assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).hostWaits());
+    }
+
+    /** Two graph plans bound to one context: the second's device work starts after the first's last use. */
+    @Test
+    public void testGraphPlansBoundToOneContextAreOrderedOnTheDevice() throws Exception {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        // one thread captures two plans one after the other: they bind the same context
+        for (long plan = 1; plan <= 2; plan++) {
+            LibraryRegistry.beginGraphRun(plan);
+            LibraryRegistry.Lease lease = LibraryRegistry.borrow(pooled, device.device, plan, true, false);
+            LibraryRegistry.giveBack(lease, device.device, plan, false);
+            LibraryRegistry.endGraphRun(plan);
+        }
+        ContextPool pool = LibraryRegistry.poolOf(pooled, device.device);
+        assertEquals(1, pool.size(), "a thread's plans share its context");
+        assertEquals(1, device.deviceWaits.get(), "plan 2 bound the context while plan 1's run was still on the device");
+
+        // plan 1 replays while plan 2's run is still on the device: ordered on the device
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.endGraphRun(1);
+        assertEquals(2, device.deviceWaits.get());
+        LibraryRegistry.beginGraphRun(2);
+        LibraryRegistry.endGraphRun(2);
+        assertEquals(3, device.deviceWaits.get(), "and plan 2 after plan 1's run");
+        device.completeAll();
+        LibraryRegistry.beginGraphRun(1);
+        LibraryRegistry.endGraphRun(1);
+        assertEquals(3, device.deviceWaits.get(), "nothing pending: no wait");
+
+        // runs of two plans bound to one context at the same time: the second waits for the first's run
+        CountDownLatch inRun = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread first = new Thread(() -> {
+            LibraryRegistry.beginGraphRun(1);
+            inRun.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            LibraryRegistry.endGraphRun(1);
+        });
+        first.start();
+        inRun.await();
+        Thread second = new Thread(() -> {
+            LibraryRegistry.beginGraphRun(2);
+            LibraryRegistry.endGraphRun(2);
+        });
+        second.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (pool.hostWaits() == 0 && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+        }
+        assertEquals(1, pool.hostWaits());
+        assertTrue(second.isAlive());
+        release.countDown();
+        first.join();
+        second.join();
+        assertEquals(1, pool.size());
+    }
+
+    @Test
+    public void testClosingPlansDetachesTheirStreamsAndTheLastOneEmptiesThePool() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        Provider own = new Provider("own", true, null);
+        LibraryRegistry.useProviders(List.of(pooled, own));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+
+        LibraryContext shared = call(pooled, device, 1);
+        LibraryContext ownContext = call(own, device, 1);
+        device.completeAll();
+        assertSame(shared, call(pooled, device, 2));
+        LibraryContext pending = call(pooled, device, 3);
+        assertNotSame(shared, pending, "plan 2's call is still on the device");
+
+        LibraryRegistry.destroyContexts(2);
+        assertEquals(List.of(shared), pooled.unbound, "the handle bound to plan 2's stream is detached before the stream is destroyed");
+        assertTrue(pooled.destroyed.isEmpty(), "plans 1 and 3 still use the pool");
+        assertTrue(own.destroyed.isEmpty());
+
+        LibraryRegistry.destroyContexts(1);
+        assertEquals(List.of(ownContext), own.destroyed, "a plan's own context goes with it");
+        assertTrue(pooled.destroyed.isEmpty(), "plan 3 still uses the pool");
+        LibraryRegistry.destroyContexts(3);
+        assertEquals(Set.of(shared, pending), Set.copyOf(pooled.destroyed), "the last plan empties the pool");
+        assertTrue(device.fences.stream().allMatch(fence -> fence.complete && fence.released), "after their last device use");
+        assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).size());
+    }
+
+    @Test
+    public void testShutdownDestroysThePooledContextsOfItsBackend() {
+        PooledProvider pooled = new PooledProvider("pooled");
+        LibraryRegistry.useProviders(List.of(pooled));
+        LibraryRegistry.usePooling(true);
+        FakeDevice device = new FakeDevice();
+        LibraryContext context = call(pooled, device, 1);
+
+        LibraryRegistry.shutdown(TornadoVMBackendType.METAL);
+        assertTrue(pooled.destroyed.isEmpty(), "another backend's pools stay");
+        LibraryRegistry.shutdown(TornadoVMBackendType.CUDA);
+        assertEquals(List.of(context), pooled.destroyed);
+        assertEquals(0, LibraryRegistry.poolOf(pooled, device.device).size());
     }
 }

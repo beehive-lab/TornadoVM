@@ -65,10 +65,51 @@ public interface TornadoLibraryProvider {
     }
 
     /**
+     * Whether one context of this provider may serve several execution plans, one plan at a time.
+     * The runtime then keeps a pool of contexts per (provider, device) instead of one context per
+     * plan: a plan borrows a free context for each call (a plan replayed as a CUDA graph keeps the
+     * context it captured with, and its runs take it in turn with the other plans that captured
+     * with it), and the pool creates another context only when none is free. Device work is
+     * ordered by fences, so two plans never use one context's workspace on the device at once.
+     *
+     * <p>
+     * A provider opts in when (1) {@link #bindStream} binds the borrowing plan's stream, or every
+     * call passes the stream explicitly; (2) per-call settings (a math mode, say) are restored
+     * after the call; (3) a workspace that grows is never freed before {@link #destroyContext},
+     * since a CUDA graph captured earlier may still point at it; (4) the context holds no state
+     * that belongs to one plan (a random generator's sequence and seed, a communicator's
+     * collective order). The default, false, keeps one context per plan.
+     * </p>
+     */
+    default boolean poolable() {
+        return false;
+    }
+
+    /**
      * Creates the native execution context for the given device and execution
      * plan (e.g., creates a cuBLAS handle and binds it to the device's stream).
+     * A {@link #poolable} provider's context then serves other plans as well.
      */
     LibraryContext createContext(TornadoXPUDevice device, long executionPlanId);
+
+    /**
+     * Binds a pooled context ({@link #poolable}) to the stream of the plan that borrows it. Called
+     * before every {@link #prepare} and {@link #dispatch} on a pooled context: the stream it was
+     * last bound to belongs to another plan, which may have been closed since (its stream
+     * destroyed), and a {@code prepare} that runs work on the handle's stream (cuDNN's plan
+     * finalisation, say) must not use it. A provider whose calls take the stream explicitly keeps
+     * this no-op.
+     */
+    default void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
+    }
+
+    /**
+     * Detaches a pooled context from the stream of a plan that is being closed (its streams are
+     * destroyed next), typically by binding the device's default stream. The next borrower binds
+     * its own stream with {@link #bindStream}.
+     */
+    default void unbindStream(LibraryContext context) {
+    }
 
     /**
      * Optional hook invoked before every launch region, after the context

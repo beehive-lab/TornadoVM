@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.cublas.provider;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
@@ -54,6 +56,8 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         private long stream;
         private long workspacePtr;
         private long workspaceBytes;
+        /** Workspaces outgrown, kept until the context is destroyed: a CUDA graph captured earlier may point at one. */
+        private final List<Long> retiredWorkspaces = new ArrayList<>();
 
         private CuBlasContext(long handle, long stream) {
             this.handle = handle;
@@ -114,6 +118,15 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
     }
 
+    /**
+     * Pooled across execution plans: the borrowing plan's stream is bound at every call, the math
+     * mode is restored after each call, and outgrown workspaces are kept until the context is destroyed.
+     */
+    @Override
+    public boolean poolable() {
+        return true;
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CuBlasNativeLib.load();
@@ -139,6 +152,30 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
     }
 
     @Override
+    public void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
+        bind((CuBlasContext) context, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+    }
+
+    @Override
+    public void unbindStream(LibraryContext context) {
+        bind((CuBlasContext) context, 0L);
+    }
+
+    /**
+     * Binds the handle to {@code stream} if it is bound to another. cublasSetStream also resets the
+     * handle to cuBLAS's default workspace, so the context's own workspace is set again.
+     */
+    private static void bind(CuBlasContext context, long stream) {
+        if (stream != context.stream) {
+            CuBlasNativeLib.checkStatus(CuBlasNativeLib.cublasSetStream(context.handle, stream), "cublasSetStream");
+            context.stream = stream;
+            if (context.workspacePtr != 0) {
+                CuBlasNativeLib.checkStatus(CuBlasNativeLib.cublasSetWorkspace(context.handle, context.workspacePtr, context.workspaceBytes), "cublasSetWorkspace");
+            }
+        }
+    }
+
+    @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
         var call = FUNCTIONS.get(functionName);
         if (call == null) {
@@ -150,11 +187,7 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
-        long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            CuBlasNativeLib.checkStatus(CuBlasNativeLib.cublasSetStream(context.handle, stream), "cublasSetStream");
-            context.stream = stream;
-        }
+        bind(context, ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId()));
 
         applyOptions(context, options);
         try {
@@ -190,7 +223,8 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
             return;
         }
         if (context.workspacePtr != 0) {
-            CuBlasNativeLib.freeDeviceMemory(context.workspacePtr);
+            // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+            context.retiredWorkspaces.add(context.workspacePtr);
             context.workspacePtr = 0;
             context.workspaceBytes = 0;
         }
@@ -212,6 +246,10 @@ public final class CuBlasLibraryProvider implements TornadoLibraryProvider {
     @Override
     public void destroyContext(LibraryContext context) {
         var cuBlasContext = (CuBlasContext) context;
+        for (long retired : cuBlasContext.retiredWorkspaces) {
+            CuBlasNativeLib.freeDeviceMemory(retired);
+        }
+        cuBlasContext.retiredWorkspaces.clear();
         if (cuBlasContext.workspacePtr != 0) {
             CuBlasNativeLib.freeDeviceMemory(cuBlasContext.workspacePtr);
             cuBlasContext.workspacePtr = 0;

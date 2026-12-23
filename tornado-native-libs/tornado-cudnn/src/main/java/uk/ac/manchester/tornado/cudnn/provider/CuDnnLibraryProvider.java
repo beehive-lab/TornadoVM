@@ -108,6 +108,12 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
     }
 
+    /** Pooled across execution plans: the borrowing plan's stream is bound at every call, outgrown workspaces are kept. */
+    @Override
+    public boolean poolable() {
+        return true;
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CuDnnNativeLib.load();
@@ -137,16 +143,30 @@ public final class CuDnnLibraryProvider implements TornadoLibraryProvider {
     }
 
     @Override
+    public void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
+        bind((CuDnnContext) context, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+    }
+
+    @Override
+    public void unbindStream(LibraryContext context) {
+        bind((CuDnnContext) context, 0L);
+    }
+
+    /** Binds the handle to {@code stream} if it is bound to another. */
+    private static void bind(CuDnnContext context, long stream) {
+        if (stream != context.stream) {
+            CuDnnNativeLib.checkStatus(CuDnnNativeLib.cudnnSetStream(context.handle, stream), "cudnnSetStream");
+            context.stream = stream;
+        }
+    }
+
+    @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
         var context = (CuDnnContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
-        long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            CuDnnNativeLib.checkStatus(CuDnnNativeLib.cudnnSetStream(context.handle, stream), "cudnnSetStream");
-            context.stream = stream;
-        }
+        bind(context, ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId()));
         int status = switch (functionName) {
             // (input, output, rows, cols): per-row softmax as (n=rows, c=cols, 1, 1)
             case "cudnnSoftmax" -> CuDnnNativeLib.softmaxForward(context.handle, //

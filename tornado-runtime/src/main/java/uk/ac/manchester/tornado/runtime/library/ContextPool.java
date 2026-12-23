@@ -1,0 +1,364 @@
+/*
+ * This file is part of Tornado: A heterogeneous programming framework:
+ * https://github.com/beehive-lab/tornadovm
+ *
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
+ * The University of Manchester. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+package uk.ac.manchester.tornado.runtime.library;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
+
+/**
+ * The library contexts of one {@link TornadoLibraryProvider#poolable poolable} provider on one
+ * device, shared by the execution plans that call the library there.
+ *
+ * <p>
+ * A context is used by one plan at a time on the host (a {@code prepare} or {@code dispatch}
+ * holds it) and on the device (a fence marks its last device use). A plan that runs eagerly
+ * borrows a context for each call: one that is not held, whose last device use has completed or
+ * was on the borrower's own queue, preferably the one this plan or this thread used last; when
+ * none qualifies the pool creates another context. It never waits. So the pool settles at the
+ * number of calls that are truly in flight at once, host and device.
+ * </p>
+ *
+ * <p>
+ * A plan replayed as a CUDA graph keeps the context it captured with (its graph points at the
+ * context's workspace): it is <em>bound</em> to that context, which eager borrowers then leave
+ * alone. Several plans may bind one context; each run of such a plan holds it from the run's
+ * start until its work is enqueued, and its device work starts after the context's last device
+ * use (a device-side wait, the host does not block). Two plans bound to one context therefore
+ * run one after the other only when they run at the same time, which binding by thread affinity
+ * (a plan binds the context its thread used last, unless another run holds it) avoids when each
+ * thread runs its own plans.
+ * </p>
+ *
+ * <p>
+ * Guarded by the pool's monitor. Native calls made under it are short (fence queries and
+ * device-side waits, stream detach); contexts are created and destroyed outside it.
+ * </p>
+ */
+final class ContextPool {
+
+    static final long NONE = Long.MIN_VALUE;
+
+    /** One pooled context and who uses it. */
+    static final class Entry {
+        final LibraryContext context;
+        /** A prepare or dispatch uses the handle on the host. */
+        boolean held;
+        /** Plans replayed as CUDA graphs that captured with this context. */
+        int binders;
+        /** The bound plan whose run holds the context, or {@link #NONE}. */
+        long runPlan = NONE;
+        /** The last device use; {@code null} once complete or when there was none. */
+        Object fence;
+        long fencePlan = NONE;
+        long fenceThread = NONE;
+        /** The plan whose stream the handle is bound to. */
+        long streamPlan = NONE;
+        long lastPlan = NONE;
+        long lastThread = NONE;
+
+        Entry(LibraryContext context) {
+            this.context = context;
+        }
+    }
+
+    private final TornadoLibraryProvider provider;
+    private final TornadoXPUDevice device;
+    private final List<Entry> entries = new ArrayList<>();
+    /** Plans that borrowed from the pool and are not closed yet. */
+    private final Set<Long> users = new HashSet<>();
+    /** Plan replayed as a CUDA graph to the context it is bound to. */
+    private final Map<Long, Entry> bindings = new HashMap<>();
+    /** Contexts being created outside the monitor. */
+    private int creating;
+    private long hostWaits;
+    private long deviceWaits;
+
+    ContextPool(TornadoLibraryProvider provider, TornadoXPUDevice device) {
+        this.provider = provider;
+        this.device = device;
+    }
+
+    TornadoLibraryProvider provider() {
+        return provider;
+    }
+
+    TornadoXPUDevice device() {
+        return device;
+    }
+
+    /**
+     * Borrows a context for one prepare or dispatch of {@code planId}; give it back with
+     * {@link #giveBack}. Null when the pool has to grow: the caller creates a context and adds it
+     * with {@link #addBorrowed}.
+     *
+     * @param graph
+     *     the plan is replayed as a CUDA graph: it is bound to the context
+     * @param inRun
+     *     the plan is between {@link #beginRun} and {@link #endRun}
+     * @param capturing
+     *     a CUDA-graph capture is open on the plan's stream: no device-side wait may be enqueued
+     */
+    synchronized Entry borrow(long planId, boolean graph, boolean inRun, boolean capturing) {
+        final long thread = Thread.currentThread().threadId();
+        users.add(planId);
+        if (graph) {
+            Entry bound = bindings.get(planId);
+            if (bound != null) {
+                // only another bound plan's prepare or capture can hold it: short, and rare
+                while (bound.held) {
+                    hostWaits++;
+                    waitUninterruptibly();
+                }
+                return claim(bound, planId, thread);
+            }
+        }
+        Entry best = null;
+        int bestScore = -1;
+        for (Entry entry : entries) {
+            if (entry.held) {
+                continue;
+            }
+            if (graph ? (entry.runPlan != NONE && entry.runPlan != planId) : (entry.binders > 0 || entry.runPlan != NONE)) {
+                continue;
+            }
+            boolean ready = isReady(entry, planId, thread);
+            if (!ready && (!graph || capturing)) {
+                // an eager call never waits for another plan's device work; a capture cannot
+                continue;
+            }
+            int score = (entry.lastThread == thread ? 4 : 0) + (entry.lastPlan == planId ? 2 : 0) + (ready ? 1 : 0);
+            if (score > bestScore) {
+                best = entry;
+                bestScore = score;
+            }
+        }
+        if (best == null) {
+            creating++;
+            return null;
+        }
+        if (graph) {
+            bind(best, planId, inRun);
+            if (inRun && !isReady(best, planId, thread)) {
+                // its last device use belongs to another queue: order after it on the device
+                device.waitFence(planId, best.fence);
+                deviceWaits++;
+            }
+        }
+        return claim(best, planId, thread);
+    }
+
+    /** Adds a context the caller created after {@link #borrow} returned null, borrowed by {@code planId}. */
+    synchronized Entry addBorrowed(LibraryContext context, long planId, boolean graph, boolean inRun) {
+        creating--;
+        Entry entry = new Entry(context);
+        entries.add(entry);
+        if (graph) {
+            bind(entry, planId, inRun);
+        }
+        return claim(entry, planId, Thread.currentThread().threadId());
+    }
+
+    /** The creation of a context failed after {@link #borrow} returned null. */
+    synchronized void creationFailed() {
+        creating--;
+    }
+
+    /**
+     * Gives back a context borrowed by {@code planId}. {@code fence} marks the device work of the
+     * call; null when the call ran inside a run of a bound plan ({@link #endRun} records it) or
+     * inside a capture.
+     */
+    synchronized void giveBack(Entry entry, long planId, Object fence) {
+        if (fence != null) {
+            setFence(entry, fence, planId, Thread.currentThread().threadId());
+        }
+        entry.held = false;
+        notifyAll();
+    }
+
+    /** Whether giving {@code entry} back after a call of {@code planId} needs a fence of the call. */
+    synchronized boolean needsFence(Entry entry, long planId, boolean capturing) {
+        return !capturing && entry.runPlan != planId;
+    }
+
+    /**
+     * Starts a run of a plan replayed as a CUDA graph: takes the context it is bound to (waiting,
+     * on the host, only while another bound plan's run holds it) and orders the run's device work
+     * after the context's last device use.
+     */
+    synchronized void beginRun(long planId) {
+        Entry entry = bindings.get(planId);
+        if (entry == null) {
+            return;
+        }
+        while (entry.runPlan != NONE && entry.runPlan != planId) {
+            hostWaits++;
+            waitUninterruptibly();
+        }
+        entry.runPlan = planId;
+        if (!isReady(entry, planId, Thread.currentThread().threadId())) {
+            device.waitFence(planId, entry.fence);
+            deviceWaits++;
+        }
+    }
+
+    /** The context a run of {@code planId} holds, or null. */
+    synchronized Entry runEntry(long planId) {
+        Entry entry = bindings.get(planId);
+        return entry != null && entry.runPlan == planId ? entry : null;
+    }
+
+    /** Ends the run of {@code planId} with the fence of its device work. */
+    synchronized void endRun(Entry entry, long planId, Object fence) {
+        if (entry.runPlan != planId) {
+            if (fence != null) {
+                device.releaseFence(fence);
+            }
+            return;
+        }
+        setFence(entry, fence, planId, Thread.currentThread().threadId());
+        entry.runPlan = NONE;
+        notifyAll();
+    }
+
+    /**
+     * Forgets a closed plan: drops its binding and detaches the handles bound to its streams, which
+     * are destroyed next. When no plan uses the pool any more, empties it and returns its entries
+     * for the caller to destroy; otherwise returns an empty list.
+     */
+    synchronized List<Entry> close(long planId) {
+        users.remove(planId);
+        Entry bound = bindings.remove(planId);
+        if (bound != null) {
+            bound.binders--;
+            if (bound.runPlan == planId) {
+                bound.runPlan = NONE;
+                notifyAll();
+            }
+        }
+        for (Entry entry : entries) {
+            if (!entry.held && entry.streamPlan == planId) {
+                provider.unbindStream(entry.context);
+                entry.streamPlan = NONE;
+            }
+        }
+        if (users.isEmpty() && creating == 0) {
+            return drain();
+        }
+        return List.of();
+    }
+
+    /** Empties the pool of every context no call holds and returns them for the caller to destroy. */
+    synchronized List<Entry> drain() {
+        List<Entry> drained = new ArrayList<>();
+        entries.removeIf(entry -> {
+            if (entry.held) {
+                return false;
+            }
+            drained.add(entry);
+            return true;
+        });
+        bindings.values().removeIf(drained::contains);
+        return drained;
+    }
+
+    synchronized int size() {
+        return entries.size();
+    }
+
+    synchronized long hostWaits() {
+        return hostWaits;
+    }
+
+    synchronized long deviceWaits() {
+        return deviceWaits;
+    }
+
+    synchronized int users() {
+        return users.size();
+    }
+
+    private Entry claim(Entry entry, long planId, long thread) {
+        entry.held = true;
+        entry.streamPlan = planId;
+        entry.lastPlan = planId;
+        entry.lastThread = thread;
+        return entry;
+    }
+
+    private void bind(Entry entry, long planId, boolean inRun) {
+        bindings.put(planId, entry);
+        entry.binders++;
+        if (inRun) {
+            entry.runPlan = planId;
+        }
+    }
+
+    /**
+     * Whether the context's last device use is complete or ran on the borrower's own queue (in
+     * order with what it enqueues next). A completed fence is released.
+     */
+    private boolean isReady(Entry entry, long planId, long thread) {
+        if (entry.fence == null || (entry.fencePlan == planId && entry.fenceThread == thread)) {
+            return true;
+        }
+        if (device.isFenceComplete(entry.fence)) {
+            device.releaseFence(entry.fence);
+            entry.fence = null;
+            entry.fencePlan = NONE;
+            entry.fenceThread = NONE;
+            return true;
+        }
+        return false;
+    }
+
+    private void setFence(Entry entry, Object fence, long planId, long thread) {
+        if (entry.fence != null) {
+            device.releaseFence(entry.fence);
+        }
+        entry.fence = fence;
+        entry.fencePlan = fence == null ? NONE : planId;
+        entry.fenceThread = fence == null ? NONE : thread;
+    }
+
+    private void waitUninterruptibly() {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                wait();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

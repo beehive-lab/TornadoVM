@@ -2192,18 +2192,35 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         // transfers to: a released buffer's address is the -1 sentinel, which reaches
         // cuMemcpyHtoDAsync as its destination and crashes the JVM inside libcuda (#1373).
         synchronized (executionLock) {
-            if (crossPlanObjects.isEmpty()) {
-                return executeBoundGraph();
+            // A plan replayed as a CUDA graph holds the pooled library contexts its graph points at
+            // for the whole run (LibraryRegistry.beginGraphRun); a plan that runs eagerly borrows
+            // one for each call instead.
+            final boolean graphRun = executionContext.isExecutionGraphEnabled();
+            if (graphRun) {
+                LibraryRegistry.beginGraphRun(executionPlanId);
             }
-            // Buffers shared with another execution plan: wait for that plan's last use of them, run,
-            // then leave a fence that plan's next use waits for. The device does not order two queues.
-            TornadoXPUDevice device = meta().getXPUDevice();
-            SharedBufferFences.acquire(crossPlanBuffers(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
-            TornadoTaskGraphInterface result = executeBoundGraph();
-            // collected again: the first run allocates the buffers it shares
-            SharedBufferFences.publish(crossPlanBuffers(device), device, executionPlanId);
-            return result;
+            try {
+                return executeHoldingLibraryContexts();
+            } finally {
+                if (graphRun) {
+                    LibraryRegistry.endGraphRun(executionPlanId);
+                }
+            }
         }
+    }
+
+    private TornadoTaskGraphInterface executeHoldingLibraryContexts() {
+        if (crossPlanObjects.isEmpty()) {
+            return executeBoundGraph();
+        }
+        // Buffers shared with another execution plan: wait for that plan's last use of them, run,
+        // then leave a fence that plan's next use waits for. The device does not order two queues.
+        TornadoXPUDevice device = meta().getXPUDevice();
+        SharedBufferFences.acquire(crossPlanBuffers(device), device, executionPlanId, executionContext.isIntraPlanConcurrencyEnabled());
+        TornadoTaskGraphInterface result = executeBoundGraph();
+        // collected again: the first run allocates the buffers it shares
+        SharedBufferFences.publish(crossPlanBuffers(device), device, executionPlanId);
+        return result;
     }
 
     /** Runs the graph once its device buffers are bound. */

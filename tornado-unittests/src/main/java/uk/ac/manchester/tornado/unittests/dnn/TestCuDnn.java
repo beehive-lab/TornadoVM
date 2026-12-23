@@ -280,4 +280,33 @@ public class TestCuDnn extends DnnLibraryTestBase {
         // the 7x7 stem of ResNet, three input channels
         checkConv2dNHWCFused(true, CuDnn.CONV_BIAS | CuDnn.CONV_RELU, 3, 1, 3, 32, 32, 64, 7, 7, 3, 2);
     }
+
+    /**
+     * cuDNN handles are pooled across execution plans: a closed plan destroys its streams while the
+     * handle it used stays in the pool for the plans still open. The next plan's prepare
+     * (fused-convolution plan finalisation, which runs on the handle's stream) must not use the
+     * destroyed stream: that crashed the JVM in libcuda before the borrower's stream was bound at
+     * every borrow. A plan that stays open keeps the pool alive while plans of new shapes are
+     * created, run and closed one after the other; all of them share one handle.
+     */
+    @Test
+    public void testAClosedPlanLeavesNoPooledHandleOnItsStream() throws TornadoExecutionPlanException {
+        FloatArray x = randomArray(64);
+        FloatArray y = new FloatArray(64);
+        TaskGraph keeper = new TaskGraph("keeper").transferToDevice(DataTransferMode.EVERY_EXECUTION, x) //
+                .libraryTask("relu", CuDnn::cudnnRelu, x, y, 64) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
+        try (TornadoExecutionPlan keep = new TornadoExecutionPlan(keeper.snapshot())) {
+            keep.execute();
+            for (int i = 0; i < 4; i++) {
+                checkConv2dNHWCFused(false, CuDnn.CONV_BIAS | CuDnn.CONV_RELU, 3, 1, 16, 8 + 2 * i, 8 + 2 * i, 32, 3, 3, 1, 1);
+            }
+            keep.execute();
+            for (int i = 0; i < 64; i++) {
+                assertEquals(Math.max(0.0f, x.get(i)), y.get(i), 0.0f);
+            }
+            System.out.println("testAClosedPlanLeavesNoPooledHandleOnItsStream: context pools " + uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes());
+        }
+    }
 }
+
