@@ -95,12 +95,13 @@ From the release after 8.3.1, ``tornado-bom`` sets one version for all TornadoVM
 
 In Gradle: ``implementation platform("io.github.beehive-lab:tornado-bom:...")``.
 
-A program that is a Java module requires the runtime, and opens the packages of its kernels, which TornadoVM reads through reflection:
+A program that is a Java module requires the runtime, and opens the packages that build its task graphs and the packages of its kernels, which TornadoVM reads through reflection:
 
 .. code-block:: java
 
    module com.example.app {
       requires tornado.runtime;
+      opens com.example.app;
       opens com.example.app.kernels;
    }
 
