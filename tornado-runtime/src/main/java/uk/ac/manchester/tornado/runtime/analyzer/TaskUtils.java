@@ -26,6 +26,7 @@ import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.unimp
 
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Field;
+import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -108,7 +109,7 @@ public class TaskUtils {
                     + "TornadoFunctions.TaskN interfaces were not Serializable. Recompile the application against this TornadoVM's tornado-api.", task.getClass().getName());
         }
         try {
-            writeReplace.setAccessible(true);
+            makeAccessible(writeReplace);
             Object replacement = writeReplace.invoke(task);
             if (!(replacement instanceof SerializedLambda serializedLambda)) {
                 throw new TornadoInternalError("Task lambda did not serialize to a SerializedLambda: " + replacement);
@@ -117,10 +118,24 @@ public class TaskUtils {
             Class<?> implClass = Class.forName(serializedLambda.getImplClass().replace('/', '.'), false, loader);
             Class<?>[] parameterTypes = parseParameterTypes(serializedLambda.getImplMethodSignature(), loader);
             Method implementation = findDeclaredMethod(implClass, serializedLambda.getImplMethodName(), parameterTypes);
-            implementation.setAccessible(true);
+            makeAccessible(implementation);
             return implementation;
         } catch (ReflectiveOperationException e) {
             throw new TornadoInternalError("Unable to resolve kernel entry via SerializedLambda: " + e);
+        }
+    }
+
+    /**
+     * The lambda belongs to the package that builds the task graph, and the kernel can be in another one: the error
+     * names the package of the method that is not accessible.
+     */
+    private static void makeAccessible(Method method) {
+        try {
+            method.setAccessible(true);
+        } catch (InaccessibleObjectException e) {
+            Class<?> owner = method.getDeclaringClass();
+            throw new TornadoRuntimeException("[ERROR] Module " + owner.getModule().getName() + " must open the packages of its task graphs and kernels to TornadoVM: add \"opens " //
+                    + owner.getPackageName() + ";\" to its module-info.java", e);
         }
     }
 
