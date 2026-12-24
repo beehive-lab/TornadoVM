@@ -132,6 +132,10 @@ fast-tests-uncompressed:
 	tornado-test -V --uncompressed -J"-Dtornado.device.memory=1MB" uk.ac.manchester.tornado.unittests.fails.HeapFail#test03
 	test-native.sh
 
+# Needs GRAALVM_HOME (GraalVM for JDK 25+) and a jdk22plus SDK
+test-native-image:
+	test-native-image.sh
+
 test-slam:
 	tornado-test -V --fast uk.ac.manchester.tornado.unittests.slam.GraphicsTests
 
