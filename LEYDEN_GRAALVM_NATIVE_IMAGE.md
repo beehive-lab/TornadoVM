@@ -282,13 +282,23 @@ $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-
 $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-config $JVM \
     -Djava.library.path=$TORNADOVM_HOME/lib -Dtornado.backend=1 -cp app.jar com.example.Main
 
-# 2. build
+# 2. build; HANDLES only with GraalVM 25.2 or newer, and only the drivers in the SDK (see the notes)
+D=uk.ac.manchester.tornado.drivers
+HANDLES="--initialize-at-build-time=uk.ac.manchester.tornado.runtime.ffm.DowncallHandles"
+HANDLES="$HANDLES,$D.opencl.ffm.OpenCLAPI\$Handles"         # Metal: $D.metal.ffm.MetalDowncalls
+HANDLES="$HANDLES,$D.cuda.ffm.CUDADriverAPI\$Handles,$D.cuda.ffm.NVRTCAPI\$Handles,$D.cuda.ffm.NVTXAPI\$Handles"
 $GRAALVM_HOME/bin/native-image --no-fallback -H:+UnlockExperimentalVMOptions \
     -H:+ForeignAPISupport -H:ConfigurationFileDirectories=app.native-config \
-    $JVM -cp app.jar -o app com.example.Main
+    $HANDLES $JVM -cp app.jar -o app com.example.Main
 ```
 
 **Notes:**
+- **Use GraalVM 25.2 or newer.** `tornado-native-image` then builds the call handles of the OpenCL,
+  CUDA and Metal drivers into the image (`HANDLES` above), and a driver call costs nanoseconds.
+  GraalVM 25.0 cannot: with `HANDLES` its build fails with `unexpected input could not be handled:
+  linkToNative`. Without them the image works, but every driver call costs microseconds.
+- **Smoke test.** `test-native-image.sh` (`make test-native-image`) builds a small image, checks that
+  the call handles are in it and runs it on every installed backend.
 - **Extra modules.** If the application uses one of the library modules (`tornado.cublas`,
   `tornado.cufft`, ...), add it with `TORNADOVM_EXTRA_MODULES=tornado.cublas tornado-native-image ...`.
 - **The device libraries** (`libcuda`, `libnvrtc`, the OpenCL ICD, Metal) are loaded at run time,
