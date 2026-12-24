@@ -8,6 +8,7 @@ module tornado.drivers.cuda {
     exports uk.ac.manchester.tornado.drivers.cuda;
     exports uk.ac.manchester.tornado.drivers.cuda.enums;
     exports uk.ac.manchester.tornado.drivers.cuda.exceptions;
+    exports uk.ac.manchester.tornado.drivers.cuda.ffm to tornado.unittests;
     exports uk.ac.manchester.tornado.drivers.cuda.mm;
     exports uk.ac.manchester.tornado.drivers.cuda.runtime;
     exports uk.ac.manchester.tornado.drivers.cuda.power;
