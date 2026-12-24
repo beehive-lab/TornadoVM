@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -887,6 +888,51 @@ public class TestMath extends TornadoTestBase {
         }
     }
 
+    private static void divideFloats(FloatArray a, FloatArray b, FloatArray out) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            out.set(i, a.get(i) / b.get(i));
+        }
+    }
+
+    /**
+     * A float {@code a / b} must be correctly rounded, bit for bit with Java, without
+     * {@code withStrictFloatingPoint()}. Metal used to compile with its own default (fast math on)
+     * when {@code tornado.metal.fast.math} was false, and about a quarter of these quotients came
+     * out 1 ulp off: {@code 180f / 15f} gave {@code 12.000001}. See issue #1447.
+     */
+    @Test
+    public void testFloatDivisionIsCorrectlyRounded() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.OPENCL, "the default OpenCL build options include -cl-fast-relaxed-math, which allows an approximate float divide");
+        if (MetalFlags.FAST_MATH.get()) {
+            assertNotBackend(TornadoVMBackendType.METAL, "-Dtornado.metal.fast.math=true allows an approximate float divide");
+        }
+        final int size = 1 << 16;
+        FloatArray a = new FloatArray(size);
+        FloatArray b = new FloatArray(size);
+        FloatArray out = new FloatArray(size);
+        Random r = new Random(1);
+        for (int i = 0; i < size; i++) {
+            a.set(i, 1 + r.nextInt(1000));
+            b.set(i, 1 + r.nextInt(100));
+        }
+        a.set(0, 180);
+        b.set(0, 15);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestMath::divideFloats, a, b, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+
+        assertEquals(12.0f, out.get(0), 0.0f, "180f / 15f");
+        for (int i = 0; i < size; i++) {
+            float expected = a.get(i) / b.get(i);
+            assertEquals(Float.floatToIntBits(expected), Float.floatToIntBits(out.get(i)), a.get(i) + " / " + b.get(i) + " = " + out.get(i) + ", expected " + expected);
+        }
+    }
+
     @Test
     public void testFMA() throws TornadoExecutionPlanException {
         Random r = new Random();
@@ -1308,18 +1354,6 @@ public class TestMath extends TornadoTestBase {
 
     @Test
     public void testFloatIsNaN() throws TornadoExecutionPlanException {
-        // Float.isNaN is not registered as an InvocationPlugin on any backend, so it lowers to
-        // its Java bytecode form, `v != v`. MSL compiles with fast-math enabled by default, which
-        // permits assuming no NaNs are present, and the self-comparison folds to a constant
-        // false -- so isNaN reports 0 for NaN input. Not a codegen bug: it is the documented
-        // consequence of fast-math, and it would need either an isnan intrinsic registered for
-        // the Metal backend or fast-math disabled, both of which are behaviour changes well
-        // outside a test-coverage change.
-        //
-        // Only this test is affected. Float.isInfinite is a magnitude comparison and survives
-        // fast-math, and testMathSignumFloatNaN passes because the Metal preamble routes signum
-        // through a signum_f shim that calls the real MSL isnan intrinsic.
-        assertNotBackend(TornadoVMBackendType.METAL, "Float.isNaN lowers to `v != v`, which MSL's default fast-math folds to false");
         final int size = 3;
         FloatArray a = FloatArray.fromElements(Float.NaN, 1.0f, -1.0f);
         IntArray out = new IntArray(size);

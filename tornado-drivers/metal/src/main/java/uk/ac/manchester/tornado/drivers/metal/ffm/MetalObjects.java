@@ -410,20 +410,18 @@ public final class MetalObjects {
         }
         try (Arena arena = Arena.ofConfined(); ObjCRuntime.AutoreleasePool pool = new ObjCRuntime.AutoreleasePool()) {
             long sourceString = ObjCRuntime.newNSString(new String(source, StandardCharsets.UTF_8));
-            long options = 0;
-            if ((compileFlags & (METAL_COMPILE_FAST_MATH | METAL_COMPILE_STRICT)) != 0) {
-                long optionsClass = ObjCRuntime.objc_getClass("MTLCompileOptions");
-                options = ObjCRuntime.send(ObjCRuntime.send(optionsClass, "alloc"), "init");
-                // A strict plan turns fast math off explicitly: MTLCompileOptions defaults to it on.
-                ObjCRuntime.sendVoid(options, "setFastMathEnabled:", (compileFlags & METAL_COMPILE_STRICT) != 0 ? 0 : 1);
-            }
+            // Always pass options: with none (nil) Metal compiles with its own default, which has fast math
+            // on, so a correctly rounded x / y came out 1 ulp off. Fast math only when asked for and the
+            // plan is not strict.
+            long optionsClass = ObjCRuntime.objc_getClass("MTLCompileOptions");
+            long options = ObjCRuntime.send(ObjCRuntime.send(optionsClass, "alloc"), "init");
+            boolean fastMath = (compileFlags & METAL_COMPILE_FAST_MATH) != 0 && (compileFlags & METAL_COMPILE_STRICT) == 0;
+            ObjCRuntime.sendVoid(options, "setFastMathEnabled:", fastMath ? 1 : 0);
             MemorySegment errorSlot = FFMSupport.allocatePointer(arena);
             long library = MetalAPI.newLibraryWithSource(device, sourceString, options, errorSlot);
             long program = registerProgram(library, device, errorSlot);
             ObjCRuntime.release(sourceString);
-            if (options != 0) {
-                ObjCRuntime.release(options);
-            }
+            ObjCRuntime.release(options);
             return program;
         }
     }
