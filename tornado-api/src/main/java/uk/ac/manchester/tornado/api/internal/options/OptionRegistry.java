@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.NeuronFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.Option;
 import uk.ac.manchester.tornado.api.options.ProfilerFlags;
@@ -43,6 +44,7 @@ import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.options.TaskOption;
 import uk.ac.manchester.tornado.api.options.TcFlags;
+import uk.ac.manchester.tornado.api.options.TpuFlags;
 
 /**
  * Every option TornadoVM has, collected from the catalog classes, and every option it no longer has.
@@ -57,6 +59,8 @@ public final class OptionRegistry {
             CudaFlags.class, //
             HipFlags.class, //
             MetalFlags.class, //
+            NeuronFlags.class, //
+            TpuFlags.class, //
             TcFlags.class, //
             LibraryFlags.class);
 

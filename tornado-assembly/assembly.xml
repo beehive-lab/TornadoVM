@@ -136,6 +136,7 @@
                 <include>io.github.beehive-lab:tornado-drivers-common</include>
                 <include>io.github.beehive-lab:tornado-drivers-opencl</include>
                 <include>io.github.beehive-lab:tornado-drivers-metal</include>
+                <include>io.github.beehive-lab:tornado-drivers-tpu</include>
                 <include>io.github.beehive-lab:tornado-cublas</include>
                 <include>io.github.beehive-lab:tornado-clblast</include>
                 <include>io.github.beehive-lab:tornado-curand</include>

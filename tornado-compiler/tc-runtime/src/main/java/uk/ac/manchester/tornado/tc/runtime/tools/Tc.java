@@ -163,7 +163,8 @@ public final class Tc {
                             case "opencl" -> dialect = TargetCaps.Dialect.OPENCL;
                             case "metal" -> dialect = TargetCaps.Dialect.METAL;
                             case "hip" -> dialect = TargetCaps.Dialect.HIP;
-                            default -> throw new IllegalArgumentException("--target takes cuda, opencl, metal or hip");
+                            case "hlo" -> dialect = TargetCaps.Dialect.HLO;
+                            default -> throw new IllegalArgumentException("--target takes cuda, opencl, metal, hip or hlo");
                         }
                     }
                     case "--cc" -> cc = Integer.parseInt(value(args, ++i));
@@ -289,6 +290,7 @@ public final class Tc {
             case OPENCL -> TargetCaps.OPENCL_GENERIC;
             case METAL -> TargetCaps.METAL_APPLE;
             case HIP -> TargetCaps.HIP_GFX942;
+            case HLO -> TargetCaps.TPU;
         };
         return new TargetCaps(base.dialect(), base.computeCapability(), fp64 == null ? base.fp64() : fp64, fp16 == null ? base.fp16() : fp16, base.maxWorkGroupSize(),
                 base.localMemoryBytes(), base.warpSize(), base.deviceLaunch(), base.nvrtcVersion(), base.arch());

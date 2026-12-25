@@ -24,7 +24,9 @@ package uk.ac.manchester.tornado.runtime.common.enums;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.NeuronFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.api.options.TpuFlags;
 
 /**
  * Used to prioritize one backend over another. The drivers will be sorted based
@@ -37,7 +39,9 @@ public enum TornadoBackends {
     OpenCL(OpenCLFlags.PRIORITY.get(), "implemented"), //
     Metal(MetalFlags.PRIORITY.get(), "implemented"), //
     CUDA(CudaFlags.PRIORITY.get(), "experimental"), //
-    HIP(HipFlags.PRIORITY.get(), "experimental"); //
+    HIP(HipFlags.PRIORITY.get(), "experimental"), //
+    Neuron(NeuronFlags.PRIORITY.get(), "experimental"), //
+    TPU(TpuFlags.PRIORITY.get(), "experimental"); //
 
     private final int priority;
     private final String status;

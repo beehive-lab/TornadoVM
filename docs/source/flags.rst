@@ -105,7 +105,7 @@ Runtime and device selection
      - Index of the default device within the default backend.
    * - ``-Dtornado.enabled.backends``
      - *empty*
-     - Comma-separated backends to load (``opencl``, ``cuda``, ``metal``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
+     - Comma-separated backends to load (``opencl``, ``cuda``, ``hip``, ``metal``, ``neuron``, ``tpu``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
    * - ``-Dtornado.device.memory``
      - 4GB
      - Maximum device memory TornadoVM allocates per device, e.g. ``512MB``, ``8GB``.
@@ -408,6 +408,55 @@ Metal backend
    * - ``-Dtornado.metal.log.dir``
      - ``/var/metal-logs``
      - Directory, under ``$TORNADOVM_HOME``, the Metal compiler logs are written to.
+
+Neuron backend
+~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.neuron.target``
+     - ``trn2``
+     - Instance family kernels are compiled for (``neuronx-cc --target``).
+   * - ``-Dtornado.neuron.compiler``
+     - ``neuronx-cc``
+     - Command that runs the Neuron compiler, with any leading arguments, separated by spaces.
+   * - ``-Dtornado.neuron.compiler.flags``
+     - *empty*
+     - Options passed to ``neuronx-cc compile``, before those of a plan's ``withCompilerFlags(...)``.
+   * - ``-Dtornado.neuron.runtime.library``
+     - *empty*
+     - Path of the Neuron runtime library; empty searches the system and ``/opt/aws/neuron/lib`` for ``libnrt.so.1``.
+   * - ``-Dtornado.neuron.priority``
+     - ``0``
+     - Priority of the Neuron backend when choosing the default backend; the highest priority comes first.
+   * - ``-Dtornado.neuron.codecache.enable``
+     - ``true``
+     - Keep compiled Neuron executables on disk and reuse them in later runs.
+   * - ``-Dtornado.neuron.codecache.dir``
+     - ``/var/neuron-codecache``
+     - Directory, under ``$TORNADOVM_HOME``, of the Neuron executable cache.
+
+TPU backend
+~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.tpu.plugin``
+     - *empty*
+     - Path of the PJRT plugin that drives the device, such as ``libtpu.so``. Empty takes the ``TPU_LIBRARY_PATH`` environment variable, and without that ``libtpu.so`` from the system's library path.
+   * - ``-Dtornado.tpu.priority``
+     - ``0``
+     - Priority of the TPU backend when choosing the default backend; the highest priority comes first.
 
 TornadoVM compiler (TC)
 ~~~~~~~~~~~~~~~~~~~~~~~

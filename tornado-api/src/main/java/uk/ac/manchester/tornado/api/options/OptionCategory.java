@@ -31,6 +31,8 @@ public enum OptionCategory {
     CUDA("CUDA backend"),
     HIP("HIP backend"),
     METAL("Metal backend"),
+    NEURON("Neuron backend"),
+    TPU("TPU backend"),
     COMPILER("TornadoVM compiler (TC)"),
     LIBRARIES("Native libraries");
 

@@ -46,7 +46,8 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * with the pragma);</li>
  * <li>TC-E4015: warp operations, written for 32-lane warps, on another SIMD width;</li>
  * <li>TC-E4016: a device launch where kernels cannot launch kernels;</li>
- * <li>TC-E4017: tensor-core MMA or {@code cp.async} below CUDA sm_80, or MMA other than TF32 on an AMD GPU without matrix cores;</li>
+ * <li>TC-E4017: tensor-core MMA or {@code cp.async} below CUDA sm_80, or MMA other than TF32 on an AMD GPU without matrix cores,
+ * or MMA or Apple simdgroup matrices on a tensor accelerator;</li>
  * <li>TC-E4018: FP8 tensor-core MMA below sm_89, or with an NVRTC older than 12.4 (PTX ISA 8.4);</li>
  * <li>TC-E4019: on a 64-lane HIP wavefront, a loop that waits for a local-memory write from its own
  * wavefront ({@link #localWait});</li>
@@ -91,6 +92,10 @@ public final class Legality {
                         : "FP8 tensor-core MMA needs PTX ISA 8.4 (NVRTC 12.4 or newer); NVRTC is " + target.nvrtcVersion() / 1000 + "." + target.nvrtcVersion() % 1000));
             }
         }
+        if (target.dialect() == TargetCaps.Dialect.HLO) {
+            insts(function).filter(i -> intrinsic(i, "tornado.mma.") || intrinsic(i, "tornado.simdgroup_matrix.")).findFirst().ifPresent(i -> problems.add(at(function, i, "TC-E4017",
+                    "tensor-core MMA and simdgroup matrices (Matrix8x8Float) are operations of particular GPUs; use KernelContext's matrix fragments (fragmentLoadA, fragmentMultiplyAccumulate), or loops")));
+        }
         // HIP copies asynchronously-staged tiles synchronously, which any AMD GPU can do; MMA needs matrix cores,
         // except TF32, which HIP computes in FP32 from the rounded operands without matrix instructions, and the
         // accumulator operations a TF32 kernel shares with the others (mmaFragment, mmaStore).
@@ -102,7 +107,8 @@ public final class Legality {
             localWait(function, target.maxWorkGroupSize(), target.warpSize()).ifPresent(i -> problems.add(at(function, i, "TC-E4019",
                     "this loop waits for a local-memory value that only threads of the waiting thread's 64-lane wavefront write; the wavefront runs its two 32-lane warps in lockstep, so the wait can hang before the write runs")));
         }
-        insts(function).filter(i -> intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at")).findFirst()
+        // HLO selects the lane; the other targets have no such operation.
+        insts(function).filter(i -> target.dialect() != TargetCaps.Dialect.HLO && (intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at"))).findFirst()
                 .ifPresent(i -> problems.add(at(function, i, "TC-E1010", "vector lanes can only be accessed at a constant index (a loop over lanes must have a constant trip count to unroll)")));
         // The OpenCL and Metal spellings cast the tile to a local pointer: any other array would only fail there,
         // in the device compiler, so refuse it on every target.

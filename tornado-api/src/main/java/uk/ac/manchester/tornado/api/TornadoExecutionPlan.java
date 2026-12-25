@@ -79,7 +79,8 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     private static final AtomicLong globalExecutionPlanCounter = new AtomicLong(0);
 
     /** The backends whose kernels are built by a compiler that takes flags. */
-    private static final TornadoVMBackendType[] COMPILED_BACKENDS = { TornadoVMBackendType.OPENCL, TornadoVMBackendType.CUDA, TornadoVMBackendType.METAL, TornadoVMBackendType.HIP };
+    private static final TornadoVMBackendType[] COMPILED_BACKENDS = { TornadoVMBackendType.OPENCL, TornadoVMBackendType.CUDA, TornadoVMBackendType.METAL, TornadoVMBackendType.HIP, //
+            TornadoVMBackendType.NEURON, TornadoVMBackendType.TPU };
 
     /**
      * The TornadoVM executor is a list of chain of actions to be performed.

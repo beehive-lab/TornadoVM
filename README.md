@@ -283,7 +283,7 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
 
 - `--enable-native-access=ALL-UNNAMED`: silences the restricted-method warning.
 - `--enable-preview`: `-jdk21` artifacts only.
-- `-Dtornado.enabled.backends=opencl|metal|cuda|hip`: picks a backend when several are on the classpath.
+- `-Dtornado.enabled.backends=opencl|metal|cuda|hip|neuron|tpu`: picks a backend when several are on the classpath.
 
 Settings and code-cache dumps go to `$TORNADOVM_HOME` if set, otherwise `~/.tornadovm` (override with `-Dtornado.home=...`).
 
@@ -324,7 +324,7 @@ No. TornadoVM is a plug-in to your existing OpenJDK or GraalVM installation. It 
 <details>
 <summary><b>Which hardware is supported?</b></summary>
 
-Multi-core CPUs; dedicated GPUs from NVIDIA, AMD, and Intel; and integrated GPUs (Apple Silicon M1–M4, Intel HD Graphics, ARM Mali). Backends can be installed individually or together, and tasks can migrate between devices at runtime. NVIDIA GPUs can be driven either through the **CUDA** backend (with the library and Tensor Core features above) or through the OpenCL backend. AMD GPUs can be driven through the **HIP** backend (HIP C++ compiled by hipRTC; build from source with `make BACKEND=hip`) or through the OpenCL backend.
+Multi-core CPUs; dedicated GPUs from NVIDIA, AMD, and Intel; and integrated GPUs (Apple Silicon M1–M4, Intel HD Graphics, ARM Mali). Backends can be installed individually or together, and tasks can migrate between devices at runtime. NVIDIA GPUs can be driven either through the **CUDA** backend (with the library and Tensor Core features above) or through the OpenCL backend. AMD GPUs can be driven through the **HIP** backend (HIP C++ compiled by hipRTC; build from source with `make BACKEND=hip`) or through the OpenCL backend. Google TPUs can be driven through the experimental [TPU backend](docs/source/tpu.rst) (XLA HLO run by a PJRT plugin; build from source with `make BACKEND=tpu`).
 </details>
 
 <details>

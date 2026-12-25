@@ -54,6 +54,7 @@ import uk.ac.manchester.tornado.api.internal.options.OptionRegistry;
 import uk.ac.manchester.tornado.api.internal.options.OptionResolver;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.NeuronFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.ProfilerFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
@@ -530,6 +531,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             case CUDA -> CompilerFlags.cudaDefaults();
             case HIP -> CompilerFlags.hipDefaults();
             case METAL -> MetalFlags.COMPILER_FLAGS.get();
+            case NEURON -> NeuronFlags.COMPILER_FLAGS.get();
             default -> "";
         };
     }

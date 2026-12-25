@@ -176,6 +176,24 @@ public final class TcKernels {
         return installed;
     }
 
+    /** Compiles a task for a tensor accelerator; the driver finishes it for each launch grid. */
+    public static TcHook.TensorKernel compileTensorKernel(CompilableTask executable, TargetCaps target) {
+        final Method method = executable.getMethod();
+        final var taskMeta = executable.meta();
+        final Access[] access = KernelAccess.of(method, taskMeta.getArgumentsAccess().length);
+        System.arraycopy(access, 0, taskMeta.getArgumentsAccess(), 0, Math.min(access.length, taskMeta.getArgumentsAccess().length));
+
+        TornadoProfiler profiler = executable.getProfiler();
+        profiler.start(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
+        var kernel = TcHook.compileTensorKernel(method, executable.getArguments(), target, executable.getBatchThreads(),
+                (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable());
+        profiler.stop(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
+        profiler.sum(ProfilerType.TOTAL_TC_COMPILE_TIME, profiler.getTaskTimer(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId()));
+        kernel.domain().ifPresent(taskMeta::setDomain);
+        taskMeta.setCompiledGraph(method);
+        return kernel;
+    }
+
     /** Installs {@code kernel} and tells the installed code which hidden length arguments it takes. */
     private static TornadoInstalledCode install(Installer installer, TcHook.Kernel kernel) {
         var installed = installer.install(kernel.entryName(), kernel.source());

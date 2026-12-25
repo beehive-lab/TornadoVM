@@ -69,6 +69,18 @@ public final class ReductionLowering {
 
     /** {@code groupSlots}: the largest work-group, which sizes the shared scratch array of the tree. */
     public static List<Diagnostic> run(Function function, List<Boolean> reduce, int groupSlots) {
+        return run(function, reduce, groupSlots, false);
+    }
+
+    /**
+     * For a target that turns loops into tensor operations: the loop stays a loop that accumulates in a
+     * register, and every work-item stores its result, the only partial, to {@code out[1]}.
+     */
+    public static List<Diagnostic> runAsLoop(Function function, List<Boolean> reduce) {
+        return run(function, reduce, 0, true);
+    }
+
+    private static List<Diagnostic> run(Function function, List<Boolean> reduce, int groupSlots, boolean asLoop) {
         var targets = new ArrayList<Value>();
         for (int p = 0; p < Math.min(reduce.size(), function.params().size()); p++) {
             if (reduce.get(p)) {
@@ -160,6 +172,27 @@ public final class ReductionLowering {
         int back = counted.backEdge().successor();
         var entryTerm = counted.entry().terminator();
         int entryIndex = counted.entry().successor();
+
+        if (asLoop) {
+            var sum = header.addArg(accType, "acc");
+            var before = IrBuilder.insertingBefore(entryTerm).at(loc);
+            entryTerm.addSuccessorArg(entryIndex, neutral(before, op, accType));
+            spine.load().replaceAllUsesWith(sum);
+            spine.load().erase();
+            latch.addSuccessorArg(back, store.operand(2));
+            store.erase();
+            header.removeAttribute("parallel");
+            var after = exitTerm.successors().get(1 - stay);
+            var target1 = after.target();
+            var args = List.copyOf(after.args());
+            var partial = function.newBlock(header.label() + ".partial");
+            exitTerm.setSuccessorTarget(1 - stay, partial);
+            exitTerm.setSuccessorArgs(1 - stay, List.of());
+            var end = new IrBuilder(partial).atEnd(partial).at(loc);
+            end.arrayStore(target, end.constInt(Type.I32, 1), sum);
+            end.br(target1, args);
+            return List.of();
+        }
 
         // The accumulator, carried by the loop from the neutral element.
         var acc = header.addArg(accType, "acc");
