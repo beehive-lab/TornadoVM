@@ -409,6 +409,23 @@ Metal backend
      - ``/var/metal-logs``
      - Directory, under ``$TORNADOVM_HOME``, the Metal compiler logs are written to.
 
+TPU backend
+~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.tpu.plugin``
+     - *empty*
+     - Path of the PJRT plugin that drives the device, such as ``libtpu.so``. Empty takes the ``TPU_LIBRARY_PATH`` environment variable, and without that ``libtpu.so`` from the system's library path.
+   * - ``-Dtornado.tpu.priority``
+     - ``0``
+     - Priority of the TPU backend when choosing the default backend; the highest priority comes first.
+
 TornadoVM compiler (TC)
 ~~~~~~~~~~~~~~~~~~~~~~~
 

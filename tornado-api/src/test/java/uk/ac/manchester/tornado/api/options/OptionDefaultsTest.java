@@ -189,6 +189,9 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.hip.host.pinning.all", "false");
         DEFAULTS.put("tornado.hip.payloadAlignment", "256");
         DEFAULTS.put("tornado.hip.graph.asyncLaunch", "false");
+        // TPU backend
+        DEFAULTS.put("tornado.tpu.plugin", "");
+        DEFAULTS.put("tornado.tpu.priority", "0");
         // Native libraries and tools
         DEFAULTS.put("tornado.mlx.metallib", null);
         DEFAULTS.put("tornado.cudnn.deterministic", "false");

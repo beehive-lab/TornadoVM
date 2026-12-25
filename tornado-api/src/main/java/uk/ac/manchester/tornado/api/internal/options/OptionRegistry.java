@@ -43,6 +43,7 @@ import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.options.TaskOption;
 import uk.ac.manchester.tornado.api.options.TcFlags;
+import uk.ac.manchester.tornado.api.options.TpuFlags;
 
 /**
  * Every option TornadoVM has, collected from the catalog classes, and every option it no longer has.
@@ -57,6 +58,7 @@ public final class OptionRegistry {
             CudaFlags.class, //
             HipFlags.class, //
             MetalFlags.class, //
+            TpuFlags.class, //
             TcFlags.class, //
             LibraryFlags.class);
 

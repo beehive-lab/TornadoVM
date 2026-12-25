@@ -148,7 +148,12 @@ public final class TcCompiler {
         this.options = options;
     }
 
-    /** Compiles {@code function} (pre-ABI TC-SSA); the function is lowered in place. */
+    /**
+     * Compiles {@code function} (pre-ABI TC-SSA); the function is lowered in place. For
+     * {@link TargetCaps.Dialect#HLO} the pipeline stops before ABI lowering and the source of the result
+     * is the IR's text: HLO shapes are static, so it is emitted at launch, by
+     * {@link uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter}, for the grid and the array lengths.
+     */
     public static Compilation compile(Function function, TargetCaps target, TcOptions options) {
         return new TcCompiler(function, target, options).run();
     }
@@ -658,9 +663,9 @@ public final class TcCompiler {
     }
 
     private List<Diagnostic> optimize() {
-        var passes = PassManager.standard(Verifier.Stage.PRE_ABI).verifyEach(options.verifyEach());
+        var passes = (target.dialect() == TargetCaps.Dialect.HLO ? PassManager.withoutUnrolling(Verifier.Stage.PRE_ABI) : PassManager.standard(Verifier.Stage.PRE_ABI)).verifyEach(options.verifyEach());
         // Float Math written in double, in float where that is exact for this target (see FloatNarrowing).
-        passes.add(new FloatNarrowing(cudaLike(target) || !target.fp64())).add(new DeadCodeElimination());
+        passes.add(new FloatNarrowing(cudaLike(target) || target.dialect() == TargetCaps.Dialect.HLO || !target.fp64())).add(new DeadCodeElimination());
         if (options.mathOptimizations()) {
             passes.add(new MathPeepholes()).add(new DeadCodeElimination());
         }
@@ -700,7 +705,12 @@ public final class TcCompiler {
             stage("input", Kind.IR, () -> {
             }, () -> IrPrinter.print(function));
             check("verify.pre-abi", Verifier.Stage.PRE_ABI);
+            boolean hlo = target.dialect() == TargetCaps.Dialect.HLO;
             for (var step : PIPELINE) {
+                if (hlo && step.leaves() == Verifier.Stage.POST_ABI) {
+                    // HLO has no pointers and no launch: HloEmitter reads the Java-level IR, once per grid.
+                    break;
+                }
                 if (step.applies().test(this)) {
                     stage(step.name(), Kind.IR, () -> {
                         var problems = step.run().apply(this);
@@ -714,7 +724,10 @@ public final class TcCompiler {
                 }
             }
             if (!options.verifyEach()) {
-                check("verify.end", Verifier.Stage.POST_ABI);
+                check("verify.end", hlo ? Verifier.Stage.PRE_ABI : Verifier.Stage.POST_ABI);
+            }
+            if (hlo) {
+                return finish(event, start, IrPrinter.print(function), CEmitter.entryName(function), List.copyOf(warnings), true);
             }
             var structured = new S.Kernel[1];
             stage("structure", Kind.STRUCTURED, () -> {
@@ -746,6 +759,10 @@ public final class TcCompiler {
             all.addAll(warnings);
             diagnostics = List.copyOf(all);
         }
+        return finish(event, start, source, entry, diagnostics, ok);
+    }
+
+    private Compilation finish(TcEvents.Compilation event, long start, String source, String entry, List<Diagnostic> diagnostics, boolean ok) {
         long nanos = System.nanoTime() - start;
         event.end();
         if (event.shouldCommit()) {
@@ -804,7 +821,7 @@ public final class TcCompiler {
         var extension = switch (kind) {
             case IR -> "tcir";
             case STRUCTURED -> "tcs";
-            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : "c";
+            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : target.dialect() == TargetCaps.Dialect.HLO ? "tcir" : "c";
             case BYTECODE, NONE -> "txt";
         };
         try {

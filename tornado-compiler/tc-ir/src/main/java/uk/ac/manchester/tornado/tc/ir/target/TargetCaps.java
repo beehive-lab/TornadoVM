@@ -22,7 +22,7 @@ package uk.ac.manchester.tornado.tc.ir.target;
  * built from the driver's device queries (TC never queries devices itself). See
  * {@code backend-contracts.md} section 1.
  *
- * @param dialect             source language the emitter produces
+ * @param dialect             language the emitter produces
  * @param computeCapability   CUDA compute capability as major*10+minor (89 for sm_89), 0 elsewhere
  * @param fp64                double precision supported
  * @param fp16                half precision supported
@@ -40,7 +40,9 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
         boolean deviceLaunch, int nvrtcVersion, String arch) {
 
     public enum Dialect {
-        CUDA, OPENCL, METAL, HIP
+        CUDA, OPENCL, METAL, HIP,
+        /** XLA HLO, for tensor accelerators: emitted from the IR at launch, once the grid is known. */
+        HLO
     }
 
     public TargetCaps {
@@ -73,6 +75,12 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
      * wavefronts, 64 KB of LDS per work-group and no device-side launches.
      */
     public static final TargetCaps HIP_GFX942 = hip("gfx942", true, true, 1024, 64 * 1024, 64);
+
+    /**
+     * A Google TPU through XLA: doubles (emulated) and halves, no warps, no device-side launches. Neither a
+     * work-group's size nor its local memory has a hardware limit, as work-groups are tensor dimensions.
+     */
+    public static final TargetCaps TPU = new TargetCaps(Dialect.HLO, 0, true, true, 1024, Integer.MAX_VALUE, 0, false, 0);
 
     /**
      * A HIP device as its driver describes it. HIP has no compute capability in the CUDA sense (it
