@@ -677,7 +677,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * Enable batch processing. TornadoVM will split the iteration space in smaller
      * batches (with batch size specified by the user). This is used mainly when
      * users want to execute big data applications that do not fit on the device's
-     * global memory.
+     * global memory. All outputs are copied to the host after each batch, including
+     * those declared with
+     * {@link uk.ac.manchester.tornado.api.enums.DataTransferMode#UNDER_DEMAND}.
      *
      * @param batchSize
      *     String in the format a number + "MB" Example "512MB".

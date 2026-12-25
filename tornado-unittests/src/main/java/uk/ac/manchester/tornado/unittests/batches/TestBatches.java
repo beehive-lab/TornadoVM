@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.DataRange;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -35,6 +36,7 @@ import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
@@ -218,7 +220,7 @@ public class TestBatches extends TornadoTestBase {
         FloatArray arrayA = new FloatArray(size);
         FloatArray arrayB = new FloatArray(size);
 
-        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, 0));
+        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, idx));
 
         TaskGraph taskGraph = new TaskGraph("s0") //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, arrayA) //
@@ -234,7 +236,7 @@ public class TestBatches extends TornadoTestBase {
         }
 
         for (int i = 0; i < arrayB.getSize(); i++) {
-            assertEquals(arrayA.get(i) + 100, arrayB.get(i), 0.1f);
+            assertEquals(arrayA.get(i) + 100, arrayB.get(i));
         }
 
     }
@@ -377,7 +379,7 @@ public class TestBatches extends TornadoTestBase {
         FloatArray arrayA = new FloatArray(size);
         FloatArray arrayB = new FloatArray(size);
 
-        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, 0));
+        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, idx));
 
         TaskGraph taskGraph = new TaskGraph("s0") //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, arrayA) //
@@ -392,7 +394,7 @@ public class TestBatches extends TornadoTestBase {
         }
 
         for (int i = 0; i < arrayB.getSize(); i++) {
-            assertEquals(arrayA.get(i) + 100, arrayB.get(i), 0.1f);
+            assertEquals(arrayA.get(i) + 100, arrayB.get(i));
         }
 
     }
@@ -444,8 +446,7 @@ public class TestBatches extends TornadoTestBase {
         FloatArray arrayA = new FloatArray(size);
         FloatArray arrayB = new FloatArray(size);
 
-        Random r = new Random();
-        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, r.nextFloat()));
+        IntStream.range(0, arrayA.getSize()).sequential().forEach(idx -> arrayA.set(idx, idx));
 
         TaskGraph taskGraph = new TaskGraph("s0") //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, arrayA) //
@@ -460,7 +461,7 @@ public class TestBatches extends TornadoTestBase {
         }
 
         for (int i = 0; i < arrayB.getSize(); i++) {
-            assertEquals(arrayA.get(i) + 100, arrayB.get(i), 1.0f);
+            assertEquals(arrayA.get(i) + 100, arrayB.get(i));
         }
 
     }
@@ -513,7 +514,7 @@ public class TestBatches extends TornadoTestBase {
 
         TaskGraph taskGraph = new TaskGraph("s0") //
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, arrayA) //
-                .task("t0", TestBatches::compute, arrayA) //
+                .task("t0", TestBatches::compute2, arrayA) //
                 .transferToHost(DataTransferMode.UNDER_DEMAND, arrayA);
 
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
@@ -524,7 +525,7 @@ public class TestBatches extends TornadoTestBase {
         }
 
         for (int i = 0; i < arrayA.getSize(); i++) {
-            assertEquals(i, arrayA.get(i), 0.1f);
+            assertEquals((float) i * 2, arrayA.get(i));
         }
     }
 
@@ -980,15 +981,15 @@ public class TestBatches extends TornadoTestBase {
 
         // Allocate ~ 64MB
         FloatArray array = new FloatArray(1024 * 1024 * 16);
-        FloatArray array2 = new FloatArray(1024 * 1024 * 16);
-        array.init(1.0f);
-        array2.init(1.0f);
+        for (int i = 0; i < array.getSize(); i++) {
+            array.set(i, i);
+        }
 
         TaskGraph taskGraph = new TaskGraph("s0") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, array) //
                 .task("t1", TestBatches::compute2, array) //
                 .task("t2", TestBatches::compute2, array) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, array);
+                .transferToHost(DataTransferMode.UNDER_DEMAND, array);
 
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
             TornadoExecutionResult tornadoExecutionResult = executionPlan.withBatch("10MB") // Batches of 10MB
@@ -997,7 +998,7 @@ public class TestBatches extends TornadoTestBase {
         }
 
         for (int i = 0; i < array.getSize(); i++) {
-            assertEquals(array2.get(i) * 4, array.get(i), 0.01f);
+            assertEquals((float) i * 4, array.get(i));
         }
     }
 
@@ -1067,6 +1068,113 @@ public class TestBatches extends TornadoTestBase {
                     assertEquals(value + 100, outputB.get(i), 0.1f);
                 }
             }
+        }
+    }
+
+    /** Three batches of 750000 floats and a last one of 250000. */
+    private static final int LAZY_SIZE = 2_500_000;
+
+    private static FloatArray createIndexArray(int size, int start) {
+        FloatArray array = new FloatArray(size);
+        IntStream.range(0, size).forEach(i -> array.set(i, start + i));
+        return array;
+    }
+
+    private static TaskGraph createLazyTaskGraph(FloatArray input, FloatArray output) {
+        return new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestBatches::compute, input, output) //
+                .transferToHost(DataTransferMode.UNDER_DEMAND, output);
+    }
+
+    /** Each batch of an output under demand has its own data, in every execution. */
+    @Test
+    public void testLazyRepeatedExecution() throws TornadoExecutionPlanException {
+        FloatArray input = new FloatArray(LAZY_SIZE);
+        FloatArray output = new FloatArray(LAZY_SIZE);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(createLazyTaskGraph(input, output).snapshot())) {
+            executionPlan.withBatch("3MB");
+            for (int iteration = 0; iteration < 3; iteration++) {
+                for (int i = 0; i < LAZY_SIZE; i++) {
+                    input.set(i, i + iteration);
+                }
+                executionPlan.execute().transferToHost(output);
+                for (int i = 0; i < LAZY_SIZE; i++) {
+                    assertEquals(i + iteration + 100.0f, output.get(i));
+                }
+            }
+        }
+    }
+
+    /** The data fits in one batch, exactly or with space left. */
+    @Test
+    public void testLazySingleBatch() throws TornadoExecutionPlanException {
+        for (int size : new int[] { 750_000, 100_000 }) {
+            FloatArray input = createIndexArray(size, 0);
+            FloatArray output = new FloatArray(size);
+            try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(createLazyTaskGraph(input, output).snapshot())) {
+                executionPlan.withBatch("3MB").execute().transferToHost(output);
+            }
+            for (int i = 0; i < size; i++) {
+                assertEquals(i + 100.0f, output.get(i));
+            }
+        }
+    }
+
+    /** A range that starts in one batch and ends in another. */
+    @Test
+    public void testLazyPartialTransfer() throws TornadoExecutionPlanException {
+        final int offset = 700_000;
+        final int elements = 1_600_000;
+        FloatArray input = createIndexArray(LAZY_SIZE, 0);
+        FloatArray output = new FloatArray(LAZY_SIZE);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(createLazyTaskGraph(input, output).snapshot())) {
+            TornadoExecutionResult executionResult = executionPlan.withBatch("3MB").execute();
+            executionResult.transferToHost(new DataRange(output).withOffset(offset).withSize(elements));
+        }
+        for (int i = offset; i < offset + elements; i++) {
+            assertEquals(i + 100.0f, output.get(i));
+        }
+    }
+
+    /** One output copied in every execution and another one under demand. */
+    @Test
+    public void testLazyWithEagerOutput() throws TornadoExecutionPlanException {
+        FloatArray input = createIndexArray(LAZY_SIZE, 0);
+        FloatArray lazyOutput = new FloatArray(LAZY_SIZE);
+        FloatArray eagerOutput = new FloatArray(LAZY_SIZE);
+        TaskGraph taskGraph = createLazyTaskGraph(input, lazyOutput) //
+                .task("t1", TestBatches::compute, lazyOutput, eagerOutput) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, eagerOutput);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withBatch("3MB").execute().transferToHost(lazyOutput);
+        }
+        for (int i = 0; i < LAZY_SIZE; i++) {
+            assertEquals(i + 100.0f, lazyOutput.get(i));
+            assertEquals(i + 200.0f, eagerOutput.get(i));
+        }
+    }
+
+    /** The device only has the last batch of an array that is not an output: copying it is refused. */
+    @Test
+    public void testLazyTransferOfUndeclaredOutput() throws TornadoExecutionPlanException {
+        FloatArray input = createIndexArray(LAZY_SIZE, 0);
+        FloatArray intermediate = new FloatArray(LAZY_SIZE);
+        FloatArray output = new FloatArray(LAZY_SIZE);
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestBatches::compute, input, intermediate) //
+                .task("t1", TestBatches::compute, intermediate, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            TornadoExecutionResult executionResult = executionPlan.withBatch("3MB").execute();
+            Assertions.assertThrows(TornadoRuntimeException.class, () -> executionResult.transferToHost(intermediate));
+            // The input was only read, so the host already has its data
+            executionResult.transferToHost(input);
+        }
+        for (int i = 0; i < LAZY_SIZE; i++) {
+            assertEquals(i, input.get(i));
+            assertEquals(i + 200.0f, output.get(i));
         }
     }
 

@@ -1170,6 +1170,9 @@ In these cases, developers can enable batch processing by simply calling ``withB
 
 The batch method-call receives a Java string representing the batch to be allocated, copied-in and copied-out to/from the heap of the target device.
 
+The device only holds one batch at a time, so all outputs are copied to the host after each batch.
+This includes the outputs declared with ``DataTransferMode.UNDER_DEMAND``: their data is on the host when ``execute`` returns.
+
 Examples of allowed sizes are:
 
 .. code:: java
