@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.tpu.pjrt.PjrtClient;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloArguments;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloKernel;
 
 /**
@@ -57,10 +58,8 @@ public final class TPUDeviceContext implements TornadoDeviceContext, DeviceBuffe
 
     /**
      * A module, which depends on the kernel, the grid and the arrays.
-     *
-     * @param firstSame for each array, the position of the first that is the same one: its own unless it is passed again
      */
-    record ModuleKey(String kernel, List<Long> global, List<Long> local, List<Long> lengths, List<Integer> firstSame, boolean strictFloatingPoint) {
+    record ModuleKey(String kernel, List<Long> global, List<Long> local, HloArguments arguments, boolean strictFloatingPoint) {
     }
 
     /** A module on the device. */

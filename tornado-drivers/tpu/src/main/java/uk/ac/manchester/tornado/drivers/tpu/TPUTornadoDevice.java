@@ -92,7 +92,9 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
                 return installed;
             }
         }
-        var code = (TPUInstalledCode) TcKernels.compile(executable, tcTarget(), (entry, source) -> new TPUInstalledCode(context, entry, new String(source, StandardCharsets.UTF_8)));
+        boolean objects = Arrays.stream(executable.getArguments()).anyMatch(TPUTornadoDevice::isObject);
+        var code = objects ? new TPUInstalledCode(context, TcKernels.compileTensorKernel(executable, tcTarget()).code())
+                : (TPUInstalledCode) TcKernels.compile(executable, tcTarget(), (entry, source) -> new TPUInstalledCode(context, entry, new String(source, StandardCharsets.UTF_8)));
         compileModule(executable, code);
         context.install(executionPlanId, task.getId(), method.getName(), code);
         return code;
@@ -132,15 +134,11 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
         return TornadoSchedulingStrategy.PER_ACCELERATOR_ITERATION;
     }
 
-    // ------------------------------------------------------------------- AtomicInteger, which kernels cannot use here
-
-    private static TornadoRuntimeException noAtomicIntegers() {
-        return new TornadoRuntimeException("[ERROR] AtomicInteger is not supported on the TPU backend; use KernelContext.atomicAdd on an array");
-    }
+    // ------------------------------------------------------------------- AtomicInteger: an array of one int here, not a slot of a region that all share
 
     @Override
     public XPUBuffer createOrReuseAtomicsBuffer(int[] array, Access access) {
-        throw noAtomicIntegers();
+        throw new TornadoRuntimeException("[ERROR] The TPU backend has no region for atomics");
     }
 
     @Override
@@ -155,7 +153,7 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
 
     @Override
     public int[] updateAtomicRegionAndObjectState(SchedulableTask task, int[] array, int paramIndex, Object value, XPUDeviceBufferState objectState) {
-        throw noAtomicIntegers();
+        return array;
     }
 
     @Override
@@ -170,7 +168,7 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
 
     @Override
     public void setAtomicRegion(XPUBuffer bufferAtomics) {
-        throw noAtomicIntegers();
+        // There is none.
     }
 
     @Override
@@ -186,6 +184,11 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
 
     // ------------------------------------------------------------------- memory
 
+    /** Whether {@code argument} is passed field by field, or as the array of one {@code int} that an {@code AtomicInteger} is. */
+    private static boolean isObject(Object argument) {
+        return !(argument instanceof KernelContext || argument instanceof TileContext || argument instanceof PrimitiveStorage<?>) && TPUObjectBuffer.accepts(argument);
+    }
+
     private XPUBuffer createDeviceBuffer(Object object, long batchSize, Access access) {
         return switch (object) {
             case float[] a -> new FloatArrayWrapper(context, batchSize, access);
@@ -200,7 +203,8 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
             case PrimitiveStorage<?> s -> new TPUWrappedArrayBuffer(createDeviceBuffer(WrappedArray.of(s), batchSize, access));
             case KernelContext c -> new TPUContextBuffer();
             case TileContext c -> new TPUContextBuffer();
-            default -> throw new TornadoRuntimeException("[ERROR] The TPU backend takes arrays of primitives, TornadoVM's native arrays, vectors, images and matrices, not " + object.getClass().getName());
+            case Object o when isObject(o) -> new TPUObjectBuffer(array -> createDeviceBuffer(array, 0, access));
+            default -> throw new TornadoRuntimeException("[ERROR] The TPU backend takes arrays of primitives, TornadoVM's native arrays, vectors, images, matrices and objects of these, not " + object.getClass().getName());
         };
     }
 

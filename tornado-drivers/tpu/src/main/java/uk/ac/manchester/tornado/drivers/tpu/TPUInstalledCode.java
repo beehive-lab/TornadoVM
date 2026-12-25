@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.drivers.tpu;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
@@ -44,11 +46,13 @@ import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloArguments;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloKernel;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloTarget;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloType;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.Type;
+import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 
 /**
  * A kernel as TC's intermediate representation. An XLA module has static shapes, so the module is emitted
@@ -62,17 +66,29 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
     private final String source;
     private final Function function;
     private final int[] arrays;
+    /** The arrays and fields of the task's arguments, or null when they are taken from each launch. */
+    private final HloArguments compiledFor;
     private boolean valid = true;
 
     TPUInstalledCode(TPUDeviceContext context, String name, String source) {
+        this(context, name, source, null);
+    }
+
+    /** A kernel with objects among its arguments, compiled for the arrays and fields that the task's have. */
+    TPUInstalledCode(TPUDeviceContext context, TcCompiler.TensorKernel kernel) {
+        this(context, kernel.entryName(), kernel.ir(), kernel.arguments());
+    }
+
+    private TPUInstalledCode(TPUDeviceContext context, String name, String source, HloArguments compiledFor) {
         this.context = context;
         this.name = name;
         this.source = source;
         this.function = IrParser.parseFunction(source);
-        this.arrays = IntStream.range(0, function.params().size()).filter(i -> function.params().get(i).type() instanceof Type.ArrayType).toArray();
+        this.compiledFor = compiledFor;
+        this.arrays = compiledFor != null ? new int[0] : IntStream.range(0, function.params().size()).filter(i -> function.params().get(i).type() instanceof Type.ArrayType).toArray();
     }
 
-    /** All arrays: their lengths are the module's shapes. */
+    /** All arrays, as their lengths are the module's shapes, unless the kernel was compiled for those of its task. */
     @Override
     public int[] getLengthArguments() {
         return arrays.clone();
@@ -93,18 +109,10 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
     Module module(TaskDataContext meta, long batchThreads, List<Long> lengths, List<?> same) {
         var grid = Grid.of(name, meta, batchThreads);
         boolean strict = meta != null && meta.isStrictFloatingPoint();
-        var first = IntStream.range(0, arrays.length).map(i -> firstOf(same, i)).boxed().toList();
-        var key = new ModuleKey(source, boxed(grid.global()), boxed(grid.local()), lengths, first, strict);
+        var passed = compiledFor != null ? compiledFor : describe(lengths, same);
+        var key = new ModuleKey(source, boxed(grid.global()), boxed(grid.local()), passed, strict);
         return context.module(key, () -> {
-            var byParameter = new HashMap<Integer, Long>();
-            var sameAs = new HashMap<Integer, Integer>();
-            for (int i = 0; i < arrays.length; i++) {
-                byParameter.put(arrays[i], lengths.get(i));
-                if (first.get(i) != i) {
-                    sameAs.put(arrays[i], arrays[first.get(i)]);
-                }
-            }
-            var kernel = HloEmitter.emit(function, name, grid.global(), grid.local(), null, new HloArguments(byParameter, Map.of(), sameAs), !strict, HloTarget.XLA);
+            var kernel = HloEmitter.emit(function, name, grid.global(), grid.local(), null, passed, !strict, HloTarget.XLA);
             if (kernel.outputs().isEmpty()) {
                 throw new TornadoRuntimeException("[ERROR] The TPU backend cannot run kernel " + name + ": the kernel writes no array");
             }
@@ -113,6 +121,19 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
             }
             return kernel;
         });
+    }
+
+    private HloArguments describe(List<Long> lengths, List<?> same) {
+        var byParameter = new HashMap<Integer, Long>();
+        var sameAs = new HashMap<Integer, Integer>();
+        for (int i = 0; i < arrays.length; i++) {
+            byParameter.put(arrays[i], lengths.get(i));
+            int first = firstOf(same, i);
+            if (first != i) {
+                sameAs.put(arrays[i], arrays[first]);
+            }
+        }
+        return new HloArguments(byParameter, Map.of(), sameAs);
     }
 
     private static int firstOf(List<?> arrays, int i) {
@@ -155,6 +176,9 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
     /** Starts the module and makes its results the contents of the arrays it writes; returns the PJRT event. */
     private long execute(Module module, List<CallArgument> arguments) {
         var kernel = module.kernel();
+        if (compiledFor != null) {
+            checkAliases(kernel, arguments);
+        }
         var client = context.client();
         var device = context.getDevice().handle();
         var handles = new long[kernel.inputs().size()];
@@ -163,22 +187,53 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
             for (int i = 0; i < handles.length; i++) {
                 var input = kernel.inputs().get(i);
                 var value = arguments.get(input.parameter()).value();
-                if (input.scalar()) {
+                var constant = value instanceof TPUWrappedArrayBuffer wrapped ? wrapped.primitiveField(input.field()) : null;
+                if (constant != null) {
+                    handles[i] = client.upload(scalar(arena, input.type(), Array.get(constant, 0)), DeviceBuffer.pjrtType(input.type()), new long[] { 1 }, device);
+                    scalars.add(handles[i]);
+                } else if (input.scalar()) {
                     handles[i] = client.upload(scalar(arena, input.type(), value), DeviceBuffer.pjrtType(input.type()), new long[0], device);
                     scalars.add(handles[i]);
                 } else {
-                    handles[i] = context.buffer((Long) value).argument(input.type(), input.count());
+                    handles[i] = context.buffer(bufferOf(arguments, input)).argument(input.type(), input.count());
                 }
             }
             var execution = client.execute(module.executable(), handles, kernel.outputs().size());
             for (int i = 0; i < execution.outputs().length; i++) {
                 var output = kernel.outputs().get(i);
-                context.buffer((Long) arguments.get(output.parameter()).value()).update(execution.outputs()[i], output.type(), output.count());
+                context.buffer(bufferOf(arguments, output)).update(execution.outputs()[i], output.type(), output.count());
             }
             return execution.event();
         } finally {
             scalars.forEach(client::destroyBuffer);
         }
+    }
+
+    private static long bufferOf(List<CallArgument> arguments, HloKernel.Argument argument) {
+        return switch (arguments.get(argument.parameter()).value()) {
+            case TPUObjectBuffer object -> object.field(argument.field());
+            case TPUWrappedArrayBuffer wrapped when wrapped.primitiveField(argument.field()) == null -> wrapped.toBuffer();
+            case Long buffer -> buffer;
+            default -> throw new TornadoRuntimeException("[ERROR] Kernel argument " + argument.parameter() + " has no field " + argument.field() + " that a TPU kernel can write");
+        };
+    }
+
+    /** The module takes arrays for different ones unless the task was given one twice, so a store through one name would not be seen through another. */
+    private void checkAliases(HloKernel kernel, List<CallArgument> arguments) {
+        for (var output : kernel.outputs()) {
+            long written = bufferOf(arguments, output);
+            for (var other : Stream.concat(kernel.inputs().stream(), kernel.outputs().stream()).toList()) {
+                boolean same = other.parameter() == output.parameter() && other.field().equals(output.field());
+                if (!same && !other.scalar() && !isConstant(arguments, other) && bufferOf(arguments, other) == written) {
+                    throw new TornadoRuntimeException("[ERROR] " + name + " was compiled for different arrays as arguments " + output.parameter() + " and " + other.parameter()
+                            + ", and is given one array for both");
+                }
+            }
+        }
+    }
+
+    private static boolean isConstant(List<CallArgument> arguments, HloKernel.Argument argument) {
+        return arguments.get(argument.parameter()).value() instanceof TPUWrappedArrayBuffer wrapped && wrapped.primitiveField(argument.field()) != null;
     }
 
     private static MemorySegment scalar(Arena arena, HloType type, Object value) {

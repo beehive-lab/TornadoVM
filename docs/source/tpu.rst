@@ -10,6 +10,8 @@ How a kernel becomes a tensor program
 
 A TPU has no threads. All work-items of a launch therefore run in lockstep: the grid becomes tensor dimensions, a branch becomes a select, and an array becomes a value that every store replaces. A loop that sums products becomes a ``dot``, which the matrix units of the TPU run. A loop with a trip count that depends on the data becomes a ``while``, which goes on until the last work-item has left the loop. The lanes of a vector are read and written as one more tensor dimension.
 
+An object has no layout on the device: each of its fields is an array of its own, and a primitive field an array of one element. A copy of the object moves them all.
+
 XLA modules have fixed shapes. TornadoVM therefore compiles a module for each combination of grid and array lengths, when it first meets it, and keeps it. Kernels run best when these change rarely.
 
 Installation
@@ -61,7 +63,8 @@ Limitations
 
 A task that uses one of these fails with a message that names it:
 
-- Arguments other than scalars, Java arrays of primitives, TornadoVM's native arrays, vectors (``Float4``), vector collections (``VectorFloat4``), matrices, images and volumes: arrays of arrays, objects with fields and ``AtomicInteger``.
+- Arrays of arrays, and objects processed in batches. Arguments can be scalars, Java arrays of primitives, TornadoVM's native arrays, vectors (``Float4``), vector collections (``VectorFloat4``), matrices, images, volumes, ``AtomicInteger`` and objects with fields of these types or of other objects.
+- An array that a task writes and is also given in another way, as a field of an object and as an argument. The length of an array field must not change during a plan.
 - Tensor Core operations (``mma*``), ``printf`` and kernels that launch kernels.
 - An atomic operation whose previous value is used, when more than about 8,000 work-items can update the same array: each is compared with all others.
 - A loop variable that refers to one of several arrays.

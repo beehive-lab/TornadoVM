@@ -22,12 +22,14 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.types.common.PrimitiveStorage;
+import uk.ac.manchester.tornado.drivers.common.tc.TensorFields;
 import uk.ac.manchester.tornado.runtime.common.WrappedArray;
 
 /** The device buffer of a vector, a vector collection, an image or a matrix: that of the array it wraps. */
 final class TPUWrappedArrayBuffer implements XPUBuffer {
 
     private final XPUBuffer buffer;
+    private PrimitiveStorage<?> object;
 
     /** @param buffer a buffer for the wrapped array */
     TPUWrappedArrayBuffer(XPUBuffer buffer) {
@@ -40,6 +42,7 @@ final class TPUWrappedArrayBuffer implements XPUBuffer {
 
     @Override
     public void allocate(Object object, long batchSize, Access access) {
+        this.object = (PrimitiveStorage<?>) object;
         buffer.allocate(array(object), batchSize, access);
     }
 
@@ -76,6 +79,17 @@ final class TPUWrappedArrayBuffer implements XPUBuffer {
     @Override
     public List<Integer> enqueueWrite(long executionPlanId, Object object, long batchSize, long hostOffset, int[] events, boolean useDeps) {
         return buffer.enqueueWrite(executionPlanId, array(object), batchSize, hostOffset, events, useDeps);
+    }
+
+    /** The value of the field at {@code path} as an array of one element, such as the number of rows of a matrix; null for the wrapped array. */
+    Object primitiveField(String path) {
+        return path.equals(TPUObjectBuffer.WHOLE) ? null
+                : TensorFields.of(object).stream().filter(slot -> slot.path().equals(path) && slot.array() == null).findFirst().map(TPUObjectBuffer::primitive).orElse(null);
+    }
+
+    @Override
+    public Object kernelArgument() {
+        return this;
     }
 
     @Override

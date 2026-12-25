@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.drivers.tpu;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,6 +30,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
@@ -48,7 +51,9 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat;
 
 /** Kernels run through an execution plan on the TPU backend, compared with the same kernels run on the JVM. */
 class TPUKernelsTest {
@@ -247,6 +252,140 @@ class TPUKernelsTest {
             plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16))).execute();
             assertEquals(5, a.get(0));
             assertEquals(68, a.get(63));
+        }
+    }
+
+    /** An object with arrays, values and another object. */
+    public static class Signal {
+        IntArray samples;
+        double[] weights;
+        float gain;
+        boolean scaled;
+        long runs;
+        Window window = new Window();
+
+        Signal(int n) {
+            samples = range(n);
+            weights = new double[n];
+        }
+    }
+
+    public static class Window {
+        int start = 8;
+        int length = 40;
+    }
+
+    public static void scale(KernelContext context, Signal signal, FloatArray result, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            boolean inside = id >= signal.window.start && id < signal.window.start + signal.window.length;
+            result.set(id, inside ? signal.samples.get(id) * signal.gain : -1);
+            signal.weights[id] = signal.weights[id] + id;
+            signal.samples.set(id, signal.samples.get(id) + 1);
+        }
+        if (id == 0) {
+            signal.scaled = true;
+            signal.runs = signal.runs + 1;
+        }
+    }
+
+    /** The fields of an object are copied to the device and back, those of the objects it holds too. */
+    @Test
+    void objects() throws TornadoExecutionPlanException {
+        int n = 60;
+        var signal = new Signal(n);
+        signal.gain = 0.5f;
+        var result = new FloatArray(n);
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal) //
+                .task("t", TPUKernelsTest::scale, new KernelContext(), signal, result, n).transferToHost(DataTransferMode.EVERY_EXECUTION, signal, result);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16)));
+            for (int run = 1; run <= 3; run++) {
+                signal.window.start = 8 * run;
+                plan.execute();
+                assertTrue(signal.scaled);
+                assertEquals(run, signal.runs);
+                for (int i = 0; i < n; i++) {
+                    boolean inside = i >= 8 * run && i < 8 * run + 40;
+                    assertEquals(inside ? (i + run - 1) * 0.5f : -1, result.get(i), "run " + run + ", element " + i);
+                    assertEquals(i + run, signal.samples.get(i));
+                    assertEquals((double) run * i, signal.weights[i]);
+                }
+            }
+        }
+    }
+
+    public static void count(KernelContext context, IntArray a, AtomicInteger even, IntArray tickets, int n) {
+        int id = context.globalIdx;
+        if (id < n && a.get(id) % 2 == 0) {
+            tickets.set(id, even.incrementAndGet());
+        }
+    }
+
+    @Test
+    void atomicIntegers() throws TornadoExecutionPlanException {
+        int n = 100;
+        var even = new AtomicInteger(7);
+        var tickets = new IntArray(n);
+        var a = range(n);
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, a, even, tickets) //
+                .task("t", TPUKernelsTest::count, new KernelContext(), a, even, tickets, n).transferToHost(DataTransferMode.EVERY_EXECUTION, even, tickets);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(128, 32))).execute();
+            assertEquals(57, even.get());
+            var given = IntStream.range(0, n).filter(i -> i % 2 == 0).map(tickets::get).sorted().toArray();
+            assertArrayEquals(IntStream.rangeClosed(8, 57).toArray(), given);
+            assertEquals(0, tickets.get(1));
+        }
+    }
+
+    public static void rowSums(KernelContext context, Matrix2DFloat matrix, Signal signal, FloatArray sums) {
+        int row = context.globalIdx;
+        if (row < matrix.getNumRows()) {
+            float sum = 0;
+            for (int column = 0; column < matrix.getNumColumns(); column++) {
+                sum += matrix.get(row, column);
+            }
+            sums.set(row, sum * signal.gain);
+        }
+    }
+
+    @Test
+    void aMatrixNextToAnObject() throws TornadoExecutionPlanException {
+        var matrix = new Matrix2DFloat(12, 5);
+        for (int i = 0; i < 12; i++) {
+            for (int j = 0; j < 5; j++) {
+                matrix.set(i, j, i + j);
+            }
+        }
+        var signal = new Signal(4);
+        signal.gain = 2;
+        var sums = new FloatArray(16);
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, matrix, signal, sums) //
+                .task("t", TPUKernelsTest::rowSums, new KernelContext(), matrix, signal, sums).transferToHost(DataTransferMode.EVERY_EXECUTION, sums);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(16, 4))).execute();
+            for (int i = 0; i < 16; i++) {
+                assertEquals(i < 12 ? 2 * (5 * i + 10) : 0, sums.get(i));
+            }
+        }
+    }
+
+    /** The device has the arrays of the first execution: another length needs another plan. */
+    @Test
+    void anArrayFieldCannotChangeItsLength() throws TornadoExecutionPlanException {
+        var signal = new Signal(64);
+        var result = new FloatArray(64);
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal) //
+                .task("t", TPUKernelsTest::scale, new KernelContext(), signal, result, 64).transferToHost(DataTransferMode.EVERY_EXECUTION, result);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16))).execute();
+            signal.samples = range(32);
+            Throwable thrown = assertThrows(RuntimeException.class, plan::execute);
+            while (thrown.getCause() != null) {
+                thrown = thrown.getCause();
+            }
+            assertTrue(thrown.getMessage().contains("samples"), thrown.getMessage());
         }
     }
 

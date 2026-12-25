@@ -300,6 +300,16 @@ public final class TcCompiler {
             return name;
         }
 
+        /** The kernel's intermediate representation. */
+        public String ir() {
+            return IrPrinter.print(function);
+        }
+
+        /** The arrays and objects the kernel was compiled for. */
+        public HloArguments arguments() {
+            return arguments;
+        }
+
         /** The launch domain of the kernel's {@code @Parallel} loops; empty for a {@code KernelContext} kernel. */
         public List<ParallelLoopLowering.Domain> domain() {
             return ParallelLoopLowering.domain(function);
