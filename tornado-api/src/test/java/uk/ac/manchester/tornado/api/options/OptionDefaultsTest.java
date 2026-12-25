@@ -189,6 +189,14 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.hip.host.pinning.all", "false");
         DEFAULTS.put("tornado.hip.payloadAlignment", "256");
         DEFAULTS.put("tornado.hip.graph.asyncLaunch", "false");
+        // Neuron backend
+        DEFAULTS.put("tornado.neuron.target", "trn2");
+        DEFAULTS.put("tornado.neuron.compiler", "neuronx-cc");
+        DEFAULTS.put("tornado.neuron.compiler.flags", "");
+        DEFAULTS.put("tornado.neuron.runtime.library", "");
+        DEFAULTS.put("tornado.neuron.priority", "0");
+        DEFAULTS.put("tornado.neuron.codecache.enable", "true");
+        DEFAULTS.put("tornado.neuron.codecache.dir", "/var/neuron-codecache");
         // Native libraries and tools
         DEFAULTS.put("tornado.mlx.metallib", null);
         DEFAULTS.put("tornado.cudnn.deterministic", "false");

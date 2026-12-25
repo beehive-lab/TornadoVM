@@ -61,6 +61,16 @@
                 <module>hip</module>
             </modules>
         </profile>
+
+        <profile>
+            <id>neuron-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <modules>
+                <module>neuron</module>
+            </modules>
+        </profile>
     </profiles>
 
     <dependencies>

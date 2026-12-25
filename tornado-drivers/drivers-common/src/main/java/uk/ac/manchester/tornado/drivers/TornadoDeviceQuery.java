@@ -49,6 +49,7 @@ public class TornadoDeviceQuery {
         colourMapping.put(TornadoVMBackendType.CUDA, ColoursTerminal.GREEN);
         colourMapping.put(TornadoVMBackendType.METAL, ColoursTerminal.YELLOW);
         colourMapping.put(TornadoVMBackendType.HIP, ColoursTerminal.RED);
+        colourMapping.put(TornadoVMBackendType.NEURON, ColoursTerminal.YELLOW);
     }
 
     private static String formatSize(long v) {

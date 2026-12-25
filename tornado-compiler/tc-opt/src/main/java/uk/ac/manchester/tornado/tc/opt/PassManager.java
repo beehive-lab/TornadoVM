@@ -117,4 +117,14 @@ public final class PassManager {
                 .add(new Canonicalizer()).add(new GlobalValueNumbering()).add(new CfgSimplify()).add(new DeadCodeElimination())
                 .add(new UnrollHints());
     }
+
+    /**
+     * The standard pipeline without loop unrolling, for a target that turns loops into tensor
+     * dimensions and so needs to see them.
+     */
+    public static PassManager keepingLoops(Verifier.Stage stage) {
+        var kept = new PassManager(stage);
+        standard(stage).passes.stream().filter(p -> !(p instanceof FullLoopUnroll) && !(p instanceof UnrollHints)).forEach(kept::add);
+        return kept;
+    }
 }

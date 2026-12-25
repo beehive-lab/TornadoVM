@@ -362,6 +362,44 @@ public final class TcHook {
         return kernel(name, result.get(), facts, numThreads, shared);
     }
 
+    /** A kernel compiled for a tensor accelerator, which becomes a program once its launch grid is known. */
+    public record TensorKernel(TcCompiler.TensorKernel code, Optional<DomainTree> domain) {
+    }
+
+    /**
+     * Compiles {@code method} for a tensor accelerator, specialised on the actual {@code arguments}.
+     * Throws when TC cannot compile it.
+     */
+    public static TensorKernel compileTensorKernel(Method method, Object[] arguments, TargetCaps target, String taskId, boolean strictFloatingPoint, boolean workerGrid) {
+        var name = method.getDeclaringClass().getSimpleName() + "." + method.getName();
+        var facts = TcArguments.facts(method, arguments, 0, 0);
+        if (facts.stream().anyMatch(ValueSpecialisation.Fact.Reduce.class::isInstance)) {
+            throw bailout(name, "@Reduce parameters are not supported on this device: write the reduction with KernelContext", null);
+        }
+        if (workerGrid) {
+            facts.add(new ValueSpecialisation.Fact.WorkerGrid());
+        }
+        var owner = method.getDeclaringClass();
+        var loader = owner.getClassLoader() != null ? owner.getClassLoader() : ClassLoader.getSystemClassLoader();
+        var descriptor = MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
+        TcCompiler.TensorKernel code;
+        try {
+            code = TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor, target,
+                    CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint), facts);
+        } catch (RuntimeException | StackOverflowError e) {
+            throw bailout(name, "internal compiler error: " + e, e);
+        }
+        if (!code.succeeded()) {
+            reject(name, code.diagnostics().isEmpty() ? new Diagnostic("TC-E9003", "compilation failed without a diagnostic", "", Loc.UNKNOWN) : code.diagnostics().get(0), target);
+        }
+        COMPILED.incrementAndGet();
+        return new TensorKernel(code, domain(name, code.domain(), facts, 0));
+    }
+
+    private static TornadoBailoutRuntimeException bailout(String name, String reason, Throwable cause) {
+        return new TornadoBailoutRuntimeException(message(name, new Diagnostic("TC-E9003", reason, "", Loc.UNKNOWN)), cause, "TC-E9003", TornadoErrorContext.UNKNOWN);
+    }
+
     /**
      * Methods whose shared (generic) code allowed smaller blocks than a task's own specialisation
      * (it needs more registers): from then on they are compiled as without dynamic shapes (see {@link #DYNAMIC_SHAPES}).
@@ -585,11 +623,17 @@ public final class TcHook {
 
     /** The kernel for one task: the launch domain depends on the task's thread count, not only on the code. */
     private static Optional<Kernel> kernel(String name, Compiled c, List<ValueSpecialisation.Fact> facts, long numThreads, boolean generic) {
+        var domain = domain(name, c.domain(), facts, numThreads);
+        return Optional.of(new Kernel(c.source().getBytes(StandardCharsets.UTF_8), c.entryName(), domain, c.nanos(), c.atomics(), generic, c.lengthArguments()));
+    }
+
+    private static Optional<DomainTree> domain(String name, List<uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering.Domain> loops, List<ValueSpecialisation.Fact> facts,
+            long numThreads) {
         Optional<DomainTree> domain = Optional.empty();
-        if (!c.domain().isEmpty()) {
-            var tree = new DomainTree(c.domain().size());
+        if (!loops.isEmpty()) {
+            var tree = new DomainTree(loops.size());
             boolean reduction = facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.Reduce);
-            for (var d : c.domain()) {
+            for (var d : loops) {
                 // IntDomain's third value is the number of threads. A reduction launches the runtime's count
                 // (a power of two; its partial slots are sized for it), whatever the loop's start.
                 long upper = reduction && d.dim() == 0 && numThreads > 0 ? numThreads : d.upper();
@@ -602,7 +646,7 @@ public final class TcHook {
             }
             domain = Optional.of(tree);
         }
-        return Optional.of(new Kernel(c.source().getBytes(StandardCharsets.UTF_8), c.entryName(), domain, c.nanos(), c.atomics(), generic, c.lengthArguments()));
+        return domain;
     }
 
     /** -Dtornado.tc.report=html: every stage of one compilation, refused ones included, in one page. */

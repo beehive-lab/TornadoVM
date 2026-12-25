@@ -40,7 +40,9 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
         boolean deviceLaunch, int nvrtcVersion, String arch) {
 
     public enum Dialect {
-        CUDA, OPENCL, METAL, HIP
+        CUDA, OPENCL, METAL, HIP,
+        /** AWS Trainium and Inferentia: kernels become XLA HLO tensor programs, not source code. */
+        NEURON
     }
 
     public TargetCaps {
@@ -73,6 +75,12 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
      * wavefronts, 64 KB of LDS per work-group and no device-side launches.
      */
     public static final TargetCaps HIP_GFX942 = hip("gfx942", true, true, 1024, 64 * 1024, 64);
+
+    /**
+     * A NeuronCore of AWS Trainium: no double precision. Work-items become tensor dimensions, so the
+     * work-group size and local memory have no hardware limit.
+     */
+    public static final TargetCaps NEURON_CORE = new TargetCaps(Dialect.NEURON, 0, false, true, Integer.MAX_VALUE, Integer.MAX_VALUE, 0, false, 0);
 
     /**
      * A HIP device as its driver describes it. HIP has no compute capability in the CUDA sense (it

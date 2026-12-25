@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.InvalidOptionValueException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.NeuronFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.Option;
 import uk.ac.manchester.tornado.api.options.ProfilerFlags;
@@ -57,6 +58,7 @@ public final class OptionRegistry {
             CudaFlags.class, //
             HipFlags.class, //
             MetalFlags.class, //
+            NeuronFlags.class, //
             TcFlags.class, //
             LibraryFlags.class);
 

@@ -289,6 +289,7 @@ public final class Tc {
             case OPENCL -> TargetCaps.OPENCL_GENERIC;
             case METAL -> TargetCaps.METAL_APPLE;
             case HIP -> TargetCaps.HIP_GFX942;
+            case NEURON -> throw new IllegalArgumentException("Neuron kernels are HLO modules, not C");
         };
         return new TargetCaps(base.dialect(), base.computeCapability(), fp64 == null ? base.fp64() : fp64, fp16 == null ? base.fp16() : fp16, base.maxWorkGroupSize(),
                 base.localMemoryBytes(), base.warpSize(), base.deviceLaunch(), base.nvrtcVersion(), base.arch());

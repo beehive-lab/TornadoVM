@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.tc.codegen;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.HashSet;
 
 import org.junit.jupiter.api.Test;
@@ -29,13 +30,16 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect;
 /** Naming: one rule set, a reserved table per dialect. */
 public class NamingTest {
 
+    /** The dialects kernel source is printed in: Neuron runs tensor programs, which have no names to reserve. */
+    private static final Dialect[] SOURCE_DIALECTS = Arrays.stream(Dialect.values()).filter(d -> d != Dialect.NEURON).toArray(Dialect[]::new);
+
     private static String name(Dialect d, String javaName) {
         return Naming.of(d).identifier(javaName, new HashSet<>());
     }
 
     @Test
     public void rulesApplyInEveryDialect() {
-        for (var d : Dialect.values()) {
+        for (var d : SOURCE_DIALECTS) {
             assertEquals("a_b", name(d, "a$b"));
             assertEquals("v1x", name(d, "1x"));
             assertEquals("v_kernel_context", name(d, "_kernel_context"));
@@ -102,7 +106,7 @@ public class NamingTest {
         var openclOnly = java.util.Set.of("as_uint", "as_ulong");
         var literal = java.util.regex.Pattern.compile("\"((?:[^\"\\\\\\n]|\\\\.)*)\"");
         var concatenated = java.util.regex.Pattern.compile("\"([A-Za-z][A-Za-z0-9_]*)\"\\s*\\+\\s*\"\\(");
-        var files = java.util.Map.of("CEmitter.java", Dialect.values(), "CDialect.java", Dialect.values(), "CudaDialect.java", new Dialect[] { Dialect.CUDA }, "OpenClDialect.java",
+        var files = java.util.Map.of("CEmitter.java", SOURCE_DIALECTS, "CDialect.java", SOURCE_DIALECTS, "CudaDialect.java", new Dialect[] { Dialect.CUDA }, "OpenClDialect.java",
                 new Dialect[] { Dialect.OPENCL }, "MetalDialect.java", new Dialect[] { Dialect.METAL });
         int checked = 0;
         for (var entry : files.entrySet()) {

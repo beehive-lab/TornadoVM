@@ -31,6 +31,8 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.codegen.CEmitter;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloKernel;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -252,6 +254,92 @@ public final class TcCompiler {
         new uk.ac.manchester.tornado.tc.opt.Canonicalizer().run(function);
         new uk.ac.manchester.tornado.tc.opt.CfgSimplify().run(function);
         return java.util.Optional.of(function);
+    }
+
+    /**
+     * A kernel optimised and specialised but not lowered to an ABI: arrays are still arrays and loops
+     * still loops. {@link #tensorProgram} finishes it once the launch grid is known.
+     */
+    public static final class TensorKernel {
+        private final Function function;
+        private final String name;
+        private final java.util.Map<Integer, Long> lengths;
+        private final boolean strict;
+        private final List<Diagnostic> diagnostics;
+
+        private TensorKernel(Function function, String name, java.util.Map<Integer, Long> lengths, boolean strict, List<Diagnostic> diagnostics) {
+            this.function = function;
+            this.name = name;
+            this.lengths = lengths;
+            this.strict = strict;
+            this.diagnostics = List.copyOf(diagnostics);
+        }
+
+        /** Whether the kernel compiled; if not, {@link #diagnostics()} say why. */
+        public boolean succeeded() {
+            return function != null;
+        }
+
+        public List<Diagnostic> diagnostics() {
+            return diagnostics;
+        }
+
+        public String entryName() {
+            return name;
+        }
+
+        /** The launch domain of the kernel's {@code @Parallel} loops; empty for a {@code KernelContext} kernel. */
+        public List<ParallelLoopLowering.Domain> domain() {
+            return ParallelLoopLowering.domain(function);
+        }
+
+        /**
+         * The kernel as one HLO module for a launch of {@code global} work-items in groups of {@code local}.
+         *
+         * @throws HloEmitter.UnsupportedException if the kernel does something a tensor program cannot express
+         */
+        public HloKernel tensorProgram(long[] global, long[] local) {
+            return HloEmitter.emit(function, name, global, local, lengths, !strict);
+        }
+    }
+
+    /** Compiles a Java kernel for a tensor accelerator, up to the point where the launch grid is needed. */
+    public static TensorKernel compileTensorKernel(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
+            List<ValueSpecialisation.Fact> facts) {
+        var translated = Frontend.translateWithCallees(source, className, methodName, descriptor);
+        if (translated.module().isEmpty()) {
+            return new TensorKernel(null, methodName, java.util.Map.of(), false, translated.diagnostics());
+        }
+        var module = translated.module().get();
+        var compiler = new TcCompiler(module.functions().get(0), target, options);
+        compiler.facts = List.copyOf(facts);
+        compiler.module = module;
+        try {
+            compiler.check("verify.pre-abi", Verifier.Stage.PRE_ABI);
+            for (var step : PIPELINE) {
+                if (step.name().equals("abi")) {
+                    break;
+                }
+                if (step.applies().test(compiler)) {
+                    compiler.step(step);
+                }
+            }
+            return new TensorKernel(compiler.function, CEmitter.entryName(compiler.function), ValueSpecialisation.knownLengths(facts), !options.fuseMultiplyAdd(), compiler.warnings);
+        } catch (Failed f) {
+            return new TensorKernel(null, methodName, java.util.Map.of(), false, f.diagnostics);
+        }
+    }
+
+    private void step(Step step) {
+        stage(step.name(), Kind.IR, () -> {
+            var problems = step.run().apply(this);
+            if (!problems.isEmpty()) {
+                throw new Failed(problems);
+            }
+            if (options.verifyEach()) {
+                verify(step.name(), step.leaves());
+            }
+        }, () -> IrPrinter.print(function));
     }
 
     /** As above for one overload: {@code descriptor} is the JVM method descriptor, {@code null} for the first match. */
@@ -658,7 +746,7 @@ public final class TcCompiler {
     }
 
     private List<Diagnostic> optimize() {
-        var passes = PassManager.standard(Verifier.Stage.PRE_ABI).verifyEach(options.verifyEach());
+        var passes = (target.dialect() == TargetCaps.Dialect.NEURON ? PassManager.keepingLoops(Verifier.Stage.PRE_ABI) : PassManager.standard(Verifier.Stage.PRE_ABI)).verifyEach(options.verifyEach());
         // Float Math written in double, in float where that is exact for this target (see FloatNarrowing).
         passes.add(new FloatNarrowing(cudaLike(target) || !target.fp64())).add(new DeadCodeElimination());
         if (options.mathOptimizations()) {
@@ -702,15 +790,7 @@ public final class TcCompiler {
             check("verify.pre-abi", Verifier.Stage.PRE_ABI);
             for (var step : PIPELINE) {
                 if (step.applies().test(this)) {
-                    stage(step.name(), Kind.IR, () -> {
-                        var problems = step.run().apply(this);
-                        if (!problems.isEmpty()) {
-                            throw new Failed(problems);
-                        }
-                        if (options.verifyEach()) {
-                            verify(step.name(), step.leaves());
-                        }
-                    }, () -> IrPrinter.print(function));
+                    step(step);
                 }
             }
             if (!options.verifyEach()) {
