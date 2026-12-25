@@ -197,6 +197,9 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.neuron.priority", "0");
         DEFAULTS.put("tornado.neuron.codecache.enable", "true");
         DEFAULTS.put("tornado.neuron.codecache.dir", "/var/neuron-codecache");
+        // TPU backend
+        DEFAULTS.put("tornado.tpu.plugin", "");
+        DEFAULTS.put("tornado.tpu.priority", "0");
         // Native libraries and tools
         DEFAULTS.put("tornado.mlx.metallib", null);
         DEFAULTS.put("tornado.cudnn.deterministic", "false");

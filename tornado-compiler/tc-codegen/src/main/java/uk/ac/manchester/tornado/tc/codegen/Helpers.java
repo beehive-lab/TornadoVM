@@ -1561,12 +1561,12 @@ final class Helpers {
             case CUDA -> CUDA.values();
             case OPENCL -> OPENCL.values();
             case METAL -> METAL.values();
-            case NEURON -> throw new IllegalArgumentException("Neuron kernels have no C helpers");
             case HIP -> {
                 var all = new java.util.HashMap<>(CUDA);
                 all.putAll(HIP);
                 yield all.values();
             }
+            case HLO -> List.of();
         };
     }
 
@@ -1575,8 +1575,8 @@ final class Helpers {
             case CUDA -> CUDA.get(helper);
             case OPENCL -> OPENCL.get(helper);
             case METAL -> METAL.get(helper);
-            case NEURON -> throw new IllegalArgumentException("Neuron kernels have no C helpers");
             case HIP -> HIP.getOrDefault(helper, CUDA.get(helper));
+            case HLO -> null;
         };
         if (text == null) {
             throw new IllegalArgumentException("no " + dialect + " definition for helper " + helper);

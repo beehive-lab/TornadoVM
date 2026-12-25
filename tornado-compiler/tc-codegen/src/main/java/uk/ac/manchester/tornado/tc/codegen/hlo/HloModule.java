@@ -31,12 +31,27 @@ import java.util.stream.Collectors;
 /**
  * An XLA HLO module under construction: a graph of immutable operations on statically shaped
  * tensors. Equal operations are shared, and only what the results need is written. The module is
- * serialised as an {@code HloModuleProto}, which {@code neuronx-cc} and XLA read, or printed as text.
+ * serialised as an {@code HloModuleProto}, which XLA and {@code neuronx-cc} compile, or printed as HLO text.
  */
 final class HloModule {
 
-    /** One operation; {@code attributes} is its text form and {@code write} adds the same to the instruction's message. */
-    record Op(int id, String opcode, HloType type, long[] shape, List<Op> operands, String attributes, Consumer<Proto> write, Combiner combiner) {
+    /**
+     * One operation; {@code attributes} is its text form and {@code write} adds the same to the
+     * instruction's message. A {@code while} has a {@code region} and, as its value, the tuple of its
+     * operands' shapes, which only {@link #element} reads.
+     */
+    record Op(int id, String opcode, HloType type, long[] shape, List<Op> operands, String attributes, Consumer<Proto> write, Combiner combiner, Region region) {
+        // Operations are nodes of a graph: equal means the same node.
+        @Override
+        public boolean equals(Object other) {
+            return this == other;
+        }
+
+        @Override
+        public int hashCode() {
+            return id;
+        }
+
         String shapeText() {
             return type.text() + "[" + Arrays.stream(shape).mapToObj(Long::toString).collect(Collectors.joining(",")) + "]";
         }
@@ -47,8 +62,30 @@ final class HloModule {
         static final String SECOND = "second";
     }
 
+    /**
+     * The computations of a {@code while}: from the {@code variables} (the elements of its state),
+     * {@code results} are the variables of the next iteration, and {@code condition} says whether there
+     * is one. Operations of the enclosing computation the region uses are variables that never change,
+     * found in {@code captured} by the operation they stand for.
+     */
+    record Region(List<Op> variables, List<Op> results, Op condition, Map<Op, Integer> captured) {
+        /** The operations that replace others inside the region, by the state element that holds them. */
+        Map<Op, Integer> elements() {
+            var elements = new IdentityHashMap<>(captured);
+            for (int i = 0; i < variables.size(); i++) {
+                elements.put(variables.get(i), i);
+            }
+            return elements;
+        }
+    }
+
     private final Map<String, Op> shared = new HashMap<>();
+    private final HloTarget target;
     private int next = 1;
+
+    HloModule(HloTarget target) {
+        this.target = target;
+    }
 
     int size() {
         return next;
@@ -56,7 +93,7 @@ final class HloModule {
 
     Op op(String opcode, HloType type, long[] shape, List<Op> operands, String attributes, Consumer<Proto> write, Combiner combiner) {
         var key = opcode + " " + type + Arrays.toString(shape) + operands.stream().map(o -> "%" + o.id()).toList() + attributes + (combiner == null ? "" : combiner.toString());
-        return shared.computeIfAbsent(key, k -> new Op(next++, opcode, type, shape, List.copyOf(operands), attributes, write, combiner));
+        return shared.computeIfAbsent(key, k -> new Op(next++, opcode, type, shape, List.copyOf(operands), attributes, write, combiner, null));
     }
 
     Op op(String opcode, HloType type, long[] shape, Op... operands) {
@@ -96,7 +133,7 @@ final class HloModule {
     }
 
     Op constant(HloType type, double value) {
-        var text = type == HloType.F64 ? Double.toHexString(value) : Float.toHexString((float) value);
+        var text = Double.isNaN(value) ? "nan" : Double.isInfinite(value) ? value > 0 ? "inf" : "-inf" : type == HloType.F64 ? Double.toString(value) : Float.toString((float) value);
         return op("constant", type, new long[0], List.of(), text, p -> {
             var literal = new Proto().message(1, shape(type, new long[0]));
             switch (type) {
@@ -231,7 +268,12 @@ final class HloModule {
     /** The result's dimensions: the batch dimensions, what is left of {@code a}, what is left of {@code b}. */
     Op dot(Op a, Op b, long[] shape, long[] batchA, long[] batchB, long[] contractA, long[] contractB) {
         var text = "lhs_batch_dims=" + set(batchA) + ", rhs_batch_dims=" + set(batchB) + ", lhs_contracting_dims=" + set(contractA) + ", rhs_contracting_dims=" + set(contractB);
-        return op("dot", a.type(), shape, List.of(a, b), text, p -> p.message(30, new Proto().packed(1, contractA).packed(2, contractB).packed(3, batchA).packed(4, batchB)), null);
+        var numbers = new Proto().packed(1, contractA).packed(2, contractB).packed(3, batchA).packed(4, batchB);
+        if (!target.isComplete()) {
+            return op("dot", a.type(), shape, List.of(a, b), text, p -> p.message(30, numbers), null);
+        }
+        // By default a TPU multiplies f32 matrices in one pass of its bf16 multipliers.
+        return op("dot", a.type(), shape, List.of(a, b), text + ", operand_precision={highest,highest}", p -> p.message(30, numbers).message(51, new Proto().packed(1, 2, 2)), null);
     }
 
     /** {@code array[indices[i...]]} for a flat array; the result has the shape of {@code indices}. */
@@ -250,8 +292,67 @@ final class HloModule {
                 p -> p.message(48, new Proto().packed(2, 0).packed(3, 0).varint(4, rank)), new Combiner(combiner, array.type()));
     }
 
+    Op concatenate(int dimension, List<Op> parts) {
+        var shape = parts.get(0).shape().clone();
+        shape[dimension] = parts.stream().mapToLong(p -> p.shape()[dimension]).sum();
+        return op("concatenate", parts.get(0).type(), shape, parts, "dimensions={" + dimension + "}", p -> p.packed(14, dimension), null);
+    }
+
     Op concatenate(Op a, Op b) {
         return op("concatenate", a.type(), new long[] { a.shape()[0] + b.shape()[0] }, List.of(a, b), "dimensions={0}", p -> p.packed(14, 0), null);
+    }
+
+    // ---------------------------------------------------------------- loops
+
+    /** An element of a loop's state inside its region, to be given to {@link #loop}. */
+    Op variable(HloType type, long[] shape) {
+        return new Op(next++, "variable", type, shape, List.of(), "", p -> {
+        }, null, null);
+    }
+
+    /** The final values of {@code variables}, which start as {@code initial}. */
+    List<Op> loop(List<Op> variables, List<Op> initial, List<Op> results, Op condition) {
+        var inside = new IdentityHashMap<Op, Boolean>();
+        variables.forEach(v -> inside.put(v, true));
+        var roots = new ArrayList<>(results);
+        roots.add(condition);
+        for (var op : needed(roots)) {
+            // Operands come first, so theirs are known.
+            inside.putIfAbsent(op, op.operands().stream().anyMatch(inside::get));
+        }
+        var captured = new IdentityHashMap<Op, Integer>();
+        var operands = new ArrayList<>(initial);
+        var visited = new IdentityHashMap<Op, Boolean>();
+        var work = new java.util.ArrayDeque<>(roots);
+        while (!work.isEmpty()) {
+            var op = work.pop();
+            if (visited.put(op, true) != null) {
+                continue;
+            }
+            if (inside.get(op)) {
+                work.addAll(op.operands());
+            } else if (!isCheap(op)) {
+                captured.put(op, operands.size());
+                operands.add(op);
+            }
+        }
+        var loop = new Op(next++, "while", HloType.PRED, new long[0], List.copyOf(operands), "", p -> {
+        }, null, new Region(List.copyOf(variables), List.copyOf(results), condition, captured));
+        var values = new ArrayList<Op>();
+        for (int i = 0; i < variables.size(); i++) {
+            values.add(element(loop, i));
+        }
+        return values;
+    }
+
+    /** Computed again inside a loop rather than carried through it. */
+    private static boolean isCheap(Op op) {
+        return op.opcode().equals("constant") || op.opcode().equals("iota") || op.opcode().equals("broadcast") && isCheap(op.operands().get(0));
+    }
+
+    private Op element(Op tuple, int index) {
+        var element = tuple.operands().get(index);
+        return op("get-tuple-element", element.type(), element.shape(), List.of(tuple), "index=" + index, p -> p.varint(13, index), null);
     }
 
     // ---------------------------------------------------------------- output
@@ -265,12 +366,27 @@ final class HloModule {
         return new Proto().varint(2, type.number).packed(3, shape).message(5, new Proto().packed(1, layout)).packed(6, new long[shape.length]);
     }
 
+    private static Proto shape(List<Op> elements) {
+        var tuple = new Proto().varint(2, 13);
+        elements.forEach(e -> tuple.message(4, shape(e.type(), e.shape())));
+        return tuple;
+    }
+
+    private static String shapeText(List<Op> elements) {
+        return "(" + elements.stream().map(Op::shapeText).collect(Collectors.joining(", ")) + ")";
+    }
+
     /** A module with its parameters numbered in the order of {@code parameters}. */
     record Output(byte[] proto, String text) {
     }
 
-    /** The operations {@code results} need, operands first. */
+    /** The operations {@code results} need, operands first; those inside a loop are not followed. */
     static List<Op> needed(List<Op> results) {
+        return needed(results, Map.of());
+    }
+
+    /** As above, stopping at the operations {@code given} holds. */
+    private static List<Op> needed(List<Op> results, Map<Op, Integer> given) {
         var order = new ArrayList<Op>();
         var state = new IdentityHashMap<Op, Boolean>();
         var work = new java.util.ArrayDeque<Op>();
@@ -278,7 +394,9 @@ final class HloModule {
             work.push(root);
             while (!work.isEmpty()) {
                 var op = work.peek();
-                if (!state.containsKey(op)) {
+                if (given.containsKey(op)) {
+                    work.pop();
+                } else if (!state.containsKey(op)) {
                     state.put(op, false);
                     op.operands().forEach(o -> {
                         if (!state.containsKey(o)) {
@@ -298,73 +416,179 @@ final class HloModule {
 
     /** The module computing the tuple of {@code results} from {@code parameters}. */
     Output write(String name, List<Op> parameters, List<Op> results) {
-        var body = new ArrayList<>(needed(results));
-        body.removeAll(parameters);
-        body.addAll(0, parameters);
-        var combiners = new java.util.LinkedHashMap<Combiner, Integer>();
-        body.stream().filter(o -> o.combiner() != null).forEach(o -> combiners.computeIfAbsent(o.combiner(), c -> combiners.size() + 2));
-        int entry = 1;
-        int id = next + 1;
-        var module = new Proto().string(1, name).string(2, "main");
-        var text = new StringBuilder("HloModule ").append(name).append("\n\n");
+        return new Writer().module(name, parameters, results);
+    }
 
-        for (var c : combiners.entrySet()) {
-            var kind = c.getKey();
-            int first = id;
-            id += 3;
-            var scalar = new long[0];
-            var computation = new Proto().string(1, "combine." + c.getValue());
-            for (int i = 0; i < 2; i++) {
-                computation.message(2, new Proto().string(1, "p" + i + "." + (first + i)).string(2, "parameter").message(3, shape(kind.type(), scalar)).varint(9, i).varint(35, first + i));
+    /** Writes computations, those another one calls before it, with every instruction numbered. */
+    private static final class Writer {
+        private final Proto module = new Proto();
+        private final StringBuilder text = new StringBuilder();
+        private final Map<Combiner, Integer> combiners = new HashMap<>();
+        private int computations;
+        private int instructions;
+
+        /** A computation being written: its instructions, and the number each operation has in it. */
+        private final class Computation {
+            final Proto proto = new Proto();
+            final StringBuilder lines = new StringBuilder();
+            final Map<Op, String> names = new IdentityHashMap<>();
+            final Map<Op, Integer> ids = new IdentityHashMap<>();
+            int root;
+
+            /** Adds an instruction; {@code operands} and {@code attributes} are its text, {@code rest} its message after opcode and shape. */
+            String add(String opcode, String shapeText, Proto shape, String operands, String attributes, boolean isRoot, Consumer<Proto> rest) {
+                int id = ++instructions;
+                var name = opcode + "." + id;
+                var message = new Proto().string(1, name).string(2, opcode).message(3, shape).varint(35, id);
+                rest.accept(message);
+                proto.message(2, message);
+                lines.append(isRoot ? "  ROOT %" : "  %").append(name).append(" = ").append(shapeText).append(' ').append(opcode).append('(').append(operands).append(')')
+                        .append(attributes.isEmpty() ? "" : ", " + attributes).append('\n');
+                root = id;
+                return name;
             }
+
+            void name(Op op, String name) {
+                names.put(op, "%" + name);
+                ids.put(op, instructions);
+            }
+
+            void add(Op op, boolean isRoot) {
+                var attributes = new ArrayList<String>();
+                boolean constant = op.opcode().equals("constant");
+                if (!constant && !op.attributes().isEmpty()) {
+                    attributes.add(op.attributes());
+                }
+                long[] called = {};
+                if (op.combiner() != null) {
+                    called = new long[] { combiner(op.combiner()) };
+                    attributes.add("to_apply=%computation." + called[0]);
+                } else if (op.region() != null) {
+                    var region = op.region();
+                    // The body, then the condition.
+                    called = new long[] { region(op, true), region(op, false) };
+                    attributes.add("condition=%computation." + called[1] + ", body=%computation." + called[0]);
+                }
+                var calls = called;
+                name(op, add(op.opcode(), op.region() == null ? op.shapeText() : shapeText(op.operands()), op.region() == null ? shape(op.type(), op.shape()) : shape(op.operands()),
+                        constant ? op.attributes() : operands(op.region() == null ? op.operands() : List.of(op)), String.join(", ", attributes), isRoot, p -> {
+                            p.packed(36, op.region() == null ? numbers(op.operands()) : numbers(List.of(op)));
+                            op.write().accept(p);
+                            p.packed(38, calls);
+                        }));
+            }
+
+            void addTuple(List<Op> elements) {
+                add("tuple", shapeText(elements), shape(elements), operands(elements), "", true, p -> p.packed(36, numbers(elements)));
+            }
+
+            String operands(List<Op> operands) {
+                return operands.stream().map(names::get).collect(Collectors.joining(", "));
+            }
+
+            long[] numbers(List<Op> operands) {
+                return operands.stream().mapToLong(ids::get).toArray();
+            }
+
+            /** Every operation {@code results} need that is not {@code given} already. */
+            void addAll(List<Op> results, Map<Op, Integer> given, Op scalarRoot) {
+                for (var op : needed(results, given)) {
+                    if (names.containsKey(op)) {
+                        continue;
+                    }
+                    if (op.region() != null) {
+                        // The operand of a while is one tuple.
+                        name(op, add("tuple", shapeText(op.operands()), shape(op.operands()), operands(op.operands()), "", false, p -> p.packed(36, numbers(op.operands()))));
+                    }
+                    add(op, op == scalarRoot);
+                }
+            }
+
+            int finish(boolean entry, Proto signature) {
+                int id = ++computations;
+                proto.string(1, "computation." + id).message(4, signature).varint(5, id).varint(6, root);
+                module.message(3, proto);
+                text.append(entry ? "ENTRY " : "").append("%computation.").append(id).append(" {\n").append(lines).append("}\n\n");
+                return id;
+            }
+        }
+
+        private long combiner(Combiner kind) {
+            var known = combiners.get(kind);
+            if (known != null) {
+                return known;
+            }
+            var c = new Computation();
+            var scalar = shape(kind.type(), new long[0]);
+            var scalarText = kind.type().text() + "[]";
+            var names = new String[2];
+            var ids = new long[2];
             boolean second = kind.opcode().equals(Combiner.SECOND);
-            if (!second) {
-                computation.message(2, new Proto().string(1, "r." + (first + 2)).string(2, kind.opcode()).message(3, shape(kind.type(), scalar)).varint(35, first + 2).packed(36, first, first + 1));
+            for (int i = 0; i < 2; i++) {
+                int number = i;
+                names[i] = "%" + c.add("parameter", scalarText, scalar, Integer.toString(i), "", second && i == 1, p -> p.varint(9, number));
+                ids[i] = instructions;
             }
-            computation.message(4, new Proto().message(1, shape(kind.type(), scalar)).message(1, shape(kind.type(), scalar)).message(2, shape(kind.type(), scalar)).string(3, "p0").string(3, "p1"));
-            computation.varint(5, c.getValue()).varint(6, second ? first + 1 : first + 2);
-            module.message(3, computation);
-            text.append("%combine.").append(c.getValue()).append(" = ").append(kind.opcode()).append(' ').append(kind.type().text()).append('\n');
+            if (!second) {
+                c.add(kind.opcode(), scalarText, scalar, names[0] + ", " + names[1], "", true, p -> p.packed(36, ids));
+            }
+            int id = c.finish(false, new Proto().message(1, scalar).message(1, scalar).message(2, scalar).string(3, "p0").string(3, "p1"));
+            combiners.put(kind, id);
+            return id;
         }
 
-        text.append("\nENTRY %main {\n");
-        var main = new Proto().string(1, "main");
-        for (var op : body) {
-            int number = parameters.indexOf(op);
-            var message = new Proto().string(1, op.opcode() + "." + op.id()).string(2, op.opcode()).message(3, shape(op.type(), op.shape())).varint(35, op.id())
-                    .packed(36, op.operands().stream().mapToLong(Op::id).toArray());
-            if (number >= 0) {
-                message.varint(9, number);
+        /** The body of a loop, from its state to the next one, or its condition. */
+        private long region(Op loop, boolean body) {
+            var region = loop.region();
+            var state = loop.operands();
+            var c = new Computation();
+            c.add("parameter", shapeText(state), shape(state), "0", "", false, p -> p.varint(9, 0));
+            int parameter = instructions;
+            var given = region.elements();
+            var roots = body ? new ArrayList<>(region.results()) : List.of(region.condition());
+            // The elements in their order, for output that does not depend on hashing.
+            var elements = new Op[state.size()];
+            given.forEach((op, i) -> elements[i] = op);
+            for (int i = 0; i < elements.length; i++) {
+                int index = i;
+                var op = elements[i];
+                c.name(op, c.add("get-tuple-element", op.shapeText(), shape(op.type(), op.shape()), "%parameter." + parameter, "index=" + i, !body && op == region.condition(),
+                        p -> p.varint(13, index).packed(36, parameter)));
+                if (!body && op == region.condition()) {
+                    // The root of a computation need not be its last instruction, but nothing follows it here.
+                    break;
+                }
             }
-            op.write().accept(message);
-            if (op.combiner() != null) {
-                message.packed(38, combiners.get(op.combiner()));
+            if (body || !given.containsKey(region.condition())) {
+                c.addAll(roots, given, body ? null : region.condition());
             }
-            main.message(2, message);
-            var operands = op.operands().stream().map(o -> "%" + o.opcode() + "." + o.id()).collect(Collectors.joining(", "));
-            boolean leaf = op.opcode().equals("constant");
-            text.append("  %").append(op.opcode()).append('.').append(op.id()).append(" = ").append(op.shapeText()).append(' ').append(op.opcode()).append('(')
-                    .append(number >= 0 ? Integer.toString(number) : leaf ? op.attributes() : operands).append(')');
-            if (number < 0 && !leaf && !op.attributes().isEmpty()) {
-                text.append(", ").append(op.attributes());
+            if (body) {
+                var next = new ArrayList<>(region.results());
+                for (int i = next.size(); i < elements.length; i++) {
+                    next.add(elements[i]);
+                }
+                c.addTuple(next);
             }
-            if (op.combiner() != null) {
-                text.append(", to_apply=%combine.").append(combiners.get(op.combiner()));
-            }
-            text.append('\n');
+            return c.finish(false, new Proto().message(1, shape(state)).message(2, body ? shape(state) : shape(HloType.PRED, new long[0])).string(3, "state"));
         }
-        var tuple = new Proto().varint(2, 13);
-        results.forEach(r -> tuple.message(4, shape(r.type(), r.shape())));
-        main.message(2, new Proto().string(1, "tuple." + id).string(2, "tuple").message(3, tuple).varint(35, id).packed(36, results.stream().mapToLong(Op::id).toArray()));
-        text.append("  ROOT %tuple.").append(id).append(" = tuple(").append(results.stream().map(o -> "%" + o.opcode() + "." + o.id()).collect(Collectors.joining(", "))).append(")\n}\n");
-        var signature = new Proto();
-        parameters.forEach(p -> signature.message(1, shape(p.type(), p.shape())));
-        signature.message(2, tuple);
-        for (int i = 0; i < parameters.size(); i++) {
-            signature.string(3, "p" + i);
+
+        Output module(String name, List<Op> parameters, List<Op> results) {
+            var main = new Computation();
+            var given = new IdentityHashMap<Op, Integer>();
+            var signature = new Proto();
+            for (int i = 0; i < parameters.size(); i++) {
+                int number = i;
+                var op = parameters.get(i);
+                main.name(op, main.add("parameter", op.shapeText(), shape(op.type(), op.shape()), Integer.toString(i), "", false, p -> p.varint(9, number)));
+                given.put(op, i);
+                signature.message(1, shape(op.type(), op.shape())).string(3, "p" + i);
+            }
+            main.addAll(results, given, null);
+            main.addTuple(results);
+            signature.message(2, shape(results));
+            int entry = main.finish(true, signature);
+            module.string(1, name).string(2, "computation." + entry).message(4, signature).varint(5, 1).varint(6, entry);
+            return new Output(module.bytes(), "HloModule " + name + "\n\n" + text);
         }
-        main.message(4, signature).varint(5, entry).varint(6, id);
-        module.message(3, main).message(4, signature).varint(5, 1).varint(6, entry);
-        return new Output(module.bytes(), text.toString());
     }
 }

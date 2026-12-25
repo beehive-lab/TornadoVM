@@ -105,7 +105,7 @@ Runtime and device selection
      - Index of the default device within the default backend.
    * - ``-Dtornado.enabled.backends``
      - *empty*
-     - Comma-separated backends to load (``opencl``, ``cuda``, ``metal``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
+     - Comma-separated backends to load (``opencl``, ``cuda``, ``hip``, ``metal``, ``neuron``, ``tpu``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
    * - ``-Dtornado.device.memory``
      - 4GB
      - Maximum device memory TornadoVM allocates per device, e.g. ``512MB``, ``8GB``.
@@ -440,6 +440,23 @@ Neuron backend
    * - ``-Dtornado.neuron.codecache.dir``
      - ``/var/neuron-codecache``
      - Directory, under ``$TORNADOVM_HOME``, of the Neuron executable cache.
+
+TPU backend
+~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.tpu.plugin``
+     - *empty*
+     - Path of the PJRT plugin that drives the device, such as ``libtpu.so``. Empty takes the ``TPU_LIBRARY_PATH`` environment variable, and without that ``libtpu.so`` from the system's library path.
+   * - ``-Dtornado.tpu.priority``
+     - ``0``
+     - Priority of the TPU backend when choosing the default backend; the highest priority comes first.
 
 TornadoVM compiler (TC)
 ~~~~~~~~~~~~~~~~~~~~~~~

@@ -81,7 +81,7 @@ final class BackendChecks {
             case OPENCL -> ".cl";
             case METAL -> ".metal";
             case HIP -> ".hip";
-            case NEURON -> throw new AssertionError("Neuron runs no kernel source");
+            case HLO -> ".tcir";
         };
         var file = Files.createTempFile("tornado-selftest-" + name + "-", extension);
         file.toFile().deleteOnExit();

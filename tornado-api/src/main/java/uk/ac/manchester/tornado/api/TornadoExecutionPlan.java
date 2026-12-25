@@ -80,7 +80,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
 
     /** The backends whose kernels are built by a compiler that takes flags. */
     private static final TornadoVMBackendType[] COMPILED_BACKENDS = { TornadoVMBackendType.OPENCL, TornadoVMBackendType.CUDA, TornadoVMBackendType.METAL, TornadoVMBackendType.HIP, //
-            TornadoVMBackendType.NEURON };
+            TornadoVMBackendType.NEURON, TornadoVMBackendType.TPU };
 
     /**
      * The TornadoVM executor is a list of chain of actions to be performed.

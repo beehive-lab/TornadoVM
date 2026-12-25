@@ -22,7 +22,7 @@ package uk.ac.manchester.tornado.tc.ir.target;
  * built from the driver's device queries (TC never queries devices itself). See
  * {@code backend-contracts.md} section 1.
  *
- * @param dialect             source language the emitter produces
+ * @param dialect             language the emitter produces
  * @param computeCapability   CUDA compute capability as major*10+minor (89 for sm_89), 0 elsewhere
  * @param fp64                double precision supported
  * @param fp16                half precision supported
@@ -41,8 +41,8 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
 
     public enum Dialect {
         CUDA, OPENCL, METAL, HIP,
-        /** AWS Trainium and Inferentia: kernels become XLA HLO tensor programs, not source code. */
-        NEURON
+        /** XLA HLO, for tensor accelerators: emitted from the IR at launch, once the grid is known. */
+        HLO
     }
 
     public TargetCaps {
@@ -80,7 +80,12 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
      * A NeuronCore of AWS Trainium: no double precision. Work-items become tensor dimensions, so the
      * work-group size and local memory have no hardware limit, and a warp is any 32 work-items.
      */
-    public static final TargetCaps NEURON_CORE = new TargetCaps(Dialect.NEURON, 0, false, true, Integer.MAX_VALUE, Integer.MAX_VALUE, 32, false, 0);
+    public static final TargetCaps NEURON_CORE = new TargetCaps(Dialect.HLO, 0, false, true, Integer.MAX_VALUE, Integer.MAX_VALUE, 32, false, 0);
+
+    /**
+     * A Google TPU through XLA: like a NeuronCore, with (emulated) double precision.
+     */
+    public static final TargetCaps TPU = new TargetCaps(Dialect.HLO, 0, true, true, 1024, Integer.MAX_VALUE, 32, false, 0);
 
     /**
      * A HIP device as its driver describes it. HIP has no compute capability in the CUDA sense (it

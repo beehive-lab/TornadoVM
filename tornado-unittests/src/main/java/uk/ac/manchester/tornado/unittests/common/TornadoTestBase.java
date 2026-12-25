@@ -82,6 +82,7 @@ public abstract class TornadoTestBase {
                 case CUDA -> throw new TornadoVMCUDANotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the CUDA backend");
                 case HIP -> throw new TornadoVMHIPNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the HIP backend");
                 case NEURON -> throw new TornadoVMNeuronNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the Neuron backend");
+                case TPU -> throw new TornadoVMTPUNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the TPU backend");
                 default -> throw new IllegalStateException("Unexpected value for backend: " + backend);
             }
         }

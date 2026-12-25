@@ -716,7 +716,7 @@ public final class TcHook {
             // Tensor cores the device (or its NVRTC) lacks: what KernelContext.mma* document.
             return new TornadoDeviceMMANotSupported(text);
         }
-        if (d.code().equals("TC-E4016") && target != null && (target.dialect() == TargetCaps.Dialect.HIP || target.dialect() == TargetCaps.Dialect.NEURON)) {
+        if (d.code().equals("TC-E4016") && target != null && (target.dialect() == TargetCaps.Dialect.HIP || target.dialect() == TargetCaps.Dialect.HLO)) {
             // KernelContext.launch on a HIP or Neuron device: its kernels cannot launch kernels. Other targets keep the bailout.
             return new TornadoDeviceDynamicParallelismNotSupported(text);
         }

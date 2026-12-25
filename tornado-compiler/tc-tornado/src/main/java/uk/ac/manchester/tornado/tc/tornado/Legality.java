@@ -92,7 +92,7 @@ public final class Legality {
                         : "FP8 tensor-core MMA needs PTX ISA 8.4 (NVRTC 12.4 or newer); NVRTC is " + target.nvrtcVersion() / 1000 + "." + target.nvrtcVersion() % 1000));
             }
         }
-        if (target.dialect() == TargetCaps.Dialect.NEURON) {
+        if (target.dialect() == TargetCaps.Dialect.HLO) {
             insts(function).filter(i -> intrinsic(i, "tornado.mma.") || intrinsic(i, "tornado.simdgroup_matrix.")).findFirst().ifPresent(i -> problems.add(at(function, i, "TC-E4017",
                     "tensor-core MMA and simdgroup matrices (Matrix8x8Float) are operations of particular GPUs; use KernelContext's matrix fragments (fragmentLoadA, fragmentMultiplyAccumulate), or loops")));
         }
@@ -107,8 +107,8 @@ public final class Legality {
             localWait(function, target.maxWorkGroupSize(), target.warpSize()).ifPresent(i -> problems.add(at(function, i, "TC-E4019",
                     "this loop waits for a local-memory value that only threads of the waiting thread's 64-lane wavefront write; the wavefront runs its two 32-lane warps in lockstep, so the wait can hang before the write runs")));
         }
-        // A tensor accelerator unrolls such loops itself, and selects among the lanes otherwise.
-        insts(function).filter(i -> target.dialect() != TargetCaps.Dialect.NEURON).filter(i -> intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at")).findFirst()
+        // HLO selects the lane; the other targets have no such operation.
+        insts(function).filter(i -> target.dialect() != TargetCaps.Dialect.HLO && (intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at"))).findFirst()
                 .ifPresent(i -> problems.add(at(function, i, "TC-E1010", "vector lanes can only be accessed at a constant index (a loop over lanes must have a constant trip count to unroll)")));
         // The OpenCL and Metal spellings cast the tile to a local pointer: any other array would only fail there,
         // in the device compiler, so refuse it on every target.

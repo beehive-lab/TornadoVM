@@ -70,7 +70,7 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
             case OPENCL -> new OpenClDialect();
             case METAL -> new MetalDialect();
             case HIP -> new HipDialect();
-            case NEURON -> throw new IllegalArgumentException("Neuron kernels are HLO modules, not C");
+            case HLO -> throw new IllegalArgumentException("HLO is emitted by HloEmitter, not as C");
         };
     }
 

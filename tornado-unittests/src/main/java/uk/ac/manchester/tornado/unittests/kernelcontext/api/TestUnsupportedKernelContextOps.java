@@ -251,6 +251,7 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);
@@ -266,6 +267,7 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);
@@ -281,6 +283,7 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);

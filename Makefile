@@ -1,6 +1,6 @@
 all: build
 
-# Variable passed for the build process. List of backend/s to use { opencl, cuda, metal, hip, neuron }. The default one is `opencl`.
+# Variable passed for the build process. List of backend/s to use { opencl, cuda, metal, hip, neuron, tpu }. The default one is `opencl`.
 # make BACKEND=<comma_separated_backend_list>
 BACKEND ?= opencl
 
@@ -10,7 +10,7 @@ BACKEND ?= opencl
 COMMA := ,
 EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
-SUPPORTED_BACKENDS := opencl cuda metal hip neuron
+SUPPORTED_BACKENDS := opencl cuda metal hip neuron tpu
 BACKEND_LIST := $(strip $(subst $(COMMA),$(SPACE),$(BACKEND)))
 UNSUPPORTED_BACKENDS := $(filter-out $(SUPPORTED_BACKENDS),$(BACKEND_LIST))
 
@@ -77,6 +77,9 @@ hip:
 neuron:
 	bin/compile --jdk $(JDK_PROFILE) --backend neuron
 
+tpu:
+	bin/compile --jdk $(JDK_PROFILE) --backend tpu
+
 sdk:
 	bin/compile --jdk $(JDK_PROFILE) --sdk --backend $(BACKEND)
 
@@ -102,7 +105,7 @@ test-nogpu:
 test-reflection: test-nogpu
 
 clean:
-	./mvnw -Popencl-backend,cuda-backend,metal-backend,hip-backend,neuron-backend clean
+	./mvnw -Popencl-backend,cuda-backend,metal-backend,hip-backend,neuron-backend,tpu-backend clean
 
 example:
 	tornado --printKernel --debug -m tornado.examples/uk.ac.manchester.tornado.examples.VectorAddInt --params="8192"

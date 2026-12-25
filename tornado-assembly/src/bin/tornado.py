@@ -57,12 +57,14 @@ __MISC_DIR__ = "/share/java/tornado-misc"
 __MISC_MODULES_PATTERN__ = re.compile(r"(?<![\w.-])(tornado\.unittests|tornado\.examples|org\.junit\.platform\.console)(?=[/,\s\"']|$)")
 __HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
 __NEURON_EXPORTS__ = "/etc/exportLists/neuron-exports"
+__TPU_EXPORTS__ = "/etc/exportLists/tpu-exports"
 __TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
 __METAL_MODULE__ = "tornado.drivers.metal"
 __CUDA_MODULE__ = "tornado.drivers.cuda"
 __HIP_MODULE__ = "tornado.drivers.hip"
 __NEURON_MODULE__ = "tornado.drivers.neuron"
+__TPU_MODULE__ = "tornado.drivers.tpu"
 __ENABLE_NATIVE_ACCESS__ = "--enable-native-access="
 __FFM_MODULE__ = "tornado.runtime"
 __CUBLAS_MODULE__ = "tornado.cublas"
@@ -1268,6 +1270,7 @@ class TornadoVMRunnerTool():
         cuda = self.sdk + __CUDA_EXPORTS__
         hip = self.sdk + __HIP_EXPORTS__
         neuron = self.sdk + __NEURON_EXPORTS__
+        tpu = self.sdk + __TPU_EXPORTS__
 
         javaFlags = javaFlags + " @" + common + " "
         # The backends and the library-task providers reach their native libraries through
@@ -1291,6 +1294,9 @@ class TornadoVMRunnerTool():
         if ("neuron-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + neuron + " "
             tornadoAddModules = tornadoAddModules + "," + __NEURON_MODULE__
+        if ("tpu-backend" in self.listOfBackends):
+            javaFlags = javaFlags + "@" + tpu + " "
+            tornadoAddModules = tornadoAddModules + "," + __TPU_MODULE__
 
         javaFlags = javaFlags + tornadoAddModules + " "
 
@@ -1463,7 +1469,7 @@ def parseArguments():
     parser.add_argument('--threadInfo', action="store_true", dest="threadInfo", default=False,
                         help="Print thread deploy information per task on the accelerator")
     parser.add_argument('--printKernel', '-pk', action="store_true", dest="printKernel", default=False,
-                        help="Print generated kernel (OpenCL, CUDA, HIP, Metal or Neuron)")
+                        help="Print generated kernel (OpenCL, CUDA, HIP, Metal or HLO)")
     parser.add_argument('--printBytecodes', '-pbc', action="store_true", dest="printBytecodes", default=False,
                         help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
     parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],

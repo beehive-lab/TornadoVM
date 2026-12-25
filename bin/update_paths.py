@@ -150,6 +150,8 @@ def update_tornado_paths():
         backend_info = "HIP"
     elif '-neuron' in selected_sdk.lower():
         backend_info = "Neuron"
+    elif '-tpu' in selected_sdk.lower():
+        backend_info = "TPU"
 
     log_messages.append(
         "###########################################################################"

@@ -194,7 +194,6 @@ final class GroupOperations {
         if (!(target instanceof Pointer pointer)) {
             throw new UnsupportedException("an atomic operation on one of several arrays");
         }
-        emitter.sequential();
         if (mask.isNone()) {
             return null;
         }
@@ -204,9 +203,19 @@ final class GroupOperations {
         long length = emitter.lengthOf(root);
         boolean compareAndSet = operation.equals("cas");
         if (!used && !compareAndSet) {
-            var axes = List.copyOf(new TreeSet<>(HloEmitter.union(HloEmitter.union(index.axes, values.get(0).axes), emitter.workItemAxes().stream().sorted().toList())));
-            emitter.scatter(root, index, values.get(0), active, axes, combiner(operation));
+            // Every work-item takes part, also when all of them update the same element with the same value.
+            var axes = new TreeSet<>(HloEmitter.union(index.axes, values.get(0).axes));
+            axes.addAll(emitter.workItemAxes());
+            axes.addAll(emitter.reordered(root, combiner(operation)));
+            if (active != null) {
+                axes.addAll(active.axes);
+            }
+            emitter.scatter(root, index, values.get(0), active, List.copyOf(axes), combiner(operation));
             return null;
+        }
+        emitter.sequential();
+        if (index.type != HloType.S32) {
+            throw new UnsupportedException("the previous value of an atomic operation on an array of " + length + " elements");
         }
         if (operation.equals("add") && active == null && index.isConstant() && values.get(0).isConstant()) {
             // A counter: every work-item adds the same to one element.

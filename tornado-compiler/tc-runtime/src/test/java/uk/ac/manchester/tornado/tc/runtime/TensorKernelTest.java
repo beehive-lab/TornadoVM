@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
@@ -37,7 +39,7 @@ import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact;
 
-/** Kernels as tensor programs: the shape of the HLO module for a launch grid, and what is refused. */
+/** Kernels as tensor programs: the shape of the HLO module for a launch grid, and what is refused, for each target. */
 public class TensorKernelTest {
 
     public static final class Kernels {
@@ -176,8 +178,8 @@ public class TensorKernelTest {
         }
     }
 
-    private static TcCompiler.TensorKernel compile(String method, Fact... facts) {
-        return TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(TensorKernelTest.class.getClassLoader()), Kernels.class.getName(), method, null, TargetCaps.NEURON_CORE,
+    private static TcCompiler.TensorKernel compile(TargetCaps target, String method, Fact... facts) {
+        return TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(TensorKernelTest.class.getClassLoader()), Kernels.class.getName(), method, null, target,
                 TcOptions.DEFAULTS, List.of(facts), Map.of(), Map.of());
     }
 
@@ -186,13 +188,18 @@ public class TensorKernelTest {
         return kernel.tensorProgram(global, local, null);
     }
 
+    static List<TargetCaps> targets() {
+        return List.of(TargetCaps.NEURON_CORE, TargetCaps.TPU);
+    }
+
     private static Fact length(int length) {
         return new Fact.Length(length);
     }
 
-    @Test
-    public void arraysBecomeTensors() {
-        var kernel = compile("add", new Fact.Unknown(), length(1000), length(1000), length(1000), new Fact.Scalar(1000));
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void arraysBecomeTensors(TargetCaps target) {
+        var kernel = compile(target, "add", new Fact.Unknown(), length(1000), length(1000), length(1000), new Fact.Scalar(1000));
         var program = program(kernel, new long[] { 1024 }, new long[] { 64 });
         var output = program.outputs().get(0);
         assertEquals(1, program.outputs().size());
@@ -205,29 +212,33 @@ public class TensorKernelTest {
     }
 
     /** The work-items beyond the data are left out instead of being masked. */
-    @Test
-    public void aBoundsCheckNarrowsTheStore() {
-        var program = program(compile("add", new Fact.Unknown(), length(1000), length(1000), length(1000), new Fact.Scalar(1000)), new long[] { 1024 }, new long[] { 64 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aBoundsCheckNarrowsTheStore(TargetCaps target) {
+        var program = program(compile(target, "add", new Fact.Unknown(), length(1000), length(1000), length(1000), new Fact.Scalar(1000)), new long[] { 1024 }, new long[] { 64 });
         assertFalse(program.text().contains("select("), program.text());
         assertFalse(program.text().contains("compare("), program.text());
     }
 
-    @Test
-    public void anUpdatedArrayIsBothInputAndOutput() {
-        var program = program(compile("increment", new Fact.Unknown(), length(300), new Fact.Scalar(300)), new long[] { 320 }, new long[] { 32 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void anUpdatedArrayIsBothInputAndOutput(TargetCaps target) {
+        var program = program(compile(target, "increment", new Fact.Unknown(), length(300), new Fact.Scalar(300)), new long[] { 320 }, new long[] { 32 });
         assertEquals(List.of(1), program.inputs().stream().map(HloKernel.Argument::parameter).toList());
         assertEquals(List.of(1), program.outputs().stream().map(HloKernel.Argument::parameter).toList());
     }
 
-    @Test
-    public void aReductionLoopOverAProductIsADotProduct() {
-        var program = program(compile("multiply", new Fact.Unknown(), length(4096), length(4096), length(4096), new Fact.Scalar(64)), new long[] { 64, 64 }, new long[] { 8, 8 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aReductionLoopOverAProductIsADotProduct(TargetCaps target) {
+        var program = program(compile(target, "multiply", new Fact.Unknown(), length(4096), length(4096), length(4096), new Fact.Scalar(64)), new long[] { 64, 64 }, new long[] { 8, 8 });
         assertTrue(program.text().contains(" dot("), program.text());
     }
 
-    @Test
-    public void eachGridHasItsOwnProgram() {
-        var kernel = compile("groupSum", new Fact.Unknown(), length(512), length(8), new Fact.Scalar(64));
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void eachGridHasItsOwnProgram(TargetCaps target) {
+        var kernel = compile(target, "groupSum", new Fact.Unknown(), length(512), length(8), new Fact.Scalar(64));
         var whole = program(kernel, new long[] { 512 }, new long[] { 64 });
         var half = program(kernel, new long[] { 256 }, new long[] { 64 });
         assertFalse(whole.text().equals(half.text()));
@@ -235,75 +246,95 @@ public class TensorKernelTest {
     }
 
     /** An int read from a byte array is its four bytes, not one of them converted. */
-    @Test
-    public void aWordOfAByteArrayIsMadeOfItsBytes() {
-        var program = program(compile("words", new Fact.Unknown(), length(256), length(64), new Fact.Scalar(64)), new long[] { 64 }, new long[] { 64 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aWordOfAByteArrayIsMadeOfItsBytes(TargetCaps target) {
+        var program = program(compile(target, "words", new Fact.Unknown(), length(256), length(64), new Fact.Scalar(64)), new long[] { 64 }, new long[] { 64 });
         assertTrue(program.text().contains("shift-left"), program.text());
         assertEquals(256, program.outputs().get(0).bytes());
     }
 
-    @Test
-    public void atomicsUpdateLocalArrays() {
-        var program = program(compile("localHistogram", new Fact.Unknown(), length(1024), length(16), new Fact.Scalar(16)), new long[] { 1024 }, new long[] { 64 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void atomicsUpdateLocalArrays(TargetCaps target) {
+        var program = program(compile(target, "localHistogram", new Fact.Unknown(), length(1024), length(16), new Fact.Scalar(16)), new long[] { 1024 }, new long[] { 64 });
         assertEquals(64, program.outputs().get(0).bytes());
     }
 
     @Test
     public void aLoopWhoseLengthIsDataIsRefused() {
-        var kernel = compile("firstLarge", new Fact.Unknown(), length(1024), length(16), length(1));
+        var kernel = compile(TargetCaps.NEURON_CORE, "firstLarge", new Fact.Unknown(), length(1024), length(16), length(1));
         assertTrue(kernel.succeeded(), () -> kernel.diagnostics().toString());
         var refused = assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
         assertTrue(refused.getMessage().contains("trip count"), refused.getMessage());
     }
 
     /** The rows end where the data says, but no row reads past the array. */
-    @Test
-    public void aLoopThatReadsAnArrayIsBoundedByItsLength() {
-        var program = program(compile("raggedSums", new Fact.Unknown(), length(100), length(17), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aLoopThatReadsAnArrayIsBoundedByItsLength(TargetCaps target) {
+        var program = program(compile(target, "raggedSums", new Fact.Unknown(), length(100), length(17), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
         assertEquals(64, program.outputs().get(0).bytes());
     }
 
     @Test
     public void aLoopWhoseLengthIsDataAndReadsNoArrayIsRefused() {
-        var kernel = compile("repeated", new Fact.Unknown(), length(16), length(1), new Fact.Scalar(16));
+        var kernel = compile(TargetCaps.NEURON_CORE, "repeated", new Fact.Unknown(), length(16), length(1), new Fact.Scalar(16));
         assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
     }
 
-    @Test
-    public void warpOperationsAndAtomicMaximaAreCompiled() {
-        var sums = program(compile("warpSums", new Fact.Unknown(), length(128), length(128), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void warpOperationsAndAtomicMaximaAreCompiled(TargetCaps target) {
+        var sums = program(compile(target, "warpSums", new Fact.Unknown(), length(128), length(128), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
         assertEquals(512, sums.outputs().get(0).bytes());
-        var largest = program(compile("largest", new Fact.Unknown(), length(128), length(1), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
+        var largest = program(compile(target, "largest", new Fact.Unknown(), length(128), length(1), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
         assertEquals(4, largest.outputs().get(0).bytes());
     }
 
-    @Test
-    public void aGlobalOffsetIsPartOfTheProgram() {
-        var kernel = compile("increment", new Fact.Unknown(), length(300), new Fact.Scalar(300));
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aGlobalOffsetIsPartOfTheProgram(TargetCaps target) {
+        var kernel = compile(target, "increment", new Fact.Unknown(), length(300), new Fact.Scalar(300));
         var moved = kernel.tensorProgram(new long[] { 64 }, new long[] { 64 }, new long[] { 128 });
         assertFalse(moved.text().equals(program(kernel, new long[] { 64 }, new long[] { 64 }).text()));
     }
 
-    @Test
-    public void aKernelThatWritesNothingHasNoProgram() {
-        var program = program(compile("nothing", new Fact.Unknown(), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+    @ParameterizedTest
+    @MethodSource("targets")
+    public void aKernelThatWritesNothingHasNoProgram(TargetCaps target) {
+        var program = program(compile(target, "nothing", new Fact.Unknown(), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
         assertTrue(program.outputs().isEmpty());
     }
 
     /** neuronx-cc cannot compile an array index that is an HLO remainder. */
     @Test
     public void anIndexIsNotARemainderInstruction() {
-        var program = program(compile("repeat", new Fact.Unknown(), length(5), length(64), new Fact.Scalar(64)), new long[] { 64 }, new long[] { 64 });
+        var program = program(compile(TargetCaps.NEURON_CORE, "repeat", new Fact.Unknown(), length(5), length(64), new Fact.Scalar(64)), new long[] { 64 }, new long[] { 64 });
         assertFalse(program.text().contains("remainder("), program.text());
     }
 
     @Test
     public void doublesAreRefused() {
-        var kernel = compile("doubles", new Fact.Unknown(), length(16), new Fact.Scalar(16));
+        var kernel = compile(TargetCaps.NEURON_CORE, "doubles", new Fact.Unknown(), length(16), new Fact.Scalar(16));
         if (kernel.succeeded()) {
             assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
         } else {
             assertFalse(kernel.diagnostics().isEmpty());
         }
+    }
+
+    @Test
+    public void aTargetWithLoopsRunsThoseWhoseLengthIsData() {
+        var first = program(compile(TargetCaps.TPU, "firstLarge", new Fact.Unknown(), length(1024), length(16), length(1)), new long[] { 16 }, new long[] { 16 });
+        assertTrue(first.text().contains(" while("), first.text());
+        var repeated = program(compile(TargetCaps.TPU, "repeated", new Fact.Unknown(), length(16), length(1), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+        assertTrue(repeated.text().contains(" while("), repeated.text());
+    }
+
+    @Test
+    public void aTargetWithDoublesComputesThem() {
+        var program = program(compile(TargetCaps.TPU, "doubles", new Fact.Unknown(), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+        assertEquals(HloType.F64, program.outputs().get(0).type());
     }
 }

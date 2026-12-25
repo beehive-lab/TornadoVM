@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.tc.codegen.CEmitter;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloArguments;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloKernel;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloTarget;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -54,11 +55,11 @@ import uk.ac.manchester.tornado.tc.opt.FloatNarrowing;
 import uk.ac.manchester.tornado.tc.opt.MathPeepholes;
 import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
-import uk.ac.manchester.tornado.tc.opt.VectorSplitting;
 import uk.ac.manchester.tornado.tc.lower.S;
 import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
+import uk.ac.manchester.tornado.tc.tornado.ArrayParameters;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
 import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.BatchOffset;
@@ -137,6 +138,8 @@ public final class TcCompiler {
     private boolean deviceLaunched;
     /** The kernel's module with its callees, from Java; null when compiling one function of IR text. */
     private IrModule module;
+    /** Whether the kernel is given the fields of its object arguments, and finishes reductions itself ({@link #compileTensorKernel}). */
+    private boolean keepsObjects;
     private final List<Stage> stages = new ArrayList<>();
     /** Findings that do not fail the compilation ({@code TC-W} codes), reported with its result. */
     private final List<Diagnostic> warnings = new ArrayList<>();
@@ -152,7 +155,12 @@ public final class TcCompiler {
         this.options = options;
     }
 
-    /** Compiles {@code function} (pre-ABI TC-SSA); the function is lowered in place. */
+    /**
+     * Compiles {@code function} (pre-ABI TC-SSA); the function is lowered in place. For
+     * {@link TargetCaps.Dialect#HLO} the pipeline stops before ABI lowering and the source of the result
+     * is the IR's text: HLO shapes are static, so it is emitted at launch, by
+     * {@link uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter}, for the grid and the array lengths.
+     */
     public static Compilation compile(Function function, TargetCaps target, TcOptions options) {
         return new TcCompiler(function, target, options).run();
     }
@@ -263,13 +271,15 @@ public final class TcCompiler {
      * still loops. {@link #tensorProgram} finishes it once the launch grid is known.
      */
     public static final class TensorKernel {
+        private final HloTarget target;
         private final Function function;
         private final String name;
         private final HloArguments arguments;
         private final boolean strict;
         private final List<Diagnostic> diagnostics;
 
-        private TensorKernel(Function function, String name, HloArguments arguments, boolean strict, List<Diagnostic> diagnostics) {
+        private TensorKernel(TargetCaps target, Function function, String name, HloArguments arguments, boolean strict, List<Diagnostic> diagnostics) {
+            this.target = target == TargetCaps.TPU ? HloTarget.XLA : HloTarget.NEURON;
             this.function = function;
             this.name = name;
             this.arguments = arguments;
@@ -302,7 +312,7 @@ public final class TcCompiler {
          * @throws HloEmitter.UnsupportedException if the kernel does something a tensor program cannot express
          */
         public HloKernel tensorProgram(long[] global, long[] local, long[] offset) {
-            return HloEmitter.emit(function, name, global, local, offset, arguments, !strict);
+            return HloEmitter.emit(function, name, global, local, offset, arguments, !strict, target);
         }
     }
 
@@ -316,16 +326,17 @@ public final class TcCompiler {
             List<ValueSpecialisation.Fact> facts, java.util.Map<Integer, List<HloArguments.Field>> fields, java.util.Map<Integer, Integer> aliases) {
         var translated = Frontend.translateWithCallees(source, className, methodName, descriptor);
         if (translated.module().isEmpty()) {
-            return new TensorKernel(null, methodName, null, false, translated.diagnostics());
+            return new TensorKernel(target, null, methodName, null, false, translated.diagnostics());
         }
         var module = translated.module().get();
         var compiler = new TcCompiler(module.functions().get(0), target, options);
         compiler.facts = List.copyOf(facts);
         compiler.module = module;
+        compiler.keepsObjects = true;
         try {
             compiler.check("verify.pre-abi", Verifier.Stage.PRE_ABI);
             for (var step : PIPELINE) {
-                if (step.name().equals("abi")) {
+                if (step.leaves() == Verifier.Stage.POST_ABI) {
                     break;
                 }
                 if (step.applies().test(compiler)) {
@@ -338,9 +349,9 @@ public final class TcCompiler {
                     lengths.put(i, elements);
                 }
             }
-            return new TensorKernel(compiler.function, CEmitter.entryName(compiler.function), new HloArguments(lengths, fields, aliases), !options.fuseMultiplyAdd(), compiler.warnings);
+            return new TensorKernel(target, compiler.function, CEmitter.entryName(compiler.function), new HloArguments(lengths, fields, aliases), !options.fuseMultiplyAdd(), compiler.warnings);
         } catch (Failed f) {
-            return new TensorKernel(null, methodName, null, false, f.diagnostics);
+            return new TensorKernel(target, null, methodName, null, false, f.diagnostics);
         }
     }
 
@@ -636,6 +647,11 @@ public final class TcCompiler {
                     ? List.of(new Diagnostic("TC-E3501", "device-function output compiles a Java method, not IR text", "@" + c.function.name(), Loc.UNKNOWN))
                     : DeviceFunctionCheck.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("specialise", c -> !c.facts.isEmpty(), TcCompiler::specialise, Verifier.Stage.PRE_ABI),
+            // A vector collection, an image or a vector argument becomes the array it wraps, unless the driver passes the fields of objects.
+            new Step("array-parameters", c -> c.target.dialect() == TargetCaps.Dialect.HLO && !c.keepsObjects, c -> {
+                ArrayParameters.run(c.function);
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("tiles", c -> TileTyping.usesTiles(c.function), TcCompiler::tiles, Verifier.Stage.PRE_ABI),
             new Step("atomics", c -> c.usesIntrinsic("tornado.atomic_int."), c -> AtomicSlots.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("reduce", c -> c.facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.Reduce),
@@ -761,16 +777,13 @@ public final class TcCompiler {
 
     private List<Diagnostic> reduce() {
         var reduced = facts.stream().map(f -> f instanceof ValueSpecialisation.Fact.Reduce).toList();
-        return target.dialect() == TargetCaps.Dialect.NEURON ? ReductionLowering.runAsLoop(function, reduced) : ReductionLowering.run(function, reduced, target.maxWorkGroupSize());
+        return keepsObjects ? ReductionLowering.runAsLoop(function, reduced) : ReductionLowering.run(function, reduced, target.maxWorkGroupSize());
     }
 
     private List<Diagnostic> optimize() {
-        if (target.dialect() == TargetCaps.Dialect.NEURON) {
-            new VectorSplitting().run(function);
-        }
-        var passes = (target.dialect() == TargetCaps.Dialect.NEURON ? PassManager.keepingLoops(Verifier.Stage.PRE_ABI) : PassManager.standard(Verifier.Stage.PRE_ABI)).verifyEach(options.verifyEach());
+        var passes = (target.dialect() == TargetCaps.Dialect.HLO ? PassManager.withoutUnrolling(Verifier.Stage.PRE_ABI) : PassManager.standard(Verifier.Stage.PRE_ABI)).verifyEach(options.verifyEach());
         // Float Math written in double, in float where that is exact for this target (see FloatNarrowing).
-        passes.add(new FloatNarrowing(cudaLike(target) || !target.fp64())).add(new DeadCodeElimination());
+        passes.add(new FloatNarrowing(cudaLike(target) || target.dialect() == TargetCaps.Dialect.HLO || !target.fp64())).add(new DeadCodeElimination());
         if (options.mathOptimizations()) {
             passes.add(new MathPeepholes()).add(new DeadCodeElimination());
         }
@@ -810,13 +823,21 @@ public final class TcCompiler {
             stage("input", Kind.IR, () -> {
             }, () -> IrPrinter.print(function));
             check("verify.pre-abi", Verifier.Stage.PRE_ABI);
+            boolean hlo = target.dialect() == TargetCaps.Dialect.HLO;
             for (var step : PIPELINE) {
+                if (hlo && step.leaves() == Verifier.Stage.POST_ABI) {
+                    // HLO has no pointers and no launch: HloEmitter reads the Java-level IR, once per grid.
+                    break;
+                }
                 if (step.applies().test(this)) {
                     step(step);
                 }
             }
             if (!options.verifyEach()) {
-                check("verify.end", Verifier.Stage.POST_ABI);
+                check("verify.end", hlo ? Verifier.Stage.PRE_ABI : Verifier.Stage.POST_ABI);
+            }
+            if (hlo) {
+                return finish(event, start, IrPrinter.print(function), CEmitter.entryName(function), List.copyOf(warnings), true);
             }
             var structured = new S.Kernel[1];
             stage("structure", Kind.STRUCTURED, () -> {
@@ -848,6 +869,10 @@ public final class TcCompiler {
             all.addAll(warnings);
             diagnostics = List.copyOf(all);
         }
+        return finish(event, start, source, entry, diagnostics, ok);
+    }
+
+    private Compilation finish(TcEvents.Compilation event, long start, String source, String entry, List<Diagnostic> diagnostics, boolean ok) {
         long nanos = System.nanoTime() - start;
         event.end();
         if (event.shouldCommit()) {
@@ -906,7 +931,7 @@ public final class TcCompiler {
         var extension = switch (kind) {
             case IR -> "tcir";
             case STRUCTURED -> "tcs";
-            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : "c";
+            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : target.dialect() == TargetCaps.Dialect.HLO ? "tcir" : "c";
             case BYTECODE, NONE -> "txt";
         };
         try {

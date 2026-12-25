@@ -118,13 +118,11 @@ public final class PassManager {
                 .add(new UnrollHints());
     }
 
-    /**
-     * The standard pipeline without loop unrolling, for a target that turns loops into tensor
-     * dimensions and so needs to see them.
-     */
-    public static PassManager keepingLoops(Verifier.Stage stage) {
-        var kept = new PassManager(stage);
-        standard(stage).passes.stream().filter(p -> !(p instanceof FullLoopUnroll) && !(p instanceof UnrollHints)).forEach(kept::add);
-        return kept;
+    /** The standard pipeline without loop unrolling, for a target that turns inner loops into tensor dimensions. */
+    public static PassManager withoutUnrolling(Verifier.Stage stage) {
+        return new PassManager(stage).add(new VectorArgumentSplitting())
+                .add(new Canonicalizer()).add(new CfgSimplify()).add(new DeadCodeElimination())
+                .add(new GlobalValueNumbering()).add(new LoopInvariantCodeMotion())
+                .add(new Canonicalizer()).add(new GlobalValueNumbering()).add(new CfgSimplify()).add(new DeadCodeElimination());
     }
 }

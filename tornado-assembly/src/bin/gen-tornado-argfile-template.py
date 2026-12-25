@@ -100,7 +100,7 @@ def get_export_list_paths(tornado_sdk):
     Get the paths to all export list files.
 
     Export lists contain --add-exports directives that expose internal JDK modules
-    to TornadoVM. Each backend (OpenCL, CUDA, Metal, HIP, Neuron) requires specific module exports.
+    to TornadoVM. Each backend (OpenCL, CUDA, Metal, HIP, Neuron, TPU) requires specific module exports.
 
     Args:
         tornado_sdk (str): Path to the TORNADOVM_HOME directory
@@ -116,6 +116,7 @@ def get_export_list_paths(tornado_sdk):
         "cuda": export_lists_dir / "cuda-exports",
         "hip": export_lists_dir / "hip-exports",
         "neuron": export_lists_dir / "neuron-exports",
+        "tpu": export_lists_dir / "tpu-exports",
     }
 
 

@@ -48,11 +48,16 @@ import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
  * value becomes a tensor over the dimensions it depends on, branches become selects, and arrays are
  * values that each store replaces.
  *
- * <p>The target has no loops. An inner loop whose iterations are independent, or only accumulate a sum,
- * product, minimum or maximum, becomes one more dimension; {@code sum += a[...] * b[...]} becomes a
- * {@code dot}. Any other loop is unrolled, so its trip count must be known when the kernel is compiled.
- * An array index that is an affine function of the dimensions becomes a slice, a reshape and a
- * transpose; any other index becomes a gather or a scatter.</p>
+ * <p>An inner loop whose iterations are independent, or only accumulate a sum, product, minimum or
+ * maximum, becomes one more dimension; {@code sum += a[...] * b[...]} becomes a {@code dot}. Any other loop
+ * is unrolled if it is short and its trip count is known. What is left becomes a {@code while}: one that all
+ * work-items leave together as it is, and one whose trip count depends on the work-item by going on until
+ * the last work-item has left, with the values of those that left held. {@link HloTarget#NEURON} has no
+ * {@code while}: there such a loop is refused.</p>
+ *
+ * <p>An array index that is an affine function of the dimensions becomes a slice, a reshape and a
+ * transpose; any other index becomes a gather or a scatter. A vector is loaded and stored with its lanes as
+ * one more dimension, and is a tensor for each lane in between.</p>
  *
  * <p>Lockstep execution satisfies every barrier. Two work-items that write different values to one
  * element without atomics leave it undefined which one stays, as on a GPU.</p>
@@ -73,11 +78,24 @@ public final class HloEmitter {
         }
     }
 
-    /** Operations after which unrolling is given up. */
-    private static final int MAX_OPERATIONS = 60_000;
+    /** The loop has a trip count that is not constant, or too large to unroll. */
+    private static final class NotUnrollableException extends RuntimeException {
+        NotUnrollableException() {
+            super(null, null, false, false);
+        }
+    }
 
-    /** Instructions run after which unrolling is given up: most make no operation until their result is used. */
-    private static final int MAX_INSTRUCTIONS = 200_000;
+    /** Iterations, operations and instructions run after which a loop becomes a {@code while}; most instructions make no operation until their result is used. */
+    private static final int MAX_UNROLLED_ITERATIONS = 64;
+    private static final int MAX_UNROLLED_OPERATIONS = 6_000;
+    private static final int MAX_UNROLLED_INSTRUCTIONS = 50_000;
+
+    /** Operations after which the kernel is given up. */
+    private static final int MAX_OPERATIONS = 500_000;
+
+    /** The same for a target without {@code while}, where the cause is a loop, and the instructions run. */
+    private static final int MAX_OPERATIONS_UNROLLED = 60_000;
+    private static final int MAX_INSTRUCTIONS_UNROLLED = 200_000;
 
     private static final String TOO_LONG = "a loop too long to unroll, or whose trip count depends on data (the target has no loops)";
 
@@ -133,8 +151,8 @@ public final class HloEmitter {
         void deliver(Block target, List<Object> arguments, Mask mask);
     }
 
-    /** A loop being turned into {@code axis}, with the array accesses its body makes. */
-    private record Vectorised(Axis axis, Map<Object, List<Affine>> accesses, Set<Object> stored) {
+    /** A loop being turned into {@code axis}, with the array accesses its body makes and the atomic operation it applies to other arrays. */
+    private record Vectorised(Axis axis, Map<Object, List<Affine>> accesses, Set<Object> stored, Map<Object, String> updated) {
     }
 
     enum Reduction {
@@ -155,7 +173,8 @@ public final class HloEmitter {
     private final boolean reassociate;
     private final Map<Part, List<Long>> digits;
 
-    final HloModule hlo = new HloModule();
+    private final HloTarget target;
+    final HloModule hlo;
     private final List<Block> order;
     private final DominatorTree dominators;
     private final LoopForest loops;
@@ -165,7 +184,8 @@ public final class HloEmitter {
     private final Map<Part, Affine> positions = new HashMap<>();
     private final List<Axis> workItemAxes = new ArrayList<>();
     private int nextAxis;
-    private int instructions;
+    /** Instructions run so far, those of each unrolled iteration included. */
+    private long instructions;
 
     private Map<Value, Object> env = new IdentityHashMap<>();
     Map<Object, Op> memory = new LinkedHashMap<>();
@@ -180,31 +200,35 @@ public final class HloEmitter {
     /** Conditions that hold for a range of one axis. */
     private final Map<Tensor, Range> ranges = new IdentityHashMap<>();
     private final Map<Mask, Tensor> maskTensors = new HashMap<>();
+    /** The dimension of the lanes of vectors in arrays, by their number. */
+    private final Map<Integer, Axis> laneAxes = new HashMap<>();
     private final GroupOperations groupOperations;
 
     /**
      * @param offset      added to the global thread ids, or null
      * @param reassociate whether a floating-point sum may be computed in another order than the loop's
      */
-    public static HloKernel emit(Function function, String name, long[] global, long[] local, long[] offset, HloArguments arguments, boolean reassociate) {
-        LoopBounds.hoist(function, arguments);
+    public static HloKernel emit(Function function, String name, long[] global, long[] local, long[] offset, HloArguments arguments, boolean reassociate, HloTarget target) {
+        if (!target.isComplete()) {
+            LoopBounds.hoist(function, arguments);
+        }
         var digits = new HashMap<Part, List<Long>>();
         while (true) {
             try {
-                return new HloEmitter(function, global, local, offset, arguments, reassociate, digits).run(name);
+                return new HloEmitter(function, global, local, offset, arguments, reassociate, target, digits).run(name);
             } catch (Affine.SplitAxis split) {
                 var digit = (Digit) split.axis.grid;
                 var extents = digits.get(digit.part());
                 extents.set(digit.index(), split.axis.extent / split.inner);
                 extents.add(digit.index() + 1, split.inner);
             } catch (StackOverflowError e) {
-                // Operations are made from their results backwards: a very long chain of them.
-                throw new UnsupportedException(TOO_LONG);
+                // Operations are made from their results backwards.
+                throw new UnsupportedException(target.isComplete() ? "a chain of operations too long to compile" : TOO_LONG);
             }
         }
     }
 
-    private HloEmitter(Function function, long[] global, long[] local, long[] offset, HloArguments arguments, boolean reassociate, Map<Part, List<Long>> digits) {
+    private HloEmitter(Function function, long[] global, long[] local, long[] offset, HloArguments arguments, boolean reassociate, HloTarget target, Map<Part, List<Long>> digits) {
         this.function = function;
         this.global = pad3(global);
         this.local = pad3(local);
@@ -212,6 +236,8 @@ public final class HloEmitter {
         this.arguments = arguments;
         this.reassociate = reassociate;
         this.digits = digits;
+        this.target = target;
+        this.hlo = new HloModule(target);
         var dominators = new DominatorTree(function);
         this.order = dominators.reversePostorder();
         this.dominators = dominators;
@@ -313,9 +339,9 @@ public final class HloEmitter {
         }
     }
 
-    /** Adds an array the kernel is given. The target has no empty tensors, so an empty array has an element that nothing reads. */
+    /** Adds an array the kernel is given. Where there are no empty tensors, an empty array has an element that nothing reads. */
     private void place(Object root, HloType type, long count) {
-        long length = Math.max(1, count);
+        long length = target.isComplete() ? count : Math.max(1, count);
         var parameter = hlo.parameter(parameters.size(), type, length);
         parameters.put(root, parameter);
         storages.put(root, new Storage(type, length, Affine.of(0), count, 1));
@@ -457,7 +483,11 @@ public final class HloEmitter {
         }
         var mask = arrival.mask();
         for (var inst : block.insts()) {
-            if (hlo.size() > MAX_OPERATIONS || ++instructions > MAX_INSTRUCTIONS) {
+            instructions++;
+            if (target.isComplete() && hlo.size() > MAX_OPERATIONS) {
+                throw new UnsupportedException("a kernel of more than " + MAX_OPERATIONS + " tensor operations");
+            }
+            if (!target.isComplete() && (hlo.size() > MAX_OPERATIONS_UNROLLED || instructions > MAX_INSTRUCTIONS_UNROLLED)) {
                 throw new UnsupportedException(TOO_LONG);
             }
             switch (inst.opcode()) {
@@ -530,9 +560,25 @@ public final class HloEmitter {
     // ---------------------------------------------------------------- loops
 
     private void runLoop(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
-        if (!vectorise(loop, arrival, deliver)) {
-            unroll(loop, arrival, deliver);
+        if (vectorise(loop, arrival, deliver)) {
+            return;
         }
+        if (!target.isComplete()) {
+            unroll(loop, arrival, deliver);
+            return;
+        }
+        var savedEnv = new IdentityHashMap<>(env);
+        var savedMemory = new LinkedHashMap<>(memory);
+        var exits = new ArrayList<Runnable>();
+        try {
+            unrollShort(loop, arrival, (target, arguments, mask) -> exits.add(() -> deliver.deliver(target, arguments, mask)));
+        } catch (NotUnrollableException e) {
+            env = savedEnv;
+            memory = savedMemory;
+            exits.clear();
+            iterate(loop, arrival, deliver);
+        }
+        exits.forEach(Runnable::run);
     }
 
     /** Values computed in the loop and read after it. */
@@ -546,6 +592,7 @@ public final class HloEmitter {
         return result;
     }
 
+    /** Repeats the loop's body until no work-item is left in it. */
     private void unroll(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
         var liveOut = liveOut(loop);
         var last = new IdentityHashMap<Value, Object>();
@@ -586,6 +633,425 @@ public final class HloEmitter {
         exits.forEach((target, exit) -> deliver.deliver(target, exit.arguments(), exits.size() == 1 ? arrival.mask() : exit.mask()));
     }
 
+    /**
+     * Repeats the loop's body as long as the loop's own control is constant. Whether it stays or leaves
+     * must not depend on a work-item: the work-items that entered the loop do each iteration together.
+     */
+    private void unrollShort(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
+        int operations = hlo.size();
+        long before = instructions;
+        var next = new Arrival[] { arrival };
+        for (int i = 0; next[0] != null; i++) {
+            if (i > MAX_UNROLLED_ITERATIONS || hlo.size() - operations > MAX_UNROLLED_OPERATIONS || instructions - before > MAX_UNROLLED_INSTRUCTIONS) {
+                throw new NotUnrollableException();
+            }
+            var now = next[0];
+            next[0] = null;
+            runBlocks(loop, loop.header(), now, (target, arguments, mask) -> {
+                if (!mask.equals(arrival.mask())) {
+                    throw new NotUnrollableException();
+                }
+                if (target == loop.header()) {
+                    // Computed now: a chain of values through all iterations would be as deep as it is long.
+                    arguments.forEach(a -> {
+                        if (a instanceof Tensor t && t.affine == null && !identities.contains(t)) {
+                            t.op();
+                        }
+                    });
+                    next[0] = new Arrival(mask, arguments);
+                } else {
+                    deliver.deliver(target, arguments, mask);
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------- loops that stay loops
+
+    /** An element of a loop's state: its axes grow until one iteration's result has no others. */
+    private final class Slot {
+        final HloType type;
+        final Tensor initial;
+        List<Axis> axes;
+        Tensor variable;
+        Tensor next;
+
+        Slot(HloType type, Tensor initial, List<Axis> axes) {
+            this.type = type;
+            this.initial = initial;
+            this.axes = axes;
+        }
+
+        void open() {
+            var op = hlo.variable(type, Tensor.shape(axes));
+            variable = tensor(type, axes, () -> op);
+        }
+
+        /** Whether the slot can hold {@code value}; if not, it can from the next attempt on. */
+        boolean close(Tensor value) {
+            next = value;
+            var all = union(axes, value.axes);
+            boolean fits = all.equals(axes);
+            axes = all;
+            return fits;
+        }
+    }
+
+    /** Emits the loop as a {@code while}. */
+    private void iterate(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
+        // The arrays of the loop's own allocations exist before it.
+        for (var block : loop.body()) {
+            for (var inst : block.insts()) {
+                if (inst.opcode() instanceof Opcode.Alloca(var space, var element, var count) && !memory.containsKey(inst)) {
+                    env.put(inst, allocate(inst, space, element, count));
+                }
+            }
+        }
+        if (!iterateTogether(loop, arrival, deliver)) {
+            iterateMasked(loop, arrival, deliver);
+        }
+    }
+
+    /** The tensors a value that can change in a loop is made of; none for an array or an object. */
+    private static List<Tensor> parts(Object value) {
+        return switch (value) {
+            case Tensor t -> List.of(t);
+            case Vector(var lanes) -> lanes;
+            case GroupOperations.Accumulator(var elements) -> List.of(elements);
+            default -> List.of();
+        };
+    }
+
+    /** {@code value} with other tensors for its {@link #parts}. */
+    private static Object withParts(Object value, List<Tensor> parts) {
+        return switch (value) {
+            case Tensor t -> parts.get(0);
+            case Vector v -> new Vector(parts);
+            case GroupOperations.Accumulator a -> new GroupOperations.Accumulator(parts.get(0));
+            default -> value;
+        };
+    }
+
+    private static Object withParts(Object value, java.util.function.UnaryOperator<Tensor> part) {
+        return switch (value) {
+            case Pointer(var root, var offset) -> new Pointer(root, part.apply(offset));
+            case Choice(var condition, var a, var b) -> new Choice(part.apply(condition), withParts(a, part), withParts(b, part));
+            default -> withParts(value, parts(value).stream().map(part).toList());
+        };
+    }
+
+    /** The slots of each argument of the loop's header; none for an array, which must stay the same one. */
+    private List<List<Slot>> argumentSlots(Arrival arrival) {
+        var slots = new ArrayList<List<Slot>>();
+        for (var argument : arrival.arguments()) {
+            slots.add(parts(argument).stream().map(t -> new Slot(t.type, t, t.axes)).toList());
+        }
+        return slots;
+    }
+
+    /** The header's arguments in the loop: its variables, and the arrays it was entered with. */
+    private static List<Object> values(List<List<Slot>> slots, Arrival arrival, java.util.function.Function<Slot, Tensor> value) {
+        var values = new ArrayList<Object>();
+        for (int i = 0; i < slots.size(); i++) {
+            values.add(withParts(arrival.arguments().get(i), slots.get(i).stream().map(value).toList()));
+        }
+        return values;
+    }
+
+    private static List<Object> variables(List<List<Slot>> slots, Arrival arrival) {
+        return values(slots, arrival, slot -> slot.variable);
+    }
+
+    /** Gives the arrays the loop writes variables; the others are captured. */
+    private Map<Object, Op> openMemory(Set<Object> written, Map<Object, Op> before) {
+        var variables = new LinkedHashMap<Object, Op>();
+        memory = new LinkedHashMap<>(before);
+        for (var root : written) {
+            var array = before.get(root);
+            var variable = hlo.variable(array.type(), array.shape());
+            variables.put(root, variable);
+            memory.put(root, variable);
+        }
+        return variables;
+    }
+
+    /** Whether the iteration wrote no other arrays than {@code written}, to which it adds those it did. */
+    private boolean closeMemory(Set<Object> written, Map<Object, Op> before) {
+        boolean closed = true;
+        for (var e : before.entrySet()) {
+            if (!written.contains(e.getKey()) && memory.get(e.getKey()) != e.getValue()) {
+                written.add(e.getKey());
+                closed = false;
+            }
+        }
+        return closed;
+    }
+
+    /** Emits the {@code while}; afterwards memory and the slots' {@code next} hold the final values. */
+    private void close(List<Slot> slots, Map<Object, Op> arrays, Map<Object, Op> before, Op condition) {
+        var variables = new ArrayList<Op>();
+        var initial = new ArrayList<Op>();
+        var results = new ArrayList<Op>();
+        for (var slot : slots) {
+            variables.add(slot.variable.op());
+            initial.add(expand(slot.initial, slot.axes));
+            results.add(expand(slot.next, slot.axes));
+        }
+        arrays.forEach((root, variable) -> {
+            variables.add(variable);
+            initial.add(before.get(root));
+            results.add(memory.get(root));
+        });
+        var last = hlo.loop(variables, initial, results, condition);
+        int i = 0;
+        for (var slot : slots) {
+            var value = last.get(i++);
+            slot.next = tensor(slot.type, slot.axes, () -> value);
+        }
+        memory = new LinkedHashMap<>(before);
+        for (var root : arrays.keySet()) {
+            memory.put(root, last.get(i++));
+        }
+    }
+
+    private static List<Slot> all(List<List<Slot>> slots) {
+        return slots.stream().flatMap(List::stream).toList();
+    }
+
+    /** Whether running the block again changes nothing. */
+    private static boolean isRepeatable(Block block) {
+        return block.insts().stream().allMatch(i -> i.opcode().isTerminator() || i.opcode().isPure() || i.opcode() instanceof Opcode.ArrayLoad || i.opcode() instanceof Opcode.Load
+                || i.opcode() instanceof Opcode.Binary);
+    }
+
+    /** A loop left only from its header, at the same iteration by all work-items; false, with nothing changed, for any other. */
+    private boolean iterateTogether(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
+        var header = loop.header();
+        var terminator = header.terminator().orElseThrow();
+        if (!(terminator.opcode() instanceof Opcode.CondBranch) || !isRepeatable(header) || loop.body().stream().anyMatch(b -> b != header && leaves(loop, b))) {
+            return false;
+        }
+        int stay = loop.contains(terminator.successors().get(0).target()) ? 0 : 1;
+        if (loop.contains(terminator.successors().get(1 - stay).target())) {
+            return false;
+        }
+        var savedEnv = new IdentityHashMap<>(env);
+        var before = memory;
+        var slots = argumentSlots(arrival);
+        var written = new java.util.LinkedHashSet<Object>();
+        while (true) {
+            all(slots).forEach(Slot::open);
+            var arrays = openMemory(written, before);
+            runHeader(header, variables(slots, arrival), arrival.mask());
+            var condition = tensorOf(terminator.operand(0));
+            if (!condition.axes.isEmpty() || condition.isConstant()) {
+                env = savedEnv;
+                memory = before;
+                return false;
+            }
+            var back = new Arrival[1];
+            Sink next = (target, arguments, mask) -> {
+                if (target != header) {
+                    throw new IllegalStateException("the loop is left from its body");
+                }
+                back[0] = back[0] == null ? new Arrival(mask, arguments) : join(back[0], new Arrival(mask, arguments));
+            };
+            var edge = terminator.successors().get(stay);
+            var arguments = edge.args().stream().map(this::valueOf).toList();
+            if (edge.target() == header) {
+                next.deliver(header, arguments, arrival.mask());
+            } else {
+                runBlocks(loop, edge.target(), new Arrival(arrival.mask(), arguments), next);
+            }
+            if (back[0] == null) {
+                env = savedEnv;
+                memory = before;
+                return false;
+            }
+            boolean closed = closeMemory(written, before);
+            for (int i = 0; i < slots.size(); i++) {
+                closed &= closeArgument(slots.get(i), arrival.arguments().get(i), back[0].arguments().get(i), (slot, value) -> value);
+            }
+            if (closed) {
+                var goOn = stay == 0 ? condition : not(condition);
+                if (!arrival.mask().isAll()) {
+                    // No work-item may be here, and the condition then means nothing.
+                    goOn = logical("and", goOn, any(tensor(arrival.mask())));
+                }
+                close(all(slots), arrays, before, goOn.op());
+                break;
+            }
+            env = new IdentityHashMap<>(savedEnv);
+        }
+        // The header once more, with the last values, takes the exit.
+        runHeader(header, values(slots, arrival, slot -> slot.next), arrival.mask());
+        edge(terminator, 1 - stay, arrival.mask(), deliver);
+        return true;
+    }
+
+    /** The header's instructions but its branch. */
+    private void runHeader(Block header, List<Object> arguments, Mask mask) {
+        for (int i = 0; i < header.args().size(); i++) {
+            env.put(header.args().get(i), arguments.get(i));
+        }
+        for (var inst : header.insts()) {
+            if (!inst.opcode().isTerminator()) {
+                var result = execute(inst, mask);
+                if (result != null) {
+                    env.put(inst, result);
+                }
+            }
+        }
+    }
+
+    private static boolean closeArgument(List<Slot> slots, Object first, Object next, java.util.function.BiFunction<Slot, Tensor, Tensor> value) {
+        if (slots.isEmpty()) {
+            if (same(first, next)) {
+                return true;
+            }
+            throw new UnsupportedException("a loop variable that holds one of several arrays");
+        }
+        boolean closed = true;
+        var parts = parts(next);
+        for (int i = 0; i < slots.size(); i++) {
+            closed &= slots.get(i).close(value.apply(slots.get(i), parts.get(i)));
+        }
+        return closed;
+    }
+
+    /** Whether {@code condition} holds at any point. */
+    private Tensor any(Tensor condition) {
+        if (condition.axes.isEmpty()) {
+            return condition;
+        }
+        return tensor(HloType.PRED, List.of(), () -> hlo.reduce("or", condition.op(), hlo.constant(HloType.PRED, 0L), java.util.stream.LongStream.range(0, condition.axes.size()).toArray()));
+    }
+
+    /** A value that work-items take out of the loop where {@code mask} holds: a slot remembers it. */
+    private Tensor leaving(Map<Object, Slot> slots, Object key, Tensor value, Mask mask, List<Slot> arguments, boolean[] closed) {
+        if (value.isConstant() || arguments.stream().anyMatch(s -> s.variable == value)) {
+            // The variables of work-items that left do not change any more.
+            return value;
+        }
+        var slot = slots.get(key);
+        if (slot == null) {
+            slot = new Slot(value.type, constantZero(value.type), List.of());
+            slots.put(key, slot);
+            slot.open();
+            closed[0] = false;
+        }
+        closed[0] &= slot.close(select(tensor(mask), value, slot.variable));
+        return slot.variable;
+    }
+
+    private Tensor constantZero(HloType type) {
+        return type.isFloat() ? constant(type, 0.0) : constant(type, 0L);
+    }
+
+    /** What stands for {@code value}, a variable of the loop or a constant, after the loop. */
+    private static Tensor after(Tensor value, java.util.Collection<Slot> slots) {
+        return slots.stream().filter(s -> s.variable == value).findFirst().map(s -> s.next).orElse(value);
+    }
+
+    /** An argument of an exit, or a value read after the loop, by its number; {@code part} counts the tensors it is made of. */
+    private record ExitKey(Object target, int argument, int part) {
+    }
+
+    private Object leaving(Map<Object, Slot> slots, Object target, int argument, Object value, Mask mask, List<Slot> arguments, boolean[] closed) {
+        var part = new int[1];
+        return withParts(value, t -> leaving(slots, new ExitKey(target, argument, part[0]++), t, mask, arguments, closed));
+    }
+
+    private static Object after(Object value, java.util.Collection<Slot> slots) {
+        return withParts(value, t -> after(t, slots));
+    }
+
+    /** Any loop: it goes on while one work-item is in it, and work-items that left it keep their values. */
+    private void iterateMasked(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
+        var header = loop.header();
+        var liveOut = liveOut(loop);
+        var savedEnv = env;
+        var before = memory;
+        var arguments = argumentSlots(arrival);
+        var changing = all(arguments);
+        var entered = tensor(arrival.mask());
+        var active = new Slot(HloType.PRED, entered, entered.axes);
+        var left = new LinkedHashMap<Object, Slot>();
+        var written = new java.util.LinkedHashSet<Object>();
+        while (true) {
+            env = new IdentityHashMap<>(savedEnv);
+            all(arguments).forEach(Slot::open);
+            active.open();
+            left.values().forEach(Slot::open);
+            var arrays = openMemory(written, before);
+            var back = new Arrival[1];
+            var exits = new LinkedHashMap<Block, Arrival>();
+            var last = new LinkedHashMap<Value, Object>();
+            var out = new Mask[] { Mask.NONE };
+            var inside = Mask.ALL.and(literal(active.variable));
+            runBlocks(loop, header, new Arrival(inside, variables(arguments, arrival)), (target, values, mask) -> {
+                var edge = new Arrival(mask, values);
+                if (target == header) {
+                    back[0] = back[0] == null ? edge : join(back[0], edge);
+                    return;
+                }
+                for (var value : liveOut) {
+                    var current = env.get(value);
+                    if (current != null) {
+                        last.merge(value, current, (x, y) -> choose(out[0], mask, x, y));
+                    }
+                }
+                out[0] = out[0].or(mask);
+                exits.merge(target, edge, this::join);
+            });
+            if (exits.isEmpty()) {
+                throw new UnsupportedException("a loop that never ends");
+            }
+            var closed = new boolean[] { closeMemory(written, before) };
+            var stay = back[0] == null ? constant(HloType.PRED, 0L) : tensor(back[0].mask());
+            closed[0] &= active.close(stay);
+            for (int i = 0; back[0] != null && i < arguments.size(); i++) {
+                closed[0] &= closeArgument(arguments.get(i), arrival.arguments().get(i), back[0].arguments().get(i), (slot, next) -> select(stay, next, slot.variable));
+            }
+            for (var slot : back[0] == null ? all(arguments) : List.<Slot>of()) {
+                slot.next = slot.variable;
+            }
+            var leaveArguments = new LinkedHashMap<Block, List<Object>>();
+            var leaveMasks = new LinkedHashMap<Block, Tensor>();
+            exits.forEach((target, exit) -> {
+                var values = new ArrayList<Object>();
+                for (int i = 0; i < exit.arguments().size(); i++) {
+                    values.add(leaving(left, target, i, exit.arguments().get(i), exit.mask(), changing, closed));
+                }
+                leaveArguments.put(target, values);
+                if (exits.size() > 1) {
+                    leaveMasks.put(target, leaving(left, new ExitKey(target, -1, 0), flag(exit.mask()), exit.mask(), changing, closed));
+                }
+            });
+            var leaveValues = new LinkedHashMap<Value, Object>();
+            last.forEach((value, object) -> leaveValues.put(value, leaving(left, value, 0, object, out[0], changing, closed)));
+            if (!closed[0]) {
+                continue;
+            }
+            var slots = new ArrayList<>(all(arguments));
+            slots.add(active);
+            slots.addAll(left.values());
+            close(slots, arrays, before, any(active.variable).op());
+            env = new IdentityHashMap<>(savedEnv);
+            leaveValues.forEach((value, object) -> env.put(value, after(object, slots)));
+            // Every work-item that entered the loop leaves it, through the only exit when there is one.
+            exits.keySet().forEach(target -> deliver.deliver(target, leaveArguments.get(target).stream().map(o -> after(o, slots)).toList(),
+                    exits.size() == 1 ? arrival.mask() : Mask.ALL.and(literal(after(leaveMasks.get(target), slots)))));
+            return;
+        }
+    }
+
+    /** {@code mask} as a value that is not a constant or a variable of the loop. */
+    private Tensor flag(Mask mask) {
+        var where = tensor(mask);
+        return tensor(HloType.PRED, where.axes, where::op);
+    }
+
     /** Runs all iterations at once along a new axis; false, with nothing changed, when they depend on each other. */
     private boolean vectorise(LoopForest.Loop loop, Arrival arrival, Sink deliver) {
         var counted = CountedLoop.of(loop).orElse(null);
@@ -595,7 +1061,7 @@ public final class HloEmitter {
         var init = (Tensor) arrival.arguments().get(counted.ivIndex());
         long trips = trips(counted, init);
         Limit limit = null;
-        if (trips < 0) {
+        if (trips < 0 && !target.isComplete()) {
             limit = limit(loop, arrival);
             trips = limit == null ? -1 : limit.trips();
             long points = workItemAxes.stream().mapToLong(a -> a.extent).reduce(1, (a, b) -> a * b);
@@ -623,7 +1089,7 @@ public final class HloEmitter {
         var savedEnv = new IdentityHashMap<>(env);
         var savedMemory = new LinkedHashMap<>(memory);
         var axis = new Axis(nextAxis++, trips, null);
-        var context = new Vectorised(axis, new HashMap<>(), new java.util.HashSet<>());
+        var context = new Vectorised(axis, new HashMap<>(), new java.util.HashSet<>(), new HashMap<>());
         int depth = vectorised.size();
         vectorised.add(context);
         try {
@@ -938,6 +1404,10 @@ public final class HloEmitter {
      * among elements no other iteration touches.
      */
     private static void checkIndependent(Vectorised loop) {
+        if (loop.updated().keySet().stream().anyMatch(loop.accesses()::containsKey)) {
+            // Atomic updates can be reordered among themselves, not with other accesses.
+            throw new DependentIterationsException();
+        }
         for (var root : loop.stored()) {
             long low = Long.MAX_VALUE;
             long high = Long.MIN_VALUE;
@@ -985,8 +1455,12 @@ public final class HloEmitter {
         return switch (inst.opcode()) {
             case Opcode.ConstInt(var v) -> inst.type().isFloat() ? constant(HloType.of(inst.type()), (double) v) : constant(HloType.of(inst.type()), v);
             case Opcode.ConstFloat(var v) -> constant(HloType.of(inst.type()), v);
-            case Opcode.Binary(var op) -> op.isFloat ? floating(op, tensorOf(inst.operand(0)), tensorOf(inst.operand(1)))
-                    : integer(op, tensorOf(inst.operand(0)), tensorOf(inst.operand(1)));
+            case Opcode.Binary(var op) -> {
+                if (valueOf(inst.operand(0)) instanceof Vector(var a) && valueOf(inst.operand(1)) instanceof Vector(var b)) {
+                    yield new Vector(java.util.stream.IntStream.range(0, a.size()).mapToObj(i -> op.isFloat ? floating(op, a.get(i), b.get(i)) : integer(op, a.get(i), b.get(i))).toList());
+                }
+                yield op.isFloat ? floating(op, tensorOf(inst.operand(0)), tensorOf(inst.operand(1))) : integer(op, tensorOf(inst.operand(0)), tensorOf(inst.operand(1)));
+            }
             case Opcode.Unary(var op) -> {
                 var x = tensorOf(inst.operand(0));
                 yield switch (op) {
@@ -1022,7 +1496,7 @@ public final class HloEmitter {
                 store(fieldOf(objectOf(inst.operand(0)), field), constant(HloType.S32, 0), valueOf(inst.operand(1)), mask);
                 yield null;
             }
-            case Opcode.PointerIndex(var element) -> element(pointerOf(inst.operand(0)), index(tensorOf(inst.operand(1))), element);
+            case Opcode.PointerIndex(var element) -> element(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), element);
             case Opcode.Load l -> load(pointerOf(inst.operand(0)), constant(HloType.S32, 0), inst.type());
             case Opcode.Store s -> {
                 store(pointerOf(inst.operand(0)), constant(HloType.S32, 0), valueOf(inst.operand(1)), mask);
@@ -1063,7 +1537,8 @@ public final class HloEmitter {
         if (HloType.of(scalar(element)) != storages.get(p.root()).type()) {
             throw new UnsupportedException("a local array read as another element type");
         }
-        return new Pointer(p.root(), integer(Opcode.BinaryOp.ADD, p.offset(), integer(Opcode.BinaryOp.MUL, index, constant(HloType.S32, lanes))));
+        var wide = indexType(p.root());
+        return new Pointer(p.root(), integer(Opcode.BinaryOp.ADD, index(p.offset(), wide), integer(Opcode.BinaryOp.MUL, index(index, wide), constant(wide, lanes))));
     }
 
     private static Type scalar(Type type) {
@@ -1255,6 +1730,16 @@ public final class HloEmitter {
         if (x.length > 1 && identities.contains(x[1]) && (name.equals("min") || name.equals("max"))) {
             return x[0];
         }
+        var whole = target.isComplete() ? switch (name) {
+            case "tan", "cbrt" -> name;
+            case "expm1" -> "exponential-minus-one";
+            case "log1p" -> "log-plus-one";
+            case "signum" -> "sign";
+            default -> null;
+        } : null;
+        if (whole != null) {
+            return elementwise(whole, type, x);
+        }
         return switch (name) {
             case "abs" -> elementwise("abs", type, x);
             case "min" -> elementwise("minimum", type, x);
@@ -1271,7 +1756,7 @@ public final class HloEmitter {
             case "pow" -> elementwise("power", type, x);
             case "atan2" -> elementwise("atan2", type, x);
             case "fma" -> floating(Opcode.BinaryOp.FADD, floating(Opcode.BinaryOp.FMUL, x[0], x[1]), x[2]);
-            // Not among the target's operations: composed from ones that are.
+            // Composed from the operations every target has.
             case "tan" -> elementwise("divide", type, elementwise("sine", type, x), elementwise("cosine", type, x));
             case "log10" -> elementwise("multiply", type, elementwise("log", type, x), constant(type, 1 / Math.log(10)));
             case "log2" -> elementwise("multiply", type, elementwise("log", type, x), constant(type, 1 / Math.log(2)));
@@ -1432,14 +1917,16 @@ public final class HloEmitter {
             case MUL -> elementwise("multiply", type, a, b);
             case DIV -> elementwise("divide", type, a, b);
             // neuronx-cc 2.29 fails with an internal error when the result of "remainder" is an array index.
-            case REM -> elementwise("subtract", type, a, elementwise("multiply", type, elementwise("divide", type, a, b), b));
+            case REM -> target.isComplete() ? elementwise("remainder", type, a, b) : elementwise("subtract", type, a, elementwise("multiply", type, elementwise("divide", type, a, b), b));
             case AND -> elementwise("and", type, a, b);
             case OR -> elementwise("or", type, a, b);
-            // The target has no xor and no arithmetic shift.
-            case XOR -> elementwise("subtract", type, elementwise("or", type, a, b), elementwise("and", type, a, b));
+            case XOR -> target.isComplete() ? elementwise("xor", type, a, b) : elementwise("subtract", type, elementwise("or", type, a, b), elementwise("and", type, a, b));
             case SHL -> elementwise("shift-left", type, a, b);
             case USHR -> elementwise("shift-right-logical", type, a, b);
             case SHR -> {
+                if (target.isComplete()) {
+                    yield elementwise("shift-right-arithmetic", type, a, b);
+                }
                 var minusOne = constant(type, -1);
                 var ofNegative = elementwise("subtract", type, minusOne, elementwise("shift-right-logical", type, elementwise("subtract", type, minusOne, a), b));
                 yield select(elementwise2("LT", a, constant(type, 0)), ofNegative, elementwise("shift-right-logical", type, a, b));
@@ -1698,14 +2185,20 @@ public final class HloEmitter {
 
     // ---------------------------------------------------------------- memory
 
-    Tensor index(Tensor index) {
-        return index.type == HloType.S32 ? index : convert(index.type == HloType.S64 ? Opcode.ConvertOp.TRUNC : Opcode.ConvertOp.SEXT, index, HloType.S32);
+    /** The type that holds the indices of an array, and its length itself. */
+    private HloType indexType(Object root) {
+        return storages.get(root).length() > Integer.MAX_VALUE ? HloType.S64 : HloType.S32;
+    }
+
+    private Tensor index(Tensor index, HloType type) {
+        return index.type == type ? index : convert(index.type.bytes() > type.bytes() ? Opcode.ConvertOp.TRUNC : Opcode.ConvertOp.SEXT, index, type);
     }
 
     /** The index into the flat array of all copies of {@code pointer}'s array. */
     Tensor flatIndex(Pointer pointer, Tensor index) {
-        var element = integer(Opcode.BinaryOp.ADD, pointer.offset(), index(index));
-        var base = affine(HloType.S32, storages.get(pointer.root()).base());
+        var type = indexType(pointer.root());
+        var element = integer(Opcode.BinaryOp.ADD, index(pointer.offset(), type), index(index, type));
+        var base = affine(type, storages.get(pointer.root()).base());
         return integer(Opcode.BinaryOp.ADD, element, base);
     }
 
@@ -1757,17 +2250,43 @@ public final class HloEmitter {
         }
         var p = (Pointer) pointer;
         // An array of vectors is indexed in vectors, and an array of scalars read as vectors in scalars.
-        int lanes = storages.get(p.root()).lanes();
-        var first = integer(Opcode.BinaryOp.MUL, index(at), constant(HloType.S32, lanes));
+        var wide = indexType(p.root());
+        var first = integer(Opcode.BinaryOp.MUL, index(at, wide), constant(wide, storages.get(p.root()).lanes()));
         return type instanceof Type.VectorType(var element, var n) ? loadVector(p, first, HloType.of(element), n) : load(p, first, HloType.of(type));
     }
 
     private Vector loadVector(Pointer pointer, Tensor first, HloType type, int lanes) {
-        var values = new ArrayList<Tensor>();
-        for (int i = 0; i < lanes; i++) {
-            values.add(load(pointer, integer(Opcode.BinaryOp.ADD, first, constant(first.type, i)), type));
+        var all = load(pointer, laneIndices(pointer, first, type, lanes), type);
+        return new Vector(java.util.stream.LongStream.range(0, lanes).mapToObj(i -> pin(all, Map.of(laneAxis(lanes), i))).toList());
+    }
+
+    private Axis laneAxis(int lanes) {
+        return laneAxes.computeIfAbsent(lanes, n -> new Axis(nextAxis++, n, null));
+    }
+
+    /** The indices of all lanes of a vector whose first lane is at {@code first}. An array of bytes is indexed in bytes. */
+    private Tensor laneIndices(Pointer pointer, Tensor first, HloType type, int lanes) {
+        long stride = storages.get(pointer.root()).type() == HloType.S8 ? type.bytes() : 1;
+        return integer(Opcode.BinaryOp.ADD, first, affine(first.type, Affine.of(laneAxis(lanes)).times(stride)));
+    }
+
+    /** The lanes of a vector as one tensor. */
+    private Tensor stack(List<Tensor> lanes) {
+        var first = lanes.get(0);
+        if (lanes.stream().allMatch(lane -> same(lane, first))) {
+            return first;
         }
-        return new Vector(values);
+        List<Axis> each = List.of();
+        for (var lane : lanes) {
+            each = union(each, lane.axes);
+        }
+        var points = each;
+        var axis = laneAxis(lanes.size());
+        var axes = union(points, List.of(axis));
+        int at = axes.indexOf(axis);
+        var shape = Tensor.shape(axes);
+        shape[at] = 1;
+        return tensor(first.type, axes, () -> hlo.concatenate(at, lanes.stream().map(lane -> hlo.reshape(expand(lane, points), shape)).toList()));
     }
 
     void store(Object pointer, Tensor at, Object value, Mask mask) {
@@ -1780,11 +2299,10 @@ public final class HloEmitter {
             return;
         }
         var p = (Pointer) pointer;
-        var first = integer(Opcode.BinaryOp.MUL, index(at), constant(HloType.S32, storages.get(p.root()).lanes()));
+        var wide = indexType(p.root());
+        var first = integer(Opcode.BinaryOp.MUL, index(at, wide), constant(wide, storages.get(p.root()).lanes()));
         if (value instanceof Vector(var lanes)) {
-            for (int i = 0; i < lanes.size(); i++) {
-                store(p, integer(Opcode.BinaryOp.ADD, first, constant(first.type, i)), lanes.get(i), mask);
-            }
+            store(p, laneIndices(p, first, lanes.get(0).type, lanes.size()), stack(lanes), mask);
         } else if (value instanceof Tensor t) {
             store(p, first, t, mask);
         } else {
@@ -2041,7 +2559,7 @@ public final class HloEmitter {
     void scatter(Object root, Tensor index, Tensor value, Tensor condition, List<Axis> axes, String combiner) {
         long length = storages.get(root).length();
         long count = HloModule.count(Tensor.shape(axes));
-        var target = condition == null ? index : select(condition, index, constant(HloType.S32, length));
+        var target = condition == null ? index : select(condition, index, constant(index.type, length));
         update(root, hlo.reshape(expand(target, axes), count), hlo.reshape(expand(value, axes), count), combiner);
     }
 
@@ -2050,6 +2568,23 @@ public final class HloEmitter {
         if (!vectorised.isEmpty()) {
             throw new DependentIterationsException();
         }
+    }
+
+    /**
+     * Allows the loops around an atomic operation whose result is not used to become dimensions, provided
+     * each applies only this operation to the array. Returns those dimensions.
+     */
+    List<Axis> reordered(Object root, String combiner) {
+        if (!vectorised.isEmpty() && (!target.isComplete() || combiner.equals(HloModule.Combiner.SECOND) || typeOf(root).isFloat() && !reassociate)) {
+            throw new DependentIterationsException();
+        }
+        for (var loop : vectorised) {
+            var other = loop.updated().putIfAbsent(root, combiner);
+            if (other != null && !other.equals(combiner)) {
+                throw new DependentIterationsException();
+            }
+        }
+        return vectorised.stream().map(Vectorised::axis).toList();
     }
 
     HloType typeOf(Object root) {
@@ -2090,10 +2625,9 @@ public final class HloEmitter {
      * length updates nothing. Of several assignments to one element the last one stays, except among floats.
      */
     void update(Object root, Op indices, Op values, String combiner) {
-        sequential();
         var array = memory.get(root);
         long length = array.shape()[0];
-        if (array.type().isFloat()) {
+        if (target.isComplete() || array.type().isFloat()) {
             memory.put(root, scatter(array, indices, values, combiner));
         } else if (length <= MAX_COMPARED / indices.shape()[0]) {
             memory.put(root, combineIntegers(array, indices, values, combiner));

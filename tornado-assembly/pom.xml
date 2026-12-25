@@ -196,6 +196,20 @@
         </profile>
 
         <profile>
+            <id>tpu-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>${project.groupId}</groupId>
+                    <artifactId>tornado-drivers-tpu</artifactId>
+                    <version>${project.version}</version>
+                </dependency>
+            </dependencies>
+        </profile>
+
+        <profile>
             <id>hip-backend</id>
             <activation>
                 <activeByDefault>false</activeByDefault>
