@@ -728,6 +728,10 @@ public class TornadoVMInterpreter {
                 allocCounter++;
             } else {
                 XPUDeviceBufferState state = resolveObjectState(arg);
+                if (sizeBatch != 0) {
+                    // The buffer is kept from the previous batch, which can be larger than this one
+                    state.getXPUBuffer().setSizeSubRegion(sizeBatch);
+                }
                 preAllocatedSizes += state.getXPUBuffer().getAllocatedSize();
             }
         }
