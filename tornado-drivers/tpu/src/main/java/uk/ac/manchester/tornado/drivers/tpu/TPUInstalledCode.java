@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -113,9 +114,6 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
         var key = new ModuleKey(source, boxed(grid.global()), boxed(grid.local()), passed, strict);
         return context.module(key, () -> {
             var kernel = HloEmitter.emit(function, name, grid.global(), grid.local(), null, passed, !strict, HloTarget.XLA);
-            if (kernel.outputs().isEmpty()) {
-                throw new TornadoRuntimeException("[ERROR] The TPU backend cannot run kernel " + name + ": the kernel writes no array");
-            }
             if (meta != null && meta.isPrintKernelEnabled()) {
                 RuntimeUtilities.dumpKernel(kernel.text().getBytes(StandardCharsets.UTF_8));
             }
@@ -133,7 +131,7 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
                 sameAs.put(arrays[i], arrays[first]);
             }
         }
-        return new HloArguments(byParameter, Map.of(), sameAs);
+        return new HloArguments(byParameter, Map.of(), sameAs, Set.of());
     }
 
     private static int firstOf(List<?> arrays, int i) {
@@ -162,9 +160,15 @@ public final class TPUInstalledCode implements TornadoInstalledCode {
         } catch (HloEmitter.UnsupportedException e) {
             throw new TornadoRuntimeException("[ERROR] The TPU backend cannot run kernel " + name + ": " + e.getMessage());
         }
+        var label = EventDescriptor.DESC_PARALLEL_KERNEL.getNameDescription() + " " + name;
         TPUEvent event;
-        synchronized (context) {
-            event = new TPUEvent(context.client(), EventDescriptor.DESC_PARALLEL_KERNEL.getNameDescription() + " " + name, queued, execute(module, arguments));
+        if (module.kernel().outputs().isEmpty()) {
+            // A kernel that writes nothing has nothing to run.
+            event = new TPUEvent(label, queued);
+        } else {
+            synchronized (context) {
+                event = new TPUEvent(context.client(), label, queued, execute(module, arguments));
+            }
         }
         int id = context.register(executionPlanId, event);
         if (meta != null && ProfilerActivation.isEnabled()) {

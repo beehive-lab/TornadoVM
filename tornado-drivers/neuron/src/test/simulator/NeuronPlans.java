@@ -194,12 +194,73 @@ public class NeuronPlans {
         check("work-group sums through local memory", expected, r.toHeapArray());
     }
 
+    /** An object with an array that can be replaced. */
+    public static class Signal {
+        FloatArray samples;
+        float gain = 2;
+
+        Signal(FloatArray samples) {
+            this.samples = samples;
+        }
+    }
+
+    public static void amplify(KernelContext context, Signal signal, FloatArray given, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            signal.samples.set(id, given.get(id) * signal.gain);
+        }
+    }
+
+    private static void refuses(String name, String reason, TornadoExecutionPlan plan) {
+        String message = "no exception";
+        try {
+            plan.execute();
+        } catch (RuntimeException e) {
+            Throwable cause = e;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            message = String.valueOf(cause.getMessage());
+        }
+        boolean refused = message.contains(reason);
+        failures += refused ? 0 : 1;
+        System.out.println((refused ? "ok     " : "FAILED ") + name + (refused ? "" : ": " + message));
+    }
+
+    private static void objects() throws Exception {
+        int n = 64;
+        var a = random(n, 5);
+        var signal = new Signal(new FloatArray(n));
+        var graph = new TaskGraph("object").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal, a) //
+                .task("amplify", NeuronPlans::amplify, new KernelContext(), signal, a, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, signal);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("object.amplify", grid(n))).execute();
+            var expected = new float[n];
+            for (int i = 0; i < n; i++) {
+                expected[i] = 2 * a.get(i);
+            }
+            check("an array in an object", expected, signal.samples.toHeapArray());
+            signal.samples = new FloatArray(2 * n);
+            refuses("an array in an object that gets another length", "another length", plan);
+        }
+        var shared = new Signal(a);
+        var twice = new TaskGraph("twice").transferToDevice(DataTransferMode.EVERY_EXECUTION, shared, a) //
+                .task("amplify", NeuronPlans::amplify, new KernelContext(), shared, a, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, shared);
+        try (var plan = new TornadoExecutionPlan(twice.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("twice.amplify", grid(n)));
+            refuses("an array written as a field and read as an argument", "given twice", plan);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("Device: " + TornadoExecutionPlan.getDevice(0, 0).getDescription());
         twoTasks();
         inPlace();
         matrices();
         localMemory();
+        objects();
         System.exit(failures == 0 ? 0 : 1);
     }
 }

@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -180,7 +181,7 @@ public class TensorKernelTest {
 
     private static TcCompiler.TensorKernel compile(TargetCaps target, String method, Fact... facts) {
         return TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(TensorKernelTest.class.getClassLoader()), Kernels.class.getName(), method, null, target,
-                TcOptions.DEFAULTS, List.of(facts), Map.of(), Map.of());
+                TcOptions.DEFAULTS, List.of(facts), Map.of(), Map.of(), Set.of());
     }
 
     private static HloKernel program(TcCompiler.TensorKernel kernel, long[] global, long[] local) {

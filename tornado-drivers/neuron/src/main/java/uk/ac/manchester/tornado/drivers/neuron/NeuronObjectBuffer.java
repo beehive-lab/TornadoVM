@@ -65,6 +65,15 @@ public final class NeuronObjectBuffer implements XPUBuffer {
         return buffer;
     }
 
+    /** The buffer for the field {@code slot}, whose array has to be as long as when it was allocated. */
+    private NeuronBuffer bufferOf(TensorFields.Slot slot, Object host) {
+        var buffer = field(slot.path());
+        if (!buffer.isAsLargeAs(host)) {
+            throw new TornadoRuntimeException("[ERROR] The array in field " + slot.path() + " has another length than when the object was allocated on the device");
+        }
+        return buffer;
+    }
+
     @Override
     public void allocate(Object reference, long batchSize, Access access) {
         if (batchSize > 0) {
@@ -113,7 +122,7 @@ public final class NeuronObjectBuffer implements XPUBuffer {
         int event = deviceContext.lastEvent();
         for (var slot : TensorFields.of(reference)) {
             var host = host(slot);
-            event = field(slot.path()).read(executionPlanId, host, 0, 0, events, useDeps);
+            event = bufferOf(slot, host).read(executionPlanId, host, 0, 0, events, useDeps);
             if (slot.array() == null) {
                 var value = Array.get(host, 0);
                 FieldLayout.set(slot.field(), slot.owner(), switch (slot.field().getType().getName()) {
@@ -138,7 +147,10 @@ public final class NeuronObjectBuffer implements XPUBuffer {
 
     @Override
     public List<Integer> enqueueWrite(long executionPlanId, Object reference, long batchSize, long hostOffset, int[] events, boolean useDeps) {
-        return TensorFields.of(reference).stream().flatMap(slot -> field(slot.path()).enqueueWrite(executionPlanId, host(slot), 0, 0, events, useDeps).stream()).toList();
+        return TensorFields.of(reference).stream().flatMap(slot -> {
+            var host = host(slot);
+            return bufferOf(slot, host).enqueueWrite(executionPlanId, host, 0, 0, events, useDeps).stream();
+        }).toList();
     }
 
     @Override

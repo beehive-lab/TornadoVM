@@ -263,7 +263,10 @@ final class GroupOperations {
             var none = all(HloType.S32, 0, items());
             var from = hlo.op("maximum", HloType.S32, last.shape(), hlo.op("subtract", HloType.S32, last.shape(), last, all(HloType.S32, 1, items())), none);
             result = hlo.op("select", type, previous.shape(), hlo.compare("GT", last, none), hlo.gather(value, absolute(from, n)), previous);
-            emitter.update(root, indices, value, HloModule.Combiner.SECOND);
+            // The order in which a scatter writes one element is undefined: only the last work-item takes part.
+            var latest = hlo.reshape(hlo.reduce("maximum", hlo.op("select", HloType.S32, shape, together, j, all(HloType.S32, 0, shape)), hlo.zero(HloType.S32), 2), items());
+            var stays = hlo.compare("EQ", latest, inGroup(n));
+            emitter.update(root, hlo.op("select", HloType.S32, indices.shape(), stays, indices, all(HloType.S32, length, items())), value, HloModule.Combiner.SECOND);
         } else {
             var combiner = combiner(operation);
             var neutral = emitter.neutral(switch (operation) {

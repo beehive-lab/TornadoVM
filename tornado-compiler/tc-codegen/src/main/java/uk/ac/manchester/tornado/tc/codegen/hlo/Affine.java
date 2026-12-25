@@ -29,6 +29,9 @@ import java.util.TreeMap;
 /**
  * An integer value known as {@code constant + sum(coefficient * axis)}, where every axis counts from 0
  * to its extent. Array indices in this form address a slice of the array instead of a gather.
+ *
+ * <p>No value wraps around: {@link #plus}, {@link #times}, {@link #min} and {@link #max} throw an
+ * {@link ArithmeticException} when one does not fit in 64 bits.
  */
 record Affine(long constant, SortedMap<Axis, Long> terms) {
 
@@ -48,6 +51,17 @@ record Affine(long constant, SortedMap<Axis, Long> terms) {
         @Override
         public int compareTo(Axis other) {
             return Integer.compare(id, other.id);
+        }
+
+        /** Parts of an axis are axes with its number: two that cover as much are the same. */
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Axis axis && id == axis.id && extent == axis.extent;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * id + Long.hashCode(extent);
         }
 
         @Override
@@ -79,23 +93,23 @@ record Affine(long constant, SortedMap<Axis, Long> terms) {
     }
 
     long min() {
-        return constant + terms.entrySet().stream().mapToLong(e -> Math.min(0, e.getValue() * (e.getKey().extent - 1))).sum();
+        return terms.entrySet().stream().mapToLong(e -> Math.min(0, Math.multiplyExact(e.getValue(), e.getKey().extent - 1))).reduce(constant, Math::addExact);
     }
 
     long max() {
-        return constant + terms.entrySet().stream().mapToLong(e -> Math.max(0, e.getValue() * (e.getKey().extent - 1))).sum();
+        return terms.entrySet().stream().mapToLong(e -> Math.max(0, Math.multiplyExact(e.getValue(), e.getKey().extent - 1))).reduce(constant, Math::addExact);
     }
 
     Affine plus(Affine other) {
         var sum = new TreeMap<>(terms);
-        other.terms.forEach((axis, k) -> sum.merge(axis, k, Long::sum));
-        return new Affine(constant + other.constant, sum);
+        other.terms.forEach((axis, k) -> sum.merge(axis, k, Math::addExact));
+        return new Affine(Math.addExact(constant, other.constant), sum);
     }
 
     Affine times(long factor) {
         var product = new TreeMap<Axis, Long>();
-        terms.forEach((axis, k) -> product.put(axis, k * factor));
-        return new Affine(constant * factor, product);
+        terms.forEach((axis, k) -> product.put(axis, Math.multiplyExact(k, factor)));
+        return new Affine(Math.multiplyExact(constant, factor), product);
     }
 
     /** Thrown to restart the emission with grid axis {@code axis} as two digits, the lower of extent {@code inner}. */

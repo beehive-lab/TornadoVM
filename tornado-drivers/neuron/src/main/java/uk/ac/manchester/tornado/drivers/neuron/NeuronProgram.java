@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Stream;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
@@ -136,7 +137,7 @@ final class NeuronProgram {
     private void checkAliases(List<CallArgument> arguments) {
         for (var output : kernel.outputs()) {
             var written = buffer(arguments.get(output.parameter()).value(), output);
-            for (var other : kernel.inputs()) {
+            for (var other : Stream.concat(kernel.inputs().stream(), kernel.outputs().stream()).toList()) {
                 boolean same = other.parameter() == output.parameter() && other.field().equals(output.field());
                 if (!same && !other.scalar() && buffer(arguments.get(other.parameter()).value(), other).overlaps(written)) {
                     throw new TornadoRuntimeException("[ERROR] " + kernel.name() + " was compiled for different arrays as arguments " + output.parameter() + " and " + other.parameter()

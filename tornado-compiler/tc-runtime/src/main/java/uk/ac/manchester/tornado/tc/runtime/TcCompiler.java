@@ -331,9 +331,10 @@ public final class TcCompiler {
      *
      * @param fields  the fields of each object argument, by parameter index
      * @param aliases for an array argument given more than once, the first parameter it is given as
+     * @param shared  the places of each array that a field of an object and something else both hold
      */
     public static TensorKernel compileTensorKernel(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
-            List<ValueSpecialisation.Fact> facts, java.util.Map<Integer, List<HloArguments.Field>> fields, java.util.Map<Integer, Integer> aliases) {
+            List<ValueSpecialisation.Fact> facts, java.util.Map<Integer, List<HloArguments.Field>> fields, java.util.Map<Integer, Integer> aliases, java.util.Set<java.util.Set<HloArguments.Place>> shared) {
         var translated = Frontend.translateWithCallees(source, className, methodName, descriptor);
         if (translated.module().isEmpty()) {
             return new TensorKernel(target, null, methodName, null, false, translated.diagnostics());
@@ -359,7 +360,7 @@ public final class TcCompiler {
                     lengths.put(i, elements);
                 }
             }
-            return new TensorKernel(target, compiler.function, CEmitter.entryName(compiler.function), new HloArguments(lengths, fields, aliases), !options.fuseMultiplyAdd(), compiler.warnings);
+            return new TensorKernel(target, compiler.function, CEmitter.entryName(compiler.function), new HloArguments(lengths, fields, aliases, shared), !options.fuseMultiplyAdd(), compiler.warnings);
         } catch (Failed f) {
             return new TensorKernel(target, null, methodName, null, false, f.diagnostics);
         }

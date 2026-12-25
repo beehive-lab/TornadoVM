@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.codegen.hlo;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * What a kernel's arguments are, by parameter index.
@@ -26,14 +27,20 @@ import java.util.Map;
  * @param lengths elements of each array
  * @param fields  the fields of each object, in the objects its fields hold too
  * @param aliases for an array given more than once, the first parameter it is given as
+ * @param shared  for each array that a field of an object and something else both hold, all its places. Each has a
+ *                copy of its own on the device, so a kernel that writes one must not use another
  */
-public record HloArguments(Map<Integer, Long> lengths, Map<Integer, List<Field>> fields, Map<Integer, Integer> aliases) {
+public record HloArguments(Map<Integer, Long> lengths, Map<Integer, List<Field>> fields, Map<Integer, Integer> aliases, Set<Set<Place>> shared) {
+
+    /** Where an array is given: as a parameter, with an empty {@code field}, or as the field of one. */
+    public record Place(int parameter, String field) {
+    }
 
     /** A field of an object as an array: a primitive has one element. {@code path} is {@code storage}, or {@code matrix.storage} in an object of the object. */
     public record Field(String path, HloType type, long length) {
     }
 
     public static HloArguments of(Map<Integer, Long> lengths) {
-        return new HloArguments(lengths, Map.of(), Map.of());
+        return new HloArguments(lengths, Map.of(), Map.of(), Set.of());
     }
 }

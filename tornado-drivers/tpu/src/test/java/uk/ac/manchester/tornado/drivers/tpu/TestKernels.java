@@ -478,4 +478,43 @@ public final class TestKernels {
             out.set(columns - 1 - column, row, pixel);
         }
     }
+
+    /** Values that some dimensions of the grid do not change, on a grid larger than the arrays. */
+    static void repeated(KernelContext context, FloatArray a, FloatArray rows, FloatArray columns, int n, int m) {
+        int x = context.globalIdx;
+        int y = context.globalIdy;
+        if (x < n && y < m) {
+            rows.set(y * n + x, a.get(x));
+            columns.set(y * n + x, a.get(y));
+        }
+    }
+
+    /** Products of a thread id that wrap around in 64 bits. */
+    static void hashes(KernelContext context, IntArray signs, IntArray buckets, IntArray unsigned, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            long hash = id * 0x9E3779B97F4A7C15L;
+            signs.set(id, hash < 0 ? 1 : 0);
+            buckets.set(id, (int) (hash >>> 54));
+            unsigned.set(id, Long.compareUnsigned((long) id - 1, 5L) < 0 ? 1 : 2);
+        }
+    }
+
+    /** Near 0 and near the largest results; quotients, as small results are not compared to all their digits. */
+    static void hyperbolic(KernelContext context, DoubleArray x, DoubleArray sinh, DoubleArray cosh, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            double v = x.get(id);
+            sinh.set(id, Math.sinh(v) / v);
+            cosh.set(id, Math.cosh(v));
+        }
+    }
+
+    /** Each work-item leaves its number in one of a few elements and takes what was there. */
+    static void exchange(KernelContext context, int[] slots, int[] taken, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            taken[id] = context.atomicExchange(slots, id % slots.length, id + 1);
+        }
+    }
 }

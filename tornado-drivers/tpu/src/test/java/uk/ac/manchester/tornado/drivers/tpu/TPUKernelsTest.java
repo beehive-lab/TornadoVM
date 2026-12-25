@@ -93,6 +93,21 @@ class TPUKernelsTest {
         assertNull(test.compare(test.runOnJvm(), runOnDevice(test, 1)));
     }
 
+    /** Whatever the order, no value is lost: each is taken by one work-item or stays. */
+    @Test
+    void exchangesLoseNoValue() throws TornadoExecutionPlanException {
+        int n = 60;
+        var slots = new int[] { -1, -2, -3 };
+        var taken = new int[n];
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, slots) //
+                .task("t", TestKernels::exchange, new KernelContext(), slots, taken, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, slots, taken);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16))).execute();
+        }
+        assertArrayEquals(IntStream.concat(IntStream.of(-3, -2, -1), IntStream.rangeClosed(1, n)).toArray(), IntStream.concat(IntStream.of(slots), IntStream.of(taken)).sorted().toArray());
+    }
+
     public static void add(KernelContext context, IntArray a, int value, IntArray b, int n) {
         int id = context.globalIdx;
         if (id < n) {
@@ -368,6 +383,68 @@ class TPUKernelsTest {
             for (int i = 0; i < 16; i++) {
                 assertEquals(i < 12 ? 2 * (5 * i + 10) : 0, sums.get(i));
             }
+        }
+    }
+
+    public static void shift(KernelContext context, Signal signal, IntArray given, IntArray out, int n, boolean write) {
+        int id = context.globalIdx;
+        if (id < n) {
+            if (write) {
+                signal.samples.set(id, given.get(id) + 1);
+            } else {
+                out.set(id, given.get(id) + signal.samples.get(id));
+            }
+        }
+    }
+
+    public static void fill(KernelContext context, Signal unused, IntArray out, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            out.set(id, 2 * id);
+        }
+    }
+
+    /** A field is an array of its own on the device: a kernel can write the array it holds as an argument only if it leaves the object alone. */
+    @Test
+    void aFieldAndAnArgumentThatAreOneArray() throws TornadoExecutionPlanException {
+        var signal = new Signal(64);
+        var out = new IntArray(64);
+        var read = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal, signal.samples) //
+                .task("t", TPUKernelsTest::shift, new KernelContext(), signal, signal.samples, out, 64, false).transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (var plan = new TornadoExecutionPlan(read.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16))).execute();
+            assertEquals(126, out.get(63));
+        }
+        var unused = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal) //
+                .task("t", TPUKernelsTest::fill, new KernelContext(), signal, signal.samples, 64).transferToHost(DataTransferMode.EVERY_EXECUTION, signal.samples);
+        try (var plan = new TornadoExecutionPlan(unused.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16))).execute();
+            assertEquals(126, signal.samples.get(63));
+        }
+        var written = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, signal, signal.samples) //
+                .task("t", TPUKernelsTest::shift, new KernelContext(), signal, signal.samples, out, 64, true).transferToHost(DataTransferMode.EVERY_EXECUTION, signal);
+        var message = failure(written, grid(64, 16));
+        assertTrue(message.contains("given twice"), message);
+    }
+
+    public static void never(KernelContext context, IntArray a, int n) {
+        int id = context.globalIdx;
+        if (id < n && id >= 1000) {
+            a.set(id, 1);
+        }
+    }
+
+    /** No work-item reaches the store: the launch does nothing. */
+    @Test
+    void aKernelThatWritesNothing() throws TornadoExecutionPlanException {
+        var a = range(64);
+        var graph = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, a) //
+                .task("t", TPUKernelsTest::never, new KernelContext(), a, 64).transferToHost(DataTransferMode.EVERY_EXECUTION, a);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withDevice(TestDevices.get(0)).withGridScheduler(new GridScheduler("s.t", grid(64, 16)));
+            plan.execute();
+            plan.execute();
+            assertArrayEquals(range(64).toHeapArray(), a.toHeapArray());
         }
     }
 

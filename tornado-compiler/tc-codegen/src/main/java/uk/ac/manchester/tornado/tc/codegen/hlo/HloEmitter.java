@@ -317,8 +317,29 @@ public final class HloEmitter {
         }
         var needed = new java.util.HashSet<>(HloModule.needed(results).stream().map(Op::id).toList());
         var used = parameters.entrySet().stream().filter(e -> needed.contains(e.getValue().id())).toList();
+        checkCopies(used.stream().map(e -> place(argument(e.getKey(), e.getValue()))).toList(), outputs.stream().map(HloEmitter::place).toList());
         var output = hlo.write(name, used.stream().map(Map.Entry::getValue).toList(), results);
         return new HloKernel(name, output.proto(), output.text(), used.stream().map(e -> argument(e.getKey(), e.getValue())).toList(), List.copyOf(outputs));
+    }
+
+    private static HloArguments.Place place(HloKernel.Argument argument) {
+        return new HloArguments.Place(argument.parameter(), argument.field());
+    }
+
+    /**
+     * Refuses a kernel that writes one of several copies of an array when it also uses another, or writes to the
+     * object that holds another: that object is copied back with the old contents.
+     */
+    private void checkCopies(List<HloArguments.Place> read, List<HloArguments.Place> written) {
+        for (var copies : arguments.shared()) {
+            for (var output : written) {
+                if (copies.contains(output) && copies.stream().anyMatch(other -> !other.equals(output)
+                        && (read.contains(other) || written.contains(other) || !other.field().isEmpty() && written.stream().anyMatch(w -> w.parameter() == other.parameter())))) {
+                    throw new UnsupportedException("the kernel writes " + (output.field().isEmpty() ? "" : "field " + output.field() + " of ") + "argument " + output.parameter()
+                            + ", an array that its task is given twice, and uses the other one too");
+                }
+            }
+        }
     }
 
     /** Each {@code AtomicInteger} is an array of one element: the kernel is given it, or creates it with its initial value. */
@@ -1096,7 +1117,11 @@ public final class HloEmitter {
             var start = new ArrayList<Object>();
             for (int i = 0; i < reductions.length; i++) {
                 if (reductions[i] == null) {
-                    start.add(integer(Opcode.BinaryOp.ADD, init, affine(init.type, Affine.of(axis).times(step))));
+                    var passed = affine(init.type, Affine.of(axis).times(step));
+                    if (passed == null) {
+                        throw new DependentIterationsException();
+                    }
+                    start.add(integer(Opcode.BinaryOp.ADD, init, passed));
                 } else {
                     start.add(identity(reductions[i], HloType.of(header.args().get(i).type())));
                 }
@@ -1258,11 +1283,11 @@ public final class HloEmitter {
         var exit = loop.exit().orElseThrow();
         var step = invariant(loop.step());
         var bound = invariant(exit.bound());
-        if (step == null || bound == null || init.affine == null || bound.affine == null || !step.isConstant()) {
+        if (step == null || bound == null || !step.isConstant()) {
             return -1;
         }
-        var distance = bound.affine.plus(init.affine.times(-1));
-        if (!distance.isConstant()) {
+        var distance = difference(bound, init);
+        if (distance == null || !distance.isConstant()) {
             return -1;
         }
         long n = distance.constant();
@@ -1770,26 +1795,75 @@ public final class HloEmitter {
             case "acos" -> elementwise("atan2", type, cathetus(type, x[0]), x[0]);
             case "asinh" -> {
                 var size = elementwise("abs", type, x);
-                var root = elementwise("sqrt", type, elementwise("add", type, elementwise("multiply", type, size, size), constant(type, 1.0)));
-                var value = elementwise("log", type, elementwise("add", type, size, root));
+                var square = elementwise("multiply", type, size, size);
+                var root = elementwise("sqrt", type, elementwise("add", type, square, constant(type, 1.0)));
+                var value = areaFunction(type, size, elementwise("add", type, size, elementwise("divide", type, square, elementwise("add", type, root, constant(type, 1.0)))));
                 yield select(elementwise2("LT", x[0], constant(type, 0.0)), elementwise("negate", type, value), value);
             }
             case "acosh" -> {
-                var root = elementwise("sqrt", type, elementwise("multiply", type, elementwise("subtract", type, x[0], constant(type, 1.0)), elementwise("add", type, x[0], constant(type, 1.0))));
-                yield elementwise("log", type, elementwise("add", type, x[0], root));
+                var above = elementwise("subtract", type, x[0], constant(type, 1.0));
+                var root = elementwise("sqrt", type, elementwise("multiply", type, above, elementwise("add", type, x[0], constant(type, 1.0))));
+                yield areaFunction(type, x[0], elementwise("add", type, above, root));
             }
             case "sinh", "cosh" -> {
-                var up = elementwise("exponential", type, x);
-                var down = elementwise("exponential", type, elementwise("negate", type, x));
-                yield elementwise("multiply", type, elementwise(name.equals("sinh") ? "subtract" : "add", type, up, down), constant(type, 0.5));
+                // exp(|x|) / 2 as a product, as exp(|x|) overflows before the result does.
+                var size = elementwise("abs", type, x);
+                var half = elementwise("exponential", type, elementwise("multiply", type, size, constant(type, 0.5)));
+                var halfOfHalf = elementwise("multiply", type, half, constant(type, 0.5));
+                var up = elementwise("multiply", type, halfOfHalf, half);
+                var down = elementwise("divide", type, elementwise("divide", type, constant(type, 0.5), half), half);
+                if (name.equals("cosh")) {
+                    yield elementwise("add", type, up, down);
+                }
+                var large = elementwise("subtract", type, up, down);
+                var signed = select(elementwise2("LT", x[0], constant(type, 0.0)), elementwise("negate", type, large), large);
+                yield select(elementwise2("LT", size, constant(type, 1.0)), oddSeries(type, x[0], type == HloType.F64 ? 10 : 6, k -> 1 / factorial(2 * k + 1)), signed);
             }
             case "cbrt" -> {
                 var root = elementwise("power", type, elementwise("abs", type, x), constant(type, 1.0 / 3));
                 yield select(elementwise2("LT", x[0], constant(type, 0.0)), elementwise("negate", type, root), root);
             }
-            case "hypot" -> elementwise("sqrt", type, elementwise("add", type, elementwise("multiply", type, x[0], x[0]), elementwise("multiply", type, x[1], x[1])));
+            case "hypot" -> {
+                // The squares of the arguments may overflow or vanish; that of their ratio does no harm.
+                var first = elementwise("abs", type, x[0]);
+                var second = elementwise("abs", type, x[1]);
+                var large = elementwise("maximum", type, first, second);
+                var small = elementwise("minimum", type, first, second);
+                var one = constant(type, 1.0);
+                var ratio = select(elementwise2("EQ", small, large), one, elementwise("divide", type, small, large));
+                yield elementwise("multiply", type, large, elementwise("sqrt", type, elementwise("add", type, one, elementwise("multiply", type, ratio, ratio))));
+            }
             default -> throw new UnsupportedException("Math." + name);
         };
+    }
+
+    /**
+     * {@code log(1 + y)} for {@code y >= 0}, exact near 0; for a large {@code x}, whose square may overflow,
+     * {@code log(2 x)}, which asinh and acosh then equal.
+     */
+    private Tensor areaFunction(HloType type, Tensor x, Tensor y) {
+        // log(1 + y) = 2 atanh(y / (2 + y)); the series ends where 0.25^(2 k) is less than the type's precision.
+        var ratio = elementwise("divide", type, y, elementwise("add", type, y, constant(type, 2.0)));
+        var near = oddSeries(type, ratio, type == HloType.F64 ? 14 : 7, k -> 2.0 / (2 * k + 1));
+        var far = elementwise("log", type, elementwise("add", type, y, constant(type, 1.0)));
+        var value = select(elementwise2("LT", y, constant(type, 0.625)), near, far);
+        double limit = type == HloType.F16 ? 100 : type == HloType.F64 ? 1e8 : 1e4;
+        var beyond = elementwise("add", type, elementwise("log", type, x), constant(type, Math.log(2)));
+        return select(elementwise2("GT", x, constant(type, limit)), beyond, value);
+    }
+
+    /** {@code x} times the polynomial in {@code x x} with these coefficients. */
+    private Tensor oddSeries(HloType type, Tensor x, int terms, java.util.function.IntToDoubleFunction coefficient) {
+        var square = elementwise("multiply", type, x, x);
+        var sum = constant(type, coefficient.applyAsDouble(terms - 1));
+        for (int k = terms - 2; k >= 0; k--) {
+            sum = elementwise("add", type, elementwise("multiply", type, sum, square), constant(type, coefficient.applyAsDouble(k)));
+        }
+        return elementwise("multiply", type, x, sum);
+    }
+
+    private static double factorial(int n) {
+        return n < 2 ? 1 : n * factorial(n - 1);
     }
 
     /** The other side of a right triangle with hypotenuse 1 and side {@code x}. */
@@ -1818,7 +1892,11 @@ public final class HloEmitter {
         if (value.isConstant()) {
             return type.fits(value.constant()) ? constant(type, value.constant()) : null;
         }
-        if (type == HloType.PRED || !type.fits(value.min()) || !type.fits(value.max())) {
+        try {
+            if (type == HloType.PRED || !type.fits(value.min()) || !type.fits(value.max())) {
+                return null;
+            }
+        } catch (ArithmeticException e) {
             return null;
         }
         var axes = List.copyOf(value.terms().keySet());
@@ -1974,17 +2052,22 @@ public final class HloEmitter {
         }
         long y = b.isConstant() ? b.affine.constant() : 0;
         long shift = y & bits - 1;
-        var result = switch (op) {
-            case ADD -> a.affine.plus(b.affine);
-            case SUB -> a.affine.plus(b.affine.times(-1));
-            case MUL -> b.isConstant() ? a.affine.times(y) : a.isConstant() ? b.affine.times(a.affine.constant()) : null;
-            case SHL -> b.isConstant() && shift < 31 ? a.affine.times(1L << shift) : null;
-            case DIV -> b.isConstant() ? a.affine.divide(y).map(q -> q[0]).orElse(null) : null;
-            case REM -> b.isConstant() ? a.affine.divide(y).map(q -> q[1]).orElse(null) : null;
-            case SHR, USHR -> b.isConstant() && shift < 31 ? a.affine.divide(1L << shift).map(q -> q[0]).orElse(null) : null;
-            case AND -> b.isConstant() && y > 0 && (y & y + 1) == 0 ? a.affine.divide(y + 1).map(q -> q[1]).orElse(null) : null;
-            default -> null;
-        };
+        Affine result;
+        try {
+            result = switch (op) {
+                case ADD -> a.affine.plus(b.affine);
+                case SUB -> a.affine.plus(b.affine.times(-1));
+                case MUL -> b.isConstant() ? a.affine.times(y) : a.isConstant() ? b.affine.times(a.affine.constant()) : null;
+                case SHL -> b.isConstant() && shift < 31 ? a.affine.times(1L << shift) : null;
+                case DIV -> b.isConstant() ? a.affine.divide(y).map(q -> q[0]).orElse(null) : null;
+                case REM -> b.isConstant() ? a.affine.divide(y).map(q -> q[1]).orElse(null) : null;
+                case SHR, USHR -> b.isConstant() && shift < 31 ? a.affine.divide(1L << shift).map(q -> q[0]).orElse(null) : null;
+                case AND -> b.isConstant() && y > 0 && (y & y + 1) == 0 ? a.affine.divide(y + 1).map(q -> q[1]).orElse(null) : null;
+                default -> null;
+            };
+        } catch (ArithmeticException e) {
+            return null; // it wraps around
+        }
         return result == null ? null : affine(type, result);
     }
 
@@ -2021,6 +2104,19 @@ public final class HloEmitter {
         return tensor(HloType.PRED, axes, () -> hlo.compare(direction, expand(a, axes), expand(b, axes)));
     }
 
+    /** {@code a - b}, or null when it is not affine or so large that its negation could wrap around. */
+    private static Affine difference(Tensor a, Tensor b) {
+        if (a.affine == null || b.affine == null) {
+            return null;
+        }
+        try {
+            var difference = a.affine.plus(b.affine.times(-1));
+            return difference.min() > Long.MIN_VALUE / 2 && difference.max() < Long.MAX_VALUE / 2 ? difference : null;
+        } catch (ArithmeticException e) {
+            return null;
+        }
+    }
+
     Tensor compare(Opcode.IntPredicate predicate, Tensor a, Tensor b) {
         var signed = switch (predicate) {
             case ULT -> Opcode.IntPredicate.SLT;
@@ -2039,8 +2135,8 @@ public final class HloEmitter {
             var c = a.isConstant() ? a : b;
             return c.is(1) == (signed == Opcode.IntPredicate.EQ) ? x : not(x);
         }
-        if (a.affine != null && b.affine != null) {
-            var difference = a.affine.plus(b.affine.times(-1));
+        var difference = difference(a, b);
+        if (difference != null) {
             long min = difference.min();
             long max = difference.max();
             Boolean always = switch (signed) {
@@ -2068,8 +2164,7 @@ public final class HloEmitter {
             case EQ -> elementwise2("EQ", a, b);
             default -> not(compare(Opcode.IntPredicate.EQ, a, b));
         };
-        if (a.affine != null && b.affine != null) {
-            var difference = a.affine.plus(b.affine.times(-1));
+        if (difference != null) {
             var negative = switch (signed) {
                 case SLT -> difference;
                 case SLE -> difference.plus(Affine.of(-1));

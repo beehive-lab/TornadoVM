@@ -386,7 +386,7 @@ public final class TcHook {
         TcCompiler.TensorKernel code;
         try {
             code = TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor, target,
-                    CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint), facts, fields(arguments), aliases(arguments));
+                    CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint), facts, fields(arguments), aliases(arguments), shared(arguments));
         } catch (RuntimeException | StackOverflowError e) {
             throw bailout(name, "internal compiler error: " + e, e);
         }
@@ -420,6 +420,27 @@ public final class TcHook {
             }
         }
         return aliases;
+    }
+
+    /** The places of each array that a field holds and another field or argument is or holds as well. */
+    private static java.util.Set<java.util.Set<HloArguments.Place>> shared(Object[] arguments) {
+        var places = new java.util.IdentityHashMap<Object, List<HloArguments.Place>>();
+        var aliases = aliases(arguments);
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] == null || arguments[i] instanceof KernelContext || aliases.containsKey(i)) {
+                continue;
+            }
+            if (FieldLayout.isArray(arguments[i].getClass())) {
+                places.computeIfAbsent(arguments[i], array -> new java.util.ArrayList<>()).add(new HloArguments.Place(i, ""));
+            } else if (TensorFields.isObject(arguments[i])) {
+                for (var slot : TensorFields.of(arguments[i])) {
+                    if (slot.array() != null) {
+                        places.computeIfAbsent(slot.array(), array -> new java.util.ArrayList<>()).add(new HloArguments.Place(i, slot.path()));
+                    }
+                }
+            }
+        }
+        return places.values().stream().filter(all -> all.size() > 1).map(java.util.Set::copyOf).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private static TornadoBailoutRuntimeException bailout(String name, String reason, Throwable cause) {

@@ -62,7 +62,7 @@ public final class TPUDeviceContext implements TornadoDeviceContext, DeviceBuffe
     record ModuleKey(String kernel, List<Long> global, List<Long> local, HloArguments arguments, boolean strictFloatingPoint) {
     }
 
-    /** A module on the device. */
+    /** A module on the device; {@code executable} is 0 for a kernel that writes nothing. */
     record Module(HloKernel kernel, long executable) {
     }
 
@@ -295,11 +295,13 @@ public final class TPUDeviceContext implements TornadoDeviceContext, DeviceBuffe
         var module = modules.get(key);
         if (module == null) {
             var kernel = emitter.get();
-            module = new Module(kernel, client.compile(kernel.proto(), device.handle()));
+            module = new Module(kernel, kernel.outputs().isEmpty() ? 0 : client.compile(kernel.proto(), device.handle()));
             modules.put(key, module);
             if (modules.size() > MODULES) {
                 var eldest = modules.pollFirstEntry().getValue();
-                client.destroyExecutable(eldest.executable());
+                if (eldest.executable() != 0) {
+                    client.destroyExecutable(eldest.executable());
+                }
             }
         }
         return module;

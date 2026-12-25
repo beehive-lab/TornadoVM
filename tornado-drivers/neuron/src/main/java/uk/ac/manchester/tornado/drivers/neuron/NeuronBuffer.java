@@ -101,6 +101,11 @@ public final class NeuronBuffer implements XPUBuffer {
         return batchSize > 0 ? batchSize : Math.max(elementSize, hostSegment(reference).byteSize());
     }
 
+    /** Whether {@code reference} is as large as what this buffer was allocated for. */
+    boolean isAsLargeAs(Object reference) {
+        return bytes == size(reference, 0);
+    }
+
     /** Whether this buffer has the size that {@code reference}, or a batch of it, needs. */
     public boolean holds(Object reference, long batchSize) {
         return tensor != 0 && bytes == size(reference, batchSize);

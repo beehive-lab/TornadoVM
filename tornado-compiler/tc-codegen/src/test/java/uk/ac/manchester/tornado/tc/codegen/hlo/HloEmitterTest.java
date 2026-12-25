@@ -92,4 +92,30 @@ public class HloEmitterTest {
                 """), "lanes", new long[] { 16, 1, 1 }, new long[] { 16, 1, 1 }, null, HloArguments.of(Map.of(0, 16L)), true, HloTarget.XLA).text();
         assertFalse(text.contains("concatenate") || text.contains("slice"), text);
     }
+
+    /** A value of one dimension is repeated along the other also where only a part of the grid stores. */
+    @Test
+    public void partsOfAnAxisAreTheSameAxis() {
+        for (var target : HloTarget.values()) {
+            var text = HloEmitter.emit(IrParser.parseFunction("""
+                    kernel @K.repeat(%a: array<f32>, %b: array<f32>) -> void {
+                    ^entry:
+                      %x = tornado.thread_id.global<dim = 0>() : i32
+                      %y = tornado.thread_id.global<dim = 1>() : i32
+                      %six = const 6 : i32
+                      %in = icmp.slt %x, %six : i1
+                      cond_br %in, ^store, ^end
+                    ^store:
+                      %row = mul %y, %six : i32
+                      %i = add %row, %x : i32
+                      %v = array.load %a[%x] : f32
+                      array.store %b[%i], %v
+                      br ^end
+                    ^end:
+                      ret
+                    }
+                    """), "repeat", new long[] { 8, 4, 1 }, new long[] { 4, 4, 1 }, null, HloArguments.of(Map.of(0, 6L, 1, 24L)), true, target).text();
+            assertFalse(text.contains("{-1}"), text);
+        }
+    }
 }
