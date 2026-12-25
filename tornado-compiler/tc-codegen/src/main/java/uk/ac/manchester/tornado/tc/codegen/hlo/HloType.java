@@ -82,6 +82,8 @@ public enum HloType {
                 case F32 -> F32;
                 case F64 -> F64;
             };
+            // The lanes of a vector are a dimension of its tensor.
+            case Type.VectorType(var element, var lanes) -> of(element);
             default -> throw new HloEmitter.UnsupportedException("values of type " + type.text());
         };
     }

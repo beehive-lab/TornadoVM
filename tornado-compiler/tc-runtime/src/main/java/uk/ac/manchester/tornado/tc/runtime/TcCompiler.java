@@ -55,6 +55,7 @@ import uk.ac.manchester.tornado.tc.lower.S;
 import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
+import uk.ac.manchester.tornado.tc.tornado.ArrayParameters;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
 import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.BatchOffset;
@@ -539,6 +540,11 @@ public final class TcCompiler {
                     ? List.of(new Diagnostic("TC-E3501", "device-function output compiles a Java method, not IR text", "@" + c.function.name(), Loc.UNKNOWN))
                     : DeviceFunctionCheck.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("specialise", c -> !c.facts.isEmpty(), TcCompiler::specialise, Verifier.Stage.PRE_ABI),
+            // HLO has no objects: a vector collection, an image or a vector argument is the array it wraps.
+            new Step("array-parameters", c -> c.target.dialect() == TargetCaps.Dialect.HLO, c -> {
+                ArrayParameters.run(c.function);
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("tiles", c -> TileTyping.usesTiles(c.function), TcCompiler::tiles, Verifier.Stage.PRE_ABI),
             new Step("atomics", c -> c.usesIntrinsic("tornado.atomic_int."), c -> AtomicSlots.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("reduce", c -> c.facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.Reduce),

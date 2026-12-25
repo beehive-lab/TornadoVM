@@ -51,4 +51,45 @@ public class HloEmitterTest {
         assertFalse(increment(1L << 31).contains("s32"));
         assertTrue(increment(1024).contains("s32"));
     }
+
+    /** The lanes are a dimension: whole vectors are read and written without an index for each element. */
+    @Test
+    public void vectorsAreDense() {
+        var text = HloEmitter.emit(IrParser.parseFunction("""
+                kernel @K.twice(%a: array<f32>, %b: array<f32>) -> void {
+                ^entry:
+                  %id = tornado.thread_id.global<dim = 0>() : i32
+                  %four = const 4 : i32
+                  %i = mul %id, %four : i32
+                  %v = array.load %a[%i] : vec<4 x f32>
+                  %w = fadd %v, %v : vec<4 x f32>
+                  array.store %b[%i], %w
+                  ret
+                }
+                """), "twice", new long[] { 16, 1, 1 }, new long[] { 16, 1, 1 }, Map.of(0, 64L, 1, 64L), Map.of(), true).text();
+        assertTrue(text.contains("f32[16,4]"), text);
+        assertFalse(text.contains("gather") || text.contains("scatter") || text.contains("select") || text.contains("pad("), text);
+    }
+
+    /** A lane read back from the vector it was put in is the value itself. */
+    @Test
+    public void lanesOfAMadeVectorAreNotCopied() {
+        var text = HloEmitter.emit(IrParser.parseFunction("""
+                kernel @K.lanes(%a: array<f32>) -> void {
+                ^entry:
+                  %id = tornado.thread_id.global<dim = 0>() : i32
+                  %x = array.load %a[%id] : f32
+                  %y = fadd %x, %x : f32
+                  %v = tornado.vector.make(%x, %y) : vec<2 x f32>
+                  %one = const 1 : i32
+                  %w = tornado.vector.insert_at(%v, %one, %x) : vec<2 x f32>
+                  %l = tornado.vector.lane<lane = 1>(%w) : f32
+                  %m = tornado.vector.lane_at(%v, %one) : f32
+                  %z = fmul %l, %m : f32
+                  array.store %a[%id], %z
+                  ret
+                }
+                """), "lanes", new long[] { 16, 1, 1 }, new long[] { 16, 1, 1 }, Map.of(0, 16L), Map.of(), true).text();
+        assertFalse(text.contains("concatenate") || text.contains("slice"), text);
+    }
 }

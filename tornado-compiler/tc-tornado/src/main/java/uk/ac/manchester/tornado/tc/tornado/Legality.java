@@ -102,7 +102,8 @@ public final class Legality {
             localWait(function, target.maxWorkGroupSize(), target.warpSize()).ifPresent(i -> problems.add(at(function, i, "TC-E4019",
                     "this loop waits for a local-memory value that only threads of the waiting thread's 64-lane wavefront write; the wavefront runs its two 32-lane warps in lockstep, so the wait can hang before the write runs")));
         }
-        insts(function).filter(i -> intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at")).findFirst()
+        // HLO selects the lane; the other targets have no such operation.
+        insts(function).filter(i -> target.dialect() != TargetCaps.Dialect.HLO && (intrinsic(i, "tornado.vector.lane_at") || intrinsic(i, "tornado.vector.insert_at"))).findFirst()
                 .ifPresent(i -> problems.add(at(function, i, "TC-E1010", "vector lanes can only be accessed at a constant index (a loop over lanes must have a constant trip count to unroll)")));
         // The OpenCL and Metal spellings cast the tile to a local pointer: any other array would only fail there,
         // in the device compiler, so refuse it on every target.

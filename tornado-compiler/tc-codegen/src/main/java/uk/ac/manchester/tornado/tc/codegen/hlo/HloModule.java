@@ -285,6 +285,12 @@ final class HloModule {
                 p -> p.message(48, new Proto().packed(2, 0).packed(3, 0).varint(4, rank)), new Combiner(combiner, array.type()));
     }
 
+    Op concatenate(int dimension, List<Op> parts) {
+        var shape = parts.get(0).shape().clone();
+        shape[dimension] = parts.stream().mapToLong(p -> p.shape()[dimension]).sum();
+        return op("concatenate", parts.get(0).type(), shape, parts, "dimensions={" + dimension + "}", p -> p.packed(14, dimension), null);
+    }
+
     Op concatenate(Op a, Op b) {
         return op("concatenate", a.type(), new long[] { a.shape()[0] + b.shape()[0] }, List.of(a, b), "dimensions={0}", p -> p.packed(14, 0), null);
     }

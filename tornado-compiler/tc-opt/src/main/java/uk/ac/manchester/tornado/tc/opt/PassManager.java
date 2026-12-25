@@ -120,7 +120,7 @@ public final class PassManager {
 
     /** The standard pipeline without loop unrolling, for a target that turns inner loops into tensor dimensions. */
     public static PassManager withoutUnrolling(Verifier.Stage stage) {
-        return new PassManager(stage)
+        return new PassManager(stage).add(new VectorArgumentSplitting())
                 .add(new Canonicalizer()).add(new CfgSimplify()).add(new DeadCodeElimination())
                 .add(new GlobalValueNumbering()).add(new LoopInvariantCodeMotion())
                 .add(new Canonicalizer()).add(new GlobalValueNumbering()).add(new CfgSimplify()).add(new DeadCodeElimination());

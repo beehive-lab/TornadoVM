@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.common.PrimitiveStorage;
 import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
@@ -57,6 +58,7 @@ import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoSchedulingStrategy;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.common.WrappedArray;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter;
@@ -195,9 +197,10 @@ public final class TPUTornadoDevice implements TornadoXPUDevice, TcTargetDevice 
             case char[] a -> new CharArrayWrapper(context, batchSize, access);
             case TornadoNativeArray a when !a.isDeviceView() && NativeArrayLayouts.elementSizeOf(a).isPresent() ->
                 new TPUMemorySegmentWrapper(context, batchSize, access, NativeArrayLayouts.elementSizeOf(a).getAsInt());
+            case PrimitiveStorage<?> s -> new TPUWrappedArrayBuffer(createDeviceBuffer(WrappedArray.of(s), batchSize, access));
             case KernelContext c -> new TPUContextBuffer();
             case TileContext c -> new TPUContextBuffer();
-            default -> throw new TornadoRuntimeException("[ERROR] The TPU backend takes arrays of primitives and TornadoVM's native arrays, not " + object.getClass().getName());
+            default -> throw new TornadoRuntimeException("[ERROR] The TPU backend takes arrays of primitives, TornadoVM's native arrays, vectors, images and matrices, not " + object.getClass().getName());
         };
     }
 

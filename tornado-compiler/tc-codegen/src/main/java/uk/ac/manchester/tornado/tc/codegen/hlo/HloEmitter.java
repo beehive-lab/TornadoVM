@@ -55,6 +55,9 @@ import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
  * function of the dimensions becomes a slice, a reshape and a transpose; any other index becomes a
  * gather or a scatter.</p>
  *
+ * <p>The lanes of a vector are one more dimension too. A value whose tensor does not have it is the
+ * same in all lanes.</p>
+ *
  * <p>Lockstep execution satisfies every barrier. Two work-items that write different values to one
  * element without atomics leave it undefined which one stays, as on a GPU.</p>
  */
@@ -153,6 +156,10 @@ public final class HloEmitter {
     /** Conditions that hold at one position of some axes only. */
     private final Map<Tensor, Map<Axis, Long>> pins = new IdentityHashMap<>();
     private final Map<Mask, Tensor> maskTensors = new HashMap<>();
+    /** The dimension of the lanes of vectors, by their number. */
+    private final Map<Integer, Axis> laneAxes = new HashMap<>();
+    /** The lanes a vector was made from. */
+    private final Map<Tensor, List<Tensor>> lanesOf = new IdentityHashMap<>();
 
     /**
      * @param lengths     elements of each array parameter, by parameter index
@@ -525,7 +532,7 @@ public final class HloEmitter {
         for (var block : loop.body()) {
             for (var inst : block.insts()) {
                 if (inst.opcode() instanceof Opcode.Alloca(var space, var element, var count) && !memory.containsKey(inst)) {
-                    env.put(inst, allocate(inst, space, HloType.of(element), count));
+                    env.put(inst, allocate(inst, space, element, count));
                 }
             }
         }
@@ -862,7 +869,7 @@ public final class HloEmitter {
         for (int i = 0; i < reductions.length; i++) {
             if (i != counted.ivIndex()) {
                 reductions[i] = reduction(loop, header.args().get(i), counted.backEdge().argument(i));
-                if (reductions[i] == null || header.args().get(i).type().isFloat() && !reassociate) {
+                if (reductions[i] == null || HloType.of(header.args().get(i).type()).isFloat() && !reassociate) {
                     return false;
                 }
             }
@@ -1161,9 +1168,9 @@ public final class HloEmitter {
                 yield select(condition, tensorOf(inst.operand(1)), tensorOf(inst.operand(2)));
             }
             case Opcode.Convert(var op) -> convert(op, tensorOf(inst.operand(0)), HloType.of(inst.type()));
-            case Opcode.ArrayLoad a -> load(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), HloType.of(inst.type()));
+            case Opcode.ArrayLoad a -> load(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), inst.type());
             case Opcode.ArrayStore a -> {
-                store(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), tensorOf(inst.operand(2)), mask);
+                store(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), inst.operand(2), mask);
                 yield null;
             }
             case Opcode.ArrayLength a -> {
@@ -1176,14 +1183,15 @@ public final class HloEmitter {
                     throw new UnsupportedException("a local array read as another element type");
                 }
                 var type = indexType(storages.get(pointer.root()).length());
-                yield new Pointer(pointer.root(), integer(Opcode.BinaryOp.ADD, index(pointer.offset(), type), index(tensorOf(inst.operand(1)), type)));
+                var elements = integer(Opcode.BinaryOp.MUL, index(tensorOf(inst.operand(1)), type), constant(type, lanes(element)));
+                yield new Pointer(pointer.root(), integer(Opcode.BinaryOp.ADD, index(pointer.offset(), type), elements));
             }
-            case Opcode.Load l -> load(pointerOf(inst.operand(0)), constant(HloType.S32, 0), HloType.of(inst.type()));
+            case Opcode.Load l -> load(pointerOf(inst.operand(0)), constant(HloType.S32, 0), inst.type());
             case Opcode.Store s -> {
-                store(pointerOf(inst.operand(0)), constant(HloType.S32, 0), tensorOf(inst.operand(1)), mask);
+                store(pointerOf(inst.operand(0)), constant(HloType.S32, 0), inst.operand(1), mask);
                 yield null;
             }
-            case Opcode.Alloca(var space, var element, var count) -> allocate(inst, space, HloType.of(element), count);
+            case Opcode.Alloca(var space, var element, var count) -> allocate(inst, space, element, count);
             case Opcode.Intrinsic(var name) -> intrinsic(inst, name, mask);
             default -> throw new UnsupportedException("the operation " + inst.opcode().mnemonic());
         };
@@ -1205,6 +1213,12 @@ public final class HloEmitter {
             case "tornado.global_size" -> constant(type, global[d]);
             case "tornado.group_size.local" -> constant(type, local[d]);
             case "tornado.group_count" -> constant(type, global[d] / local[d]);
+            case "tornado.vector.make" -> vector(inst.operands().stream().map(this::tensorOf).toList());
+            case "tornado.vector.lane" -> lane(tensorOf(inst.operand(0)), inst.immediates().requireInt("lane"), lanes(inst.operand(0).type()));
+            case "tornado.vector.insert" -> insert(tensorOf(inst.operand(0)), constant(HloType.S32, inst.immediates().requireInt("lane")), tensorOf(inst.operand(1)), lanes(inst.type()));
+            case "tornado.vector.lane_at" -> laneAt(tensorOf(inst.operand(0)), tensorOf(inst.operand(1)), lanes(inst.operand(0).type()));
+            case "tornado.vector.insert_at" -> insert(tensorOf(inst.operand(0)), tensorOf(inst.operand(1)), tensorOf(inst.operand(2)), lanes(inst.type()));
+            case "tornado.local.load_float4" -> load(pointerOf(inst.operand(0)), tensorOf(inst.operand(1)), inst.type());
             case "tornado.barrier.local", "tornado.barrier.global", "tornado.sched_barrier" -> {
                 if (!vectorised.isEmpty()) {
                     throw new DependentIterationsException();
@@ -1616,6 +1630,82 @@ public final class HloEmitter {
         };
     }
 
+    // ---------------------------------------------------------------- vectors
+
+    /** The number of lanes of a value of {@code type}: 1 for a scalar. */
+    private static int lanes(Type type) {
+        return type instanceof Type.VectorType(var element, var length) ? length : 1;
+    }
+
+    private Axis laneAxis(int lanes) {
+        return laneAxes.computeIfAbsent(lanes, n -> new Axis(nextAxis++, n, null));
+    }
+
+    private Tensor vector(List<Tensor> lanes) {
+        var first = lanes.get(0);
+        if (lanes.stream().allMatch(l -> l == first || l.isConstant() && first.isConstant() && l.affine.equals(first.affine))) {
+            return first;
+        }
+        List<Axis> each = List.of();
+        for (var lane : lanes) {
+            each = union(each, lane.axes);
+        }
+        var points = each;
+        var axis = laneAxis(lanes.size());
+        var axes = union(points, List.of(axis));
+        var shape = Tensor.shape(axes);
+        shape[axes.indexOf(axis)] = 1;
+        var vector = tensor(first.type, axes, () -> hlo.concatenate(axes.indexOf(axis), lanes.stream().map(l -> hlo.reshape(expand(l, points), shape)).toList()));
+        lanesOf.put(vector, List.copyOf(lanes));
+        return vector;
+    }
+
+    private Tensor lane(Tensor vector, int lane, int lanes) {
+        var made = lanesOf.get(vector);
+        return made != null ? made.get(lane) : pin(vector, Map.of(laneAxis(lanes), (long) lane));
+    }
+
+    /** The lane {@code index} says. An index outside the vector gives the last one: Java throws there. */
+    private Tensor laneAt(Tensor vector, Tensor index, int lanes) {
+        if (index.isConstant() && index.affine.constant() >= 0 && index.affine.constant() < lanes) {
+            return lane(vector, (int) index.affine.constant(), lanes);
+        }
+        var value = lane(vector, lanes - 1, lanes);
+        for (int l = lanes - 2; l >= 0; l--) {
+            value = select(compare(Opcode.IntPredicate.EQ, index, constant(index.type, l)), lane(vector, l, lanes), value);
+        }
+        return value;
+    }
+
+    private Tensor insert(Tensor vector, Tensor index, Tensor value, int lanes) {
+        var all = new ArrayList<Tensor>();
+        for (int l = 0; l < lanes; l++) {
+            all.add(select(compare(Opcode.IntPredicate.EQ, index, constant(index.type, l)), value, lane(vector, l, lanes)));
+        }
+        return vector(all);
+    }
+
+    /** The indices of all lanes of a {@code type} at index {@code at}, or {@code at} for a scalar. */
+    private Tensor laneIndices(Pointer pointer, Tensor at, Type type) {
+        int lanes = lanes(type);
+        if (lanes == 1) {
+            return at;
+        }
+        var storage = storages.get(pointer.root());
+        var wide = indexType(storage.length());
+        // An array of bytes is indexed in bytes.
+        long stride = storage.type() == HloType.S8 ? HloType.of(type).bytes() : 1;
+        return integer(Opcode.BinaryOp.ADD, index(at, wide), affine(wide, Affine.of(laneAxis(lanes)).times(stride)));
+    }
+
+    private Tensor load(Pointer pointer, Tensor at, Type type) {
+        return load(pointer, laneIndices(pointer, at, type), HloType.of(type));
+    }
+
+    private void store(Pointer pointer, Tensor at, Value value, Mask mask) {
+        store(pointer, laneIndices(pointer, at, value.type()), tensorOf(value), mask);
+    }
+
     // ---------------------------------------------------------------- memory
 
     /** The type that holds the indices of an array of {@code length} elements, and {@code length} itself. */
@@ -1636,7 +1726,9 @@ public final class HloEmitter {
         return integer(Opcode.BinaryOp.ADD, element, base);
     }
 
-    private Pointer allocate(Inst inst, AddressSpace space, HloType type, int count) {
+    private Pointer allocate(Inst inst, AddressSpace space, Type element, int elements) {
+        var type = HloType.of(element);
+        long count = (long) elements * lanes(element);
         boolean shared = space == AddressSpace.SHARED;
         long items = local[0] * local[1] * local[2];
         long copies = global[0] * global[1] * global[2] / items;
@@ -1645,7 +1737,7 @@ public final class HloEmitter {
             base = base.times(items).plus(linear(true));
             copies *= items;
         }
-        long length = Math.multiplyExact(copies, (long) count);
+        long length = Math.multiplyExact(copies, count);
         if (length > Integer.MAX_VALUE) {
             throw new UnsupportedException("local arrays of " + length + " elements in total");
         }

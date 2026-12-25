@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.drivers.tpu;
 
+import java.lang.foreign.ValueLayout;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.List;
@@ -25,11 +26,24 @@ import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
+import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.collections.VectorDouble2;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat3;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat4;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat8;
+import uk.ac.manchester.tornado.api.types.collections.VectorInt16;
+import uk.ac.manchester.tornado.api.types.common.PrimitiveStorage;
+import uk.ac.manchester.tornado.api.types.images.ImageFloat3;
+import uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat;
+import uk.ac.manchester.tornado.api.types.vectors.Float4;
+import uk.ac.manchester.tornado.api.types.vectors.Int2;
+import uk.ac.manchester.tornado.runtime.common.WrappedArray;
 
 /**
  * A kernel of {@link TestKernels}, the grid it runs on and its arguments.
@@ -102,6 +116,20 @@ record KernelCase(String kernel, long[] global, long[] local, double tolerance, 
                         (g, c, a) -> g.task("t", TestKernels::deepLoops, c, at(a, 0), at(a, 1))),
                 new KernelCase("permute", size(32), size(8), 0, () -> new Object[] { floats(30 * 20, 1), reversed(30), new FloatArray(30 * 20), 30, 20 },
                         (g, c, a) -> g.task("t", TestKernels::permute, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4))),
+                new KernelCase("vectorCollections", size(128), size(32), 1e-6, () -> new Object[] { new VectorFloat4(floats(4 * 120, 1)), new VectorFloat3(floats(3 * 120, 2)), new VectorFloat4(120), new VectorFloat3(120), 120 },
+                        (g, c, a) -> g.task("t", TestKernels::vectorCollections, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4))),
+                new KernelCase("vectorArguments", size(128), size(32), 1e-4, () -> new Object[] { new Float4(2, 3, 4, 5), new Int2(6, 7), ints(120, 1), new VectorFloat4(120), 120 },
+                        (g, c, a) -> g.task("t", TestKernels::vectorArguments, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4))),
+                new KernelCase("vectorLoops", size(32), size(8), 1e-5, () -> new Object[] { new VectorFloat4(floats(4 * 30 * 100, 1)), new VectorDouble2(doubles(2 * 100, 2)), new VectorFloat4(30), new VectorDouble2(30), new VectorFloat4(30), 30, 100 },
+                        (g, c, a) -> g.task("t", TestKernels::vectorLoops, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4), at(a, 5), at(a, 6))),
+                new KernelCase("wideVectors", size(64), size(16), 1e-5, () -> new Object[] { new VectorFloat8(floats(8 * 60, 1)), new VectorInt16(ints(16 * 60, 2)), new VectorFloat8(60), new VectorInt16(60), 60 },
+                        (g, c, a) -> g.task("t", TestKernels::wideVectors, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4))),
+                new KernelCase("packedAccess", size(64), size(16), 0, () -> new Object[] { floats(4 * 60, 1), reversed(60), halves(2 * 60), new FloatArray(4 * 60), new HalfFloatArray(2 * 60), 60 },
+                        (g, c, a) -> g.task("t", TestKernels::packedAccess, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4), at(a, 5))),
+                new KernelCase("localVectors", size(64), size(16), 0, () -> new Object[] { floats(4 * 60, 1), new FloatArray(4 * 60), 60 },
+                        (g, c, a) -> g.task("t", TestKernels::localVectors, c, at(a, 0), at(a, 1), at(a, 2))),
+                new KernelCase("matricesAndImages", size(64, 32), size(8, 8), 1e-6, () -> new Object[] { new Matrix2DFloat(30, 60, floats(30 * 60, 1)), new ImageFloat3(60, 30, floats(3 * 30 * 60, 2)), new ImageFloat3(60, 30), 30, 60 },
+                        (g, c, a) -> g.task("t", TestKernels::matricesAndImages, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3), at(a, 4))),
                 new KernelCase("scale", size(64), null, 0, () -> new Object[] { floats(64, 1), new FloatArray(64), 3.0f, 64 },
                         (g, c, a) -> g.task("t", TestKernels::scale, c, at(a, 0), at(a, 1), at(a, 2), at(a, 3))));
     }
@@ -149,6 +177,8 @@ record KernelCase(String kernel, long[] global, long[] local, double tolerance, 
 
     static Number[] values(Object argument) {
         return switch (argument) {
+            case PrimitiveStorage<?> s -> values(WrappedArray.of(s));
+            case HalfFloatArray h -> values(h.getSegment().toArray(ValueLayout.JAVA_SHORT));
             case FloatArray f -> values(f.toHeapArray());
             case DoubleArray d -> values(d.toHeapArray());
             case IntArray n -> values(n.toHeapArray());
@@ -172,6 +202,23 @@ record KernelCase(String kernel, long[] global, long[] local, double tolerance, 
         var array = new FloatArray(n);
         for (int i = 0; i < n; i++) {
             array.set(i, random.nextFloat() * 2 - 1);
+        }
+        return array;
+    }
+
+    private static DoubleArray doubles(int n, int seed) {
+        var random = new Random(seed);
+        var array = new DoubleArray(n);
+        for (int i = 0; i < n; i++) {
+            array.set(i, random.nextDouble());
+        }
+        return array;
+    }
+
+    private static HalfFloatArray halves(int n) {
+        var array = new HalfFloatArray(n);
+        for (int i = 0; i < n; i++) {
+            array.set(i, new HalfFloat(i * 0.25f));
         }
         return array;
     }

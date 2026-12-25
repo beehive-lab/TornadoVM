@@ -22,8 +22,23 @@ import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
+import uk.ac.manchester.tornado.api.types.collections.VectorDouble2;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat3;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat4;
+import uk.ac.manchester.tornado.api.types.collections.VectorFloat8;
+import uk.ac.manchester.tornado.api.types.collections.VectorInt16;
+import uk.ac.manchester.tornado.api.types.images.ImageFloat3;
+import uk.ac.manchester.tornado.api.types.matrix.Matrix2DFloat;
+import uk.ac.manchester.tornado.api.types.vectors.Double2;
+import uk.ac.manchester.tornado.api.types.vectors.Float3;
+import uk.ac.manchester.tornado.api.types.vectors.Float4;
+import uk.ac.manchester.tornado.api.types.vectors.Float8;
+import uk.ac.manchester.tornado.api.types.vectors.Half2;
+import uk.ac.manchester.tornado.api.types.vectors.Int16;
+import uk.ac.manchester.tornado.api.types.vectors.Int2;
 
 /** The kernels of {@link TPUKernelsTest}, each run on the JVM and on the device. */
 public final class TestKernels {
@@ -351,6 +366,116 @@ public final class TestKernels {
                 }
             }
             a.set(id, x);
+        }
+    }
+
+    /** Vector collections: each work-item reads, computes and writes whole vectors. */
+    static void vectorCollections(KernelContext context, VectorFloat4 a, VectorFloat3 b, VectorFloat4 out, VectorFloat3 cross, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            Float4 x = a.get(id);
+            Float4 y = a.get(n - 1 - id);
+            Float4 z = Float4.add(Float4.mult(x, y), 0.5f);
+            z.setY(Float4.dot(x, y));
+            out.set(id, z);
+            Float3 u = b.get(id);
+            Float3 v = b.get((id + 1) % n);
+            cross.set(id, Float3.cross(u, v));
+        }
+    }
+
+    /** A vector as an argument that is read, and one that the kernel changes. */
+    static void vectorArguments(KernelContext context, Float4 scale, Int2 last, IntArray a, VectorFloat4 out, int n) {
+        int id = context.globalIdx;
+        // Every work-item writes the vector back, so all of them have to change it in the same way.
+        last.setX(a.get(n - 1));
+        if (id < n) {
+            float x = a.get(id);
+            out.set(id, new Float4(x * scale.getX(), x + scale.getY(), x - scale.getZ(), scale.getW()));
+        }
+    }
+
+    /** Vectors that a loop carries: sums of all vectors, and the vector with the largest first lane. */
+    static void vectorLoops(KernelContext context, VectorFloat4 a, VectorDouble2 weights, VectorFloat4 sums, VectorDouble2 weighted, VectorFloat4 largest, int rows, int columns) {
+        int id = context.globalIdx;
+        if (id < rows) {
+            Float4 sum = new Float4();
+            Float4 best = a.get(id * columns);
+            Double2 total = new Double2(1, 2);
+            for (int j = 0; j < columns; j++) {
+                Float4 x = a.get(id * columns + j);
+                sum = Float4.add(sum, x);
+                total = Double2.add(total, Double2.mult(weights.get(j), x.getX()));
+                if (x.getX() > best.getX()) {
+                    best = x;
+                }
+            }
+            sums.set(id, sum);
+            weighted.set(id, total);
+            largest.set(id, best);
+        }
+    }
+
+    private static Float8 addReversed(Float8 a, Float8 b) {
+        Float8 sum = new Float8();
+        for (int i = 0; i < 8; i++) {
+            sum.set(i, a.get(i) + i * b.get(7 - i));
+        }
+        return sum;
+    }
+
+    /** Wide vectors, whose lanes are visited by loops, and loops that end at another time for each work-item. */
+    static void wideVectors(KernelContext context, VectorFloat8 a, VectorInt16 b, VectorFloat8 out, VectorInt16 powers, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            Float8 x = a.get(id);
+            out.set(id, addReversed(Float8.mult(x, x), x));
+            Int16 p = b.get(id);
+            int steps = p.getS0() % 7;
+            for (int i = 0; i < steps; i++) {
+                p = Int16.add(p, p);
+            }
+            powers.set(id, p);
+        }
+    }
+
+    /** Several elements of an array of scalars at once, also at indices that depend on the data. */
+    static void packedAccess(KernelContext context, FloatArray a, IntArray order, HalfFloatArray halves, FloatArray out, HalfFloatArray halvesOut, int n) {
+        int id = context.globalIdx;
+        if (id < n) {
+            Float4 x = a.getFloat4(4 * id);
+            Float4 y = a.getFloat4(4 * order.get(id));
+            out.setFloat4(4 * (n - 1 - id), Float4.sub(x, y));
+            Half2 h = halves.getHalf2(2 * order.get(id));
+            halvesOut.setHalf2(2 * id, new Half2(h.getY(), h.getX()));
+        }
+    }
+
+    /** Vectors in local memory, written by one work-item and read by another. */
+    static void localVectors(KernelContext context, FloatArray a, FloatArray out, int n) {
+        int id = context.globalIdx;
+        int item = context.localIdx;
+        float[] tile = context.allocateFloatLocalArray(4 * 16);
+        for (int l = 0; l < 4; l++) {
+            tile[4 * item + l] = id < n ? a.get(4 * id + l) : 0;
+        }
+        context.localBarrier();
+        if (id < n) {
+            out.setFloat4(4 * id, context.loadLocalFloat4(tile, 4 * (15 - item)));
+        }
+    }
+
+    /** Matrices and images are arrays with two indices. */
+    static void matricesAndImages(KernelContext context, Matrix2DFloat a, ImageFloat3 image, ImageFloat3 out, int rows, int columns) {
+        int row = context.globalIdy;
+        int column = context.globalIdx;
+        if (row < rows && column < columns) {
+            Float3 pixel = image.get(column, row);
+            float weight = a.get(row, column);
+            if (weight > 0) {
+                pixel = Float3.mult(pixel, weight);
+            }
+            out.set(columns - 1 - column, row, pixel);
         }
     }
 }
