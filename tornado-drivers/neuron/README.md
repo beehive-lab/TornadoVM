@@ -22,16 +22,25 @@ compiled for Trainium2; use `-Dtornado.neuron.target=trn1` for Trainium1. All op
 
 ## Kernels
 
-Arrays of `float`, half floats, and 8-, 16-, 32- and 64-bit integers (`long` needs Trainium2), `KernelContext`
-grids of up to three dimensions, local arrays, barriers and `atomicAdd` are supported.
+These are supported:
 
-A kernel is compiled again for each new grid, and executables are cached on disk. The compiler refuses, with a message:
+- arrays of `float`, half floats, and 8-, 16-, 32- and 64-bit integers (`long` needs Trainium2), TornadoVM vector types and
+  collections, `AtomicInteger`, and objects with such fields;
+- `KernelContext` grids of up to three dimensions, with global offsets, local arrays and barriers;
+- atomic, warp (32 lanes), 8-bit dot-product and matrix-fragment operations of `KernelContext`;
+- `@Reduce` parameters, and batches (`withBatch`).
 
-- `double`, vector and matrix types, objects, and `@Reduce` parameters;
-- loops whose trip count depends on data, unless they are short enough to unroll;
-- warp, tile and MMA operations, and atomics other than `atomicAdd` without a result;
+A kernel is compiled again for each new grid, array length and batch size, and executables are cached on disk. The compiler
+refuses, with a message:
+
+- `double`;
+- loops with a `break` or a trip count that depends on data, unless they are short enough to unroll, or read an array in every
+  iteration so that its length bounds them;
 - integer updates at computed indices of large arrays, as Neuron has no exact integer scatter;
-- a written array passed to a kernel twice, batches, and global offsets.
+- `printf`, kernels that launch kernels, tiles, and the operations of one GPU vendor (`mma*`, `simdgroupMatrix*`).
+
+Prebuilt kernels, library tasks, CUDA graphs and device views are not available. As on other backends, an output of a batched
+plan has to be copied with `EVERY_EXECUTION`: the device keeps only the last batch.
 
 Sums of floats may be computed in another order than the loop's; `withStrictFloatingPoint()` keeps the order.
 

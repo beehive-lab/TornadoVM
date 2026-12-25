@@ -31,6 +31,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.codegen.CEmitter;
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloArguments;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloEmitter;
 import uk.ac.manchester.tornado.tc.codegen.hlo.HloKernel;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
@@ -53,6 +54,7 @@ import uk.ac.manchester.tornado.tc.opt.FloatNarrowing;
 import uk.ac.manchester.tornado.tc.opt.MathPeepholes;
 import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
+import uk.ac.manchester.tornado.tc.opt.VectorSplitting;
 import uk.ac.manchester.tornado.tc.lower.S;
 import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
@@ -263,14 +265,14 @@ public final class TcCompiler {
     public static final class TensorKernel {
         private final Function function;
         private final String name;
-        private final java.util.Map<Integer, Long> lengths;
+        private final HloArguments arguments;
         private final boolean strict;
         private final List<Diagnostic> diagnostics;
 
-        private TensorKernel(Function function, String name, java.util.Map<Integer, Long> lengths, boolean strict, List<Diagnostic> diagnostics) {
+        private TensorKernel(Function function, String name, HloArguments arguments, boolean strict, List<Diagnostic> diagnostics) {
             this.function = function;
             this.name = name;
-            this.lengths = lengths;
+            this.arguments = arguments;
             this.strict = strict;
             this.diagnostics = List.copyOf(diagnostics);
         }
@@ -294,21 +296,27 @@ public final class TcCompiler {
         }
 
         /**
-         * The kernel as one HLO module for a launch of {@code global} work-items in groups of {@code local}.
+         * The kernel as one HLO module for a launch of {@code global} work-items in groups of {@code local}, whose
+         * global ids start at {@code offset} (null for 0).
          *
          * @throws HloEmitter.UnsupportedException if the kernel does something a tensor program cannot express
          */
-        public HloKernel tensorProgram(long[] global, long[] local) {
-            return HloEmitter.emit(function, name, global, local, lengths, !strict);
+        public HloKernel tensorProgram(long[] global, long[] local, long[] offset) {
+            return HloEmitter.emit(function, name, global, local, offset, arguments, !strict);
         }
     }
 
-    /** Compiles a Java kernel for a tensor accelerator, up to the point where the launch grid is needed. */
+    /**
+     * Compiles a Java kernel for a tensor accelerator, up to the point where the launch grid is needed.
+     *
+     * @param fields  the fields of each object argument, by parameter index
+     * @param aliases for an array argument given more than once, the first parameter it is given as
+     */
     public static TensorKernel compileTensorKernel(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
-            List<ValueSpecialisation.Fact> facts) {
+            List<ValueSpecialisation.Fact> facts, java.util.Map<Integer, List<HloArguments.Field>> fields, java.util.Map<Integer, Integer> aliases) {
         var translated = Frontend.translateWithCallees(source, className, methodName, descriptor);
         if (translated.module().isEmpty()) {
-            return new TensorKernel(null, methodName, java.util.Map.of(), false, translated.diagnostics());
+            return new TensorKernel(null, methodName, null, false, translated.diagnostics());
         }
         var module = translated.module().get();
         var compiler = new TcCompiler(module.functions().get(0), target, options);
@@ -324,9 +332,15 @@ public final class TcCompiler {
                     compiler.step(step);
                 }
             }
-            return new TensorKernel(compiler.function, CEmitter.entryName(compiler.function), ValueSpecialisation.knownLengths(facts), !options.fuseMultiplyAdd(), compiler.warnings);
+            var lengths = ValueSpecialisation.knownLengths(facts);
+            for (int i = 0; i < facts.size(); i++) {
+                if (facts.get(i) instanceof ValueSpecialisation.Fact.Reduce(var elements)) {
+                    lengths.put(i, elements);
+                }
+            }
+            return new TensorKernel(compiler.function, CEmitter.entryName(compiler.function), new HloArguments(lengths, fields, aliases), !options.fuseMultiplyAdd(), compiler.warnings);
         } catch (Failed f) {
-            return new TensorKernel(null, methodName, java.util.Map.of(), false, f.diagnostics);
+            return new TensorKernel(null, methodName, null, false, f.diagnostics);
         }
     }
 
@@ -625,7 +639,7 @@ public final class TcCompiler {
             new Step("tiles", c -> TileTyping.usesTiles(c.function), TcCompiler::tiles, Verifier.Stage.PRE_ABI),
             new Step("atomics", c -> c.usesIntrinsic("tornado.atomic_int."), c -> AtomicSlots.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("reduce", c -> c.facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.Reduce),
-                    c -> ReductionLowering.run(c.function, c.facts.stream().map(f -> f instanceof ValueSpecialisation.Fact.Reduce).toList(), c.target.maxWorkGroupSize()), Verifier.Stage.PRE_ABI),
+                    TcCompiler::reduce, Verifier.Stage.PRE_ABI),
             new Step("batch", c -> c.batchOffset().isPresent(), c -> {
                 BatchOffset.run(c.function, c.batchOffset().getAsLong());
                 return List.of();
@@ -745,7 +759,15 @@ public final class TcCompiler {
         return List.of();
     }
 
+    private List<Diagnostic> reduce() {
+        var reduced = facts.stream().map(f -> f instanceof ValueSpecialisation.Fact.Reduce).toList();
+        return target.dialect() == TargetCaps.Dialect.NEURON ? ReductionLowering.runAsLoop(function, reduced) : ReductionLowering.run(function, reduced, target.maxWorkGroupSize());
+    }
+
     private List<Diagnostic> optimize() {
+        if (target.dialect() == TargetCaps.Dialect.NEURON) {
+            new VectorSplitting().run(function);
+        }
         var passes = (target.dialect() == TargetCaps.Dialect.NEURON ? PassManager.keepingLoops(Verifier.Stage.PRE_ABI) : PassManager.standard(Verifier.Stage.PRE_ABI)).verifyEach(options.verifyEach());
         // Float Math written in double, in float where that is exact for this target (see FloatNarrowing).
         passes.add(new FloatNarrowing(cudaLike(target) || !target.fp64())).add(new DeadCodeElimination());

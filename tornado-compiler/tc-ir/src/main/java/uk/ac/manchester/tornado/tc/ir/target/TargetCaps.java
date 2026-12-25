@@ -78,9 +78,9 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
 
     /**
      * A NeuronCore of AWS Trainium: no double precision. Work-items become tensor dimensions, so the
-     * work-group size and local memory have no hardware limit.
+     * work-group size and local memory have no hardware limit, and a warp is any 32 work-items.
      */
-    public static final TargetCaps NEURON_CORE = new TargetCaps(Dialect.NEURON, 0, false, true, Integer.MAX_VALUE, Integer.MAX_VALUE, 0, false, 0);
+    public static final TargetCaps NEURON_CORE = new TargetCaps(Dialect.NEURON, 0, false, true, Integer.MAX_VALUE, Integer.MAX_VALUE, 32, false, 0);
 
     /**
      * A HIP device as its driver describes it. HIP has no compute capability in the CUDA sense (it

@@ -19,8 +19,10 @@ package uk.ac.manchester.tornado.drivers.neuron;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.lang.reflect.Array;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -28,6 +30,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.HostMemory;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.drivers.common.tc.TensorFields;
 import uk.ac.manchester.tornado.drivers.neuron.ffm.NeuronRuntimeAPI;
 
 /**
@@ -42,6 +45,9 @@ public final class NeuronBuffer implements XPUBuffer {
     private long spare;
     private long bytes;
     private long released;
+    /** The buffer whose memory from byte {@link #regionStart} on this one stands for, or null. */
+    private NeuronBuffer region;
+    private long regionStart;
 
     /** Stands for a {@code KernelContext}, which has nothing on the device. */
     public static NeuronBuffer empty(NeuronDeviceContext deviceContext) {
@@ -50,16 +56,22 @@ public final class NeuronBuffer implements XPUBuffer {
 
     /** Whether {@code object} is an array this backend can place on a device: a TornadoVM array or a Java array of primitives. */
     public static boolean accepts(Object object) {
-        return object instanceof TornadoNativeArray array && !array.isDeviceView() || object.getClass().isArray() && object.getClass().getComponentType().isPrimitive();
+        return object instanceof TornadoNativeArray array && !array.isDeviceView() || object.getClass().isArray() && object.getClass().getComponentType().isPrimitive() || TensorFields.isVector(object)
+                || object instanceof AtomicInteger;
     }
 
     public NeuronBuffer(NeuronDeviceContext deviceContext, Object object) {
-        this(deviceContext, object instanceof TornadoNativeArray array ? array.getElementSize() : (int) (hostSegment(object).byteSize() / Math.max(1, Array.getLength(object))));
+        this(deviceContext, elementSize(object));
     }
 
     private NeuronBuffer(NeuronDeviceContext deviceContext, int elementSize) {
         this.deviceContext = deviceContext;
         this.elementSize = elementSize;
+    }
+
+    private static int elementSize(Object object) {
+        return object instanceof TornadoNativeArray array ? array.getElementSize() : object instanceof AtomicInteger ? Integer.BYTES
+                : (int) (hostSegment(object).byteSize() / Math.max(1, Array.getLength(TensorFields.isVector(object) ? TensorFields.lanes(object) : object)));
     }
 
     private static MemorySegment hostSegment(Object object) {
@@ -71,20 +83,56 @@ public final class NeuronBuffer implements XPUBuffer {
             case short[] array -> MemorySegment.ofArray(array);
             case char[] array -> MemorySegment.ofArray(array);
             case byte[] array -> MemorySegment.ofArray(array);
+            case double[] array -> MemorySegment.ofArray(array);
+            case AtomicInteger counter -> MemorySegment.ofArray(new int[] { counter.get() });
+            case Object vector when TensorFields.isVector(vector) -> hostSegment(TensorFields.lanes(vector));
             default -> throw new TornadoRuntimeException("[ERROR] The Neuron backend cannot copy a " + object.getClass().getName());
         };
     }
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) {
-        if (batchSize > 0) {
-            throw new TornadoRuntimeException("[ERROR] Batch processing is not supported on the Neuron backend");
-        }
-        bytes = hostSegment(reference).byteSize();
-        if (bytes == 0) {
-            throw new TornadoMemoryException("[ERROR] The Neuron backend cannot allocate an empty array");
-        }
+        bytes = size(reference, batchSize);
         tensor = NeuronRuntimeAPI.allocateTensor(deviceContext.getDevice().core(), bytes);
+    }
+
+    /** A batch holds the next part of the array. The runtime has no empty tensors: an empty array gets one element. */
+    private long size(Object reference, long batchSize) {
+        return batchSize > 0 ? batchSize : Math.max(elementSize, hostSegment(reference).byteSize());
+    }
+
+    /** Whether this buffer has the size that {@code reference}, or a batch of it, needs. */
+    public boolean holds(Object reference, long batchSize) {
+        return tensor != 0 && bytes == size(reference, batchSize);
+    }
+
+    /** The tensor that holds the array, for a program to read. */
+    long input() {
+        if (region != null) {
+            copy(region.tensor(), regionStart, tensor(), 0);
+        }
+        return tensor();
+    }
+
+    /** Makes what a program wrote to the array visible to the buffer it is a region of. */
+    void written() {
+        if (region != null) {
+            copy(tensor(), 0, region.tensor(), regionStart);
+        }
+    }
+
+    /** Whether a store to one of the two buffers may change the other. */
+    boolean overlaps(NeuronBuffer other) {
+        return this == other || region == other || other.region == this || region != null && region == other.region;
+    }
+
+    /** Copies this array's size through host memory: the runtime does not copy between tensors. */
+    private void copy(long from, long fromOffset, long to, long toOffset) {
+        try (var arena = Arena.ofConfined()) {
+            var data = arena.allocate(bytes, Long.BYTES);
+            NeuronRuntimeAPI.readTensor(from, data, fromOffset, bytes);
+            NeuronRuntimeAPI.writeTensor(to, data, toOffset, bytes);
+        }
     }
 
     /** The tensor that holds the array. */
@@ -139,16 +187,22 @@ public final class NeuronBuffer implements XPUBuffer {
         HostMemory.checkWritable(reference);
         // A partial copy reads the same region of the device and host arrays.
         long offset = partialReadSize > 0 ? hostOffset : 0;
-        long size = partialReadSize > 0 ? partialReadSize : bytes;
-        var host = hostSegment(reference).asSlice(hostOffset, size);
+        var whole = hostSegment(reference);
+        long size = partialReadSize > 0 ? partialReadSize : Math.min(bytes, whole.byteSize() - hostOffset);
+        var host = whole.asSlice(hostOffset, size);
         return deviceContext.run("readTensor", () -> {
+            input();
             if (host.isNative()) {
                 NeuronRuntimeAPI.readTensor(tensor(), host, offset, size);
             } else {
                 try (var arena = Arena.ofConfined()) {
                     var copy = arena.allocate(size, Long.BYTES);
                     NeuronRuntimeAPI.readTensor(tensor(), copy, offset, size);
-                    host.copyFrom(copy);
+                    if (reference instanceof AtomicInteger counter) {
+                        counter.set(copy.get(ValueLayout.JAVA_INT, 0));
+                    } else {
+                        host.copyFrom(copy);
+                    }
                 }
             }
         });
@@ -166,15 +220,18 @@ public final class NeuronBuffer implements XPUBuffer {
 
     @Override
     public List<Integer> enqueueWrite(long executionPlanId, Object reference, long batchSize, long hostOffset, int[] events, boolean useDeps) {
-        var host = hostSegment(reference).asSlice(hostOffset, bytes);
+        var whole = hostSegment(reference);
+        long size = Math.min(bytes, whole.byteSize() - hostOffset);
+        var host = whole.asSlice(hostOffset, size);
         return List.of(deviceContext.run("writeTensor", () -> {
             if (host.isNative()) {
-                NeuronRuntimeAPI.writeTensor(tensor(), host, 0, bytes);
+                NeuronRuntimeAPI.writeTensor(tensor(), host, 0, size);
             } else {
                 try (var arena = Arena.ofConfined()) {
-                    NeuronRuntimeAPI.writeTensor(tensor(), arena.allocate(bytes, Long.BYTES).copyFrom(host), 0, bytes);
+                    NeuronRuntimeAPI.writeTensor(tensor(), arena.allocate(size, Long.BYTES).copyFrom(host), 0, size);
                 }
             }
+            written();
         }));
     }
 
@@ -190,6 +247,7 @@ public final class NeuronBuffer implements XPUBuffer {
         }
         tensor = 0;
         spare = 0;
+        region = null;
         released += bytes;
     }
 
@@ -207,7 +265,7 @@ public final class NeuronBuffer implements XPUBuffer {
 
     @Override
     public void setSizeSubRegion(long batchSize) {
-        // only batches use sub-regions, and allocate() refuses them
+        // a buffer is allocated again when the batch size changes
     }
 
     @Override
@@ -217,7 +275,15 @@ public final class NeuronBuffer implements XPUBuffer {
 
     @Override
     public void mapOnDeviceMemoryRegion(long executionPlanId, XPUBuffer srcPointer, long offset) {
-        throw new TornadoRuntimeException("[ERROR] mapOnDeviceMemoryRegion is not supported on the Neuron backend");
+        if (!(srcPointer instanceof NeuronBuffer source) || source == this) {
+            throw new TornadoRuntimeException("[ERROR] Only another array can be mapped to an array on the Neuron backend");
+        }
+        long start = offset * elementSize;
+        if (start < 0 || start + bytes > source.bytes) {
+            throw new TornadoRuntimeException("[ERROR] The region of " + bytes + " bytes at byte " + start + " is not inside the source array of " + source.bytes + " bytes");
+        }
+        region = source.region != null ? source.region : source;
+        regionStart = start + source.regionStart;
     }
 
     @Override

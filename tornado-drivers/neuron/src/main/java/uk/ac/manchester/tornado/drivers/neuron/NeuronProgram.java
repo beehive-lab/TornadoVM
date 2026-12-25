@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.drivers.neuron.ffm.NeuronRuntimeAPI;
 import uk.ac.manchester.tornado.drivers.neuron.ffm.NeuronRuntimeAPI.TensorInfo;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame.CallArgument;
@@ -43,9 +44,16 @@ final class NeuronProgram {
     /** A small tensor for each scalar input, or 0. */
     private final long[] scalars;
 
+    /** {@code executable} is null for a kernel that writes nothing. */
     NeuronProgram(HloKernel kernel, byte[] executable, int core) {
         this.kernel = kernel;
         this.core = core;
+        if (executable == null) {
+            this.model = 0;
+            this.scalars = new long[0];
+            this.inputNames = this.outputNames = new String[0];
+            return;
+        }
         this.model = NeuronRuntimeAPI.load(executable, core);
         this.scalars = new long[kernel.inputs().size()];
         try {
@@ -79,6 +87,9 @@ final class NeuronProgram {
     }
 
     void run(List<CallArgument> arguments) {
+        if (model == 0) {
+            return;
+        }
         checkAliases(arguments);
         var inputs = new long[inputNames.length];
         var read = new HashSet<NeuronBuffer>();
@@ -90,7 +101,7 @@ final class NeuronProgram {
             } else {
                 var buffer = buffer(value, input);
                 read.add(buffer);
-                inputs[i] = buffer.tensor();
+                inputs[i] = buffer.input();
             }
         }
         var outputs = new long[outputNames.length];
@@ -101,15 +112,17 @@ final class NeuronProgram {
         }
         NeuronRuntimeAPI.execute(model, inputNames, inputs, outputNames, outputs);
         for (var output : kernel.outputs()) {
-            var buffer = (NeuronBuffer) arguments.get(output.parameter()).value();
+            var buffer = buffer(arguments.get(output.parameter()).value(), output);
             if (read.contains(buffer)) {
                 buffer.swap();
             }
+            buffer.written();
         }
     }
 
     private NeuronBuffer buffer(Object value, HloKernel.Argument argument) {
-        if (!(value instanceof NeuronBuffer buffer)) {
+        var array = value instanceof NeuronObjectBuffer object ? object.field(argument.field()) : value;
+        if (!(array instanceof NeuronBuffer buffer)) {
             throw new TornadoRuntimeException("[ERROR] Argument " + argument.parameter() + " of " + kernel.name() + " is not an array on this device");
         }
         if (buffer.size() != argument.bytes()) {
@@ -119,14 +132,15 @@ final class NeuronProgram {
         return buffer;
     }
 
-    /** Arrays are values in a program: a store through one parameter is not seen through another. */
+    /** The kernel was compiled for the arrays its task was given twice: a store through one other parameter would not be seen. */
     private void checkAliases(List<CallArgument> arguments) {
         for (var output : kernel.outputs()) {
-            var written = arguments.get(output.parameter()).value();
-            for (int i = 0; i < arguments.size(); i++) {
-                if (i != output.parameter() && arguments.get(i).value() == written) {
-                    throw new TornadoRuntimeException("[ERROR] " + kernel.name() + " writes an array that it is given twice (arguments " + output.parameter() + " and " + i
-                            + "), which the Neuron backend does not support");
+            var written = buffer(arguments.get(output.parameter()).value(), output);
+            for (var other : kernel.inputs()) {
+                boolean same = other.parameter() == output.parameter() && other.field().equals(output.field());
+                if (!same && !other.scalar() && buffer(arguments.get(other.parameter()).value(), other).overlaps(written)) {
+                    throw new TornadoRuntimeException("[ERROR] " + kernel.name() + " was compiled for different arrays as arguments " + output.parameter() + " and " + other.parameter()
+                            + ", and is given one array for both");
                 }
             }
         }
@@ -139,6 +153,7 @@ final class NeuronProgram {
         try (var arena = Arena.ofConfined()) {
             var host = arena.allocate(Long.BYTES, Long.BYTES);
             switch (value) {
+                case HalfFloat number when type == HloType.F16 -> host.set(ValueLayout.JAVA_SHORT, 0, number.getHalfFloatValue());
                 case Float number when type == HloType.F32 -> host.set(ValueLayout.JAVA_FLOAT, 0, number);
                 case Number number when !type.isFloat() -> host.set(ValueLayout.JAVA_LONG, 0, number.longValue());
                 case Character character when !type.isFloat() -> host.set(ValueLayout.JAVA_LONG, 0, character);
@@ -152,6 +167,8 @@ final class NeuronProgram {
 
     void close() {
         Arrays.stream(scalars).filter(tensor -> tensor != 0).forEach(NeuronRuntimeAPI::freeTensor);
-        NeuronRuntimeAPI.unload(model);
+        if (model != 0) {
+            NeuronRuntimeAPI.unload(model);
+        }
     }
 }

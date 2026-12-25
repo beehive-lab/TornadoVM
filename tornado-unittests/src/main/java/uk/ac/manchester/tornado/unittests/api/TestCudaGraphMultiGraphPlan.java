@@ -134,6 +134,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
     public void testChainedGraphs() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         FloatArray input = new FloatArray(SIZE);
         FloatArray first = new FloatArray(SIZE);
@@ -182,6 +183,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
     public void testExecuteWaitsForTheDevice() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         FloatArray input = new FloatArray(SIZE);
         FloatArray scaled = new FloatArray(SIZE);
@@ -246,6 +248,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
     private void runProfiledSpin(boolean planProfiler) throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         FloatArray input = new FloatArray(SIZE);
         FloatArray first = new FloatArray(SIZE);
@@ -294,6 +297,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
     public void testGraphsOnTwoDevices() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
         TornadoBackend backend = TornadoRuntimeProvider.getTornadoRuntime().getBackend(0);
         assumeTrue(backend.getNumDevices() > 1, "needs two devices");
 

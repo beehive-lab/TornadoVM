@@ -29,8 +29,8 @@ import java.util.List;
  */
 public record HloKernel(String name, byte[] proto, String text, List<Argument> inputs, List<Argument> outputs) {
 
-    /** Kernel parameter {@code parameter}: an array of {@code count} elements, or a scalar. */
-    public record Argument(int parameter, HloType type, long count, boolean scalar) {
+    /** Kernel parameter {@code parameter}, or the field {@code field} of that object: an array of {@code count} elements, or a scalar. */
+    public record Argument(int parameter, String field, HloType type, long count, boolean scalar) {
         public long bytes() {
             return count * type.bytes();
         }

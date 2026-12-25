@@ -220,6 +220,7 @@ public class TestDynamicParallelismPipelines extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.HIP, "HIP kernels cannot launch kernels");
+        assertNotBackend(TornadoVMBackendType.NEURON, "Neuron kernels cannot launch kernels");
     }
 
     private static WorkerGrid worker(int size, int local) {

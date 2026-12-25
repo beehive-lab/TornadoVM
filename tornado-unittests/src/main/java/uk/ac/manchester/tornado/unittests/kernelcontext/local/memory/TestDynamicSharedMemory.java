@@ -119,6 +119,7 @@ public class TestDynamicSharedMemory extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.HIP);
+        assertNotBackend(TornadoVMBackendType.NEURON);
     }
 
     private static GridScheduler gridScheduler() {

@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.Event;
@@ -37,7 +38,9 @@ import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
+import uk.ac.manchester.tornado.drivers.common.tc.TensorFields;
 import uk.ac.manchester.tornado.drivers.neuron.NeuronBuffer;
+import uk.ac.manchester.tornado.drivers.neuron.NeuronObjectBuffer;
 import uk.ac.manchester.tornado.drivers.neuron.NeuronDeviceContext;
 import uk.ac.manchester.tornado.drivers.neuron.NeuronInstalledCode;
 import uk.ac.manchester.tornado.drivers.neuron.NeuronKernelStackFrame;
@@ -86,7 +89,7 @@ public final class NeuronTornadoDevice implements TornadoXPUDevice, TcTargetDevi
         var code = new NeuronInstalledCode(deviceContext, TcKernels.compileTensorKernel(executable, tcTarget()));
         var profiler = executable.getProfiler();
         profiler.start(ProfilerType.TASK_COMPILE_DRIVER_TIME, meta.getId());
-        code.prepare(meta);
+        code.prepare(meta, executable.getBatchThreads());
         profiler.stop(ProfilerType.TASK_COMPILE_DRIVER_TIME, meta.getId());
         profiler.sum(ProfilerType.TOTAL_DRIVER_COMPILE_TIME, profiler.getTaskTimer(ProfilerType.TASK_COMPILE_DRIVER_TIME, meta.getId()));
         deviceContext.install(executionPlanId, task.getId(), method, code);
@@ -119,18 +122,32 @@ public final class NeuronTornadoDevice implements TornadoXPUDevice, TcTargetDevi
     public long allocate(Object object, long batchSize, DeviceBufferState state, Access access) {
         if (object instanceof KernelContext) {
             state.setXPUBuffer(NeuronBuffer.empty(deviceContext));
-        } else if (!(state.hasObjectBuffer() && state.isLockedBuffer())) {
+        } else if (!keepsBuffer(object, batchSize, state)) {
             if (object instanceof double[] || object instanceof DoubleArray) {
                 throw new TornadoDeviceFP64NotSupported("The Neuron backend does not support FP64 (double)");
             }
-            if (!NeuronBuffer.accepts(object)) {
-                throw new TornadoRuntimeException("[ERROR] The Neuron backend supports TornadoVM arrays and Java arrays of primitives, not " + object.getClass().getName());
+            boolean fields = TensorFields.isObject(object);
+            if (!fields && !NeuronBuffer.accepts(object)) {
+                throw new TornadoRuntimeException("[ERROR] The Neuron backend supports TornadoVM arrays, vectors and matrices, Java arrays of primitives and objects of these, not "
+                        + object.getClass().getName());
             }
-            var buffer = new NeuronBuffer(deviceContext, object);
+            XPUBuffer buffer = fields ? new NeuronObjectBuffer(deviceContext) : new NeuronBuffer(deviceContext, object);
             buffer.allocate(object, batchSize, access);
             state.setXPUBuffer(buffer);
         }
         return state.getXPUBuffer().size();
+    }
+
+    /** Whether the buffer {@code object} has can be used again. A program takes arrays of one size, so a smaller last batch needs another buffer. */
+    private static boolean keepsBuffer(Object object, long batchSize, DeviceBufferState state) {
+        if (!state.hasObjectBuffer() || !state.isLockedBuffer() && batchSize == 0) {
+            return false;
+        }
+        if (state.getXPUBuffer() instanceof NeuronBuffer buffer && !buffer.holds(object, batchSize)) {
+            buffer.markAsFreeBuffer();
+            return false;
+        }
+        return true;
     }
 
     @Override
@@ -227,11 +244,11 @@ public final class NeuronTornadoDevice implements TornadoXPUDevice, TcTargetDevi
         // the profiler reports the events
     }
 
-    // AtomicInteger, which this backend does not support
+    // An AtomicInteger is an array of one int here, not a slot of a region that all of them share
 
     @Override
     public XPUBuffer createOrReuseAtomicsBuffer(int[] arr, Access access) {
-        throw new TornadoRuntimeException("[ERROR] AtomicInteger is not supported on the Neuron backend");
+        throw new TornadoRuntimeException("[ERROR] The Neuron backend has no region for atomics");
     }
 
     @Override
@@ -320,6 +337,13 @@ public final class NeuronTornadoDevice implements TornadoXPUDevice, TcTargetDevi
     @Override
     public TornadoMemoryProvider getMemoryProvider() {
         return deviceContext.getMemoryManager();
+    }
+
+    /** Matrix fragments become matrix products of tensors, whatever the fragments' layout. */
+    @Override
+    public MatrixFragmentCaps getMatrixFragmentCaps() {
+        var portable = MatrixFragmentCaps.PORTABLE;
+        return new MatrixFragmentCaps(portable.groupSize(), portable.elementsPerLane(), !MatrixFragmentCaps.portableForced());
     }
 
     @Override

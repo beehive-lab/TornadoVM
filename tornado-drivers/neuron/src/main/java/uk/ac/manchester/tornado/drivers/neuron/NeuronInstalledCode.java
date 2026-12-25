@@ -44,7 +44,7 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
 
     private static final int DIMENSIONS = 3;
 
-    private record Grid(List<Long> global, List<Long> local) {
+    private record Grid(List<Long> global, List<Long> local, List<Long> offset) {
     }
 
     private final NeuronDeviceContext deviceContext;
@@ -58,19 +58,19 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
     }
 
     /** Compiles and loads the program for the grid {@code meta} holds, unless it is there already. */
-    public synchronized void prepare(TaskDataContext meta) {
-        program(meta);
+    public synchronized void prepare(TaskDataContext meta, long batchThreads) {
+        program(meta, batchThreads);
     }
 
-    private NeuronProgram program(TaskDataContext meta) {
-        var grid = grid(meta);
+    private NeuronProgram program(TaskDataContext meta, long batchThreads) {
+        var grid = grid(meta, batchThreads);
         var program = programs.get(grid);
         if (program == null) {
             var hlo = emit(grid);
             if (meta.isPrintKernelEnabled()) {
                 System.out.println(hlo.text());
             }
-            program = new NeuronProgram(hlo, NeuronCompiler.compile(hlo, meta.getCompilerFlags(TornadoVMBackendType.NEURON)), deviceContext.getDevice().core());
+            program = new NeuronProgram(hlo, hlo.outputs().isEmpty() ? null : NeuronCompiler.compile(hlo, meta.getCompilerFlags(TornadoVMBackendType.NEURON)), deviceContext.getDevice().core());
             programs.put(grid, program);
         }
         return program;
@@ -78,7 +78,7 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
 
     private HloKernel emit(Grid grid) {
         try {
-            return kernel.code().tensorProgram(array(grid.global()), array(grid.local()));
+            return kernel.code().tensorProgram(array(grid.global()), array(grid.local()), array(grid.offset()));
         } catch (HloEmitter.UnsupportedException e) {
             throw new TornadoBailoutRuntimeException("[TC] cannot compile " + kernel.code().entryName() + " for a tensor accelerator: " + e.getMessage(), e);
         } catch (RuntimeException e) {
@@ -91,19 +91,20 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
     }
 
     /** The user's worker grid, or the ranges of the kernel's parallel loops; one work-item without either. */
-    private Grid grid(TaskDataContext meta) {
+    private Grid grid(TaskDataContext meta, long batchThreads) {
         if (!meta.isWorkerGridAvailable()) {
             var global = new long[DIMENSIONS];
             Arrays.fill(global, 1);
             kernel.domain().ifPresent(domain -> fill(global, domain));
-            return new Grid(list(global), list(global));
+            return new Grid(list(global), list(global), List.of(0L, 0L, 0L));
         }
         var worker = meta.getWorkerGrid(meta.getId());
         var offset = worker.getGlobalOffset();
-        if (offset != null && Arrays.stream(offset).anyMatch(o -> o != 0)) {
-            throw new TornadoRuntimeException("[ERROR] Task " + meta.getId() + ": a global offset is not supported on the Neuron backend");
-        }
         var global = extend(worker.getGlobalWork());
+        if (batchThreads > 0) {
+            // A batch has fewer work-items than the user's grid.
+            global = extend(new long[] { batchThreads });
+        }
         // Without a local size the whole grid is one group, as nothing limits a group's size.
         var local = worker.getLocalWork() == null ? global : extend(worker.getLocalWork());
         for (int d = 0; d < DIMENSIONS; d++) {
@@ -112,7 +113,7 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
                         + Arrays.toString(local));
             }
         }
-        return new Grid(list(global), list(local));
+        return new Grid(list(global), list(local), list(offset == null ? new long[DIMENSIONS] : Arrays.copyOf(offset, DIMENSIONS)));
     }
 
     private static void fill(long[] global, DomainTree domain) {
@@ -143,13 +144,10 @@ public final class NeuronInstalledCode implements TornadoInstalledCode {
         if (!valid) {
             throw new TornadoRuntimeException("[ERROR] The code of task " + meta.getId() + " has been released");
         }
-        if (batchThreads > 0) {
-            throw new TornadoRuntimeException("[ERROR] Batch processing is not supported on the Neuron backend");
-        }
         if (meta.isThreadInfoEnabled()) {
             meta.printThreadDims();
         }
-        var program = program(meta);
+        var program = program(meta, batchThreads);
         int event = deviceContext.run(kernel.code().entryName(), () -> program.run(callWrapper.getCallArguments()));
         if (ProfilerActivation.isEnabled()) {
             KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.event(event));

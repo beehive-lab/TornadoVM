@@ -82,6 +82,7 @@ public class TestConcurrentCudaGraphCapture extends TornadoTestBase {
     public void testPlansCaptureOnSeveralThreadsAtOnce() throws Throwable {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
         TornadoBackend backend = getTornadoRuntime().getBackend(getTornadoRuntime().getDefaultDevice().getBackendIndex());
         final int threadsCount = backend.getNumDevices();
         if (threadsCount < 2) {

@@ -70,6 +70,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
     private void requireCudaGraphs() {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
     }
 
     private static TaskGraph buildGraph(String name, FloatArray weights, FloatArray input, FloatArray output) {

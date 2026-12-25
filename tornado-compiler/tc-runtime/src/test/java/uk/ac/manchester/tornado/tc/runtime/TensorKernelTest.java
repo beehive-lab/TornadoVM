@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -116,6 +117,57 @@ public class TensorKernelTest {
             }
         }
 
+        /** The sum of one row per work-item; the rows have different lengths. */
+        public static void raggedSums(KernelContext context, int[] a, int[] starts, int[] r, int n) {
+            int row = context.globalIdx;
+            if (row < n) {
+                int sum = 0;
+                for (int k = starts[row]; k < starts[row + 1]; k++) {
+                    sum += a[k];
+                }
+                r[row] = sum;
+            }
+        }
+
+        public static void repeated(KernelContext context, float[] a, int[] times, int n) {
+            int i = context.globalIdx;
+            if (i < n) {
+                float value = a[i];
+                for (int k = 0; k < times[0]; k++) {
+                    value = value * 0.5f + 1;
+                }
+                a[i] = value;
+            }
+        }
+
+        public static void warpSums(KernelContext context, float[] a, float[] r, int n) {
+            int i = context.globalIdx;
+            if (i < n) {
+                r[i] = context.simdSum(a[i]);
+            }
+        }
+
+        public static void largest(KernelContext context, int[] a, int[] r, int n) {
+            int i = context.globalIdx;
+            if (i < n) {
+                context.atomicMax(r, 0, a[i]);
+            }
+        }
+
+        public static void repeat(KernelContext context, float[] a, float[] r, int n) {
+            int i = context.globalIdx;
+            if (i < n) {
+                r[i] = a[i % 5];
+            }
+        }
+
+        public static void nothing(KernelContext context, float[] a, int n) {
+            int i = context.globalIdx;
+            if (i < n) {
+                float unused = a[i];
+            }
+        }
+
         public static void doubles(KernelContext context, double[] a, int n) {
             int i = context.globalIdx;
             if (i < n) {
@@ -126,12 +178,12 @@ public class TensorKernelTest {
 
     private static TcCompiler.TensorKernel compile(String method, Fact... facts) {
         return TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(TensorKernelTest.class.getClassLoader()), Kernels.class.getName(), method, null, TargetCaps.NEURON_CORE,
-                TcOptions.DEFAULTS, List.of(facts));
+                TcOptions.DEFAULTS, List.of(facts), Map.of(), Map.of());
     }
 
     private static HloKernel program(TcCompiler.TensorKernel kernel, long[] global, long[] local) {
         assertTrue(kernel.succeeded(), () -> kernel.diagnostics().toString());
-        return kernel.tensorProgram(global, local);
+        return kernel.tensorProgram(global, local, null);
     }
 
     private static Fact length(int length) {
@@ -150,6 +202,14 @@ public class TensorKernelTest {
         assertTrue(program.inputs().stream().anyMatch(input -> input.parameter() == 1));
         assertTrue(program.inputs().stream().anyMatch(input -> input.parameter() == 2));
         assertTrue(program.proto().length > 0);
+    }
+
+    /** The work-items beyond the data are left out instead of being masked. */
+    @Test
+    public void aBoundsCheckNarrowsTheStore() {
+        var program = program(compile("add", new Fact.Unknown(), length(1000), length(1000), length(1000), new Fact.Scalar(1000)), new long[] { 1024 }, new long[] { 64 });
+        assertFalse(program.text().contains("select("), program.text());
+        assertFalse(program.text().contains("compare("), program.text());
     }
 
     @Test
@@ -192,15 +252,56 @@ public class TensorKernelTest {
     public void aLoopWhoseLengthIsDataIsRefused() {
         var kernel = compile("firstLarge", new Fact.Unknown(), length(1024), length(16), length(1));
         assertTrue(kernel.succeeded(), () -> kernel.diagnostics().toString());
-        var refused = assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }));
+        var refused = assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
         assertTrue(refused.getMessage().contains("trip count"), refused.getMessage());
+    }
+
+    /** The rows end where the data says, but no row reads past the array. */
+    @Test
+    public void aLoopThatReadsAnArrayIsBoundedByItsLength() {
+        var program = program(compile("raggedSums", new Fact.Unknown(), length(100), length(17), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+        assertEquals(64, program.outputs().get(0).bytes());
+    }
+
+    @Test
+    public void aLoopWhoseLengthIsDataAndReadsNoArrayIsRefused() {
+        var kernel = compile("repeated", new Fact.Unknown(), length(16), length(1), new Fact.Scalar(16));
+        assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
+    }
+
+    @Test
+    public void warpOperationsAndAtomicMaximaAreCompiled() {
+        var sums = program(compile("warpSums", new Fact.Unknown(), length(128), length(128), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
+        assertEquals(512, sums.outputs().get(0).bytes());
+        var largest = program(compile("largest", new Fact.Unknown(), length(128), length(1), new Fact.Scalar(128)), new long[] { 128 }, new long[] { 64 });
+        assertEquals(4, largest.outputs().get(0).bytes());
+    }
+
+    @Test
+    public void aGlobalOffsetIsPartOfTheProgram() {
+        var kernel = compile("increment", new Fact.Unknown(), length(300), new Fact.Scalar(300));
+        var moved = kernel.tensorProgram(new long[] { 64 }, new long[] { 64 }, new long[] { 128 });
+        assertFalse(moved.text().equals(program(kernel, new long[] { 64 }, new long[] { 64 }).text()));
+    }
+
+    @Test
+    public void aKernelThatWritesNothingHasNoProgram() {
+        var program = program(compile("nothing", new Fact.Unknown(), length(16), new Fact.Scalar(16)), new long[] { 16 }, new long[] { 16 });
+        assertTrue(program.outputs().isEmpty());
+    }
+
+    /** neuronx-cc cannot compile an array index that is an HLO remainder. */
+    @Test
+    public void anIndexIsNotARemainderInstruction() {
+        var program = program(compile("repeat", new Fact.Unknown(), length(5), length(64), new Fact.Scalar(64)), new long[] { 64 }, new long[] { 64 });
+        assertFalse(program.text().contains("remainder("), program.text());
     }
 
     @Test
     public void doublesAreRefused() {
         var kernel = compile("doubles", new Fact.Unknown(), length(16), new Fact.Scalar(16));
         if (kernel.succeeded()) {
-            assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }));
+            assertThrows(HloEmitter.UnsupportedException.class, () -> kernel.tensorProgram(new long[] { 16 }, new long[] { 16 }, null));
         } else {
             assertFalse(kernel.diagnostics().isEmpty());
         }

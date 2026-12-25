@@ -22,6 +22,7 @@
  * on the CPU. It checks what the runtime would reject: tensor names, sizes, and a tensor that is both
  * input and output. See the README.md of this module.
  */
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,8 +40,10 @@ typedef struct { int64_t id; info_array_t *tensors; } model_t;
 typedef struct { int count; char names[MAX_TENSORS][NAME_MAX_BYTES]; tensor_t *tensors[MAX_TENSORS]; } set_t;
 
 static FILE *to_server, *from_server;
+static pthread_mutex_t server = PTHREAD_MUTEX_INITIALIZER; /* held for a request and its answer */
 static int initialised;
-static long live_tensors, live_bytes, live_sets, live_models, executions;
+static _Atomic long live_tensors, live_bytes, live_sets, live_models;
+static long executions;
 
 static void put(const void *data, size_t size) { fwrite(data, 1, size, to_server); }
 static void put_int(int64_t value) { put(&value, 8); }
@@ -81,13 +84,12 @@ int nrt_get_visible_nc_count(uint32_t *count) {
     return SUCCESS;
 }
 
-int nrt_load(const void *neff, size_t size, int32_t core, int32_t cores, model_t **model) {
-    if (!initialised) return UNINITIALIZED;
-    if (cores != 1 || core < 0) return INVALID;
+static int load(const void *neff, size_t size, model_t **model) {
     fputc('L', to_server); put_int(size); put(neff, size); fflush(to_server);
     int64_t id = get_int();
     if (id < 0) return INVALID;
     int64_t inputs = get_int(), outputs = get_int();
+    if (inputs < 0 || outputs < 0) return FAILURE;
     info_array_t *tensors = calloc(1, sizeof(info_array_t) + (inputs + outputs) * sizeof(info_t));
     tensors->count = inputs + outputs;
     for (int64_t i = 0; i < inputs + outputs; i++) {
@@ -100,6 +102,15 @@ int nrt_load(const void *neff, size_t size, int32_t core, int32_t cores, model_t
     (*model)->id = id; (*model)->tensors = tensors;
     live_models++;
     return SUCCESS;
+}
+
+int nrt_load(const void *neff, size_t size, int32_t core, int32_t cores, model_t **model) {
+    if (!initialised) return UNINITIALIZED;
+    if (cores != 1 || core < 0) return INVALID;
+    pthread_mutex_lock(&server);
+    int status = load(neff, size, model);
+    pthread_mutex_unlock(&server);
+    return status;
 }
 
 int nrt_unload(model_t *model) { free(model->tensors); free(model); live_models--; return SUCCESS; }
@@ -160,7 +171,7 @@ static tensor_t *find(const set_t *set, const info_t *info) {
     return NULL;
 }
 
-int nrt_execute(model_t *model, const set_t *inputs, set_t *outputs) {
+static int execute(model_t *model, const set_t *inputs, set_t *outputs) {
     info_array_t *tensors = model->tensors;
     for (uint64_t i = 0; i < tensors->count; i++) {
         if (!find(tensors->info[i].usage ? outputs : inputs, &tensors->info[i])) return INVALID;
@@ -179,4 +190,11 @@ int nrt_execute(model_t *model, const set_t *inputs, set_t *outputs) {
     }
     executions++;
     return SUCCESS;
+}
+
+int nrt_execute(model_t *model, const set_t *inputs, set_t *outputs) {
+    pthread_mutex_lock(&server);
+    int status = execute(model, inputs, outputs);
+    pthread_mutex_unlock(&server);
+    return status;
 }

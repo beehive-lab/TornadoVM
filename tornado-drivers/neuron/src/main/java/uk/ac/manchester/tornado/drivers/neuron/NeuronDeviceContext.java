@@ -50,11 +50,15 @@ public final class NeuronDeviceContext implements TornadoDeviceContext {
     }
 
     /** Runs {@code command}, one at a time on this core, and returns the id of its event. */
-    public synchronized int run(String name, Runnable command) {
+    public int run(String name, Runnable command) {
+        return run(name, System.nanoTime(), command);
+    }
+
+    private synchronized int run(String name, long queued, Runnable command) {
         long start = System.nanoTime();
         command.run();
         int id = nextEvent;
-        events[id % EVENT_WINDOW] = new NeuronEvent(name, start, System.nanoTime());
+        events[id % EVENT_WINDOW] = new NeuronEvent(name, queued, start, System.nanoTime());
         nextEvent = (nextEvent + 1) & Integer.MAX_VALUE;
         return id;
     }

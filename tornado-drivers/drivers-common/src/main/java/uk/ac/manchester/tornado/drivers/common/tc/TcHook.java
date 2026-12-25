@@ -30,6 +30,9 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import uk.ac.manchester.tornado.tc.codegen.hlo.HloArguments;
+import uk.ac.manchester.tornado.runtime.common.FieldLayout;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNotSupported;
@@ -368,14 +371,12 @@ public final class TcHook {
 
     /**
      * Compiles {@code method} for a tensor accelerator, specialised on the actual {@code arguments}.
-     * Throws when TC cannot compile it.
+     * {@code batchThreads > 0} when the task runs in batches; {@code batchIndexOffset} is the first index of
+     * this one. Throws when TC cannot compile it.
      */
-    public static TensorKernel compileTensorKernel(Method method, Object[] arguments, TargetCaps target, String taskId, boolean strictFloatingPoint, boolean workerGrid) {
+    public static TensorKernel compileTensorKernel(Method method, Object[] arguments, TargetCaps target, long batchThreads, long batchIndexOffset, String taskId, boolean strictFloatingPoint, boolean workerGrid) {
         var name = method.getDeclaringClass().getSimpleName() + "." + method.getName();
-        var facts = TcArguments.facts(method, arguments, 0, 0);
-        if (facts.stream().anyMatch(ValueSpecialisation.Fact.Reduce.class::isInstance)) {
-            throw bailout(name, "@Reduce parameters are not supported on this device: write the reduction with KernelContext", null);
-        }
+        var facts = TcArguments.facts(method, arguments, batchThreads, batchIndexOffset);
         if (workerGrid) {
             facts.add(new ValueSpecialisation.Fact.WorkerGrid());
         }
@@ -385,7 +386,7 @@ public final class TcHook {
         TcCompiler.TensorKernel code;
         try {
             code = TcCompiler.compileTensorKernel(Frontend.BytecodeSource.classLoader(loader), owner.getName(), method.getName(), descriptor, target,
-                    CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint), facts);
+                    CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint), facts, fields(arguments), aliases(arguments));
         } catch (RuntimeException | StackOverflowError e) {
             throw bailout(name, "internal compiler error: " + e, e);
         }
@@ -394,6 +395,31 @@ public final class TcHook {
         }
         COMPILED.incrementAndGet();
         return new TensorKernel(code, domain(name, code.domain(), facts, 0));
+    }
+
+    private static java.util.Map<Integer, List<HloArguments.Field>> fields(Object[] arguments) {
+        var fields = new java.util.HashMap<Integer, List<HloArguments.Field>>();
+        for (int i = 0; i < arguments.length; i++) {
+            if (TensorFields.isObject(arguments[i]) && !(arguments[i] instanceof KernelContext)) {
+                fields.put(i, TensorFields.of(arguments[i]).stream().map(TensorFields.Slot::describe).toList());
+            }
+        }
+        return fields;
+    }
+
+    /** For each array given more than once, the first position it is given at. */
+    private static java.util.Map<Integer, Integer> aliases(Object[] arguments) {
+        var first = new java.util.IdentityHashMap<Object, Integer>();
+        var aliases = new java.util.HashMap<Integer, Integer>();
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] != null && FieldLayout.isArray(arguments[i].getClass())) {
+                var earlier = first.putIfAbsent(arguments[i], i);
+                if (earlier != null) {
+                    aliases.put(i, earlier);
+                }
+            }
+        }
+        return aliases;
     }
 
     private static TornadoBailoutRuntimeException bailout(String name, String reason, Throwable cause) {
@@ -690,8 +716,8 @@ public final class TcHook {
             // Tensor cores the device (or its NVRTC) lacks: what KernelContext.mma* document.
             return new TornadoDeviceMMANotSupported(text);
         }
-        if (d.code().equals("TC-E4016") && target != null && target.dialect() == TargetCaps.Dialect.HIP) {
-            // KernelContext.launch on a HIP device: HIP kernels cannot launch kernels. Other targets keep the bailout.
+        if (d.code().equals("TC-E4016") && target != null && (target.dialect() == TargetCaps.Dialect.HIP || target.dialect() == TargetCaps.Dialect.NEURON)) {
+            // KernelContext.launch on a HIP or Neuron device: its kernels cannot launch kernels. Other targets keep the bailout.
             return new TornadoDeviceDynamicParallelismNotSupported(text);
         }
         return switch (category) {

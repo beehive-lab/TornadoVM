@@ -320,6 +320,7 @@ public class TestAtomics extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.CUDA);
         assertNotBackend(TornadoVMBackendType.HIP);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         final int size = 32;
         IntArray a = new IntArray(size);

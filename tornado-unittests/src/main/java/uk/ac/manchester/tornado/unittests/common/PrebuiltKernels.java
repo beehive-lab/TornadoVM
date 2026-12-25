@@ -47,6 +47,7 @@ public final class PrebuiltKernels {
             case METAL -> ".metal";
             case CUDA -> ".cu";
             case HIP -> ".hip";
+            case NEURON -> throw new TornadoVMNeuronNotSupported("Test not supported for the Neuron backend: it has no prebuilt kernels");
             default -> throw new IllegalArgumentException("no prebuilt kernels for the " + backend + " backend");
         };
     }

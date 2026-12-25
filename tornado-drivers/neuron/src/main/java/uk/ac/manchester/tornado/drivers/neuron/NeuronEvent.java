@@ -21,7 +21,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
 
 /** A finished command: every call of the Neuron runtime returns when its work is done. Times are host times. */
-record NeuronEvent(String name, long start, long end) implements Event {
+record NeuronEvent(String name, long queued, long start, long end) implements Event {
 
     @Override
     public String getName() {
@@ -30,12 +30,12 @@ record NeuronEvent(String name, long start, long end) implements Event {
 
     @Override
     public long getQueuedTime() {
-        return start;
+        return queued;
     }
 
     @Override
     public long getSubmitTime() {
-        return start;
+        return queued;
     }
 
     @Override
@@ -55,7 +55,7 @@ record NeuronEvent(String name, long start, long end) implements Event {
 
     @Override
     public long getDriverDispatchTime() {
-        return 0;
+        return start - queued;
     }
 
     @Override
