@@ -37,6 +37,24 @@ public interface TornadoNativeStreamSupport {
     long getNativeStream(long executionPlanId);
 
     /**
+     * {@link #getNativeStream} for a library that only encodes work on the stream, and returns before
+     * that work has run. A backend whose stream is otherwise drained for a library (Metal) then
+     * submits the earlier kernels without waiting for them. Call {@link #nativeWorkEncoded} once the
+     * work is encoded. Default: the same as {@link #getNativeStream}.
+     */
+    default long getNativeStreamForEncoding(long executionPlanId) {
+        return getNativeStream(executionPlanId);
+    }
+
+    /**
+     * Tells the device that a library has submitted work on the stream of
+     * {@link #getNativeStreamForEncoding} that may not have run yet, so that later host reads and
+     * waits cover it. Default: no-op, for backends whose waits cover the whole stream.
+     */
+    default void nativeWorkEncoded(long executionPlanId) {
+    }
+
+    /**
      * Raw native context handle (e.g., CUcontext) used by the given execution
      * plan on this device.
      */

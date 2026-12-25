@@ -15,6 +15,8 @@ open module tornado.unittests {
     requires tornado.cutlass;
     requires tornado.cuvs;
     requires tornado.mlx;
+    requires tornado.coreml;
+    requires tornado.coreai;
     requires tornado.portable;
     requires java.desktop;
     requires jdk.incubator.vector;
@@ -39,6 +41,8 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.cutlass;
     exports uk.ac.manchester.tornado.unittests.cuvs;
     exports uk.ac.manchester.tornado.unittests.mlx;
+    exports uk.ac.manchester.tornado.unittests.coreai;
+    exports uk.ac.manchester.tornado.unittests.coreml;
     exports uk.ac.manchester.tornado.unittests.deviceview;
     exports uk.ac.manchester.tornado.unittests.fields;
     exports uk.ac.manchester.tornado.unittests.flatmap;

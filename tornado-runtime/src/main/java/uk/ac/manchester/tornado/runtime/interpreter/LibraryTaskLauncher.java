@@ -70,6 +70,12 @@ final class LibraryTaskLauncher {
         profiler.registerTask(task);
     }
 
+    /** Whether the provider only encodes the task on the device's stream, without using its arrays on the host. */
+    boolean encodesOnStream(LibraryTask task) {
+        final var descriptor = task.getDescriptor();
+        return LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device).encodesOnStream(descriptor);
+    }
+
     /**
      * Issues a library call.
      *

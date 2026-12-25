@@ -1243,6 +1243,7 @@ public class TornadoVMInterpreter {
 
     private int executeLibraryLaunch(BytecodeTrace logBuilder, LibraryTask task, Launch launch, int[] waitList) {
         final LibraryTaskLauncher.Arguments arguments = LibraryTaskLauncher.Arguments.of(launch.argumentCount());
+        final boolean encodesOnStream = libraryTasks.encodesOnStream(task);
         for (int i = 0; i < launch.argumentCount(); i++) {
             final int argIndex = launch.arguments()[i];
             if (!launch.references()[i]) {
@@ -1251,7 +1252,8 @@ public class TornadoVMInterpreter {
                 arguments.callArgs()[i] = objects.get(argIndex);
                 // The array's element 0, as the backend exposes it to native libraries
                 final XPUBuffer buffer = resolveObjectState(argIndex).getXPUBuffer();
-                arguments.devicePointers()[i] = buffer.libraryAddress();
+                // The address is for host use, so a backend may finish pending kernels before it answers
+                arguments.devicePointers()[i] = encodesOnStream ? 0 : buffer.libraryAddress();
                 arguments.nativeBuffers()[i] = buffer.toBuffer();
                 arguments.nativeOffsets()[i] = buffer.libraryOffset();
                 arguments.isReference()[i] = true;

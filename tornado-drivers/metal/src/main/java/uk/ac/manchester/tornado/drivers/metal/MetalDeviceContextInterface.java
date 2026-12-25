@@ -96,6 +96,18 @@ public interface MetalDeviceContextInterface extends TornadoDeviceContext {
     long getNativeStream(long executionPlanId);
 
     /**
+     * {@link #getNativeStream} for a library that encodes its work on the queue and does not wait for
+     * it: the open batch is committed but not waited for.
+     */
+    long getNativeStreamForEncoding(long executionPlanId);
+
+    /**
+     * Records that a library has committed work on the queue of {@link #getNativeStreamForEncoding}:
+     * later host reads and {@code finish} wait for it.
+     */
+    void nativeWorkEncoded(long executionPlanId);
+
+    /**
      * Raw MTLDevice handle that owns the execution-plan queue.
      */
     long getNativeContext(long executionPlanId);

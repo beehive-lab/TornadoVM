@@ -1,7 +1,7 @@
 # TornadoVM native library tasks
 
 This directory holds the modules that let a TornadoVM `TaskGraph` call vendor libraries
-(cuBLAS, cuDNN, CLBlast, Apple MLX, NCCL, ...) as **library tasks**, next to JIT-compiled Java
+(cuBLAS, cuDNN, CLBlast, Apple MLX, Apple Core ML, Apple Core AI, NCCL, ...) as **library tasks**, next to JIT-compiled Java
 tasks, on the same device buffers and the same stream or command queue:
 
 ```java
@@ -34,6 +34,8 @@ not depend on any of them. See [`HYBRID_API_GUIDE.md`](HYBRID_API_GUIDE.md) for 
 | [`tornado-nccl`](tornado-nccl) | `tornado-nccl` | `tornado.nccl` | CUDA, HIP (multi-GPU) | NCCL; RCCL on HIP | [README](tornado-nccl/README.md), [ARCHITECTURE](tornado-nccl/ARCHITECTURE.md) |
 | [`tornado-clblast`](tornado-clblast) | `tornado-clblast` | `tornado.clblast` | OpenCL | CLBlast | |
 | [`tornado-mlx`](tornado-mlx) | `tornado-mlx` | `tornado.mlx` | Metal | Apple MLX kernels (`mlx.metallib`) | [README](tornado-mlx/README.md) |
+| [`tornado-coreml`](tornado-coreml) | `tornado-coreml` | `tornado.coreml` | Metal | Apple Core ML (part of macOS) | [README](tornado-coreml/README.md) |
+| [`tornado-coreai`](tornado-coreai) | `tornado-coreai` | `tornado.coreai` | Metal | Apple Core AI (part of macOS 27) | [README](tornado-coreai/README.md) |
 
 The Java modules are pure Java. They bind the vendor library with `java.lang.foreign` when the
 class initialises. If the library is not installed, the provider reports its tasks as
@@ -43,7 +45,8 @@ class initialises. If the library is not installed, the provider reports its tas
 
 Some libraries have no C API or need compiled device code, so they get a small C/C++ shim. The
 shims are CMake builds in the `cuda-backend` profile (or, for HIP devices, the `hip-backend`
-profile). They need the CUDA toolkit (or ROCm), ship only in the TornadoVM SDK (`lib/`), and are
+profile, and for Core AI the `metal-backend` profile). They need the CUDA toolkit (or ROCm, or the
+macOS 27 SDK), ship only in the TornadoVM SDK (`lib/`), and are
 never published to Maven Central.
 
 | Directory | Maven artifactId | Builds | Used by |
@@ -53,8 +56,9 @@ never published to Maven Central.
 | [`cutlass-jni`](cutlass-jni) | `tornado-drivers-cutlass-jni` | `libtornado-cutlass` (`nvcc`-compiled CUTLASS GEMMs) | `tornado-cutlass` |
 | [`ck-hip`](ck-hip) | `tornado-drivers-ck-hip` | `libtornado-ck` (Composable Kernel attention and GEMM kernels, for HIP devices) | `tornado-cudnn`, `tornado-cutlass` |
 | [`cudf-hip`](cudf-hip) | `tornado-drivers-cudf-hip` | `libtornado-hipdf` (the `cudf-jni` shim built against hipDF) | `tornado-cudf` |
+| [`coreai-swift`](coreai-swift) | `tornado-drivers-coreai-swift` | `libtornado-coreai` (C interface to Core AI, in Swift) | `tornado-coreai` |
 
-Each shim skips itself with a CMake warning when its library (cuDNN, libcudf, CUDA 12+, ROCm, hipDF) is missing.
+Each shim skips itself with a CMake warning when its library (cuDNN, libcudf, CUDA 12+, ROCm, hipDF, the macOS 27 SDK) is missing.
 The matching tasks then report `UNSUPPORTED` at run time.
 `ck-hip` fetches a pinned Composable Kernel commit when it is configured; offline, set
 `TORNADO_CK_SOURCE_DIR` to a checkout of that commit (named in its `CMakeLists.txt`).
@@ -79,13 +83,13 @@ coordinate per JDK line. Pick the suffix that matches your TornadoVM SDK:
 ```
 
 The TornadoVM SDK already has every library jar in `share/java/tornado`. The `tornado` launcher
-adds each backend's library modules to `--add-modules`: CLBlast with OpenCL, MLX with Metal,
+adds each backend's library modules to `--add-modules`: CLBlast with OpenCL, MLX, Core ML and Core AI with Metal,
 and the CUDA libraries with CUDA and with HIP (on HIP devices each runs on its ROCm counterpart).
 
 ## Building and testing
 
 These modules build with the rest of TornadoVM (`make` or `bin/compile`). The native shims build
-only with `-Pcuda-backend` (or `-Phip-backend` for `ck-hip` and `cudf-hip`). To build or test one module on its own:
+only with `-Pcuda-backend` (or `-Phip-backend` for `ck-hip` and `cudf-hip`, `-Pmetal-backend` for `coreai-swift`). To build or test one module on its own:
 
 ```bash
 ./mvnw -Pjdk21 -pl tornado-native-libs/tornado-clblast -am install -DskipTests

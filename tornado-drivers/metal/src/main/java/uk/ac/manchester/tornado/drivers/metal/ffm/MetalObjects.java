@@ -1032,14 +1032,7 @@ public final class MetalObjects {
             }
             if (queueEvent.foreignPending) {
                 commitOpenBatch(queueEvent);
-            }
-            if (queueEvent.foreignPending) {
-                try (ObjCRuntime.AutoreleasePool pool = new ObjCRuntime.AutoreleasePool()) {
-                    long marker = MetalAPI.commandBuffer(queueEvent.queue);
-                    if (marker != 0) {
-                        commitSignalled(queueEvent, marker, ++queueEvent.value);
-                    }
-                }
+                coverForeignWork(queueEvent);
             }
             cover = queueEvent.foreignCover;
         }
@@ -1050,6 +1043,22 @@ public final class MetalObjects {
         synchronized (queueEvent) {
             if (queueEvent.foreignCover == cover) {
                 queueEvent.foreignCover = 0;
+            }
+        }
+    }
+
+    /**
+     * Commits an empty command buffer that signals the completion of the native-library work on the
+     * queue, unless a command buffer committed after that work already does. Caller holds the lock.
+     */
+    private static void coverForeignWork(QueueEvent queueEvent) {
+        if (!queueEvent.foreignPending) {
+            return;
+        }
+        try (ObjCRuntime.AutoreleasePool pool = new ObjCRuntime.AutoreleasePool()) {
+            long marker = MetalAPI.commandBuffer(queueEvent.queue);
+            if (marker != 0) {
+                commitSignalled(queueEvent, marker, ++queueEvent.value);
             }
         }
     }
@@ -1209,7 +1218,8 @@ public final class MetalObjects {
 
     /**
      * Commits the queue's open command buffer and returns the value its shared event reaches once
-     * everything encoded on the queue so far has finished, or 0 when nothing was encoded on it.
+     * everything encoded on the queue so far, native-library work included, has finished, or 0 when
+     * nothing was encoded on it.
      */
     public static long markFence(long queue) {
         QueueEvent queueEvent = QUEUE_EVENTS.get(queue);
@@ -1218,6 +1228,9 @@ public final class MetalObjects {
         }
         synchronized (queueEvent) {
             commitOpenBatch(queueEvent);
+            if (!queueEvent.closed) {
+                coverForeignWork(queueEvent);
+            }
             return queueEvent.value;
         }
     }
@@ -1258,6 +1271,10 @@ public final class MetalObjects {
                     MetalAPI.waitUntilCompleted(commandBuffer);
                 }
             }
+            // From now on the queue is tracked, so a later finish with nothing committed in between returns
+            // at once instead of waiting for another empty command buffer (a host library task calls this
+            // before every launch).
+            queueEvent(queue);
             return;
         }
         awaitForeignWork(queueEvent);
