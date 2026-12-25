@@ -185,7 +185,8 @@ public final class TcKernels {
 
         TornadoProfiler profiler = executable.getProfiler();
         profiler.start(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
-        var kernel = TcHook.compileTensorKernel(method, executable.getArguments(), target, executable.getBatchThreads(), (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable());
+        var kernel = TcHook.compileTensorKernel(method, executable.getArguments(), target, executable.getBatchThreads(),
+                (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable());
         profiler.stop(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
         profiler.sum(ProfilerType.TOTAL_TC_COMPILE_TIME, profiler.getTaskTimer(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId()));
         kernel.domain().ifPresent(taskMeta::setDomain);
