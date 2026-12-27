@@ -176,7 +176,9 @@ public class TestMultipleCopyOuts extends TornadoTestBase {
     @Test
     public void testPartialCopyOutWithSecondOutput() throws TornadoExecutionPlanException {
         FloatArray input = new FloatArray(SIZE);
-        input.init(3.0f);
+        for (int i = 0; i < SIZE; i++) {
+            input.set(i, i);
+        }
         FloatArray eagerOutput = new FloatArray(SIZE);
         FloatArray onDemandOutput = new FloatArray(SIZE);
 
@@ -197,8 +199,8 @@ public class TestMultipleCopyOuts extends TornadoTestBase {
         }
 
         for (int i = 0; i < SIZE; i++) {
-            assertEquals(6.0f, eagerOutput.get(i), 0.001f);
-            assertEquals(15.0f, onDemandOutput.get(i), 0.001f);
+            assertEquals(2.0f * i, eagerOutput.get(i));
+            assertEquals(5.0f * i, onDemandOutput.get(i));
         }
     }
 
@@ -224,10 +226,12 @@ public class TestMultipleCopyOuts extends TornadoTestBase {
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
             executionPlan.withBatch("1MB");
             for (int iteration = 1; iteration <= 3; iteration++) {
-                input.init(iteration);
+                for (int i = 0; i < batchedSize; i++) {
+                    input.set(i, i + iteration);
+                }
                 executionPlan.execute();
                 for (int i = 0; i < batchedSize; i++) {
-                    assertEquals(2.0f * iteration, output.get(i), 0.001f);
+                    assertEquals(2.0f * (i + iteration), output.get(i));
                 }
             }
         }

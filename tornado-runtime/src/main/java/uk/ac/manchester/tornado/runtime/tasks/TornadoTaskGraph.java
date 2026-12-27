@@ -115,7 +115,6 @@ import uk.ac.manchester.tornado.runtime.TornadoVM;
 import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.ReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.TaskUtils;
-import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
@@ -163,7 +162,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private byte[] highLevelCode = new byte[8192];
     private ByteBuffer hlBuffer;
     private TornadoVMBytecodeBuilder bytecodeBuilder;
-    private long batchSizeBytes = -1;
     private long memoryLimitSizeBytes = -1;
     /**
      * One TornadoVM instance per TornadoExecutionPlan.
@@ -1000,6 +998,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         buffer.order(ByteOrder.LITTLE_ENDIAN);
         buffer.limit(hlBuffer.position());
 
+        if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
+            streamOutUnderDemandOutputs();
+        }
+
         final TornadoGraph tornadoGraph = TornadoGraphBuilder.buildGraph(executionContext, buffer);
         validateUnifiedMemory();
         validateDeviceViews();
@@ -1019,6 +1021,18 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         return tornadoVM;
+    }
+
+    /**
+     * All batches share one device buffer, so an output has to reach the host before the next batch
+     * overwrites it: in batches, the outputs under demand are copied out like any other output.
+     */
+    private void streamOutUnderDemandOutputs() {
+        for (StreamingObject outputObject : outputModeObjects) {
+            if (outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                executionContext.getLocalStateObject(outputObject.object(), getObjectAccess(outputObject.object())).setStreamOut(true);
+            }
+        }
     }
 
     private boolean compareDevices(Set<TornadoXPUDevice> lastDevices, TornadoXPUDevice device2) {
@@ -1848,37 +1862,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
     }
 
-    private Event syncObjectInnerLazy(Object object, long hostOffset, long bufferSize) {
-        checkNotUnifiedMemory(object);
-        Access objectAccess = getObjectAccess(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = meta().getXPUDevice();
-        final XPUDeviceBufferState deviceBufferState = dataObjectState.getDeviceBufferState(device);
-        if (deviceBufferState.isLockedBuffer()) {
-            deviceBufferState.getXPUBuffer().setSizeSubRegion(bufferSize);
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, hostOffset, deviceBufferState, null));
-        }
-        return null;
-    }
-
     private Event syncParameter(Object object) {
-        Event eventParameter = null;
-        if (batchSizeBytes != TornadoExecutionContext.INIT_VALUE) {
-            BatchConfiguration batchConfiguration = BatchConfiguration.computeChunkSizes(executionContext, batchSizeBytes);
-            long hostOffset = 0;
-            for (int i = 0; i < batchConfiguration.getTotalChunks(); i++) {
-                hostOffset = (batchSizeBytes * i);
-                eventParameter = syncObjectInnerLazy(object, hostOffset, batchSizeBytes);
-            }
-            // Last chunk
-            if (batchConfiguration.getRemainingChunkSize() != 0) {
-                hostOffset += batchSizeBytes;
-                eventParameter = syncObjectInnerLazy(object, hostOffset, batchConfiguration.getRemainingChunkSize());
-            }
-        } else {
-            eventParameter = syncObjectInner(object);
-        }
+        Event eventParameter = syncObjectInner(object);
         if (eventParameter != null) {
             eventParameter.waitOn();
         }
@@ -1893,6 +1878,24 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return eventParameter;
     }
 
+    /**
+     * Checks that the host already has the data of {@code object} after a run in batches. Every output
+     * of the task-graph is copied to the host batch by batch during the execution, because the device
+     * buffer only holds the last batch once it ends. For the same reason, an object that a task writes
+     * and that is not an output cannot be copied afterwards.
+     */
+    private void checkCopiedInBatches(Object object) {
+        for (StreamingObject outputObject : outputModeObjects) {
+            if (outputObject.object() == object) {
+                return;
+            }
+        }
+        if (executionContext.getObjectsAccesses().get(object) != Access.READ_ONLY) {
+            throw new TornadoRuntimeException("[ERROR] The task-graph " + getTaskGraphName() + " ran in batches, and the device only holds the last batch of an object that is not one of its outputs. "
+                    + "Declare the object with transferToHost in the task-graph to copy it to the host.");
+        }
+    }
+
     private boolean copyUnderDemand(Object object) {
         for (StreamingObject outputObject : outputModeObjects) {
             if (outputObject.object().equals(object) && outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
@@ -1905,6 +1908,12 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void syncRuntimeTransferToHost(Object... objects) {
         if (vm == null) {
+            return;
+        }
+        if (vm.isBatched()) {
+            for (Object object : objects) {
+                checkCopiedInBatches(object);
+            }
             return;
         }
 
@@ -1953,6 +1962,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     public void syncRuntimeTransferToHost(Object object, long offset, long partialCopySize) {
 
         if (vm == null) {
+            return;
+        }
+        if (vm.isBatched()) {
+            checkCopiedInBatches(object);
             return;
         }
 
@@ -2565,8 +2578,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         if (hasDeviceViews()) {
             throw new TornadoRuntimeException(DEVICE_VIEWS_REFUSE_BATCH);
         }
-        this.batchSizeBytes = parseSizeToBytes(batchSize);
-        executionContext.setBatchSize(this.batchSizeBytes);
+        executionContext.setBatchSize(parseSizeToBytes(batchSize));
     }
 
     @Override
