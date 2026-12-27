@@ -19,12 +19,14 @@
 #
 
 import argparse
+import json
 import os
 import re
 import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from abc import abstractmethod
@@ -595,6 +597,7 @@ __GC__ = "-Xmx6g "
 # never executing. Granting it here makes those tests run, or fail loudly if they cannot.
 __BASE_OPTIONS__ = "-Dtornado.recover.bailout=False --enable-native-access=tornado.unittests "
 __VERBOSE_OPTION__ = "-Dtornado.unittests.verbose="
+__TEST_REPORT_OPTION__ = "-Dtornado.unittests.report="
 __TORNADOVM_PRINT_BC__ = "-Dtornado.print.bytecodes=True "
 __TORNADOVM_ENABLE_PROFILER_SILENT__ = " -Dtornado.profiler=True -Dtornado.log.profiler=True "
 __TORNADOVM_ENABLE_PROFILER_CONSOLE__ = " -Dtornado.profiler=True "
@@ -616,6 +619,9 @@ except:
     sys.exit(-1)
 
 __TEST_NOT_PASSED__ = False
+
+## The JVMs that crashed, as {test, reason}, for the report of --json.
+__CRASHES__ = []
 
 ## Printed by TornadoTestRunner once all the tests of a class/method have run. A run that exits without it did not finish.
 __RUN_COMPLETED_MARKER__ = "Test ran: "
@@ -681,6 +687,9 @@ def composeAllOptions(args):
 
     if (args.jvmFlags != None):
         options = options + args.jvmFlags + " "
+
+    if (args.json != None):
+        options = options + __TEST_REPORT_OPTION__ + args.jsonLines + " "
 
     if (args.enable_profiler != None):
         if (args.enable_profiler == "silent"):
@@ -865,6 +874,7 @@ def removeRunningTestMarkers(err):
 def reportCrash(test, reason):
     global __TEST_NOT_PASSED__
     __TEST_NOT_PASSED__ = True
+    __CRASHES__.append({"test": test, "reason": reason})
     print(Colors.RED + "[CRASH] " + test + ": " + reason + Colors.RESET)
 
 
@@ -1241,9 +1251,34 @@ def parseArguments():
                         help="Enable the profiler {silent|console}")
     parser.add_argument("--monitorClass", action="store", dest="monitorClass", default=None,
                         help="Monitor class to monitor the JVM process. Options: outOfMemoryMonitor")
+    parser.add_argument("--json", action="store", dest="json", default=None, metavar="FILE",
+                        help="Write the result of each test to FILE as JSON: status, and for a failure its exception, error code and message. Implies --verbose")
     args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    if args.json != None:
+        if args.junit:
+            parser.error("--json does not work with --junit")
+        args.verbose = True
     exportTerminalWidth()
     return args
+
+
+def writeJsonReport(linesFile, reportFile):
+    """ Collect the lines the test JVMs wrote (TestReport.java) into one JSON document. A test that ran
+        twice, because its JVM crashed the first time, is reported once, with its last result. """
+    tests = {}
+    with open(linesFile, encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                result = json.loads(line)
+            except ValueError:
+                continue  # cut short by a crash of the JVM, which is reported below
+            if result["status"] == "FAILED":
+                result["whitelisted"] = result["test"] in __TORNADO_TESTS_WHITE_LIST__
+            tests[result["test"]] = result
+    summary = {status: sum(1 for t in tests.values() if t["status"] == status) for status in ("PASS", "FAILED", "UNSUPPORTED")}
+    summary["CRASHED"] = len(__CRASHES__)
+    with open(reportFile, "w", encoding="utf-8") as report:
+        json.dump({"passed": not __TEST_NOT_PASSED__, "summary": summary, "crashes": __CRASHES__, "tests": list(tests.values())}, report, indent=2)
 
 
 def writeStatusInFile():
@@ -1276,6 +1311,12 @@ def main():
 
     if (args.junit):
         runWithJUnit(args)
+    elif (args.json != None):
+        with tempfile.TemporaryDirectory() as directory:
+            args.jsonLines = os.path.join(directory, "tests.jsonl").replace("\\", "/")
+            open(args.jsonLines, "w").close()
+            runTests(args)
+            writeJsonReport(args.jsonLines, args.json)
     else:
         runTests(args)
 
