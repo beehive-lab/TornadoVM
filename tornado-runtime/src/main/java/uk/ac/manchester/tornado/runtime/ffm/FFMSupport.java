@@ -30,6 +30,7 @@ import java.lang.foreign.SegmentAllocator;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.lang.ref.Cleaner;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -347,27 +348,54 @@ public final class FFMSupport {
      */
     public static final class Staging {
 
+        private static final Cleaner CLEANER = Cleaner.create();
+
         private final ThreadLocal<Slot> slots = ThreadLocal.withInitial(Slot::new);
 
         private static final class Slot {
-            private Arena arena;
+            private final Memory memory = new Memory();
             private MemorySegment segment;
+
+            private Slot() {
+                CLEANER.register(this, memory);
+            }
         }
 
-        /** A zeroed segment of at least {@code byteSize} bytes, owned by the calling thread. */
+        /**
+         * The native memory of a slot. The cleaner frees it after the thread has ended, so it must not refer to the slot.
+         */
+        private static final class Memory implements Runnable {
+            private Arena arena;
+
+            @Override
+            public void run() {
+                if (arena != null) {
+                    arena.close();
+                }
+            }
+        }
+
+        /** A zeroed segment of at least {@code byteSize} bytes, for use by the calling thread. */
         public MemorySegment forBytes(long byteSize) {
             var slot = slots.get();
             if (slot.segment == null || slot.segment.byteSize() < byteSize) {
-                if (slot.arena != null) {
-                    slot.arena.close();
-                }
-                // Confined to the creating thread, which is the thread this slot belongs to.
-                slot.arena = Arena.ofConfined();
-                slot.segment = slot.arena.allocate(Math.max(byteSize, 1), 8);
+                grow(slot, byteSize);
             }
             var segment = slot.segment.asSlice(0, byteSize);
             segment.fill((byte) 0);
             return segment;
+        }
+
+        private static void grow(Slot slot, long byteSize) {
+            // The old memory goes first, so that a large buffer is never held twice. The slot is empty until the
+            // allocation has succeeded: if it fails, the next call starts from nothing.
+            slot.segment = null;
+            slot.memory.run();
+            slot.memory.arena = null;
+            // Shared, because the cleaner thread closes it.
+            var arena = sharedArena();
+            slot.memory.arena = arena;
+            slot.segment = arena.allocate(Math.max(byteSize, 1), 8);
         }
     }
 

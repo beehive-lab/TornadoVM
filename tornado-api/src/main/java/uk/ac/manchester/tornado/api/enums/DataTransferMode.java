@@ -42,7 +42,10 @@ public class DataTransferMode {
      * developers must manually transfer the data from the device to the host by
      * invoking
      * {@link uk.ac.manchester.tornado.api.TornadoExecutionResult#transferToHost(Object...)}
-     * method.
+     * method. When the execution plan runs in batches
+     * ({@link uk.ac.manchester.tornado.api.TornadoExecutionPlan#withBatch(String)}), the
+     * device only holds one batch at a time, so the output is copied to the host during
+     * the execution, batch by batch.
      */
     public static final int UNDER_DEMAND = 2;
 }

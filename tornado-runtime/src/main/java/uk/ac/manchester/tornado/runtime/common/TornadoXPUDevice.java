@@ -102,13 +102,14 @@ public interface TornadoXPUDevice extends TornadoDevice {
     KernelStackFrame createKernelStackFrame(long executionId, int numArgs, Access access);
 
     /**
-     * It creates or reuses an atomic buffer for the specified integer array.
+     * It creates the atomics buffer of one kernel launch. The device memory behind it belongs to the execution plan that
+     * writes the buffer.
      *
      * @param arr
-     *     The integer array for which to create or reuse an atomic buffer.
-     * @return The created or reused {@link XPUBuffer}.
+     *     The initial values of the atomic integers.
+     * @return The created {@link XPUBuffer}.
      */
-    XPUBuffer createOrReuseAtomicsBuffer(int[] arr, Access access);
+    XPUBuffer createAtomicsBuffer(int[] arr, Access access);
 
     /**
      * It installs the Tornado code for the specified schedulable task.
@@ -220,15 +221,6 @@ public interface TornadoXPUDevice extends TornadoDevice {
      * must make sure that the context is set for that thread.
      */
     void enableThreadSharing();
-
-    /**
-     * It sets the atomic region for the Tornado accelerator device using the
-     * specified {@link XPUBuffer}.
-     *
-     * @param bufferAtomics
-     *     The {@link XPUBuffer} representing the atomic region.
-     */
-    void setAtomicRegion(XPUBuffer bufferAtomics);
 
     /**
      * Whether a task's kernel writes its loop index into an output buffer (batched execution).
@@ -408,6 +400,18 @@ public interface TornadoXPUDevice extends TornadoDevice {
      */
     default void awaitFence(Object fence) {
         // the default fence is complete when it is recorded
+    }
+
+    /**
+     * Whether the fence has completed, without blocking. A backend that cannot ask answers true only
+     * for the {@code null} fence (already complete when it was recorded), so a caller that would
+     * otherwise reuse a resource the fence guards takes another one instead.
+     *
+     * @param fence
+     *     a fence returned by {@link #recordFence}
+     */
+    default boolean isFenceComplete(Object fence) {
+        return fence == null;
     }
 
     /**

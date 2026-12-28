@@ -112,12 +112,17 @@ final class Translator {
 
     // SSA construction (Braun et al.), over the bytecode CFG.
     private final SsaVariables ssa;
-    private final Map<Block, Integer> entryDepth = new IdentityHashMap<>();
-    private final Map<Block, List<Type>> entryStackTypes = new IdentityHashMap<>();
+    /** Which vector values are the same Java object. */
+    private final VectorObjects vectors;
+    /** The operand stack a block starts with, as the first translated predecessor left it. */
+    private final Map<Block, List<Value>> entryStack = new IdentityHashMap<>();
 
     private final Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees = new java.util.LinkedHashMap<>();
     private IrBuilder builder;
     private Deque<Value> stack;
+    /** The index of the instruction being translated. */
+    private int position;
+    private final LocalLiveness locals;
     /**
      * Compile-time operands, as frontend-only intrinsics that the consuming call reads and that are
      * removed before the function leaves the frontend: a string constant (a Debug.printf format), the
@@ -149,6 +154,8 @@ final class Translator {
         var returnDescriptor = method.descriptor().substring(method.descriptor().indexOf(')') + 1);
         var functionName = name != null ? name : kind == Function.Kind.KERNEL ? simpleClass + "." + method.name() : calleeName(classFile.name(), method.name(), method.descriptor());
         this.function = new Function(functionName, kind, kind == Function.Kind.KERNEL && boxType(returnDescriptor).isEmpty() ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor));
+        this.vectors = new VectorObjects(function);
+        this.locals = new LocalLiveness(insns);
         this.ssa = new SsaVariables(function, preds, (key, block) -> error("TC-E1006", "read of " + SsaVariables.describe(key) + " before it is assigned", insns.get(startIndex.getOrDefault(block, 0)).bci()));
     }
 
@@ -251,6 +258,9 @@ final class Translator {
             translateBlock(block);
         }
         removeUnreachable();
+        vectors.resolve().ifPresent(alias -> {
+            throw error("TC-E1018", alias.message(), alias.bci());
+        });
         ssa.removeTrivialArguments();
         removeWriteOnlyObjects();
         removeCompileTimeOperands();
@@ -393,15 +403,19 @@ final class Translator {
         }
         builder = new IrBuilder(block);
         stack = new ArrayDeque<>();
-        int depth = entryDepth.getOrDefault(block, 0);
-        var types = entryStackTypes.getOrDefault(block, List.of());
-        for (int i = 0; i < depth; i++) {
-            stack.addLast(ssa.read(new StackSlot(i), block, types.get(i), ""));
+        var incoming = entryStack.getOrDefault(block, List.of());
+        for (int i = 0; i < incoming.size(); i++) {
+            var value = incoming.get(i);
+            // An object whose constructor has not run yet (new C(c ? a : b)) comes from the same `new` on
+            // every path (JVMS 4.10.1.2), so it is not merged: all its copies stay the one placeholder
+            // that the constructor replaces.
+            stack.addLast(isUninitialised(value) ? value : ssa.read(new StackSlot(i), block, value.type(), ""));
         }
         int last = lastIndex(block);
         for (int i = startIndex.get(block); i <= last; i++) {
             var insn = insns.get(i);
             builder.at(new Loc(sourceFile, code.lineAt(insn.bci()), insn.bci()));
+            position = i;
             i = translate(block, insn, i);
         }
         if (block.terminator().isEmpty()) {
@@ -417,14 +431,12 @@ final class Translator {
     /** Records the operand stack flowing into {@code successors} as SSA variables. */
     private void leaveTo(Block block, List<Block> successors) {
         int i = 0;
-        var types = new ArrayList<Type>();
         for (var value : stack) {
             ssa.write(new StackSlot(i++), block, value);
-            types.add(value.type());
         }
+        var values = List.copyOf(stack);
         for (var s : successors) {
-            entryDepth.putIfAbsent(s, stack.size());
-            entryStackTypes.putIfAbsent(s, types);
+            entryStack.putIfAbsent(s, values);
         }
     }
 
@@ -854,14 +866,14 @@ final class Translator {
                     convert(op, insn.bci());
                 } else if (op == NEW && classFile.constants().className(insn.index()).equals(Bindings.HALF_FLOAT)) {
                     // Placeholder until the constructor call gives the value (see Bindings.ValueInit).
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), Type.F16));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), Type.F16));
                 } else if (op == NEW && Bindings.collection(classFile.constants().className(insn.index())).isPresent()) {
                     // A vector collection made in the kernel: a private array, once its constructor runs.
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), Bindings.type("L" + classFile.constants().className(insn.index()) + ";")));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), Bindings.type("L" + classFile.constants().className(insn.index()) + ";")));
                 } else if (op == NEW && classFile.constants().className(insn.index()).equals(Bindings.ATOMIC_INTEGER)) {
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), ApiTypes.ATOMIC_INTEGER));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), ApiTypes.ATOMIC_INTEGER));
                 } else if (op == NEW && Bindings.type("L" + classFile.constants().className(insn.index()) + ";") instanceof Type.VectorType vec) {
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), vec)); // a vector value, made by its constructor
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), vec)); // a vector value, made by its constructor
                 } else if (op == NEW && classFile.constants().className(insn.index()).startsWith(WRITE_ONLY_PACKAGE)) {
                     // An API matrix made in the kernel: only its constructor and setters may use it
                     // (see writeOnly), so it is never observed and is dropped with them.
@@ -871,7 +883,7 @@ final class Translator {
                         throw error("TC-E3506", "an ArithmeticException (overflow, division by zero) is not supported in kernels; a device function can report it with --errors", insn.bci());
                     }
                     // Only thrown: athrow turns it into the device function's error code (see exceptionCodes).
-                    var exception = new Inst(new Opcode.Intrinsic("tc.uninitialised"), new Type.ObjectType(ARITHMETIC_EXCEPTION));
+                    var exception = new Inst(new Opcode.Intrinsic(UNINITIALISED), new Type.ObjectType(ARITHMETIC_EXCEPTION));
                     exceptionCodes.put(exception, ERRC_OVERFLOW);
                     push(exception);
                 } else if (op == NEW) {
@@ -977,31 +989,58 @@ final class Translator {
         }
     }
 
+    /** Placeholder for an object between its {@code new} and its constructor call. */
+    private static final String UNINITIALISED = "tc.uninitialised";
+
+    private static boolean isUninitialised(Value value) {
+        return value instanceof Inst i && i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(UNINITIALISED);
+    }
+
     /**
      * Value semantics for vector objects: after {@code v.setX(s)} (or a constructor), every local
      * slot and stack entry that held the old value holds the new one.
      */
     private void rebind(Value old, Value replacement) {
+        if (!isUninitialised(old)) {
+            vectors.changed(old, replacement);
+        }
         var rebuilt = new ArrayDeque<Value>();
         for (var v : stack) {
-            rebuilt.addLast(v == old ? replacement : v);
+            rebuilt.addLast(afterSetter(v, old, replacement));
         }
         stack = rebuilt;
-        if (old instanceof Inst i && i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tc.uninitialised")) {
+        if (isUninitialised(old)) {
             return; // a fresh object is only on the stack
         }
-        var current = builder.block();
         for (var key : vectorParams.keySet()) {
-            if (ssa.read(key, current, old.type(), "") == old) {
-                ssa.write(key, current, replacement);
-            }
+            rebindVariable(key, old, replacement);
         }
-        for (int slot = 0; slot < code.maxLocals(); slot++) {
-            var key = localKey(slot, 'A');
-            if (ssa.definedSomewhere(key) && ssa.read(key, current, old.type(), "") == old) {
-                ssa.write(key, current, replacement);
-            }
+        // Only locals read later: the others may be unassigned here, or hold something else.
+        var live = locals.referencesLiveAfter(position);
+        for (int slot = live.nextSetBit(0); slot >= 0; slot = live.nextSetBit(slot + 1)) {
+            rebindVariable(localKey(slot, 'A'), old, replacement);
         }
+    }
+
+    private void rebindVariable(SsaVariables.Var key, Value old, Value replacement) {
+        var current = builder.block();
+        var held = ssa.read(key, current, ApiTypes.UNRESOLVED, ""); // it may be an array or an object
+        var value = afterSetter(held, old, replacement);
+        if (value != held) {
+            ssa.write(key, current, value);
+        }
+    }
+
+    /**
+     * What a variable holding {@code held} holds after a setter made {@code replacement} of {@code old}:
+     * the new value if it is the same object, a marker resolved after translation if that is not known yet
+     * (another reference to the object may have come through a merge), else {@code held} itself.
+     */
+    private Value afterSetter(Value held, Value old, Value replacement) {
+        if (held == old || throughTrivialMerges(held) == throughTrivialMerges(old)) {
+            return replacement;
+        }
+        return isUninitialised(old) || isUninitialised(held) || !vectors.mayNeedMarker(held, old) ? held : vectors.marker(builder, held, old, replacement);
     }
 
     private Value narrow(Value v, Type element) {
@@ -1677,7 +1716,7 @@ final class Translator {
                 var vector = args.get(0);
                 var vec = (Type.VectorType) vector.type();
                 switch (op) {
-                    case "set" -> rebind(vector, args.get(1));
+                    case "set" -> rebind(vector, vectors.copy(builder, args.get(1))); // its own object from here on
                     case "fill" -> rebind(vector, builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), narrow(args.get(1), vec.element()))));
                     default -> push(builder.constInt(Type.I32, vec.length()));
                 }

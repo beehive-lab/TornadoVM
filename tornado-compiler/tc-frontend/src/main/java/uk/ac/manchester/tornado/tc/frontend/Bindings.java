@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.frontend;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -188,7 +189,7 @@ final class Bindings {
         var dims = new String[] { "x", "y", "z" };
         for (int i = 0; i < 3; i++) {
             var d = dims[i];
-            var upper = d.toUpperCase();
+            var upper = d.toUpperCase(Locale.ROOT);
             var dim = Immediates.of("dim", i);
             FIELDS.put(KERNEL_CONTEXT + ".globalId" + d, new Intrinsic("tornado.thread_id.global", Type.I32, dim));
             FIELDS.put(KERNEL_CONTEXT + ".localId" + d, new Intrinsic("tornado.thread_id.local", Type.I32, dim));
@@ -395,6 +396,8 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".matrixMultiply8x8(L" + ARRAYS + "FloatArray;IIL" + ARRAYS + "FloatArray;IIL" + ARRAYS + "FloatArray;III)V", new InlineJava());
         var vecI = new Type.VectorType(Type.I32, 4);
         METHODS.put(KERNEL_CONTEXT + ".mmaFragmentInt(I)[I", new Intrinsic("tornado.mma.fragment_int", vecI));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentAInt8(IIII)[B", new Intrinsic("tornado.mma.fragment_a", vecI));
+        METHODS.put(KERNEL_CONTEXT + ".mmaFragmentBInt8(II)[B", new Intrinsic("tornado.mma.fragment_b", new Type.VectorType(Type.I32, 2)));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadAInt8([II)[B", new Intrinsic("tornado.mma.load_a_s8", vecI));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadAInt8([III)[B", new Intrinsic("tornado.mma.load_a_s8.offset", vecI));
         METHODS.put(KERNEL_CONTEXT + ".mmaLoadBInt8([II)[B", new Intrinsic("tornado.mma.load_b_s8", new Type.VectorType(Type.I32, 2)));
@@ -436,6 +439,7 @@ final class Bindings {
                 METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + source + ";I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", bytes)));
             }
         }
+        METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([IIL" + ARRAYS + "IntArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 4, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyToLocal16([FIL" + ARRAYS + "FloatArray;I)V", new Intrinsic("tornado.async_copy", Type.VOID, Immediates.of("bytes", 16, "elem_bytes", 4)));
         METHODS.put(KERNEL_CONTEXT + ".asyncCopyCommit()V", new Intrinsic("tornado.async_copy.commit", Type.VOID));
@@ -451,6 +455,9 @@ final class Bindings {
         METHODS.put(KERNEL_CONTEXT + ".atomicExchange([III)I", new Atomic("exchange", Type.I32, true));
         METHODS.put(KERNEL_CONTEXT + ".atomicMin([III)I", new Atomic("min", Type.I32, true));
         METHODS.put(KERNEL_CONTEXT + ".atomicMax([III)I", new Atomic("max", Type.I32, true));
+        METHODS.put(KERNEL_CONTEXT + ".atomicMin(L" + ARRAYS + "IntArray;II)I", new Atomic("min", Type.I32, true));
+        METHODS.put(KERNEL_CONTEXT + ".atomicMin(L" + ARRAYS + "LongArray;IJ)J", new Atomic("min", Type.I64, true));
+        METHODS.put(KERNEL_CONTEXT + ".atomicGetAndAdd(L" + ARRAYS + "IntArray;II)I", new Atomic("add", Type.I32, true));
         for (var index : new String[] { "I", "J" }) {
             METHODS.put(ARRAYS + "ByteArray.getHalfFloat(" + index + ")L" + HALF_FLOAT + ";", new ByteView(Type.F16, false));
             METHODS.put(ARRAYS + "ByteArray.setHalfFloat(" + index + "L" + HALF_FLOAT + ";)V", new ByteView(Type.F16, true));
@@ -669,7 +676,7 @@ final class Bindings {
             METHODS.put(pv + "atomicLoad(" + dims + ")" + tile, new ReceiverIntrinsic("tile.atomic_load", tileType));
             METHODS.put(pv + "atomicStore(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic_store", Type.VOID));
             for (var op : List.of("Add", "Sub", "Min", "Max", "And", "Or", "Xor", "Exchange")) {
-                METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(), Type.VOID));
+                METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(Locale.ROOT), Type.VOID));
             }
         }
     }
