@@ -76,6 +76,12 @@ public final class HostParquetProvider implements TornadoLibraryProvider {
         return HostParquet.FUNCTIONS.contains(functionName);
     }
 
+    /** {@code -Dtornado.lib.tier}, which {@link #canHandle} reads. */
+    @Override
+    public Object selectionState() {
+        return HostParquet.forced();
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         var copy = DeviceCopy.forBackend(device.getTornadoVMBackend());
