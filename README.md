@@ -238,6 +238,8 @@ tornado --devices
 
 ### Run your first program
 
+The first `tornado` command after the installation, such as the one above, creates `tornado-argfile`: the JVM flags with the paths of this SDK. `tornado --generate-argfile` creates it again.
+
 ```bash
 # Unix (Linux/macOS)
 java @$TORNADOVM_HOME/tornado-argfile \
