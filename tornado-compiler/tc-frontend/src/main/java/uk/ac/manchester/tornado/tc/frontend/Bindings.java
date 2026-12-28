@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.frontend;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -188,7 +189,7 @@ final class Bindings {
         var dims = new String[] { "x", "y", "z" };
         for (int i = 0; i < 3; i++) {
             var d = dims[i];
-            var upper = d.toUpperCase();
+            var upper = d.toUpperCase(Locale.ROOT);
             var dim = Immediates.of("dim", i);
             FIELDS.put(KERNEL_CONTEXT + ".globalId" + d, new Intrinsic("tornado.thread_id.global", Type.I32, dim));
             FIELDS.put(KERNEL_CONTEXT + ".localId" + d, new Intrinsic("tornado.thread_id.local", Type.I32, dim));
@@ -669,7 +670,7 @@ final class Bindings {
             METHODS.put(pv + "atomicLoad(" + dims + ")" + tile, new ReceiverIntrinsic("tile.atomic_load", tileType));
             METHODS.put(pv + "atomicStore(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic_store", Type.VOID));
             for (var op : List.of("Add", "Sub", "Min", "Max", "And", "Or", "Xor", "Exchange")) {
-                METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(), Type.VOID));
+                METHODS.put(pv + "atomic" + op + "(" + tile + dims + ")V", new ReceiverIntrinsic("tile.atomic." + op.toLowerCase(Locale.ROOT), Type.VOID));
             }
         }
     }

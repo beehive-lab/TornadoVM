@@ -23,6 +23,7 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 import uk.ac.manchester.tornado.fuzz.CaseResult;
 import uk.ac.manchester.tornado.fuzz.FuzzConfig;
@@ -46,7 +47,7 @@ public final class BundleWriter {
     /** @return the created bundle directory. */
     public Path write(FuzzConfig cfg, CaseResult result) throws IOException {
         String reproClass = "Repro_" + shortTemplate(cfg.templateId) + "_" + cfg.seed;
-        Path dir = root.resolve(result.status.name().toLowerCase() + "-" + cfg.seed);
+        Path dir = root.resolve(result.status.name().toLowerCase(Locale.ROOT) + "-" + cfg.seed);
         Files.createDirectories(dir);
 
         Files.writeString(dir.resolve("config.json"), cfg.toJson() + "\n", StandardCharsets.UTF_8);

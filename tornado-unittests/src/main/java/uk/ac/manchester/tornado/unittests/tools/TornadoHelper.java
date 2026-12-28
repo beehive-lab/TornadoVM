@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Disabled;
@@ -161,7 +162,7 @@ public class TornadoHelper {
 
     static boolean getProperty(String property) {
         if (System.getProperty(property) != null) {
-            return System.getProperty(property).toLowerCase().equals("true");
+            return System.getProperty(property).toLowerCase(Locale.ROOT).equals("true");
         }
         return false;
     }
