@@ -1,0 +1,30 @@
+; Vectors are values in TC and objects in Java. `b.set(a)` makes b its own object; a reference carried
+; through a merge or a loop still sees the setters that run on its object; and when only some paths make
+; two references one object, reading the one the setter did not go through is refused.
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.copyThenSet | FileCheck %s --check-prefix=COPY
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.aliasInLoop | FileCheck %s --check-prefix=LOOP
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.previousInLoop | FileCheck %s --check-prefix=PREVIOUS
+; RUN: tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.mergedReference | FileCheck %s --check-prefix=MERGED
+; RUN: not tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.mergedReferenceRead 2>&1 | FileCheck %s --check-prefix=REFUSED
+; RUN: not tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.mergedReferenceStale 2>&1 | FileCheck %s --check-prefix=REFUSED
+; RUN: not tc-java --no-loc target/test-classes uk.ac.manchester.tornado.tc.frontend.kernels.VectorAliasKernels.mergedParameter 2>&1 | FileCheck %s --check-prefix=REFUSED
+
+; COPY:     %[[A:[0-9]+]] = tornado.vector.insert<lane = 0>(%a, %{{[0-9]+}}) : vec<4 x f32>
+; COPY:     %[[B:[0-9]+]] = tornado.vector.insert<lane = 1>(%a, %{{[0-9]+}}) : vec<4 x f32>
+; COPY:     tornado.vector.lane<lane = 0>(%[[A]]) : f32
+; COPY:     tornado.vector.lane<lane = 0>(%[[B]]) : f32
+
+; LOOP:     br ^bci36(%i, %a, %a)
+; LOOP:     ^bci36(%i.1: i32, %w: vec<4 x f32>, %[[A:[0-9]+]]: vec<4 x f32>):
+; LOOP:     %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%w, %{{[0-9]+}}) : vec<4 x f32>
+; LOOP:     br ^bci36(%i.2, %[[NEW]], %[[NEW]])
+; LOOP:     tornado.vector.lane<lane = 0>(%[[A]]) : f32
+
+; PREVIOUS: ^bci34(%i.1: i32, %[[P:[0-9]+]]: vec<4 x f32>, %sum.1: f32):
+; PREVIOUS: %previous.1 = tornado.vector.insert<lane = 0>(%current, %{{[0-9]+}}) : vec<4 x f32>
+; PREVIOUS: tornado.vector.lane<lane = 0>(%[[P]]) : f32
+
+; MERGED:   %[[NEW:[0-9]+]] = tornado.vector.insert<lane = 0>(%w, %{{[0-9]+}}) : vec<4 x f32>
+; MERGED:   tornado.vector.lane<lane = 0>(%[[NEW]]) : f32
+
+; REFUSED: error TC-E1018

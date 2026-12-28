@@ -112,6 +112,8 @@ final class Translator {
 
     // SSA construction (Braun et al.), over the bytecode CFG.
     private final SsaVariables ssa;
+    /** Which vector values are the same Java object. */
+    private final VectorObjects vectors;
     /** The operand stack a block starts with, as the first translated predecessor left it. */
     private final Map<Block, List<Value>> entryStack = new IdentityHashMap<>();
 
@@ -152,6 +154,7 @@ final class Translator {
         var returnDescriptor = method.descriptor().substring(method.descriptor().indexOf(')') + 1);
         var functionName = name != null ? name : kind == Function.Kind.KERNEL ? simpleClass + "." + method.name() : calleeName(classFile.name(), method.name(), method.descriptor());
         this.function = new Function(functionName, kind, kind == Function.Kind.KERNEL && boxType(returnDescriptor).isEmpty() ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor));
+        this.vectors = new VectorObjects(function);
         this.locals = new LocalLiveness(insns);
         this.ssa = new SsaVariables(function, preds, (key, block) -> error("TC-E1006", "read of " + SsaVariables.describe(key) + " before it is assigned", insns.get(startIndex.getOrDefault(block, 0)).bci()));
     }
@@ -255,6 +258,9 @@ final class Translator {
             translateBlock(block);
         }
         removeUnreachable();
+        vectors.resolve().ifPresent(alias -> {
+            throw error("TC-E1018", alias.message(), alias.bci());
+        });
         ssa.removeTrivialArguments();
         removeWriteOnlyObjects();
         removeCompileTimeOperands();
@@ -995,57 +1001,46 @@ final class Translator {
      * slot and stack entry that held the old value holds the new one.
      */
     private void rebind(Value old, Value replacement) {
+        if (!isUninitialised(old)) {
+            vectors.changed(old, replacement);
+        }
         var rebuilt = new ArrayDeque<Value>();
         for (var v : stack) {
-            rebuilt.addLast(sameValue(v, old) ? replacement : v);
+            rebuilt.addLast(afterSetter(v, old, replacement));
         }
         stack = rebuilt;
         if (isUninitialised(old)) {
             return; // a fresh object is only on the stack
         }
-        var current = builder.block();
         for (var key : vectorParams.keySet()) {
-            if (sameValue(ssa.read(key, current, ApiTypes.UNRESOLVED, ""), old)) {
-                ssa.write(key, current, replacement);
-            }
+            rebindVariable(key, old, replacement);
         }
         // Only locals read later: the others may be unassigned here, or hold something else.
         var live = locals.referencesLiveAfter(position);
         for (int slot = live.nextSetBit(0); slot >= 0; slot = live.nextSetBit(slot + 1)) {
-            var key = localKey(slot, 'A');
-            if (sameValue(ssa.read(key, current, ApiTypes.UNRESOLVED, ""), old)) { // it may be an array or an object
-                ssa.write(key, current, replacement);
-            }
+            rebindVariable(localKey(slot, 'A'), old, replacement);
+        }
+    }
+
+    private void rebindVariable(SsaVariables.Var key, Value old, Value replacement) {
+        var current = builder.block();
+        var held = ssa.read(key, current, ApiTypes.UNRESOLVED, ""); // it may be an array or an object
+        var value = afterSetter(held, old, replacement);
+        if (value != held) {
+            ssa.write(key, current, value);
         }
     }
 
     /**
-     * Whether {@code a} and {@code b} are one value, also when a control-flow merge gave each its own block
-     * argument: in {@code v.setX(c ? x : y)} the receiver on the operand stack and the local {@code v}.
+     * What a variable holding {@code held} holds after a setter made {@code replacement} of {@code old}:
+     * the new value if it is the same object, a marker resolved after translation if that is not known yet
+     * (another reference to the object may have come through a merge), else {@code held} itself.
      */
-    private boolean sameValue(Value a, Value b) {
-        return a == b || a.type().equals(b.type()) && sameValue(a, b, new ArrayList<>());
-    }
-
-    /** {@code assumed}: the pairs of block arguments being compared, equal unless an incoming value differs. */
-    private boolean sameValue(Value a, Value b, List<Map.Entry<Value, Value>> assumed) {
-        var x = throughTrivialMerges(a);
-        var y = throughTrivialMerges(b);
-        if (x == y || assumed.stream().anyMatch(pair -> pair.getKey() == x && pair.getValue() == y)) {
-            return true;
+    private Value afterSetter(Value held, Value old, Value replacement) {
+        if (held == old || throughTrivialMerges(held) == throughTrivialMerges(old)) {
+            return replacement;
         }
-        if (!(x instanceof BlockArg p && y instanceof BlockArg q) || p.block() != q.block() || !ssa.isSealed(p.block())) {
-            return false;
-        }
-        assumed.add(Map.entry(x, y));
-        var ps = ssa.incomingValues(p.block(), p.block().args().indexOf(p));
-        var qs = ssa.incomingValues(q.block(), q.block().args().indexOf(q));
-        for (int i = 0; i < ps.size(); i++) {
-            if (!sameValue(ps.get(i), qs.get(i), assumed)) {
-                return false;
-            }
-        }
-        return true;
+        return isUninitialised(old) || isUninitialised(held) || !vectors.mayNeedMarker(held, old) ? held : vectors.marker(builder, held, old, replacement);
     }
 
     private Value narrow(Value v, Type element) {
@@ -1721,7 +1716,7 @@ final class Translator {
                 var vector = args.get(0);
                 var vec = (Type.VectorType) vector.type();
                 switch (op) {
-                    case "set" -> rebind(vector, args.get(1));
+                    case "set" -> rebind(vector, vectors.copy(builder, args.get(1))); // its own object from here on
                     case "fill" -> rebind(vector, builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), narrow(args.get(1), vec.element()))));
                     default -> push(builder.constInt(Type.I32, vec.length()));
                 }
