@@ -70,6 +70,10 @@ public class TornadoVM {
     // Whether another interpreter waits for this one: if so, it waits for its device to finish.
     private final boolean[] hasDependents;
 
+    // Whether the bytecodes run in batches. Fixed here: withBatch on a graph that has already been
+    // compiled does not change its bytecodes.
+    private final boolean batched;
+
     /**
      * It constructs a new TornadoVM instance.
      *
@@ -84,12 +88,20 @@ public class TornadoVM {
     public TornadoVM(TornadoExecutionContext executionContext, TornadoGraph tornadoGraph, TornadoProfiler timeProfiler) {
         this.executionContext = executionContext;
         this.timeProfiler = timeProfiler;
+        this.batched = executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE;
         this.tornadoVMBytecodes = TornadoVMGraphCompiler.compile(tornadoGraph, executionContext);
         this.tornadoVMInterpreters = new TornadoVMInterpreter[executionContext.getValidContextSize()];
         this.interpretersToWaitFor = new int[tornadoVMInterpreters.length][];
         this.hasDependents = new boolean[tornadoVMInterpreters.length];
         bindBytecodesToInterpreters(tornadoGraph);
         this.executionOrder = computeExecutionOrder();
+    }
+
+    /**
+     * It returns true if the task-graph was compiled to run in batches.
+     */
+    public boolean isBatched() {
+        return batched;
     }
 
     /**

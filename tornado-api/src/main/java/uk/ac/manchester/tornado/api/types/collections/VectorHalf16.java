@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.collections;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.vectors.Half16;
@@ -45,7 +46,7 @@ public final class VectorHalf16 implements TornadoCollectionInterface<ShortBuffe
      * @param numElements
      */
     public VectorHalf16(int numElements) {
-        this(numElements, new HalfFloatArray(numElements * ELEMENT_SIZE));
+        this(numElements, new HalfFloatArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     /**

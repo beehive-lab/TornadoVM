@@ -30,6 +30,7 @@ import java.lang.invoke.MethodHandle;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -744,7 +745,7 @@ final class CuDnnNativeLib {
 
     static void checkStatus(int status, String function) {
         if (status != 0) {
-            throw new TornadoRuntimeException("[ERROR] " + function + " failed with status: " + decodeStatus(status));
+            throw new TornadoLibraryCallException("[ERROR] " + function + " failed with status: " + decodeStatus(status));
         }
     }
 }

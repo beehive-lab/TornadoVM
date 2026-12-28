@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.utils.ShortOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -46,7 +47,7 @@ public final class Matrix3DShort extends Matrix3DType implements TornadoMatrixIn
     public Matrix3DShort(int rows, int columns, int depth, ShortArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -56,7 +57,7 @@ public final class Matrix3DShort extends Matrix3DType implements TornadoMatrixIn
      * @param columns number of columns
      */
     public Matrix3DShort(int rows, int columns, int depth) {
-        this(rows, columns, depth, new ShortArray(rows * columns * depth));
+        this(rows, columns, depth, new ShortArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DShort(short[][][] matrix) {
