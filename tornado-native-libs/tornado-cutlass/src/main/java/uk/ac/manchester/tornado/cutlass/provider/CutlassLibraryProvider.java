@@ -44,17 +44,18 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
     private static final class CutlassContext implements LibraryContext {
         private long workspacePtr;
         private long workspaceBytes;
+        /** Workspaces outgrown, kept until the context is destroyed: a CUDA graph captured earlier may point at one. */
+        private final java.util.List<Long> retiredWorkspaces = new java.util.ArrayList<>();
 
         private void growWorkspace(long required) {
             if (required > workspaceBytes) {
-                if (workspacePtr != 0) {
-                    CutlassNativeLib.freeDeviceMemory(workspacePtr);
-                    workspacePtr = 0;
-                    workspaceBytes = 0;
-                }
                 long ptr = CutlassNativeLib.allocateDeviceMemory(required);
                 if (ptr == 0) {
                     throw new TornadoRuntimeException("[ERROR] Unable to allocate CUTLASS workspace of " + required + " bytes");
+                }
+                if (workspacePtr != 0) {
+                    // a CUDA graph captured earlier (by this plan or, pooled, another) may point at it
+                    retiredWorkspaces.add(workspacePtr);
                 }
                 workspacePtr = ptr;
                 workspaceBytes = required;
@@ -71,6 +72,12 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
     public boolean canHandle(TornadoXPUDevice device) {
         // CUDA devices only: the Metal backend also implements TornadoNativeStreamSupport
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
+    }
+
+    /** Pooled across execution plans: every call takes the stream explicitly, outgrown workspaces are kept. */
+    @Override
+    public boolean poolable() {
+        return true;
     }
 
     @Override
@@ -162,6 +169,10 @@ public final class CutlassLibraryProvider implements TornadoLibraryProvider {
     @Override
     public void destroyContext(LibraryContext context) {
         var cutlassContext = (CutlassContext) context;
+        for (long retired : cutlassContext.retiredWorkspaces) {
+            CutlassNativeLib.freeDeviceMemory(retired);
+        }
+        cutlassContext.retiredWorkspaces.clear();
         if (cutlassContext.workspacePtr != 0) {
             CutlassNativeLib.freeDeviceMemory(cutlassContext.workspacePtr);
             cutlassContext.workspacePtr = 0;
