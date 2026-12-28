@@ -36,13 +36,15 @@ public class TornadoMemorySegment {
     public static final long ALIGNMENT = 16;
 
     /**
-     * Allocates a zero-filled segment of {@code segmentByteSize} bytes, aligned to {@link #ALIGNMENT}.
+     * Allocates a zero-filled segment of {@code segmentByteSize} bytes, aligned to {@link #ALIGNMENT}. The pages of a large segment take no
+     * memory until they are touched, if this module has native access (see {@link LazyZeroedMemory}).
      *
      * @param segmentByteSize
      *         the size of the memory segment in bytes; zero is allowed
      */
     public TornadoMemorySegment(long segmentByteSize) {
-        this.segment = Arena.ofAuto().allocate(segmentByteSize, ALIGNMENT);
+        MemorySegment lazy = LazyZeroedMemory.allocate(segmentByteSize);
+        this.segment = lazy != null ? lazy : Arena.ofAuto().allocate(segmentByteSize, ALIGNMENT);
     }
 
     public TornadoMemorySegment(MemorySegment memorySegment) {
