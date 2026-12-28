@@ -227,6 +227,13 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.mlx.TestMlxRandom"),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.mlx.TestMlxAsyncDispatch",
               testParameters=["-Dtornado.mlx.async=true"]),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreML"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLComputePlan"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLNeuralEngine"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLState"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncPredict"),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncDispatch",
+              testParameters=["-Dtornado.mlx.async=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.virtualization.TestsVirtualLayer"),
     TestEntry("uk.ac.manchester.tornado.unittests.tasks.TestSingleTaskSingleDevice"),
     TestEntry("uk.ac.manchester.tornado.unittests.tasks.TestMultipleTasksSingleDevice"),
@@ -1109,6 +1116,8 @@ def runTestTheWorld(options, args):
             continue
         if args.mlx and ".unittests.mlx." not in t.testName:
             continue
+        if args.coreml and ".unittests.coreml." not in t.testName:
+            continue
         command = options
         if t.testParameters:
             for testParam in t.testParameters:
@@ -1232,6 +1241,8 @@ def parseArguments():
                         help="Quick pass without stress memory and output for logs in a file.")
     parser.add_argument('--mlx', action="store_true", dest="mlx", default=False,
                         help="Run only the Apple MLX library-task tests (Metal backend with MLX installed)")
+    parser.add_argument('--coreml', action="store_true", dest="coreml", default=False,
+                        help="Run only the Apple Core ML library-task tests (Metal backend, macOS 13 or newer)")
     parser.add_argument('--device', dest="device", default=None, help="Device for the unit tests, as `<backend>:<device>` from `tornado --devices` (e.g. `1:0`); a property such as `s0.t0.device=0:1` is passed as -Ds0.t0.device=0:1")
     parser.add_argument('--printExec', dest="printExecution", action="store_true", default=False,
                         help="Print OpenCL Kernel Execution Time")
