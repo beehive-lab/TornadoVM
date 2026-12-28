@@ -32,6 +32,7 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLKernelInfo;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
+import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLStatus;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
 public class OCLKernel {
@@ -72,7 +73,7 @@ public class OCLKernel {
             value = ARG_STAGING.forBytes(buffer.length);
             MemorySegment.copy(buffer, 0, value, FFMSupport.C_CHAR, 0, buffer.length);
         }
-        OpenCLAPI.clSetKernelArg(kernelId, index, size, value);
+        OpenCLStatus.check(OpenCLAPI.clSetKernelArg(kernelId, index, size, value), "clSetKernelArg");
     }
 
     /**
@@ -85,7 +86,7 @@ public class OCLKernel {
     static void clSetKernelArgRef(long kernelId, int index, long buffer) throws OCLException {
         MemorySegment value = ARG_STAGING.forBytes(Long.BYTES);
         value.set(FFMSupport.C_LONG, 0, buffer);
-        OpenCLAPI.clSetKernelArg(kernelId, index, Long.BYTES, value);
+        OpenCLStatus.check(OpenCLAPI.clSetKernelArg(kernelId, index, Long.BYTES, value), "clSetKernelArg");
     }
 
     static void clGetKernelInfo(long kernelId, int info, byte[] buffer) throws OCLException {

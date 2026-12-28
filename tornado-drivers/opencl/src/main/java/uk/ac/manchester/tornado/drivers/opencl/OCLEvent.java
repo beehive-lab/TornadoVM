@@ -40,6 +40,7 @@ import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLProfilingInfo;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
+import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLStatus;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
@@ -110,7 +111,7 @@ public class OCLEvent implements Event {
             for (int i = 0; i < events.length; i++) {
                 handles.set(FFMSupport.C_POINTER, i * FFMSupport.C_POINTER.byteSize(), MemorySegment.ofAddress(events[i]));
             }
-            OpenCLAPI.clWaitForEvents(events.length, handles);
+            OpenCLStatus.check(OpenCLAPI.clWaitForEvents(events.length, handles), "clWaitForEvents");
         }
     }
 

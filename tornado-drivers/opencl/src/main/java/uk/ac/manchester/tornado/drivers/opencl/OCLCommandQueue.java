@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.drivers.common.CommandQueue;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
+import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLStatus;
 import uk.ac.manchester.tornado.drivers.opencl.natives.NativeCommandQueue;
 import uk.ac.manchester.tornado.runtime.EmptyEvent;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
@@ -145,8 +146,8 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueNDRangeKernel(queueId, kernelId, dim, workSize(arena, globalWorkOffset, dim), workSize(arena, globalWorkSize, dim), workSize(arena, localWorkSize, dim), count[0],
-                    waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueNDRangeKernel(queueId, kernelId, dim, workSize(arena, globalWorkOffset, dim), workSize(arena, globalWorkSize, dim), workSize(arena, localWorkSize, dim), count[0],
+                    waitList, event), "clEnqueueNDRangeKernel");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
@@ -167,7 +168,7 @@ public class OCLCommandQueue extends CommandQueue {
             MemorySegment staging = TRANSFER_STAGING.forBytes(bytes);
             MemorySegment.copy(array, elementOffset, staging, layout, 0, elementCount);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueWriteBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueWriteBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event), "clEnqueueWriteBuffer");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
@@ -179,7 +180,7 @@ public class OCLCommandQueue extends CommandQueue {
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment staging = TRANSFER_STAGING.forBytes(bytes);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueReadBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueReadBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event), "clEnqueueReadBuffer");
             MemorySegment.copy(staging, layout, 0, array, elementOffset, elementCount);
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
@@ -218,7 +219,7 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueWriteBuffer(queueId, ptr, blocking ? OpenCLAPI.CL_TRUE : OpenCLAPI.CL_FALSE, offset, bytes, hostPointer + hostOffset, count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueWriteBuffer(queueId, ptr, blocking ? OpenCLAPI.CL_TRUE : OpenCLAPI.CL_FALSE, offset, bytes, hostPointer + hostOffset, count[0], waitList, event), "clEnqueueWriteBuffer");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
@@ -256,7 +257,7 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueReadBuffer(queueId, ptr, blocking ? OpenCLAPI.CL_TRUE : OpenCLAPI.CL_FALSE, offset, bytes, hostPointer + hostOffset, count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueReadBuffer(queueId, ptr, blocking ? OpenCLAPI.CL_TRUE : OpenCLAPI.CL_FALSE, offset, bytes, hostPointer + hostOffset, count[0], waitList, event), "clEnqueueReadBuffer");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
@@ -274,9 +275,9 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             if (OpenCLAPI.hasEnqueueWaitForEvents()) {
-                OpenCLAPI.clEnqueueWaitForEvents(queueId, count[0], waitList);
+                OpenCLStatus.check(OpenCLAPI.clEnqueueWaitForEvents(queueId, count[0], waitList), "clEnqueueWaitForEvents");
             } else {
-                OpenCLAPI.clEnqueueBarrierWithWaitList(queueId, count[0], waitList, MemorySegment.NULL);
+                OpenCLStatus.check(OpenCLAPI.clEnqueueBarrierWithWaitList(queueId, count[0], waitList, MemorySegment.NULL), "clEnqueueBarrierWithWaitList");
             }
         }
     }
@@ -289,7 +290,7 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueMarkerWithWaitList(queueId, count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueMarkerWithWaitList(queueId, count[0], waitList, event), "clEnqueueMarkerWithWaitList");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
@@ -299,17 +300,17 @@ public class OCLCommandQueue extends CommandQueue {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
             MemorySegment event = FFMSupport.allocatePointer(arena);
-            OpenCLAPI.clEnqueueBarrierWithWaitList(queueId, count[0], waitList, event);
+            OpenCLStatus.check(OpenCLAPI.clEnqueueBarrierWithWaitList(queueId, count[0], waitList, event), "clEnqueueBarrierWithWaitList");
             return event.get(FFMSupport.C_POINTER, 0).address();
         }
     }
 
     static void clFlush(long queueId) throws OCLException {
-        OpenCLAPI.clFlush(queueId);
+        OpenCLStatus.check(OpenCLAPI.clFlush(queueId), "clFlush");
     }
 
     static void clFinish(long queueId) throws OCLException {
-        OpenCLAPI.clFinish(queueId);
+        OpenCLStatus.check(OpenCLAPI.clFinish(queueId), "clFinish");
     }
 
     public void flushEvents() {
