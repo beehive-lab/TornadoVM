@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNo
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceMMANotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoErrorContext;
 import uk.ac.manchester.tornado.api.options.TcFlags;
+import uk.ac.manchester.tornado.drivers.common.BoundedCache;
 import uk.ac.manchester.tornado.runtime.domain.DomainTree;
 import uk.ac.manchester.tornado.runtime.domain.IntDomain;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
@@ -90,6 +91,9 @@ public final class TcHook {
         TileSpellings.hintsFrom(TcFlags.TILE_HINTS::get);
         uk.ac.manchester.tornado.tc.tornado.BoundsChecks.enabledFrom(TcFlags.BOUNDS_CHECK::get);
     }
+
+    /** How many kernels each cache of {@link ClassKernels} remembers. */
+    private static final int CACHED_KERNELS = 2048;
 
     /**
      * A scalar argument that has taken this many different values across the tasks of one kernel
@@ -243,14 +247,10 @@ public final class TcHook {
         }
     }
 
-    private static final Map<Shape, Scalars> SCALARS = new ConcurrentHashMap<>();
-
     /** A method compiled for one target with some options, whatever its arguments. */
     private record MethodKey(Method method, TargetCaps target, TcOptions options) {
     }
 
-    /** Per method, whether its code reads the lengths of its array arguments (see dynamic shapes (see {@link #DYNAMIC_SHAPES})). */
-    private static final Map<MethodKey, Boolean> READS_LENGTHS = new ConcurrentHashMap<>();
     private static final AtomicInteger LENGTH_FREE = new AtomicInteger();
     private static final AtomicInteger BOUNDED = new AtomicInteger();
     private static final AtomicInteger GENERIC = new AtomicInteger();
@@ -260,13 +260,44 @@ public final class TcHook {
             String task, boolean taskInSource, boolean readsLengths, List<Integer> lengthArguments) {
     }
 
-    /** Most recent compilations; a model's layers share one entry per kernel. */
-    private static final Map<Key, Compiled> COMPILATIONS = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>(64, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Key, Compiled> eldest) {
-            return size() > 2048;
+    /**
+     * What is remembered about the kernels of one class. The class keeps it, so it goes away with the class: a
+     * static map would keep the class loader of the application alive.
+     */
+    private static final class ClassKernels {
+        private static final ClassValue<ClassKernels> OF = new ClassValue<>() {
+            @Override
+            protected ClassKernels computeValue(Class<?> type) {
+                return new ClassKernels();
+            }
+        };
+
+        private final Map<Shape, Scalars> scalars = BoundedCache.create(CACHED_KERNELS);
+
+        /** Whether the code of a method reads the lengths of its array arguments (see {@link #DYNAMIC_SHAPES}). */
+        private final Map<MethodKey, Boolean> readsLengths = BoundedCache.create(CACHED_KERNELS);
+
+        /** Most recent compilations; a model's layers share one entry per kernel. */
+        private final Map<Key, Compiled> compilations = BoundedCache.create(CACHED_KERNELS);
+
+        /**
+         * Methods whose shared (generic) code allowed smaller blocks than a task's own specialisation
+         * (it needs more registers): from then on they are compiled as without dynamic shapes (see {@link #DYNAMIC_SHAPES}).
+         */
+        private final java.util.Set<MethodKey> specialised = ConcurrentHashMap.newKeySet();
+
+        /**
+         * Shared kernels (by method and source) already compared with a specialisation (see {@link #settle}),
+         * with the block size their code is bounded to, or 0 when it needs no bound.
+         */
+        private final Map<List<Object>, Integer> settled = BoundedCache.create(CACHED_KERNELS);
+
+        static ClassKernels of(Method method) {
+            return OF.get(method.getDeclaringClass());
         }
-    });
+    }
+
+    private static final AtomicInteger SPECIALISED = new AtomicInteger();
     private static final Map<String, AtomicInteger> REFUSED = new ConcurrentHashMap<>();
 
     static {
@@ -335,12 +366,12 @@ public final class TcHook {
         var descriptor = MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
         var options = CONFIGURED.withTask(taskId).withStrictFloatingPoint(strictFloatingPoint);
         var key = new Key(method, target, options.withTask("?"), List.copyOf(facts));
-        boolean shared = (DYNAMIC_SHAPES || dynamicShapes) && MEMOIZE && !SPECIALISED.contains(new MethodKey(method, target, options.withTask("?")))
+        boolean shared = (DYNAMIC_SHAPES || dynamicShapes) && MEMOIZE && !ClassKernels.of(method).specialised.contains(new MethodKey(method, target, options.withTask("?")))
                 && !readsLengths(name, owner, loader, descriptor, options, key, taskId);
         if (shared) {
             key = withoutLengths(key);
         }
-        var scalars = MEMOIZE && VARYING_SCALARS > 0 ? SCALARS.computeIfAbsent(Shape.of(key), k -> new Scalars(shared)) : null;
+        var scalars = MEMOIZE && VARYING_SCALARS > 0 ? ClassKernels.of(method).scalars.computeIfAbsent(Shape.of(key), k -> new Scalars(shared)) : null;
         var varying = scalars != null ? scalars.observe(key.facts()) : new java.util.BitSet();
         if (!varying.isEmpty()) {
             var generic = generic(name, owner, loader, descriptor, options, key, varying, scalars, taskId);
@@ -361,18 +392,6 @@ public final class TcHook {
         }
         return kernel(name, result.get(), facts, numThreads, shared);
     }
-
-    /**
-     * Methods whose shared (generic) code allowed smaller blocks than a task's own specialisation
-     * (it needs more registers): from then on they are compiled as without dynamic shapes (see {@link #DYNAMIC_SHAPES}).
-     */
-    private static final java.util.Set<MethodKey> SPECIALISED = ConcurrentHashMap.newKeySet();
-
-    /**
-     * Shared kernels (by method and source) already compared with a specialisation (see {@link #settle}),
-     * with the block size their code is bounded to, or 0 when it needs no bound.
-     */
-    private static final Map<List<Object>, Integer> SETTLED = new ConcurrentHashMap<>();
 
     /**
      * As {@link #compile(Method, Object[], TargetCaps, long, long, long, String, boolean, boolean)}, but
@@ -396,7 +415,7 @@ public final class TcHook {
 
     /** True when the generic {@code kernel} of {@code method} has not been compared with a specialisation yet. */
     public static boolean unsettled(Method method, Kernel kernel) {
-        return !SETTLED.containsKey(List.of(method, java.util.Arrays.hashCode(kernel.source())));
+        return !ClassKernels.of(method).settled.containsKey(List.of(method, java.util.Arrays.hashCode(kernel.source())));
     }
 
     /**
@@ -404,7 +423,7 @@ public final class TcHook {
      * {@link #settle}, or unchanged.
      */
     public static Kernel settled(Method method, Kernel kernel) {
-        Integer bound = SETTLED.get(List.of(method, java.util.Arrays.hashCode(kernel.source())));
+        Integer bound = ClassKernels.of(method).settled.get(List.of(method, java.util.Arrays.hashCode(kernel.source())));
         return bound == null || bound == 0 ? kernel : bounded(kernel, bound).orElse(kernel);
     }
 
@@ -441,7 +460,7 @@ public final class TcHook {
      * {@code bound} threads (see {@link #bounded}), for this and every later task sharing it.
      */
     public static void settle(Method method, TargetCaps target, boolean strictFloatingPoint, Kernel kernel, boolean specialise, int bound) {
-        SETTLED.put(List.of(method, java.util.Arrays.hashCode(kernel.source())), specialise ? 0 : bound);
+        ClassKernels.of(method).settled.put(List.of(method, java.util.Arrays.hashCode(kernel.source())), specialise ? 0 : bound);
         if (bound > 0 && !specialise) {
             BOUNDED.incrementAndGet();
             if (VERBOSE) {
@@ -449,7 +468,9 @@ public final class TcHook {
             }
         }
         if (specialise) {
-            SPECIALISED.add(new MethodKey(method, target, CONFIGURED.withTask("?").withStrictFloatingPoint(strictFloatingPoint)));
+            if (ClassKernels.of(method).specialised.add(new MethodKey(method, target, CONFIGURED.withTask("?").withStrictFloatingPoint(strictFloatingPoint)))) {
+                SPECIALISED.incrementAndGet();
+            }
             if (VERBOSE) {
                 System.out.printf("[TC] %s: shared code needs more registers than its specialisation; specialised from now on%n", method.getDeclaringClass().getSimpleName() + "." + method.getName());
             }
@@ -471,7 +492,7 @@ public final class TcHook {
             return true;
         }
         var methodKey = new MethodKey(key.method(), key.target(), key.options());
-        Boolean known = READS_LENGTHS.get(methodKey);
+        Boolean known = ClassKernels.of(key.method()).readsLengths.get(methodKey);
         if (known != null) {
             return known;
         }
@@ -480,12 +501,12 @@ public final class TcHook {
             var with = compileOrReuse(name, owner, loader, descriptor, options, key, taskId);
             if (with.isPresent() && !with.get().readsLengths()) {
                 reads = false;
-                COMPILATIONS.putIfAbsent(withoutLengths(key), with.get());
+                ClassKernels.of(key.method()).compilations.putIfAbsent(withoutLengths(key), with.get());
             }
         } catch (RuntimeException | Error e) {
             // left to the normal path, which reports the failure
         }
-        if (READS_LENGTHS.putIfAbsent(methodKey, reads) == null && !reads) {
+        if (ClassKernels.of(key.method()).readsLengths.putIfAbsent(methodKey, reads) == null && !reads) {
             LENGTH_FREE.incrementAndGet();
             if (VERBOSE) {
                 System.out.printf("[TC] %s reads no array length: memoised whatever the lengths%n", name);
@@ -496,7 +517,7 @@ public final class TcHook {
 
     /** The memoised compilation for {@code key}, or a new one. */
     private static Optional<Compiled> compileOrReuse(String name, Class<?> owner, ClassLoader loader, String descriptor, TcOptions options, Key key, String taskId) {
-        var compiled = MEMOIZE ? COMPILATIONS.get(key) : null;
+        var compiled = MEMOIZE ? ClassKernels.of(key.method()).compilations.get(key) : null;
         if (compiled != null && (!compiled.taskInSource() || compiled.task().equals(taskId))) {
             REUSED.incrementAndGet();
             if (VERBOSE) {
@@ -506,7 +527,7 @@ public final class TcHook {
         }
         var result = compileNew(name, owner, loader, key.method().getName(), descriptor, key.target(), options, key.facts());
         if (result.isPresent() && MEMOIZE) {
-            COMPILATIONS.put(key, result.get());
+            ClassKernels.of(key.method()).compilations.put(key, result.get());
         }
         return result;
     }
@@ -521,7 +542,7 @@ public final class TcHook {
         var facts = new java.util.ArrayList<>(key.facts());
         varying.stream().forEach(i -> facts.set(i, new ValueSpecialisation.Fact.Unknown()));
         var genericKey = new Key(key.method(), key.target(), key.options(), List.copyOf(facts));
-        boolean known = COMPILATIONS.containsKey(genericKey);
+        boolean known = ClassKernels.of(key.method()).compilations.containsKey(genericKey);
         Optional<Compiled> result;
         try {
             result = compileOrReuse(name, owner, loader, descriptor, options, genericKey, taskId);
@@ -531,7 +552,7 @@ public final class TcHook {
         synchronized (scalars) {
             if (result.isEmpty() || (scalars.domain != null && !scalars.domain.equals(result.get().domain()))) {
                 scalars.specialiseAlways = true;
-                COMPILATIONS.remove(genericKey);
+                ClassKernels.of(key.method()).compilations.remove(genericKey);
                 if (VERBOSE) {
                     System.out.printf("[TC] %s stays specialised on its scalar arguments%n", name);
                 }
@@ -689,6 +710,6 @@ public final class TcHook {
         REFUSED.forEach((k, v) -> reasons.put(k, v.get()));
         int refused = reasons.values().stream().mapToInt(Integer::intValue).sum();
         System.out.println("[TC] kernels compiled by TC: " + COMPILED.get() + ", reused: " + REUSED.get() + ", refused: " + refused + " " + reasons + ", generic in varying scalars: " + GENERIC.get()
-                + ", methods reading no array length: " + LENGTH_FREE.get() + ", shared kernels bounded: " + BOUNDED.get() + ", specialised: " + SPECIALISED.size());
+                + ", methods reading no array length: " + LENGTH_FREE.get() + ", shared kernels bounded: " + BOUNDED.get() + ", specialised: " + SPECIALISED.get());
     }
 }

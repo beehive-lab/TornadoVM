@@ -17,9 +17,8 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
+import java.lang.reflect.Method;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Kernels compiled with Java's array bounds checks ({@code -Dtornado.tc.bounds.check=true}), by compiled
@@ -33,21 +32,21 @@ public final class KernelBoundsChecks {
     public record Sites(int slot, List<String> sites) {
     }
 
-    private static final Map<Object, Sites> CHECKED = new ConcurrentHashMap<>();
+    private static final MemberMap<Method, Sites> CHECKED = new MemberMap<>();
 
     private KernelBoundsChecks() {
     }
 
-    public static void register(Object method, Sites sites) {
+    public static void register(Method method, Sites sites) {
         CHECKED.put(method, sites);
     }
 
-    public static void unregister(Object method) {
+    public static void unregister(Method method) {
         CHECKED.remove(method);
     }
 
     public static Sites of(Object method) {
-        return method == null ? null : CHECKED.get(method);
+        return CHECKED.get(method);
     }
 
     /**
