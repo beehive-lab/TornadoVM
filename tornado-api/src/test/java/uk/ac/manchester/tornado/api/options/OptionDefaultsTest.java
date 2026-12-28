@@ -100,6 +100,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.reuse.device.buffers", "TRUE");
         DEFAULTS.put("tornado.deallocate.buffers", "TRUE");
         DEFAULTS.put("tornado.debug", "FALSE");
+        DEFAULTS.put("tornado.debug.plan.leaks", "FALSE");
         DEFAULTS.put("tornado.fullDebug", "FALSE");
         DEFAULTS.put("tornado.opencl.syncflush", "FALSE");
         DEFAULTS.put("tornado.vmflush", "TRUE");
