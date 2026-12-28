@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.utils;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -154,7 +155,7 @@ public final class StorageFormats {
     public static DoubleArray toRowMajor(double[][] matrix) {
         final int cols = matrix[0].length;
         final int rows = matrix.length;
-        var flattenMatrix = new DoubleArray(rows * cols);
+        var flattenMatrix = new DoubleArray(ElementCount.of(rows, cols));
         for (int i = 0; i < rows; i++) {
             for (int j = 0; j < cols; j++) {
                 flattenMatrix.set(toRowMajor(i, j, cols), matrix[i][j]);
@@ -174,7 +175,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
 
-        var flattenMatrix = new FloatArray(dimX * dimY);
+        var flattenMatrix = new FloatArray(ElementCount.of(dimX, dimY));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -189,7 +190,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
         final int dimZ = matrix[0][0].length;
-        var flattenMatrix = new FloatArray(dimX * dimY * dimZ);
+        var flattenMatrix = new FloatArray(ElementCount.of(dimX, dimY, dimZ));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -206,7 +207,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
         final int dimZ = matrix[0][0].length;
-        var flattenMatrix = new IntArray(dimX * dimY * dimZ);
+        var flattenMatrix = new IntArray(ElementCount.of(dimX, dimY, dimZ));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -223,7 +224,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
         final int dimZ = matrix[0][0].length;
-        var flattenMatrix = new DoubleArray(dimX * dimY * dimZ);
+        var flattenMatrix = new DoubleArray(ElementCount.of(dimX, dimY, dimZ));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -240,7 +241,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
         final int dimZ = matrix[0][0].length;
-        var flattenMatrix = new LongArray(dimX * dimY * dimZ);
+        var flattenMatrix = new LongArray(ElementCount.of(dimX, dimY, dimZ));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -257,7 +258,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
         final int dimZ = matrix[0][0].length;
-        var flattenMatrix = new ShortArray(dimX * dimY * dimZ);
+        var flattenMatrix = new ShortArray(ElementCount.of(dimX, dimY, dimZ));
 
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
@@ -274,7 +275,7 @@ public final class StorageFormats {
         final int dimX = matrix.length;
         final int dimY = matrix[0].length;
 
-        var matrixRM = new IntArray(dimX * dimY);
+        var matrixRM = new IntArray(ElementCount.of(dimX, dimY));
         for (int i = 0; i < dimX; i++) {
             for (int j = 0; j < dimY; j++) {
                 matrixRM.set(toRowMajor(i, j, dimY), matrix[i][j]);
@@ -293,7 +294,7 @@ public final class StorageFormats {
     public static ByteArray toRowMajor(byte[][] matrix) {
         final int m = matrix[0].length;
         final int n = matrix.length;
-        var matrixRM = new ByteArray(m * n);
+        var matrixRM = new ByteArray(ElementCount.of(m, n));
 
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < n; j++) {
