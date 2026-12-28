@@ -81,6 +81,7 @@ public abstract class TornadoTestBase {
                 case METAL -> throw new TornadoVMMetalNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the Metal backend");
                 case CUDA -> throw new TornadoVMCUDANotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the CUDA backend");
                 case HIP -> throw new TornadoVMHIPNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the HIP backend");
+                case WEBGPU -> throw new TornadoVMWebGPUNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the WebGPU backend");
                 default -> throw new IllegalStateException("Unexpected value for backend: " + backend);
             }
         }

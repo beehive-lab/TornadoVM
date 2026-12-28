@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -64,6 +65,7 @@ public class TestErrorCodes extends TornadoTestBase {
     /** A kernel the compiler refuses carries the compiler's own code. */
     @Test
     public void testCompilerDiagnostic() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The WebGPU backend refuses an array of arrays before it compiles the kernel");
         int[][] data = new int[4][4];
         TaskGraph taskGraph = new TaskGraph("codes") //
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, new int[][][] { data }) //

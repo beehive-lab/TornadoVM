@@ -137,6 +137,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/webgpu-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>
@@ -407,6 +408,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/webgpu-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>
@@ -476,6 +478,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/webgpu-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>

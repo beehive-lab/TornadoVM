@@ -25,6 +25,7 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -893,6 +894,7 @@ public class ComputeTests extends TornadoTestBase {
 
     @Test
     public void testMandelbrot() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL lets a device fuse multiplications and additions");
         final int size = 512;
         ShortArray output = new ShortArray(size * size);
 
@@ -991,6 +993,7 @@ public class ComputeTests extends TornadoTestBase {
 
     @Test
     public void testJuliaSets() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL lets a device fuse multiplications and additions");
         final int size = 1024;
         FloatArray hue = new FloatArray(size * size);
         FloatArray brightness = new FloatArray(size * size);

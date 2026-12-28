@@ -72,6 +72,7 @@ public class TestLaunchFailureReporting extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.HIP, "AMD GPUs limit the grid in threads (2^32 per dimension), not to 65535 blocks in Y, so this launch is valid there");
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The WebGPU backend splits a grid that is too large for one dispatch, so this launch is valid there");
 
         FloatArray out = new FloatArray(SIZE);
         out.init(-1.0f);

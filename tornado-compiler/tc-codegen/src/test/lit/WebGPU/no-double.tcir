@@ -1,0 +1,10 @@
+; WGSL has no 64-bit floating point.
+; RUN: not tc-emit --target=webgpu %s 2>&1 | FileCheck %s
+; CHECK: error TC-E4001: type f64 is not supported on WebGPU
+kernel @twice(%p: ptr<global>) -> void {
+^entry:
+  %x = load %p : f64
+  %y = fadd %x, %x : f64
+  store %p, %y
+  ret
+}

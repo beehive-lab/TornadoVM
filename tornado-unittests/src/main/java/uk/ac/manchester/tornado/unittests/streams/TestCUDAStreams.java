@@ -395,6 +395,7 @@ public class TestCUDAStreams extends TornadoTestBase {
     public void testSingleStreamGraphReplay() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
 
         FloatArray x = new FloatArray(GRAPH_N);
         FloatArray y = new FloatArray(GRAPH_N);
@@ -432,6 +433,7 @@ public class TestCUDAStreams extends TornadoTestBase {
     public void testMultiStreamGraphReplay() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
 
         FloatArray x = new FloatArray(GRAPH_N);
         FloatArray y = new FloatArray(GRAPH_N);
@@ -472,6 +474,7 @@ public class TestCUDAStreams extends TornadoTestBase {
     public void testMultiStreamGraphReplayWithProfiler() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
 
         FloatArray x = new FloatArray(GRAPH_N);
         FloatArray y = new FloatArray(GRAPH_N);

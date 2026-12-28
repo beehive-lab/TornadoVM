@@ -124,6 +124,7 @@ public class PrebuiltTests extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
         assertNotBackend(TornadoVMBackendType.HIP, "HIP kernels cannot launch kernels");
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU kernels cannot launch kernels");
 
         final int numElements = 1024;
         IntArray a = new IntArray(numElements);

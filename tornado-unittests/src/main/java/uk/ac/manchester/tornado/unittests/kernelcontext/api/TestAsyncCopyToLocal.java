@@ -250,6 +250,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopy16IntArray() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         IntArray input = new IntArray(WIDE_SLOTS);
@@ -274,6 +275,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyByteArray() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         ByteArray input = rampBytes(BYTES);
@@ -293,6 +295,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyVisibleAcrossLanes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         ByteArray input = rampBytes(BYTES);
@@ -312,6 +315,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyMultipleSlotsPerThread() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         ByteArray input = rampBytes(WIDE_BYTES);
@@ -335,6 +339,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testDoubleBufferedPipeline() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         ByteArray input = rampBytes(PIPELINE_BYTES);
@@ -358,6 +363,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyFP8Array() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         // Raw storage bytes, not decoded values: the copy moves bytes and must not reinterpret them.
@@ -386,6 +392,7 @@ public class TestAsyncCopyToLocal extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyHalfFloatArray() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncBackend();
 
         HalfFloatArray input = new HalfFloatArray(SLOTS * 2); // two fp16 values per 32-bit slot

@@ -56,11 +56,13 @@ __CUDA_EXPORTS__ = "/etc/exportLists/cuda-exports"
 __MISC_DIR__ = "/share/java/tornado-misc"
 __MISC_MODULES_PATTERN__ = re.compile(r"(?<![\w.-])(tornado\.unittests|tornado\.examples|org\.junit\.platform\.console)(?=[/,\s\"']|$)")
 __HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
+__WEBGPU_EXPORTS__ = "/etc/exportLists/webgpu-exports"
 __TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
 __METAL_MODULE__ = "tornado.drivers.metal"
 __CUDA_MODULE__ = "tornado.drivers.cuda"
 __HIP_MODULE__ = "tornado.drivers.hip"
+__WEBGPU_MODULE__ = "tornado.drivers.webgpu"
 __ENABLE_NATIVE_ACCESS__ = "--enable-native-access="
 __FFM_MODULE__ = "tornado.runtime"
 __CUBLAS_MODULE__ = "tornado.cublas"
@@ -1275,6 +1277,7 @@ class TornadoVMRunnerTool():
         metal = shellPath(self.sdk + __METAL_EXPORTS__)
         cuda = shellPath(self.sdk + __CUDA_EXPORTS__)
         hip = shellPath(self.sdk + __HIP_EXPORTS__)
+        webgpu = shellPath(self.sdk + __WEBGPU_EXPORTS__)
 
         javaFlags = javaFlags + " @" + common + " "
         # The backends and the library-task providers reach their native libraries through
@@ -1291,6 +1294,10 @@ class TornadoVMRunnerTool():
         if ("cuda-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + cuda + " "
             tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
+        if ("webgpu-backend" in self.listOfBackends):
+            javaFlags = javaFlags + "@" + webgpu + " "
+            tornadoAddModules = tornadoAddModules + "," + __WEBGPU_MODULE__
+
         if ("hip-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + hip + " "
             hipModules = [__HIP_MODULE__, __CUBLAS_MODULE__, __CUFFT_MODULE__, __CURAND_MODULE__, __CUSPARSE_MODULE__, __NCCL_MODULE__, __CUDNN_MODULE__, __CUTLASS_MODULE__, __CUDF_MODULE__, __CUVS_MODULE__]
@@ -1467,7 +1474,7 @@ def parseArguments():
     parser.add_argument('--threadInfo', action="store_true", dest="threadInfo", default=False,
                         help="Print thread deploy information per task on the accelerator")
     parser.add_argument('--printKernel', '-pk', action="store_true", dest="printKernel", default=False,
-                        help="Print generated kernel (OpenCL, CUDA, HIP or Metal)")
+                        help="Print generated kernel (OpenCL, CUDA, HIP, Metal or WebGPU)")
     parser.add_argument('--printBytecodes', '-pbc', action="store_true", dest="printBytecodes", default=False,
                         help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
     parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],

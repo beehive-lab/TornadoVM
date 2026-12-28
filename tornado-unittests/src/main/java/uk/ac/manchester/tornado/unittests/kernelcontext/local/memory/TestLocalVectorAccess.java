@@ -200,6 +200,7 @@ public class TestLocalVectorAccess extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyFloat16Bytes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCuda();
         FloatArray in = floats();
         FloatArray out = new FloatArray(SIZE);
@@ -214,6 +215,7 @@ public class TestLocalVectorAccess extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyFloat4Bytes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCuda();
         FloatArray in = floats();
         FloatArray out = new FloatArray(SIZE);
@@ -228,6 +230,7 @@ public class TestLocalVectorAccess extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyShort16Bytes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCuda();
         ShortArray in = shorts();
         IntArray out = new IntArray(SIZE);
@@ -242,6 +245,7 @@ public class TestLocalVectorAccess extends TornadoTestBase {
 
     @Test
     public void testAsyncCopyShort4Bytes() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCuda();
         ShortArray in = shorts();
         IntArray out = new IntArray(SIZE);

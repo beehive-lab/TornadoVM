@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import uk.ac.manchester.tornado.tc.codegen.CEmitter;
+import uk.ac.manchester.tornado.tc.codegen.WgslEmitter;
 import uk.ac.manchester.tornado.tc.ir.IrParseException;
 import uk.ac.manchester.tornado.tc.ir.IrParser;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
@@ -60,6 +61,7 @@ public final class EmitTool {
                 case "--target=cuda" -> target = TargetCaps.CUDA_SM89;
                 case "--target=opencl" -> target = TargetCaps.OPENCL_GENERIC;
                 case "--target=metal" -> target = TargetCaps.METAL_APPLE;
+                case "--target=webgpu" -> target = TargetCaps.WEBGPU_GENERIC;
                 case "--target=hip" -> target = TargetCaps.HIP_GFX942;
                 case "--no-line-comments" -> lineComments = false;
                 // A plan with withStrictFloatingPoint(): no a * b + c contraction.
@@ -83,7 +85,9 @@ public final class EmitTool {
             }
             var out = new StringBuilder();
             for (var function : module.functions()) {
-                out.append(CEmitter.emit(Structurizer.structure(function), target, lineComments, "?", contract).source()).append('\n');
+                var kernel = Structurizer.structure(function);
+                var emitted = target.dialect() == TargetCaps.Dialect.WEBGPU ? WgslEmitter.emit(kernel, lineComments) : CEmitter.emit(kernel, target, lineComments, "?", contract);
+                out.append(emitted.source()).append('\n');
             }
             return new Result(0, out.toString(), "");
         } catch (IOException e) {

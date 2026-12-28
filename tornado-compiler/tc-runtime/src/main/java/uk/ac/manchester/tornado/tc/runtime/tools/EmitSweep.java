@@ -38,7 +38,7 @@ import uk.ac.manchester.tornado.tc.runtime.TcOptions;
  * Compiles every task kernel of a jar (found at its {@code .task(...)} call sites) for one target,
  * headlessly, and writes each emitted source to a directory: a whole-suite corpus for targets this
  * machine cannot run (Metal), to be checked offline ({@code utils/mslcheck}).
- * {@code tc-emit-sweep <classpath> <jar> --target=cuda|opencl|metal --out DIR}. Kernels are not
+ * {@code tc-emit-sweep <classpath> <jar> --target=cuda|opencl|metal|webgpu --out DIR}. Kernels are not
  * specialised (no argument facts), so the sources are the generic form of each kernel.
  */
 public final class EmitSweep {
@@ -59,6 +59,9 @@ public final class EmitSweep {
             } else if (a.equals("--target=metal")) {
                 target = TargetCaps.METAL_APPLE;
                 extension = ".metal";
+            } else if (a.equals("--target=webgpu")) {
+                target = TargetCaps.WEBGPU_GENERIC;
+                extension = ".wgsl";
             } else if (a.startsWith("--out=")) {
                 out = Path.of(a.substring("--out=".length()));
             }

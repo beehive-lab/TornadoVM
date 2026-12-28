@@ -337,6 +337,7 @@ public class TestCopyInPipelines extends TornadoTestBase {
      */
     @Test
     public void testPersistConsumePipelineUnderCudaGraphs() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         requireCudaGraphs();
 
         FloatArray weights = new FloatArray(SIZE);
@@ -392,6 +393,7 @@ public class TestCopyInPipelines extends TornadoTestBase {
      */
     @Test
     public void testPersistConsumePipelineUnderCudaGraphsWithKernelContext() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         requireCudaGraphs();
 
         FloatArray weights = new FloatArray(SIZE);

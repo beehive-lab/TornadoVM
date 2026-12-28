@@ -23,6 +23,7 @@ Pre-requisites
   * OpenCL: GPUs and CPUs >= 2.1
   * NVIDIA driver + CUDA Toolkit 10.0+ (12.0+ on Windows) for the **PTX** backend; CUDA Toolkit 13.0+ for the **CUDA** backend
   * AMD ROCm 10.1+ from `TheRock <https://github.com/ROCm/TheRock>`_'s Python packages (Linux, or native Windows), with hipRTC, for the **HIP** backend; ``ROCM_PATH`` names its root, which ``rocm-sdk path --root`` prints (the AMD HIP SDK for Windows is not supported)
+  * `wgpu-native <https://github.com/gfx-rs/wgpu-native>`_ 29 for the **WebGPU** backend
   * Intel compute-runtime and/or GPU drivers (OpenCL)
 
 Supported Platforms
@@ -48,7 +49,7 @@ The ``tornadovm-installer`` script downloads/builds ``OpenJDK``, ``CMake`` and `
    git clone https://github.com/beehive-lab/TornadoVM.git
    cd TornadoVM
    ./bin/tornadovm-installer
-   # Select the backend(s) to install: 1. opencl  2. metal  3. cuda  4. hip
+   # Select the backend(s) to install: 1. opencl  2. metal  3. cuda  4. hip  5. webgpu
    # (you can select more than one, comma-separated, e.g. 1, 2, 3)
    source setvars.sh        # Linux / macOS
    # setvars.cmd             # Windows
@@ -60,7 +61,7 @@ The ``tornadovm-installer`` script downloads/builds ``OpenJDK``, ``CMake`` and `
 
      options:
        --jdk JDK             Specify a JDK to install (e.g., 'jdk21', 'graal-jdk-21'). Use --listJDKs to see all options.
-       --backend BACKEND     Select the backend(s) to install: { opencl, cuda, metal, hip }
+       --backend BACKEND     Select the backend(s) to install: { opencl, cuda, metal, hip, webgpu }
        --listJDKs            List supported JDKs
        --mvn_single_threaded  Run Maven in single-threaded mode
        --auto-deps           Automatically download any missing dependencies
@@ -82,7 +83,7 @@ If you already have a JDK, Maven and CMake on your ``PATH``, you can build direc
 
    git clone https://github.com/beehive-lab/TornadoVM.git
    cd TornadoVM
-   make BACKEND=opencl,cuda   # build only the backends you need { opencl, cuda, metal, hip }
+   make BACKEND=opencl,cuda   # build only the backends you need { opencl, cuda, metal, hip, webgpu }
    source setvars.sh
 
 To rebuild with a different backend selection later:
@@ -98,6 +99,8 @@ To rebuild with a different backend selection later:
 
    For AMD GPUs, the **HIP** backend generates HIP C++ and compiles it with hipRTC for the GPU's own architecture (``gfx90a``, ``gfx942``, ``gfx1100``, ...). Build it on its own with ``make BACKEND=hip``. Install ROCm 10.1 or newer from TheRock's Python packages, on Linux or Windows, and set ``ROCM_PATH`` to the directory ``rocm-sdk path --root`` prints; the AMD HIP SDK for Windows is not supported.
 
+   The **WebGPU** backend generates WGSL. Build it on its own with ``make BACKEND=webgpu``; :ref:`webgpu-backend` describes its requirements and limits.
+
 Windows builds require the Visual Studio developer tools and a Python virtual environment:
 
 .. code-block:: bash
@@ -107,6 +110,37 @@ Windows builds require the Visual Studio developer tools and a Python virtual en
    .venv\Scripts\activate.bat
    python bin\tornadovm-installer
    setvars.cmd
+
+.. _webgpu-backend:
+
+The WebGPU backend
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The WebGPU backend compiles kernels to WGSL and runs them through `wgpu-native <https://github.com/gfx-rs/wgpu-native>`_, on Metal, Vulkan or Direct3D 12. It is experimental, and has been tested on Apple Silicon only.
+
+It needs version 29 of ``wgpu-native``. On macOS:
+
+.. code-block:: bash
+
+   brew install wgpu-native
+   make BACKEND=webgpu
+   source setvars.sh
+   tornado --devices
+
+TornadoVM searches the system, ``/opt/homebrew/lib`` and ``/usr/local/lib`` for the library. For another location, set ``-Dtornado.webgpu.library=<path>``.
+
+The device must support 64-bit integers in shaders. These are not available, because WGSL or WebGPU does not have them:
+
+* ``double``.
+* Strict floating point (``withStrictFloatingPoint``). A WebGPU device may fuse a multiplication and an addition and assume that no value is infinite or NaN, so results can differ slightly from Java's.
+* Variables that refer to one of several arrays, chosen at run time, and arrays of arrays.
+* 64-bit atomics other than addition.
+* Matrix instructions (``KernelContext`` MMA, SIMD-group matrices and matrix fragments), the Tile API, asynchronous copies and kernels that launch kernels.
+* Device views, unified memory, execution graphs and library tasks.
+
+An array mapped to a region of another array must start at a multiple of the device's ``minStorageBufferOffsetAlignment``, commonly 256 bytes.
+
+A global work size must be a multiple of the local work size. A prebuilt kernel is a WGSL file whose array parameters are ``read_write`` storage buffers, in order, from ``@group(0) @binding(2)``.
 
 Verify the Installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

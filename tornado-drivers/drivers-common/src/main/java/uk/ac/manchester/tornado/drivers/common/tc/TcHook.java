@@ -646,8 +646,11 @@ public final class TcHook {
             // Tensor cores the device (or its NVRTC) lacks: what KernelContext.mma* document.
             return new TornadoDeviceMMANotSupported(text);
         }
-        if (d.code().equals("TC-E4016") && target != null && target.dialect() == TargetCaps.Dialect.HIP) {
-            // KernelContext.launch on a HIP device: HIP kernels cannot launch kernels. Other targets keep the bailout.
+        if (d.code().equals("TC-E4002") && target != null && target.dialect() == TargetCaps.Dialect.WEBGPU && d.message().contains("intrinsic tornado.mma.")) {
+            return new TornadoDeviceMMANotSupported(text);
+        }
+        if (d.code().equals("TC-E4016") && target != null && (target.dialect() == TargetCaps.Dialect.HIP || target.dialect() == TargetCaps.Dialect.WEBGPU)) {
+            // KernelContext.launch on a HIP or WebGPU device, whose kernels cannot launch kernels. Other targets keep the bailout.
             return new TornadoDeviceDynamicParallelismNotSupported(text);
         }
         return switch (category) {

@@ -137,6 +137,10 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.metal.codecache.dir", "/var/metal-codecache");
         DEFAULTS.put("tornado.metal.source.dir", "/var/metal-compiler");
         DEFAULTS.put("tornado.metal.log.dir", "/var/metal-logs");
+        // WebGPU
+        DEFAULTS.put("tornado.webgpu.library", "");
+        DEFAULTS.put("tornado.webgpu.priority", "0");
+        DEFAULTS.put("tornado.webgpu.bounds.check", "True");
         DEFAULTS.put("tornado.metal.dispatch.batch", "True");
         DEFAULTS.put("tornado.metal.dispatch.batchSize", "2");
         DEFAULTS.put("tornado.metal.dispatch.spinWait", "True");

@@ -57,6 +57,10 @@ public class NamingTest {
         assertEquals("device_", name(Dialect.METAL, "device"));
         assertEquals("simd_sum_", name(Dialect.METAL, "simd_sum"));
         assertEquals("and_", name(Dialect.METAL, "and"));
+        assertEquals("fn_", name(Dialect.WEBGPU, "fn"));
+        assertEquals("i32_", name(Dialect.WEBGPU, "i32"));
+        assertEquals("subgroupAdd_", name(Dialect.WEBGPU, "subgroupAdd"));
+        assertEquals("kernel", name(Dialect.WEBGPU, "kernel"));
     }
 
     @Test
@@ -98,11 +102,12 @@ public class NamingTest {
     public void namesPrintedByTheEmitterSourcesAreReserved() throws java.io.IOException {
         var dir = java.nio.file.Path.of("src/main/java/uk/ac/manchester/tornado/tc/codegen");
         // Words in messages, comments and attributes, not calls.
-        var notCalls = java.util.Set.of("for", "if", "while", "switch", "inlined", "kernels", "lanes", "buffer", "threadgroup", "aligned");
+        var notCalls = java.util.Set.of("for", "if", "while", "switch", "inlined", "kernels", "lanes", "buffer", "threadgroup", "aligned", "binding", "group", "builtin", "workgroup_size", "time");
         var openclOnly = java.util.Set.of("as_uint", "as_ulong");
         var literal = java.util.regex.Pattern.compile("\"((?:[^\"\\\\\\n]|\\\\.)*)\"");
         var concatenated = java.util.regex.Pattern.compile("\"([A-Za-z][A-Za-z0-9_]*)\"\\s*\\+\\s*\"\\(");
-        var files = java.util.Map.of("CEmitter.java", Dialect.values(), "CDialect.java", Dialect.values(), "CudaDialect.java", new Dialect[] { Dialect.CUDA }, "OpenClDialect.java",
+        var c99 = java.util.Arrays.stream(Dialect.values()).filter(d -> d != Dialect.WEBGPU).toArray(Dialect[]::new);
+        var files = java.util.Map.of("WgslEmitter.java", new Dialect[] { Dialect.WEBGPU }, "CEmitter.java", c99, "CDialect.java", c99, "CudaDialect.java", new Dialect[] { Dialect.CUDA }, "OpenClDialect.java",
                 new Dialect[] { Dialect.OPENCL }, "MetalDialect.java", new Dialect[] { Dialect.METAL });
         int checked = 0;
         for (var entry : files.entrySet()) {

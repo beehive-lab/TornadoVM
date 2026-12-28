@@ -25,6 +25,7 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -105,6 +106,7 @@ public class TestMultiDimArrayMemory extends TornadoTestBase {
     /** Running out of memory is an exception, and the rows it had allocated are available again. */
     @Test
     public void testOutOfMemoryIsAnExceptionAndReleasesRows() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The WebGPU backend has no arrays of arrays");
         int[][] input = filled(ROWS_TOO_MANY, 1);
         int[][] output = new int[ROWS_TOO_MANY][COLUMNS];
         for (int attempt = 0; attempt < 3; attempt++) {

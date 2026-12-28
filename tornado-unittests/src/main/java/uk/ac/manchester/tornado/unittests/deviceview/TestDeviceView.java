@@ -185,6 +185,7 @@ public class TestDeviceView extends TornadoTestBase {
     public void requireDeviceViews() {
         super.before();
         assertNotBackend(TornadoVMBackendType.OPENCL, "Device views are not implemented for the OpenCL backend");
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "Device views are not implemented for the WebGPU backend");
         switch (backend()) {
             case CUDA -> {
                 if (!CudaMemory.isAvailable()) {

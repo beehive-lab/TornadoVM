@@ -125,6 +125,7 @@ public class TestGlobalAtomics extends TornadoTestBase {
         // OpenCL needs an optional extension for it (cl_khr_int64_extended_atomics), and MSL's returns no value
         assertNotBackend(TornadoVMBackendType.OPENCL, "no 64-bit atomicMin");
         assertNotBackend(TornadoVMBackendType.METAL, "no 64-bit atomicMin");
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The WebGPU backend has no 64-bit atomic minimum");
 
         IntArray distances = scrambled();
         LongArray buckets = new LongArray(NUM_BUCKETS);
