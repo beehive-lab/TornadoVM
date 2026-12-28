@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.images;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.utils.ByteOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -62,7 +63,7 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y * elementSize;
+        numElements = ElementCount.of(X, Y, elementSize);
     }
 
     /**
@@ -74,7 +75,7 @@ public final class ImageByte4 implements TornadoImagesInterface<ByteBuffer> {
      *     number of columns
      */
     public ImageByte4(int width, int height) {
-        this(width, height, new ByteArray(width * height * elementSize));
+        this(width, height, new ByteArray(ElementCount.of(width, height, elementSize)));
     }
 
     public ImageByte4(byte[][] matrix) {

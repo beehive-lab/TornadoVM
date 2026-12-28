@@ -152,7 +152,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     public int submitWithEvents(long executionPlanId, OCLKernelStackFrame frame, XPUBuffer atomicSpace, TaskDataContext meta, int[] events, long batchThreads) {
         guarantee(kernel != null, "kernel is null");
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         frameWritten[0] = frame.enqueueWrite(executionPlanId, events);
         recordFrameWrite(executionPlanId, frameWritten[0], meta, frame);
 
@@ -175,7 +175,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             throw new TornadoRuntimeException("[ERROR] Generated Kernel is NULL. \nPlease report this issue to https://github.com/beehive-lab/TornadoVM");
         }
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         recordFrameWrite(executionPlanId, frame.enqueueWrite(executionPlanId), meta, frame);
 
         if (meta == null) {
@@ -205,7 +205,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 
-    private void setKernelArgs(OCLKernelStackFrame frame, TaskDataContext meta) {
+    private void setKernelArgs(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta) {
         int index = 0;
         setAddressArg(index++, frame.toBuffer());
 
@@ -233,7 +233,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             kernel.setArgUnused(index++);
         }
 
-        setAddressArg(index++, frame.toAtomicAddress());
+        setAddressArg(index++, frame.toAtomicAddress(executionPlanId));
 
         // The KernelContext exists only on the Java side: OpenCL C kernels read work-item ids directly.
         for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {

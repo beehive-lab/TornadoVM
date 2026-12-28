@@ -107,6 +107,12 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
     }
 
+    /** Pooled across execution plans: the borrowing plan's stream is bound to every cached plan at every call; plans are never freed before the context. */
+    @Override
+    public boolean poolable() {
+        return true;
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CuFftNativeLib.load();
@@ -124,6 +130,26 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
     }
 
     @Override
+    public void bindStream(LibraryContext context, TornadoXPUDevice device, long executionPlanId) {
+        bind((CuFftContext) context, ((TornadoNativeStreamSupport) device).getNativeStream(executionPlanId));
+    }
+
+    @Override
+    public void unbindStream(LibraryContext context) {
+        bind((CuFftContext) context, 0L);
+    }
+
+    /** Binds every cached plan to {@code stream} if the context is bound to another. */
+    private static void bind(CuFftContext context, long stream) {
+        if (stream != context.stream) {
+            for (Long cached : context.planCache.values()) {
+                CuFftNativeLib.checkResult(CuFftNativeLib.cufftSetStream(cached, stream), "cufftSetStream");
+            }
+            context.stream = stream;
+        }
+    }
+
+    @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
         var call = FUNCTIONS.get(functionName);
         if (call == null) {
@@ -133,13 +159,7 @@ public final class CuFftLibraryProvider implements TornadoLibraryProvider {
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels that produce its inputs.
-        long stream = ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId());
-        if (stream != context.stream) {
-            for (var cached : context.planCache.values()) {
-                CuFftNativeLib.checkResult(CuFftNativeLib.cufftSetStream(cached, stream), "cufftSetStream");
-            }
-            context.stream = stream;
-        }
+        bind(context, ((TornadoNativeStreamSupport) invocation.getDevice()).getNativeStream(invocation.getExecutionPlanId()));
         long plan = getOrCreatePlan(context, call.kind(), (int) invocation.getArg(2), (int) invocation.getArg(3));
         long dIn = invocation.getDevicePointer(0);
         long dOut = invocation.getDevicePointer(1);

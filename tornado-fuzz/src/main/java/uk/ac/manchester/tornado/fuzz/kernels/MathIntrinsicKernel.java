@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.fuzz.kernels;
 
+import java.util.Locale;
+
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
@@ -179,7 +181,7 @@ public final class MathIntrinsicKernel implements KernelTemplate {
 
         String kernelSource = "public static void fuzzedKernel(KernelContext context, FloatArray a, FloatArray out) {\n" //
                 + "    int i = context.globalIdx;\n" //
-                + "    out.set(i, TornadoMath." + fn.name().toLowerCase() + "(a.get(i)));\n" //
+                + "    out.set(i, TornadoMath." + fn.name().toLowerCase(Locale.ROOT) + "(a.get(i)));\n" //
                 + "}";
         ReproSpec repro = new ReproSpec(kernelSource, ElemType.FLOAT, size, cfg.localSize) //
                 .addInput("a", ElemType.FLOAT, a).setOutput("out", ElemType.FLOAT, out, expected);
@@ -218,7 +220,7 @@ public final class MathIntrinsicKernel implements KernelTemplate {
 
         String kernelSource = "public static void fuzzedKernel(KernelContext context, FloatArray a, FloatArray b, FloatArray out) {\n" //
                 + "    int i = context.globalIdx;\n" //
-                + "    out.set(i, TornadoMath." + fn.name().toLowerCase() + "(a.get(i), b.get(i)));\n" //
+                + "    out.set(i, TornadoMath." + fn.name().toLowerCase(Locale.ROOT) + "(a.get(i), b.get(i)));\n" //
                 + "}";
         ReproSpec repro = new ReproSpec(kernelSource, ElemType.FLOAT, size, cfg.localSize) //
                 .addInput("a", ElemType.FLOAT, a).addInput("b", ElemType.FLOAT, b) //

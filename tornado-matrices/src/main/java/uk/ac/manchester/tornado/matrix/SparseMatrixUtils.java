@@ -17,13 +17,6 @@
  */
 package uk.ac.manchester.tornado.matrix;
 
-import static java.lang.Float.parseFloat;
-import static java.lang.Integer.parseInt;
-import static java.lang.String.format;
-import static java.lang.System.err;
-import static java.lang.System.out;
-import static java.util.Collections.sort;
-
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.FileReader;
@@ -31,330 +24,171 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
+/**
+ * Reads sparse matrices in the Matrix Market coordinate format, general or symmetric. The elements of a
+ * matrix of type {@code pattern}, which has no values, get random values, the same ones in every run.
+ */
 public class SparseMatrixUtils {
 
-    private static final boolean VERBOSE = false;
+    private record Element(int row, int column, double value) {
+    }
 
+    private record Coordinates(int rows, List<Element> elements) {
+    }
+
+    /** The matrix in the file, an empty one if the file cannot be read, or null if it is not a sparse matrix. */
     public static CSRMatrix<DoubleArray> loadMatrixD(final String path) {
-        boolean pattern = false;
-        boolean symmetric = false;
-
-        final CSRMatrix<DoubleArray> mat = new CSRMatrix<>();
-
-        Random rand = null;
-        try (BufferedReader br = new BufferedReader(new FileReader(path))) {
-
-            String line = br.readLine();
-
-            String[] opts = line.split(" ");
-            // id object format field symmetry
-
-            if (!opts[1].equalsIgnoreCase("matrix")) {
-                System.out.printf("Matrix file doesnot contain matrix\n");
-                br.close();
+        final CSRMatrix<DoubleArray> matrix = new CSRMatrix<>();
+        try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+            Coordinates coordinates = read(reader);
+            if (coordinates == null) {
                 return null;
             }
-
-            if (!opts[2].equalsIgnoreCase("coordinate")) {
-                System.out.printf("Matrix representation is dense\n");
-                br.close();
-                return null;
+            setStructure(matrix, coordinates);
+            matrix.vals = new DoubleArray(matrix.n);
+            for (int i = 0; i < matrix.n; i++) {
+                matrix.vals.set(i, coordinates.elements.get(i).value);
             }
-
-            if (opts[3].equalsIgnoreCase("pattern")) {
-                pattern = true;
-                rand = new Random();
-                // System.out.printf("Matrix pattern unimplemented\n");
-                // return;
-            }
-
-            if (opts[4].equalsIgnoreCase("symmetric")) {
-                symmetric = true;
-            }
-
-            while ((line = br.readLine()) != null) {
-                if (!line.startsWith("%")) {
-                    break;
-                }
-            }
-
-            opts = line.split(" ");
-
-            final int nRows = Integer.parseInt(opts[0]);
-            final int nCols = Integer.parseInt(opts[1]);
-            int nElements = Integer.parseInt(opts[2]);
-
-            class Coordinate implements Comparable<Coordinate> {
-
-                int x;
-                int y;
-                float val;
-
-                Coordinate(final int a, final int b, final float c) {
-                    x = a;
-                    y = b;
-                    val = c;
-                }
-
-                Coordinate(final String[] opts) {
-                    x = parseInt(opts[0]) - 1;
-                    y = parseInt(opts[1]) - 1;
-                    val = parseFloat(opts[2]);
-                }
-
-                @Override
-                public int compareTo(final Coordinate c) {
-                    int val = 0;
-                    if (x != c.x) {
-                        val = x - c.x;
-                    } else {
-                        val = y - c.y;
-                    }
-
-                    return val;
-                }
-
-                @Override
-                public String toString() {
-                    return String.format("[ %d, %d, %10.2f ]", x, y, val);
-                }
-            }
-
-            if (VERBOSE) {
-                System.out.printf("Matrix: rows=%d, cols=%d, elements=%d\n", nRows, nCols, nElements);
-            }
-
-            List<Coordinate> coords;
-            if (symmetric) {
-                coords = new ArrayList<>(2 * nElements);
-            } else {
-                coords = new ArrayList<>(nElements);
-            }
-
-            int index = 0;
-            while ((line = br.readLine()) != null) {
-                opts = line.split(" ");
-                if (pattern) {
-                    final Coordinate c = new Coordinate(parseInt(opts[0]) - 1, parseInt(opts[1]) - 1, rand.nextFloat() * 256.0f);
-                    coords.add(c);
-                } else {
-                    coords.add(new Coordinate(opts));
-                }
-
-                index++;
-
-                if (symmetric) {
-                    final Coordinate last = coords.get(index - 1);
-                    if (last.x != last.y) {
-                        coords.add(new Coordinate(last.y, last.x, last.val));
-                        index++;
-                    }
-                }
-            }
-
-            sort(coords);
-            nElements = index;
-            mat.n = nElements;
-            mat.size = nRows;
-            mat.vals = new DoubleArray(nElements);
-            mat.cols = new IntArray(nElements);
-            mat.rows = new IntArray(nRows + 1);
-            mat.rows.set(0, 0);
-            mat.rows.set(nRows, nElements);
-            int r = 0;
-            for (int i = 0; i < nElements; i++) {
-
-                final Coordinate c = coords.get(i);
-
-                while (c.x != r) {
-                    mat.rows.set(++r, i);
-                }
-                mat.vals.set(i, c.val);
-                mat.cols.set(i, c.y);
-            }
-            coords.clear();
         } catch (final FileNotFoundException e) {
             System.out.printf("Unable to open matrix %s\n", path);
         } catch (final IOException e) {
             e.printStackTrace();
         }
-
-        return mat;
-
+        return matrix;
     }
 
+    /** The matrix in the stream, or null if it cannot be read or is not a sparse matrix. Closes the stream. */
     public static CSRMatrix<FloatArray> loadMatrixF(InputStream inStream) {
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(inStream))) {
-            return loadMatrixF(br);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(inStream))) {
+            return loadMatrixF(reader);
         } catch (IOException e) {
-            err.printf("unable to read matrix from input steam: %s\n", e.getMessage());
+            System.err.printf("unable to read matrix from input stream: %s\n", e.getMessage());
             e.printStackTrace();
         }
         return null;
     }
 
+    /** The matrix in the file, or null if it cannot be read or is not a sparse matrix. */
     public static CSRMatrix<FloatArray> loadMatrixF(final String path) {
-        try (BufferedReader br = new BufferedReader(new FileReader(path))) {
-            return loadMatrixF(br);
+        try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+            return loadMatrixF(reader);
         } catch (IOException e) {
-            err.printf("unable to read matrix from file: %s (%s)\n", path, e.getMessage());
+            System.err.printf("unable to read matrix from file: %s (%s)\n", path, e.getMessage());
             e.printStackTrace();
         }
         return null;
     }
 
-    private static CSRMatrix<FloatArray> loadMatrixF(BufferedReader br) throws IOException {
-        boolean pattern = false;
-        boolean symmetric = false;
-
-        final CSRMatrix<FloatArray> mat = new CSRMatrix<>();
-
-        Random rand = null;
-
-        String line = br.readLine();
-
-        String[] opts = line.split(" ");
-        // id object format field symmetry
-
-        if (!opts[1].equalsIgnoreCase("matrix")) {
-            out.printf("Matrix file doesnot contain matrix\n");
-            br.close();
+    private static CSRMatrix<FloatArray> loadMatrixF(BufferedReader reader) throws IOException {
+        Coordinates coordinates = read(reader);
+        if (coordinates == null) {
             return null;
         }
+        final CSRMatrix<FloatArray> matrix = new CSRMatrix<>();
+        setStructure(matrix, coordinates);
+        matrix.vals = new FloatArray(matrix.n);
+        for (int i = 0; i < matrix.n; i++) {
+            matrix.vals.set(i, (float) coordinates.elements.get(i).value);
+        }
+        return matrix;
+    }
 
-        if (!opts[2].equalsIgnoreCase("coordinate")) {
-            out.printf("Matrix representation is dense\n");
-            br.close();
+    private static void setStructure(CSRMatrix<?> matrix, Coordinates coordinates) {
+        matrix.n = coordinates.elements.size();
+        matrix.size = coordinates.rows;
+        matrix.cols = new IntArray(matrix.n);
+        matrix.rows = new IntArray(matrix.size + 1);
+        int element = 0;
+        for (int row = 0; row < matrix.size; row++) {
+            matrix.rows.set(row, element);
+            while (element < matrix.n && coordinates.elements.get(element).row == row) {
+                matrix.cols.set(element, coordinates.elements.get(element).column);
+                element++;
+            }
+        }
+        matrix.rows.set(matrix.size, element);
+    }
+
+    /** The elements in the order of their rows, then columns, or null if this is not a sparse matrix. */
+    private static Coordinates read(BufferedReader reader) throws IOException {
+        // %%MatrixMarket object format field symmetry
+        String[] header = fields(reader.readLine());
+        if (header.length < 5) {
+            throw malformed("the header is missing");
+        }
+        if (!header[1].equalsIgnoreCase("matrix")) {
+            System.out.println("Matrix file does not contain a matrix");
             return null;
         }
-
-        if (opts[3].equalsIgnoreCase("pattern")) {
-            pattern = true;
-            rand = new Random();
-            rand.setSeed(7);
+        if (!header[2].equalsIgnoreCase("coordinate")) {
+            System.out.println("Matrix representation is dense");
+            return null;
         }
-
-        if (opts[4].equalsIgnoreCase("symmetric")) {
-            symmetric = true;
+        if (header[3].equalsIgnoreCase("complex")) {
+            throw malformed("complex matrices are not supported");
         }
-
-        while ((line = br.readLine()) != null) {
-            if (!line.startsWith("%")) {
-                break;
-            }
+        boolean symmetric = header[4].equalsIgnoreCase("symmetric");
+        if (!symmetric && !header[4].equalsIgnoreCase("general")) {
+            throw malformed(header[4] + " matrices are not supported");
         }
+        Random random = header[3].equalsIgnoreCase("pattern") ? new Random(7) : null;
 
-        opts = line.split(" ");
-
-        final int nRows = parseInt(opts[0]);
-        final int nCols = parseInt(opts[1]);
-        int nElements = parseInt(opts[2]);
-
-        class Coordinate implements Comparable<Coordinate> {
-
-            int x;
-            int y;
-            float val;
-
-            Coordinate(final int a, final int b, final float c) {
-                x = a;
-                y = b;
-                val = c;
-            }
-
-            Coordinate(final String[] opts) {
-                x = parseInt(opts[0]) - 1;
-                y = parseInt(opts[1]) - 1;
-                val = parseFloat(opts[2]);
-            }
-
-            @Override
-            public int compareTo(final Coordinate c) {
-                int val;
-                if (x != c.x) {
-                    val = x - c.x;
-                } else {
-                    val = y - c.y;
+        String[] sizes = nextFields(reader);
+        if (sizes == null || sizes.length < 3) {
+            throw malformed("the line with the sizes is missing");
+        }
+        try {
+            int rows = Integer.parseInt(sizes[0]);
+            int columns = Integer.parseInt(sizes[1]);
+            int stored = Integer.parseInt(sizes[2]);
+            var elements = new ArrayList<Element>(stored);
+            for (int i = 0; i < stored; i++) {
+                String[] element = nextFields(reader);
+                if (element == null || element.length < (random == null ? 3 : 2)) {
+                    throw malformed("element " + (i + 1) + " of " + stored + " is missing or incomplete");
                 }
-
-                return val;
-            }
-
-            @Override
-            public String toString() {
-                return format("[ %d, %d, %10.2f ]", x, y, val);
-            }
-        }
-
-        if (VERBOSE) {
-            out.printf("Matrix: rows=%d, cols=%d, elements=%d\n", nRows, nCols, nElements);
-        }
-
-        List<Coordinate> coords;
-        if (symmetric) {
-            coords = new ArrayList<>(2 * nElements);
-        } else {
-            coords = new ArrayList<>(nElements);
-        }
-
-        int index = 0;
-        while ((line = br.readLine()) != null) {
-            opts = line.split(" ");
-            if (pattern) {
-                final Coordinate c = new Coordinate(parseInt(opts[0]) - 1, parseInt(opts[1]) - 1, rand.nextFloat() * 256.0f);
-                coords.add(c);
-            } else {
-                coords.add(new Coordinate(opts));
-            }
-
-            index++;
-
-            if (symmetric) {
-                final Coordinate last = coords.get(index - 1);
-                if (last.x != last.y) {
-                    coords.add(new Coordinate(last.y, last.x, last.val));
-                    index++;
+                int row = Integer.parseInt(element[0]) - 1;
+                int column = Integer.parseInt(element[1]) - 1;
+                if (row < 0 || row >= rows || column < 0 || column >= columns) {
+                    throw malformed("element " + (i + 1) + " is outside the matrix");
+                }
+                double value = random == null ? Double.parseDouble(element[2]) : random.nextFloat() * 256.0f;
+                elements.add(new Element(row, column, value));
+                if (symmetric && row != column) {
+                    elements.add(new Element(column, row, value));
                 }
             }
+            elements.sort(Comparator.comparingInt(Element::row).thenComparingInt(Element::column));
+            return new Coordinates(rows, elements);
+        } catch (NumberFormatException e) {
+            throw malformed(e.getMessage());
         }
+    }
 
-        br.close();
-
-        sort(coords);
-
-        nElements = index;
-
-        mat.n = nElements;
-        mat.size = nRows;
-        mat.vals = new FloatArray(nElements);
-        mat.cols = new IntArray(nElements);
-        mat.rows = new IntArray(nRows + 1);
-
-        mat.rows.set(0, 0);
-        mat.rows.set(nRows, nElements);
-
-        int r = 0;
-
-        for (int i = 0; i < nElements; i++) {
-
-            final Coordinate c = coords.get(i);
-
-            while (c.x != r) {
-                mat.rows.set(++r, i);
-            }
-            mat.vals.set(i, c.val);
-            mat.cols.set(i, c.y);
+    /** The fields of the next line that is neither empty nor a comment, or null at the end. */
+    private static String[] nextFields(BufferedReader reader) throws IOException {
+        String line = reader.readLine();
+        while (line != null && (line.isBlank() || line.startsWith("%"))) {
+            line = reader.readLine();
         }
+        return line == null ? null : fields(line);
+    }
 
-        coords.clear();
-        return mat;
+    private static String[] fields(String line) {
+        return line == null ? new String[0] : line.trim().split("\\s+");
+    }
+
+    private static TornadoRuntimeException malformed(String reason) {
+        return new TornadoRuntimeException("[ERROR] Cannot read the Matrix Market file: " + reason);
     }
 
     public static class CSRMatrix<T> {

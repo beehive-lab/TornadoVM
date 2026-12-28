@@ -87,6 +87,14 @@ public class CUDAKernelStackFrame extends CUDAByteBuffer implements KernelStackF
         this.isValid = true;
     }
 
+    /**
+     * The region that holds the atomic integers of an execution plan. Plans made from the same task-graph share the
+     * frame, so it is asked for with each launch.
+     */
+    public long toAtomicAddress(long executionPlanId) {
+        return deviceContext.getMemoryManager().toAtomicAddress(executionPlanId);
+    }
+
     @Override
     public void addCallArgument(Object value, boolean isReferenceType) {
         callArguments.add(new CallArgument(value, isReferenceType));

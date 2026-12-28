@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
@@ -96,6 +97,30 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
             }
             assertEquals(value, output.get(i), "element " + i);
         }
+    }
+
+    /** Threads that ask for device information at the same time must not see parts of each other's answers. */
+    @Test
+    public void testDeviceInformationFromManyThreads() throws InterruptedException {
+        TornadoDevice device = TornadoExecutionPlan.getDevice(0, 0);
+        String expected = device.getDescription();
+        AtomicReference<String> wrong = new AtomicReference<>();
+        Thread[] threads = new Thread[8];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread(() -> {
+                for (int k = 0; k < 20_000 && wrong.get() == null; k++) {
+                    String description = device.getDescription();
+                    if (!expected.equals(description)) {
+                        wrong.set(description);
+                    }
+                }
+            });
+            threads[i].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        assertEquals(expected, wrong.get() == null ? expected : wrong.get());
     }
 
     /**

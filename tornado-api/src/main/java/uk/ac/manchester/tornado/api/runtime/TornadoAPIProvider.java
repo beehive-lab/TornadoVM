@@ -33,6 +33,9 @@ import uk.ac.manchester.tornado.api.options.RuntimeFlags;
  */
 public class TornadoAPIProvider {
 
+    /** What to do when the class of the runtime is not found. */
+    private static final String MISSING_RUNTIME = ". Is tornado-runtime on the class path? A program with a module-info.java needs \"requires tornado.runtime;\"";
+
     public static TornadoTaskGraphInterface loadScheduleRuntime(String name) {
         TornadoTaskGraphInterface taskGraphImpl;
         try {
@@ -41,7 +44,7 @@ public class TornadoAPIProvider {
             Constructor<?> constructor = klass.getConstructor(String.class);
             taskGraphImpl = (TornadoTaskGraphInterface) constructor.newInstance(name);
         } catch (ClassNotFoundException | InstantiationException | IllegalAccessException | NoSuchMethodException | SecurityException | IllegalArgumentException | InvocationTargetException e) {
-            throw new TornadoAPIException("[ERROR] Tornado API Implementation class not found", e);
+            throw new TornadoAPIException("[ERROR] Tornado API Implementation class not found" + MISSING_RUNTIME, e);
         }
         return taskGraphImpl;
     }
@@ -54,7 +57,7 @@ public class TornadoAPIProvider {
             var method = klass.getDeclaredMethod("getTornadoRuntime");
             runtime = (TornadoRuntime) method.invoke(null);
         } catch (ClassNotFoundException | IllegalAccessException | NoSuchMethodException | SecurityException | IllegalArgumentException | InvocationTargetException e) {
-            throw new TornadoAPIException("[ERROR] Tornado Runtime Implementation class not found", e);
+            throw new TornadoAPIException("[ERROR] Tornado Runtime Implementation class not found" + MISSING_RUNTIME, e);
         }
         return runtime;
     }
@@ -67,7 +70,7 @@ public class TornadoAPIProvider {
             Constructor<?> constructor = klass.getConstructor();
             tornado = (TornadoSetting) constructor.newInstance();
         } catch (ClassNotFoundException | IllegalAccessException | NoSuchMethodException | SecurityException | IllegalArgumentException | InvocationTargetException | InstantiationException e) {
-            throw new TornadoAPIException("[ERROR] Tornado Implementation class not found", e);
+            throw new TornadoAPIException("[ERROR] Tornado Implementation class not found" + MISSING_RUNTIME, e);
         }
         return tornado;
     }

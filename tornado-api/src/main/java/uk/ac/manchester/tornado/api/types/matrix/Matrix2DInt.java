@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.utils.StorageFormats.toRowMajor
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorInt;
 import uk.ac.manchester.tornado.api.types.utils.IntOps;
@@ -52,7 +53,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     public Matrix2DInt(int rows, int columns, IntArray array) {
         super(rows, columns);
         storage = array;
-        numElements = columns * rows;
+        numElements = ElementCount.of(columns, rows);
     }
 
     /**
@@ -64,7 +65,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
      *     number of columns
      */
     public Matrix2DInt(int rows, int columns) {
-        this(rows, columns, new IntArray(rows * columns));
+        this(rows, columns, new IntArray(ElementCount.of(rows, columns)));
     }
 
     public Matrix2DInt(int[][] matrix) {
