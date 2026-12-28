@@ -17,10 +17,15 @@
  */
 package uk.ac.manchester.tornado.tc.opt;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import uk.ac.manchester.tornado.tc.ir.Block;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
@@ -46,16 +51,21 @@ import uk.ac.manchester.tornado.tc.ir.Value;
  * {@code frag[i]} in the kernel itself.</p>
  *
  * <p>Error codes: {@code TC-E3301} callee not in the module, {@code TC-E1009} recursion,
- * {@code TC-E1010} a fragment passed to a helper and read at a non-constant index or written.</p>
+ * {@code TC-E1020} more calls than {@link #MAX_INLINES}, {@code TC-E1010} a fragment passed to a helper and read at a non-constant index or written.</p>
  */
 public final class Inliner {
 
-    private static final int MAX_INLINES = 1024;
+    /** Calls inlined into one kernel. Helpers that call helpers multiply: this bounds the kernel's size. */
+    static final int MAX_INLINES = 4096;
 
     private Inliner() {
     }
 
     public static List<Diagnostic> run(IrModule module, Function kernel) {
+        var recursive = recursion(module, kernel);
+        if (recursive.isPresent()) {
+            return List.of(recursive.get());
+        }
         int inlined = 0;
         while (true) {
             Inst call = null;
@@ -79,13 +89,48 @@ public final class Inliner {
                 return List.of(new Diagnostic("TC-E3301", "callee @" + name + " is not available to inline", "", call.loc()));
             }
             if (++inlined > MAX_INLINES) {
-                return List.of(new Diagnostic("TC-E1009", "recursion: inlining @" + name + " does not terminate (kernels cannot recurse)", "", call.loc()));
+                return List.of(new Diagnostic("TC-E1020", "the kernel makes more than " + MAX_INLINES + " calls once its helpers are inlined; the next one is @" + name, "", call.loc()));
             }
             var problems = inline(kernel, call, callee.get());
             if (!problems.isEmpty()) {
                 return problems;
             }
         }
+    }
+
+    /** The first call, from the kernel on, to a function that is still being called. */
+    private static Optional<Diagnostic> recursion(IrModule module, Function kernel) {
+        record Frame(Function function, Iterator<Inst> calls) {
+        }
+        var active = new HashSet<String>();
+        var done = new HashSet<String>();
+        var stack = new ArrayDeque<Frame>();
+        stack.push(new Frame(kernel, calls(kernel)));
+        active.add(kernel.name());
+        while (!stack.isEmpty()) {
+            var frame = stack.peek();
+            if (!frame.calls().hasNext()) {
+                stack.pop();
+                active.remove(frame.function().name());
+                done.add(frame.function().name());
+                continue;
+            }
+            var call = frame.calls().next();
+            var name = ((Opcode.Call) call.opcode()).callee();
+            if (active.contains(name)) {
+                return Optional.of(new Diagnostic("TC-E1009", "recursion: @" + name + " calls itself, directly or through its helpers (kernels cannot recurse)", "", call.loc()));
+            }
+            var callee = module.find(name);
+            if (callee.isPresent() && !done.contains(name)) {
+                active.add(name);
+                stack.push(new Frame(callee.get(), calls(callee.get())));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Iterator<Inst> calls(Function function) {
+        return function.blocks().stream().flatMap(b -> b.insts().stream()).filter(i -> i.opcode() instanceof Opcode.Call).iterator();
     }
 
     private static List<Diagnostic> inline(Function caller, Inst call, Function callee) {
@@ -108,7 +153,9 @@ public final class Inliner {
             values.put(callee.params().get(i), call.operand(i));
         }
         // Pass 1: blocks, block arguments and instruction shells (operands may refer forward).
-        Map<Inst, Inst> clones = new IdentityHashMap<>();
+        // Insertion order, not identity-hash order: pass 2 fills the users lists that later passes walk,
+        // so the order here decides the generated code, which must be the same in every run.
+        Map<Inst, Inst> clones = new LinkedHashMap<>();
         for (var original : callee.blocks()) {
             var copy = caller.newBlock(prefix + original.label());
             blocks.put(original, copy);
