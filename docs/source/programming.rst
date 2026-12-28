@@ -221,6 +221,10 @@ fallback, which would run without complaint and produce a wrong result.
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``atomicCAS``, ``atomicExchange``, ``atomicMin``, ``atomicMax`` | local only | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicGetAndAdd`` (IntArray), ``atomicMin`` (IntArray)        | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicMin`` (LongArray)                                       | yes        | no     | no    |
++-----------------------------------------------------------------+------------+--------+-------+
 | ``simdSum``, ``simdShuffleDown``, ``simdBroadcastFirst``        | yes        | no     | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``simdShuffle`` (int, float)                                    | yes        | no     | yes   |
@@ -336,6 +340,7 @@ TF32-rounded operands in single precision, without matrix cores.
   into a ``float[]`` local array (one or four floats per copy) and from a
   ``ShortArray`` (for example bf16 bits) into an ``int[]`` one (two or eight
   values per copy), to stage FP32 and BF16 tiles with ``cp.async``.
+  ``asyncCopyToLocal16`` also copies four values of an ``IntArray``.
 - ``loadLocalFloat4(tile, index)`` reads four consecutive floats of a local
   array with one 16-byte load; ``index`` must be a multiple of four.
 - ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
@@ -1169,6 +1174,9 @@ In these cases, developers can enable batch processing by simply calling ``withB
 
 
 The batch method-call receives a Java string representing the batch to be allocated, copied-in and copied-out to/from the heap of the target device.
+
+The device only holds one batch at a time, so all outputs are copied to the host after each batch.
+This includes the outputs declared with ``DataTransferMode.UNDER_DEMAND``: their data is on the host when ``execute`` returns.
 
 Examples of allowed sizes are:
 

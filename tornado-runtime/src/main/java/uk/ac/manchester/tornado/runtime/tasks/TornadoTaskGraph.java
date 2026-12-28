@@ -32,7 +32,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Map;
@@ -113,7 +113,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private MetaReduceCodeAnalysis analysisTaskGraph;
     private final TornadoExecutionContext executionContext;
     private final RecordedTasks code;
-    private long batchSizeBytes = -1;
     /**
      * One TornadoVM instance per TornadoExecutionPlan.
      */
@@ -167,11 +166,11 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         code = new RecordedTasks();
         transfers = new DeclaredTransfers();
         taskPackages = new ArrayList<>();
-        argumentsLookUp = new HashSet<>();
+        argumentsLookUp = Collections.newSetFromMap(new IdentityHashMap<>());
         externalProducers = new ArrayList<>();
         unifiedMemory = new UnifiedMemoryInputs(executionContext, transfers);
         buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
-        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, unifiedMemory, buffers, profiler);
+        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, buffers, profiler);
     }
 
     /** The immutable form of {@code recorded}: what {@link TaskGraph#snapshot()} returns. */
@@ -185,7 +184,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         externalProducers = List.copyOf(recorded.externalProducers);
         unifiedMemory = recorded.unifiedMemory.copyFor(executionContext, transfers);
         buffers = new TaskGraphBuffers(executionContext, transfers, argumentsLookUp, unifiedMemory);
-        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, unifiedMemory, buffers, profiler);
+        hostCopies = new HostCopies(executionContext, transfers, argumentsLookUp, buffers, profiler);
         buffers.shareSameAs(recorded.buffers);
         lastExecutedTaskGraph = recorded.lastExecutedTaskGraph;
         reduceTaskGraph = recorded.reduceTaskGraph;
@@ -193,22 +192,6 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         gridScheduler = recorded.gridScheduler;
         profiler.continueWith(recorded.profiler);
         executionContext.withProfiler(profiler.current());
-    }
-
-    static void performStreamInObject(TaskGraph task, Object inputObject, final int dataTransferMode) {
-        task.transferToDevice(dataTransferMode, inputObject);
-    }
-
-    static void performStreamInObject(TaskGraph task, List<Object> inputObjects, final int dataTransferMode) {
-        task.transferToDevice(dataTransferMode, inputObjects.toArray());
-    }
-
-    static void performStreamOutThreads(final int mode, TaskGraph task, Object outputObject) {
-        task.transferToHost(mode, outputObject);
-    }
-
-    static void performStreamOutThreads(final int mode, TaskGraph task, List<Object> outputArrays) {
-        task.transferToHost(mode, outputArrays.toArray());
     }
 
     @Override
@@ -380,7 +363,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void updateObjectAccess() {
         // iterate over stream-in and stream-out objects and, if the mode is UNDER_DEMAND, update their Access to READ-WRITE
-        HashMap<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
+        Map<Object, Access> objectAccesses = executionContext.getObjectsAccesses();
 
         for (Object object : transfers.underDemand()) {
             objectAccesses.replace(object, Access.READ_WRITE);
@@ -698,6 +681,10 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
      */
     private TornadoVM compileGraphAndBuildVM(boolean setNewDevice) {
         checkTaskKeys();
+        if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
+            streamOutUnderDemandOutputs();
+        }
+
         final TornadoGraph tornadoGraph = TornadoGraphBuilder.buildGraph(executionContext, code.toRead());
         unifiedMemory.validate(planTaskGraphs == null ? List.of(unifiedMemory) : planTaskGraphs.stream().map(graph -> ((TornadoTaskGraph) graph).unifiedMemory).toList());
         DeviceViews.validate(executionContext);
@@ -717,6 +704,18 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         return tornadoVM;
+    }
+
+    /**
+     * All batches share one device buffer, so an output has to reach the host before the next batch
+     * overwrites it: in batches, the outputs under demand are copied out like any other output.
+     */
+    private void streamOutUnderDemandOutputs() {
+        for (StreamingObject outputObject : transfers.outputs()) {
+            if (outputObject.mode() == DataTransferMode.UNDER_DEMAND) {
+                executionContext.getLocalStateObject(outputObject.object(), transfers.accessOf(outputObject.object())).setStreamOut(true);
+            }
+        }
     }
 
     @Override
@@ -1094,14 +1093,14 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     @Override
     public void syncRuntimeTransferToHost(Object... objects) {
         if (vm != null) {
-            hostCopies.copy(executionPlanId, batchSizeBytes, objects);
+            hostCopies.copy(executionPlanId, vm.isBatched(), objects);
         }
     }
 
     @Override
     public void syncRuntimeTransferToHost(Object object, long offset, long partialCopySize) {
         if (vm != null) {
-            hostCopies.copyPart(executionPlanId, object, offset, partialCopySize);
+            hostCopies.copyPart(executionPlanId, vm.isBatched(), object, offset, partialCopySize);
         }
     }
 
@@ -1452,8 +1451,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         if (hasDeviceViews()) {
             throw new TornadoRuntimeException(DeviceViews.REFUSE_BATCH);
         }
-        this.batchSizeBytes = parseSizeToBytes(batchSize);
-        executionContext.setBatchSize(this.batchSizeBytes);
+        executionContext.setBatchSize(parseSizeToBytes(batchSize));
     }
 
     @Override

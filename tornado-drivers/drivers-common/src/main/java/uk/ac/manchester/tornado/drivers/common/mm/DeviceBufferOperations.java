@@ -24,11 +24,11 @@ import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
 
 /**
  * What a device context offers to the buffers that mirror Java arrays: a source of device memory, and copies between it
- * and each type of primitive array. {@link ArrayWrapper} and its subclasses depend only on this interface, so that the
- * backends share them.
+ * and each type of primitive array. {@link ArrayWrapper}, {@link VectorWrapper} and {@link AtomicsBuffer} depend only on
+ * this interface, so that the backends share them.
  *
  * <p>{@code offset} is a position in the device buffer, {@code hostOffset} one in the array, and {@code bytes} the
- * amount to copy; all are in bytes. {@code waitEvents} may be {@code null}. The {@code enqueue} methods return an event
+ * amount to copy; all are in bytes. {@code hostPointer} is the address of off-heap host memory. {@code waitEvents} may be {@code null}. The {@code enqueue} methods return an event
  * id without waiting for the copy.
  */
 public interface DeviceBufferOperations {
@@ -56,6 +56,8 @@ public interface DeviceBufferOperations {
 
     int readBuffer(long executionPlanId, long bufferId, long offset, long bytes, double[] array, long hostOffset, int[] waitEvents);
 
+    int readBuffer(long executionPlanId, long bufferId, long offset, long bytes, long hostPointer, long hostOffset, int[] waitEvents);
+
     void writeBuffer(long executionPlanId, long bufferId, long offset, long bytes, byte[] array, long hostOffset, int[] waitEvents);
 
     void writeBuffer(long executionPlanId, long bufferId, long offset, long bytes, short[] array, long hostOffset, int[] waitEvents);
@@ -69,6 +71,8 @@ public interface DeviceBufferOperations {
     void writeBuffer(long executionPlanId, long bufferId, long offset, long bytes, float[] array, long hostOffset, int[] waitEvents);
 
     void writeBuffer(long executionPlanId, long bufferId, long offset, long bytes, double[] array, long hostOffset, int[] waitEvents);
+
+    void writeBuffer(long executionPlanId, long bufferId, long offset, long bytes, long hostPointer, long hostOffset, int[] waitEvents);
 
     int enqueueReadBuffer(long executionPlanId, long bufferId, long offset, long bytes, byte[] array, long hostOffset, int[] waitEvents);
 
@@ -84,6 +88,8 @@ public interface DeviceBufferOperations {
 
     int enqueueReadBuffer(long executionPlanId, long bufferId, long offset, long bytes, double[] array, long hostOffset, int[] waitEvents);
 
+    int enqueueReadBuffer(long executionPlanId, long bufferId, long offset, long bytes, long hostPointer, long hostOffset, int[] waitEvents);
+
     int enqueueWriteBuffer(long executionPlanId, long bufferId, long offset, long bytes, byte[] array, long hostOffset, int[] waitEvents);
 
     int enqueueWriteBuffer(long executionPlanId, long bufferId, long offset, long bytes, short[] array, long hostOffset, int[] waitEvents);
@@ -97,5 +103,7 @@ public interface DeviceBufferOperations {
     int enqueueWriteBuffer(long executionPlanId, long bufferId, long offset, long bytes, float[] array, long hostOffset, int[] waitEvents);
 
     int enqueueWriteBuffer(long executionPlanId, long bufferId, long offset, long bytes, double[] array, long hostOffset, int[] waitEvents);
+
+    int enqueueWriteBuffer(long executionPlanId, long bufferId, long offset, long bytes, long hostPointer, long hostOffset, int[] waitEvents);
 
 }

@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.hip;
 
-import static uk.ac.manchester.tornado.drivers.hip.enums.HIPCommandExecutionStatus.CL_COMPLETE;
-import static uk.ac.manchester.tornado.drivers.hip.enums.HIPCommandExecutionStatus.createHIPCommandExecutionStatus;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPEventInfo.CL_EVENT_COMMAND_EXECUTION_STATUS;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PROFILING_COMMAND_END;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo.CL_PROFILING_COMMAND_QUEUED;
@@ -36,7 +34,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
-import uk.ac.manchester.tornado.drivers.hip.enums.HIPCommandExecutionStatus;
+import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPProfilingInfo;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
@@ -82,9 +80,9 @@ public class HIPEvent implements Event {
             return;
         }
         HIPHandles.Event event = HIPHandles.resolve(eventId, HIPHandles.Event.class);
-        HIPCommandExecutionStatus executionStatus = CL_COMPLETE;
+        CommandExecutionStatus executionStatus = CommandExecutionStatus.COMPLETE;
         if (event != null) {
-            executionStatus = HIPDriverAPI.hipEventQuery(event.event()) == HIPDriverAPI.HIP_SUCCESS ? CL_COMPLETE : HIPCommandExecutionStatus.CL_RUNNING;
+            executionStatus = HIPDriverAPI.hipEventQuery(event.event()) == HIPDriverAPI.HIP_SUCCESS ? CommandExecutionStatus.COMPLETE : CommandExecutionStatus.RUNNING;
         }
         ByteBuffer.wrap(buffer).order(HIPDriver.BYTE_ORDER).putInt(executionStatus.getValue());
     }
@@ -199,9 +197,9 @@ public class HIPEvent implements Event {
         return readEventTime(CL_PROFILING_COMMAND_END);
     }
 
-    private HIPCommandExecutionStatus getCLStatus() {
+    private CommandExecutionStatus getCLStatus() {
         if (status == 0) {
-            return CL_COMPLETE;
+            return CommandExecutionStatus.COMPLETE;
         }
 
         buffer.clear();
@@ -213,22 +211,21 @@ public class HIPEvent implements Event {
             logger.error(e.getMessage());
         }
 
-        return createHIPCommandExecutionStatus(status);
+        return CommandExecutionStatus.of(status);
     }
 
     @Override
     public void waitOn() {
         switch (getCLStatus()) {
-            case CL_COMPLETE:
+            case COMPLETE:
                 break;
-            case CL_SUBMITTED:
+            case SUBMITTED:
                 queue.flush();
-            case CL_QUEUED:
-            case CL_RUNNING:
+            case QUEUED:
+            case RUNNING:
                 waitOnPassive();
                 break;
-            case CL_ERROR:
-            case CL_UNKNOWN:
+            case ERROR:
                 throw new TornadoRuntimeException("The HIP driver reports an error for event " + name);
         }
     }

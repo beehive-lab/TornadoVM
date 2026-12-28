@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.volumes;
 import java.lang.foreign.MemorySegment;
 import java.nio.ShortBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
 import uk.ac.manchester.tornado.api.types.vectors.Short2;
 
@@ -54,7 +55,7 @@ public final class VolumeShort2 implements TornadoVolumesInterface<ShortBuffer> 
         X = width;
         Y = height;
         Z = depth;
-        numElements = X * Y * Z * ELEMENT_SIZE;
+        numElements = ElementCount.of(X, Y, Z, ELEMENT_SIZE);
     }
 
     /**
@@ -66,7 +67,7 @@ public final class VolumeShort2 implements TornadoVolumesInterface<ShortBuffer> 
      *     number of rows
      */
     public VolumeShort2(int width, int height, int depth) {
-        this(width, height, depth, new ShortArray(width * height * depth * ELEMENT_SIZE));
+        this(width, height, depth, new ShortArray(ElementCount.of(width, height, depth, ELEMENT_SIZE)));
     }
 
     public ShortArray getArray() {

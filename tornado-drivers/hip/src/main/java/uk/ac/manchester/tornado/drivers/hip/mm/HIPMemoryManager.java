@@ -29,11 +29,13 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
 import uk.ac.manchester.tornado.drivers.hip.HIPContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPMemFlags;
 
-public class HIPMemoryManager implements TornadoMemoryProvider {
+public class HIPMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
 
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
@@ -69,7 +71,7 @@ public class HIPMemoryManager implements TornadoMemoryProvider {
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
-        return new HIPAtomicsBuffer(array, deviceContext, access);
+        return new AtomicsBuffer(array, deviceContext, this, access);
     }
 
     /**
@@ -92,11 +94,13 @@ public class HIPMemoryManager implements TornadoMemoryProvider {
         return constantMemoryPointer;
     }
 
-    long toAtomicAddress() {
+    @Override
+    public long toAtomicAddress() {
         return atomicsRegionPointer;
     }
 
-    void allocateAtomicRegion() {
+    @Override
+    public void allocateAtomicRegion() {
         if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
             this.atomicsRegionPointer = createBuffer(atomicRegionSize(), HIPMemFlags.CL_MEM_READ_WRITE | HIPMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
         }

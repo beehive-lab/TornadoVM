@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.utils.IntOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -46,7 +47,7 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
     public Matrix3DInt(int rows, int columns, int depth, IntArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -56,7 +57,7 @@ public final class Matrix3DInt extends Matrix3DType implements TornadoMatrixInte
      * @param columns number of columns
      */
     public Matrix3DInt(int rows, int columns, int depth) {
-        this(rows, columns, depth, new IntArray(rows * columns * depth));
+        this(rows, columns, depth, new IntArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DInt(int[][][] matrix) {

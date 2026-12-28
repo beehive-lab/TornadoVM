@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.runtime.tasks;
 
+import java.util.Locale;
+
 import uk.ac.manchester.tornado.api.TornadoProfilerResult;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
@@ -151,7 +153,7 @@ final class TaskGraphProfiler {
                 return;
             }
             String platformName = device.getPlatformName();
-            if (platformName != null && platformName.toLowerCase().contains("apple")) {
+            if (platformName != null && platformName.toLowerCase(Locale.ROOT).contains("apple")) {
                 appleOpenCLProfilerWarningShown = true;
                 System.out.println(WARNING_APPLE_OPENCL_PROFILER_MESSAGE);
             }

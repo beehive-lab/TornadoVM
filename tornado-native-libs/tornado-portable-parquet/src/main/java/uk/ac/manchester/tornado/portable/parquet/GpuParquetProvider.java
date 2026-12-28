@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.portable.parquet;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
@@ -71,6 +72,12 @@ public final class GpuParquetProvider implements TornadoLibraryProvider {
     @Override
     public boolean supports(String functionName) {
         return FUNCTIONS.contains(functionName);
+    }
+
+    /** {@code -Dtornado.parquet.gpu} and {@code -Dtornado.lib.tier}, which {@link #canHandle} reads. */
+    @Override
+    public Object selectionState() {
+        return Arrays.asList(GpuParquetReader.enabled(), HostParquet.forced());
     }
 
     @Override

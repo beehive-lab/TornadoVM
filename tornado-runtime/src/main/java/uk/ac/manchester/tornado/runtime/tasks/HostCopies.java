@@ -23,9 +23,9 @@ import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.Event;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
-import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
@@ -43,21 +43,29 @@ final class HostCopies {
     private final DeclaredTransfers transfers;
     /** The objects the graph declares; a task may use others that its lambda captures. */
     private final Set<Object> declaredObjects;
-    private final UnifiedMemoryInputs unifiedMemory;
     private final TaskGraphBuffers buffers;
     private final TaskGraphProfiler profiler;
 
-    HostCopies(TornadoExecutionContext executionContext, DeclaredTransfers transfers, Set<Object> declaredObjects, UnifiedMemoryInputs unifiedMemory, TaskGraphBuffers buffers,
-            TaskGraphProfiler profiler) {
+    HostCopies(TornadoExecutionContext executionContext, DeclaredTransfers transfers, Set<Object> declaredObjects, TaskGraphBuffers buffers, TaskGraphProfiler profiler) {
         this.executionContext = executionContext;
         this.transfers = transfers;
         this.declaredObjects = declaredObjects;
-        this.unifiedMemory = unifiedMemory;
         this.buffers = buffers;
         this.profiler = profiler;
     }
 
-    void copy(long executionPlanId, long batchSizeBytes, Object... objects) {
+    /**
+     * @param batched
+     *     whether the last execution ran in batches, which already copied the outputs
+     */
+    void copy(long executionPlanId, boolean batched, Object... objects) {
+        if (batched) {
+            for (Object object : objects) {
+                checkCopiedInBatches(object);
+            }
+            return;
+        }
+
         List<Event> events = new ArrayList<>();
         for (Object object : objects) {
             if (DebugFlags.DEBUG.get()) {
@@ -69,7 +77,7 @@ final class HostCopies {
             if (!declaredObjects.contains(object)) {
                 copyCaptured();
             } else {
-                Event eventParameter = copyAndWait(executionPlanId, batchSizeBytes, object);
+                Event eventParameter = copyAndWait(executionPlanId, object);
                 events.add(eventParameter);
             }
         }
@@ -92,7 +100,13 @@ final class HostCopies {
         }
     }
 
-    void copyPart(long executionPlanId, Object object, long offset, long partialCopySize) {
+    /** Copies {@code partialCopySize} bytes; see {@link #copy} for {@code batched}. */
+    void copyPart(long executionPlanId, boolean batched, Object object, long offset, long partialCopySize) {
+        if (batched) {
+            checkCopiedInBatches(object);
+            return;
+        }
+
         Event event = null;
         if (DebugFlags.DEBUG.get()) {
             if (transfers.isCopiedOutUnderDemand(object)) {
@@ -140,23 +154,26 @@ final class HostCopies {
         profiler.report(executionContext);
     }
 
-    private Event copyAndWait(long executionPlanId, long batchSizeBytes, Object object) {
-        Event eventParameter = null;
-        if (batchSizeBytes != TornadoExecutionContext.INIT_VALUE) {
-            BatchConfiguration batchConfiguration = BatchConfiguration.computeChunkSizes(executionContext, batchSizeBytes);
-            long hostOffset = 0;
-            for (int i = 0; i < batchConfiguration.getTotalChunks(); i++) {
-                hostOffset = (batchSizeBytes * i);
-                eventParameter = copyChunk(executionPlanId, object, hostOffset, batchSizeBytes);
+    /**
+     * Checks that the host already has the data of {@code object} after a run in batches. Every output
+     * of the task-graph is copied to the host batch by batch during the execution, because the device
+     * buffer only holds the last batch once it ends. For the same reason, an object that a task writes
+     * and that is not an output cannot be copied afterwards.
+     */
+    private void checkCopiedInBatches(Object object) {
+        for (StreamingObject outputObject : transfers.outputs()) {
+            if (outputObject.object() == object) {
+                return;
             }
-            // Last chunk
-            if (batchConfiguration.getRemainingChunkSize() != 0) {
-                hostOffset += batchSizeBytes;
-                eventParameter = copyChunk(executionPlanId, object, hostOffset, batchConfiguration.getRemainingChunkSize());
-            }
-        } else {
-            eventParameter = copyWhole(executionPlanId, object);
         }
+        if (executionContext.getObjectsAccesses().get(object) != Access.READ_ONLY) {
+            throw new TornadoRuntimeException("[ERROR] The task-graph " + executionContext.getId() + " ran in batches, and the device only holds the last batch of an object that is not one of its outputs. "
+                    + "Declare the object with transferToHost in the task-graph to copy it to the host.");
+        }
+    }
+
+    private Event copyAndWait(long executionPlanId, Object object) {
+        Event eventParameter = copyWhole(executionPlanId, object);
         if (eventParameter != null) {
             eventParameter.waitOn();
         }
@@ -200,19 +217,5 @@ final class HostCopies {
             // whole ones included, into this partial one.
             deviceState.setPartialCopySize(0);
         }
-    }
-
-    private Event copyChunk(long executionPlanId, Object object, long hostOffset, long bufferSize) {
-        unifiedMemory.refuse(object);
-        Access objectAccess = transfers.accessOf(object);
-        final LocalObjectState localState = executionContext.getLocalStateObject(object, objectAccess);
-        final DataObjectState dataObjectState = localState.getDataObjectState();
-        final TornadoXPUDevice device = executionContext.meta().getXPUDevice();
-        final XPUDeviceBufferState deviceBufferState = dataObjectState.getDeviceBufferState(device);
-        if (deviceBufferState.isLockedBuffer()) {
-            deviceBufferState.getXPUBuffer().setSizeSubRegion(bufferSize);
-            return device.resolveEvent(executionPlanId, device.streamOutBlocking(executionPlanId, object, hostOffset, deviceBufferState, null));
-        }
-        return null;
     }
 }
