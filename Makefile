@@ -87,14 +87,15 @@ checkstyle:
 	./mvnw checkstyle:check
 
 # The unit tests that need no GPU: TC's (the compiler's lit file tests and API tests; every build
-# runs them too) and tornado-api/tornado-runtime's. The JDK profiles skip surefire elsewhere, so force
-# it on here. `clean` + `-am` rebuilds the modules in one reactor so stale class files from another
-# JDK profile (jdk21 compiles at 21, jdk22plus at 22) never reach the test classpath; the target is
-# safe to run right after a different profile's build. Override the profile with JDK=jdk22plus
-# (JDK is declared once, near BACKEND, at the top of this file). `test-reflection` is the old name.
+# runs them too) and those of tornado-api, tornado-runtime and drivers-common. The JDK profiles skip
+# surefire elsewhere, so force it on here. `clean` + `-am` rebuilds the modules in one reactor so
+# stale class files from another JDK profile (jdk21 compiles at 21, jdk22plus at 22) never reach the
+# test classpath; the target is safe to run right after a different profile's build. Override the
+# profile with JDK=jdk22plus (JDK is declared once, near BACKEND, at the top of this file).
+# `test-reflection` is the old name.
 TC_MODULES = tornado-compiler/tc-check,tornado-compiler/tc-ir,tornado-compiler/tc-frontend,tornado-compiler/tc-opt,tornado-compiler/tc-lower,tornado-compiler/tc-codegen,tornado-compiler/tc-tornado,tornado-compiler/tc-runtime,tornado-compiler/tc-debug
 test-nogpu:
-	./mvnw -P$(JDK_PROFILE) -pl tornado-api,tornado-runtime,$(TC_MODULES) -am clean test -DskipTests=false
+	./mvnw -P$(JDK_PROFILE) -pl tornado-api,tornado-runtime,tornado-drivers/drivers-common,$(TC_MODULES) -am clean test -DskipTests=false
 
 test-reflection: test-nogpu
 

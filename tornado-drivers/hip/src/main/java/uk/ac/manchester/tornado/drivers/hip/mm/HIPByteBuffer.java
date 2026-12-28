@@ -77,8 +77,4 @@ public class HIPByteBuffer {
         return deviceContext.getMemoryManager().toConstantAddress();
     }
 
-    public long toAtomicAddress() {
-        return deviceContext.getMemoryManager().toAtomicAddress();
-    }
-
 }

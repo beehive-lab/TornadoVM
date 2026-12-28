@@ -225,10 +225,20 @@ public interface TornadoDevice {
         return Runtime.getRuntime().availableProcessors();
     }
 
-    Object getAtomic();
-
+    /**
+     * @deprecated The atomics belong to an execution plan and not to a device. Always returns {@code null}.
+     */
     @Deprecated
-    void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics);
+    default Object getAtomic() {
+        return null;
+    }
+
+    /**
+     * @deprecated The atomics belong to an execution plan and not to a device. Has no effect.
+     */
+    @Deprecated
+    default void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
+    }
 
     TornadoVMBackendType getTornadoVMBackend();
 

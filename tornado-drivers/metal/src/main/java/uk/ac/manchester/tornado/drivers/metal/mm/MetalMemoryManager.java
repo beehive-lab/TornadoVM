@@ -30,6 +30,7 @@ import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
+import uk.ac.manchester.tornado.drivers.common.mm.PlanAtomicsRegions;
 import uk.ac.manchester.tornado.drivers.metal.MetalContext;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalMemFlags;
@@ -41,8 +42,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider, AtomicsRegion 
     private final MetalDeviceContext deviceContext;
     private Map<Long, MetalKernelStackFrame> metalKernelStackFrame = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
-    private long NON_EXISTING_ADDRESS = -1;
-    private long atomicsRegionPointer = -1;
+    private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
     public MetalMemoryManager(final MetalDeviceContext deviceContext) {
         this.deviceContext = deviceContext;
@@ -67,6 +67,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider, AtomicsRegion 
         if (stackFrame != null) {
             stackFrame.invalidate();
         }
+        atomicsRegions.release(executionPlanId);
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
@@ -78,7 +79,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider, AtomicsRegion 
      */
     public void allocateDeviceMemoryRegions() {
         this.constantMemoryPointer = createBuffer(4, MetalMemFlags.METAL_MEM_READ_ONLY | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR).getBuffer();
-        allocateAtomicRegion();
+        atomicsRegions.allocateUnusedRegion();
     }
 
     public MetalContext.MetalBufferResult createBuffer(long size, long flags) {
@@ -94,15 +95,17 @@ public class MetalMemoryManager implements TornadoMemoryProvider, AtomicsRegion 
     }
 
     @Override
-    public long toAtomicAddress() {
-        return atomicsRegionPointer;
+    public long toAtomicAddress(long executionPlanId) {
+        return atomicsRegions.toAtomicAddress(executionPlanId);
     }
 
     @Override
-    public void allocateAtomicRegion() {
-        if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
-            this.atomicsRegionPointer = deviceContext.getPlatformContext().createBuffer(MetalMemFlags.METAL_MEM_READ_WRITE | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
-        }
+    public long acquireAtomicRegion(long executionPlanId) {
+        return atomicsRegions.acquireAtomicRegion(executionPlanId);
+    }
+
+    private long allocateAtomicRegion() {
+        return deviceContext.getPlatformContext().createBuffer(MetalMemFlags.METAL_MEM_READ_WRITE | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
     }
 
     public static long atomicRegionSize() {
