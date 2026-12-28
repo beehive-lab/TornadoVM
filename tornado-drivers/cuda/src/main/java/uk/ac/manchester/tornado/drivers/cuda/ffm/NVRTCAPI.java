@@ -20,11 +20,12 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda.ffm;
 
+import uk.ac.manchester.tornado.runtime.ffm.DowncallHandles;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_INT;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.downcall;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_INT;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_LONG;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_POINTER;
+import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.findSymbol;
 
 import java.io.File;
 import java.io.IOException;
@@ -74,19 +75,19 @@ public final class NVRTCAPI {
 
     private static final SymbolLookup LIBNVRTC = loadNvrtc();
 
-    private static final MethodHandle NVRTC_VERSION;
-    private static final MethodHandle NVRTC_GET_ERROR_STRING;
-    private static final MethodHandle NVRTC_CREATE_PROGRAM;
-    private static final MethodHandle NVRTC_DESTROY_PROGRAM;
-    private static final MethodHandle NVRTC_COMPILE_PROGRAM;
-    private static final MethodHandle NVRTC_GET_PROGRAM_LOG_SIZE;
-    private static final MethodHandle NVRTC_GET_PROGRAM_LOG;
-    private static final MethodHandle NVRTC_GET_PTX_SIZE;
-    private static final MethodHandle NVRTC_GET_PTX;
-    private static final MethodHandle NVRTC_GET_CUBIN_SIZE;
-    private static final MethodHandle NVRTC_GET_CUBIN;
-    private static final MethodHandle NVRTC_GET_NUM_SUPPORTED_ARCHS;
-    private static final MethodHandle NVRTC_GET_SUPPORTED_ARCHS;
+    private static final MemorySegment NVRTC_VERSION;
+    private static final MemorySegment NVRTC_GET_ERROR_STRING;
+    private static final MemorySegment NVRTC_CREATE_PROGRAM;
+    private static final MemorySegment NVRTC_DESTROY_PROGRAM;
+    private static final MemorySegment NVRTC_COMPILE_PROGRAM;
+    private static final MemorySegment NVRTC_GET_PROGRAM_LOG_SIZE;
+    private static final MemorySegment NVRTC_GET_PROGRAM_LOG;
+    private static final MemorySegment NVRTC_GET_PTX_SIZE;
+    private static final MemorySegment NVRTC_GET_PTX;
+    private static final MemorySegment NVRTC_GET_CUBIN_SIZE;
+    private static final MemorySegment NVRTC_GET_CUBIN;
+    private static final MemorySegment NVRTC_GET_NUM_SUPPORTED_ARCHS;
+    private static final MemorySegment NVRTC_GET_SUPPORTED_ARCHS;
 
     static {
         if (LIBNVRTC == null) {
@@ -104,23 +105,47 @@ public final class NVRTCAPI {
             NVRTC_GET_NUM_SUPPORTED_ARCHS = null;
             NVRTC_GET_SUPPORTED_ARCHS = null;
         } else {
-            NVRTC_VERSION = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_POINTER, C_POINTER), "nvrtcVersion");
-            NVRTC_GET_ERROR_STRING = downcall(LIBNVRTC, FunctionDescriptor.of(C_POINTER, C_INT), "nvrtcGetErrorString");
-            NVRTC_CREATE_PROGRAM = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_POINTER, C_POINTER, C_POINTER, C_INT, C_POINTER, C_POINTER), "nvrtcCreateProgram");
-            NVRTC_DESTROY_PROGRAM = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_POINTER), "nvrtcDestroyProgram");
-            NVRTC_COMPILE_PROGRAM = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_POINTER), "nvrtcCompileProgram");
-            NVRTC_GET_PROGRAM_LOG_SIZE = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetProgramLogSize");
-            NVRTC_GET_PROGRAM_LOG = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetProgramLog");
-            NVRTC_GET_PTX_SIZE = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetPTXSize");
-            NVRTC_GET_PTX = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetPTX");
-            NVRTC_GET_CUBIN_SIZE = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetCUBINSize");
-            NVRTC_GET_CUBIN = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "nvrtcGetCUBIN");
-            NVRTC_GET_NUM_SUPPORTED_ARCHS = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_POINTER), "nvrtcGetNumSupportedArchs");
-            NVRTC_GET_SUPPORTED_ARCHS = downcall(LIBNVRTC, FunctionDescriptor.of(C_INT, C_POINTER), "nvrtcGetSupportedArchs");
+            NVRTC_VERSION = findSymbol(LIBNVRTC, "nvrtcVersion");
+            NVRTC_GET_ERROR_STRING = findSymbol(LIBNVRTC, "nvrtcGetErrorString");
+            NVRTC_CREATE_PROGRAM = findSymbol(LIBNVRTC, "nvrtcCreateProgram");
+            NVRTC_DESTROY_PROGRAM = findSymbol(LIBNVRTC, "nvrtcDestroyProgram");
+            NVRTC_COMPILE_PROGRAM = findSymbol(LIBNVRTC, "nvrtcCompileProgram");
+            NVRTC_GET_PROGRAM_LOG_SIZE = findSymbol(LIBNVRTC, "nvrtcGetProgramLogSize");
+            NVRTC_GET_PROGRAM_LOG = findSymbol(LIBNVRTC, "nvrtcGetProgramLog");
+            NVRTC_GET_PTX_SIZE = findSymbol(LIBNVRTC, "nvrtcGetPTXSize");
+            NVRTC_GET_PTX = findSymbol(LIBNVRTC, "nvrtcGetPTX");
+            NVRTC_GET_CUBIN_SIZE = findSymbol(LIBNVRTC, "nvrtcGetCUBINSize");
+            NVRTC_GET_CUBIN = findSymbol(LIBNVRTC, "nvrtcGetCUBIN");
+            NVRTC_GET_NUM_SUPPORTED_ARCHS = findSymbol(LIBNVRTC, "nvrtcGetNumSupportedArchs");
+            NVRTC_GET_SUPPORTED_ARCHS = findSymbol(LIBNVRTC, "nvrtcGetSupportedArchs");
         }
     }
 
     private NVRTCAPI() {
+    }
+
+    /**
+     * The handles of the functions above, which take the address as their first argument. Initialised
+     * when a native image is built, so nothing here may depend on the machine it runs on; see
+     * {@link DowncallHandles}.
+     */
+    private static final class Handles {
+        static final MethodHandle NVRTC_VERSION = DowncallHandles.ofInt(C_POINTER, C_POINTER);
+        static final MethodHandle NVRTC_GET_ERROR_STRING = DowncallHandles.of(FunctionDescriptor.of(C_POINTER, C_INT));
+        static final MethodHandle NVRTC_CREATE_PROGRAM = DowncallHandles.ofInt(C_POINTER, C_POINTER, C_POINTER, C_INT, C_POINTER, C_POINTER);
+        static final MethodHandle NVRTC_DESTROY_PROGRAM = DowncallHandles.ofInt(C_POINTER);
+        static final MethodHandle NVRTC_COMPILE_PROGRAM = DowncallHandles.ofInt(C_LONG, C_INT, C_POINTER);
+        static final MethodHandle NVRTC_GET_PROGRAM_LOG_SIZE = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_PROGRAM_LOG = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_PTX_SIZE = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_PTX = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_CUBIN_SIZE = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_CUBIN = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle NVRTC_GET_NUM_SUPPORTED_ARCHS = DowncallHandles.ofInt(C_POINTER);
+        static final MethodHandle NVRTC_GET_SUPPORTED_ARCHS = DowncallHandles.ofInt(C_POINTER);
+
+        private Handles() {
+        }
     }
 
     private static SymbolLookup loadNvrtc() {
@@ -408,7 +433,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcVersion(MemorySegment major, MemorySegment minor) {
         try {
-            return (int) NVRTC_VERSION.invokeExact(major, minor);
+            return (int) Handles.NVRTC_VERSION.invokeExact(NVRTC_VERSION, major, minor);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -416,7 +441,7 @@ public final class NVRTCAPI {
 
     public static String nvrtcGetErrorString(int result) {
         try {
-            var text = (MemorySegment) NVRTC_GET_ERROR_STRING.invokeExact(result);
+            var text = (MemorySegment) Handles.NVRTC_GET_ERROR_STRING.invokeExact(NVRTC_GET_ERROR_STRING, result);
             var value = FFMSupport.readCString(text);
             return value == null ? Integer.toString(result) : value;
         } catch (Throwable t) {
@@ -426,7 +451,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcCreateProgram(MemorySegment program, MemorySegment source, MemorySegment name, int numHeaders, MemorySegment headers, MemorySegment includeNames) {
         try {
-            return (int) NVRTC_CREATE_PROGRAM.invokeExact(program, source, name, numHeaders, headers, includeNames);
+            return (int) Handles.NVRTC_CREATE_PROGRAM.invokeExact(NVRTC_CREATE_PROGRAM, program, source, name, numHeaders, headers, includeNames);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -434,7 +459,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcDestroyProgram(MemorySegment program) {
         try {
-            return (int) NVRTC_DESTROY_PROGRAM.invokeExact(program);
+            return (int) Handles.NVRTC_DESTROY_PROGRAM.invokeExact(NVRTC_DESTROY_PROGRAM, program);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -442,7 +467,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcCompileProgram(long program, int numOptions, MemorySegment options) {
         try {
-            return (int) NVRTC_COMPILE_PROGRAM.invokeExact(program, numOptions, options);
+            return (int) Handles.NVRTC_COMPILE_PROGRAM.invokeExact(NVRTC_COMPILE_PROGRAM, program, numOptions, options);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -450,7 +475,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetProgramLogSize(long program, MemorySegment logSize) {
         try {
-            return (int) NVRTC_GET_PROGRAM_LOG_SIZE.invokeExact(program, logSize);
+            return (int) Handles.NVRTC_GET_PROGRAM_LOG_SIZE.invokeExact(NVRTC_GET_PROGRAM_LOG_SIZE, program, logSize);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -458,7 +483,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetProgramLog(long program, MemorySegment log) {
         try {
-            return (int) NVRTC_GET_PROGRAM_LOG.invokeExact(program, log);
+            return (int) Handles.NVRTC_GET_PROGRAM_LOG.invokeExact(NVRTC_GET_PROGRAM_LOG, program, log);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -466,7 +491,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetPTXSize(long program, MemorySegment size) {
         try {
-            return (int) NVRTC_GET_PTX_SIZE.invokeExact(program, size);
+            return (int) Handles.NVRTC_GET_PTX_SIZE.invokeExact(NVRTC_GET_PTX_SIZE, program, size);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -474,7 +499,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetPTX(long program, MemorySegment ptx) {
         try {
-            return (int) NVRTC_GET_PTX.invokeExact(program, ptx);
+            return (int) Handles.NVRTC_GET_PTX.invokeExact(NVRTC_GET_PTX, program, ptx);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -482,7 +507,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetCUBINSize(long program, MemorySegment size) {
         try {
-            return (int) NVRTC_GET_CUBIN_SIZE.invokeExact(program, size);
+            return (int) Handles.NVRTC_GET_CUBIN_SIZE.invokeExact(NVRTC_GET_CUBIN_SIZE, program, size);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -490,7 +515,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetCUBIN(long program, MemorySegment cubin) {
         try {
-            return (int) NVRTC_GET_CUBIN.invokeExact(program, cubin);
+            return (int) Handles.NVRTC_GET_CUBIN.invokeExact(NVRTC_GET_CUBIN, program, cubin);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -503,7 +528,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetNumSupportedArchs(MemorySegment numArchs) {
         try {
-            return (int) NVRTC_GET_NUM_SUPPORTED_ARCHS.invokeExact(numArchs);
+            return (int) Handles.NVRTC_GET_NUM_SUPPORTED_ARCHS.invokeExact(NVRTC_GET_NUM_SUPPORTED_ARCHS, numArchs);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -511,7 +536,7 @@ public final class NVRTCAPI {
 
     public static int nvrtcGetSupportedArchs(MemorySegment supportedArchs) {
         try {
-            return (int) NVRTC_GET_SUPPORTED_ARCHS.invokeExact(supportedArchs);
+            return (int) Handles.NVRTC_GET_SUPPORTED_ARCHS.invokeExact(NVRTC_GET_SUPPORTED_ARCHS, supportedArchs);
         } catch (Throwable t) {
             throw rethrow(t);
         }

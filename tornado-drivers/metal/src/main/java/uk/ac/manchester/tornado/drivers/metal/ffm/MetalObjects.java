@@ -25,10 +25,8 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
 import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -77,13 +75,11 @@ public final class MetalObjects {
     private static final int METAL_COMPILE_FAST_MATH = 0x1;
     private static final int METAL_COMPILE_STRICT = 0x2;
 
-    private static final MethodHandle DISPATCH_DATA_CREATE = FFMSupport.downcall(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"),
-            FunctionDescriptor.of(C_LONG, C_POINTER, C_LONG, C_POINTER, C_POINTER), "dispatch_data_create");
+    private static final MemorySegment DISPATCH_DATA_CREATE = FFMSupport.findSymbol(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"), "dispatch_data_create");
 
-    private static final MethodHandle GETPAGESIZE = FFMSupport.downcall(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"), FunctionDescriptor.of(C_INT), "getpagesize");
+    private static final MemorySegment GETPAGESIZE = FFMSupport.findSymbol(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"), "getpagesize");
 
-    private static final MethodHandle VM_REGION_RECURSE = FFMSupport.downcall(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"),
-            FunctionDescriptor.of(C_INT, C_INT, C_POINTER, C_POINTER, C_POINTER, C_POINTER, C_POINTER), "mach_vm_region_recurse");
+    private static final MemorySegment VM_REGION_RECURSE = FFMSupport.findSymbol(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"), "mach_vm_region_recurse");
     private static final MemorySegment MACH_TASK_SELF = FFMSupport.findSymbol(FFMSupport.loadLibrary("/usr/lib/libSystem.B.dylib", "libSystem.dylib"), "mach_task_self_");
     private static final long PAGE_SIZE = pageSize();
 
@@ -438,7 +434,7 @@ public final class MetalObjects {
             MemorySegment.copy(binary, 0, bytes, FFMSupport.C_CHAR, 0, binary.length);
             // A NULL destructor is DISPATCH_DATA_DESTRUCTOR_DEFAULT: dispatch copies the bytes, so the
             // arena-owned source may go away when this returns.
-            long data = (long) DISPATCH_DATA_CREATE.invokeExact(bytes, (long) binary.length, MemorySegment.NULL, MemorySegment.NULL);
+            long data = (long) MetalDowncalls.DISPATCH_DATA_CREATE.invokeExact(DISPATCH_DATA_CREATE, bytes, (long) binary.length, MemorySegment.NULL, MemorySegment.NULL);
             MemorySegment errorSlot = FFMSupport.allocatePointer(arena);
             long library = MetalAPI.newLibraryWithData(device, data, errorSlot);
             long program = registerProgram(library, device, errorSlot);
@@ -1489,7 +1485,7 @@ public final class MetalObjects {
             depth.set(C_INT, 0, Integer.MAX_VALUE);
             count.set(C_INT, 0, 19);
             int task = FFMSupport.asSegment(MACH_TASK_SELF.address(), Integer.BYTES).get(C_INT, 0);
-            int result = (int) VM_REGION_RECURSE.invokeExact(task, address, size, depth, info, count);
+            int result = (int) MetalDowncalls.VM_REGION_RECURSE.invokeExact(VM_REGION_RECURSE, task, address, size, depth, info, count);
             long base = address.get(C_LONG, 0);
             long extent = size.get(C_LONG, 0);
             // protection is the first field; is_submap is at byte 48 in the packed Mach ABI.
@@ -1501,7 +1497,7 @@ public final class MetalObjects {
 
     private static long pageSize() {
         try {
-            return (int) GETPAGESIZE.invokeExact();
+            return (int) MetalDowncalls.GETPAGESIZE.invokeExact(GETPAGESIZE);
         } catch (Throwable t) {
             throw new IllegalStateException("getpagesize", t);
         }
