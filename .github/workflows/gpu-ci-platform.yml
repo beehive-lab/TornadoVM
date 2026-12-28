@@ -287,6 +287,19 @@ jobs:
           test-native.sh || rc=1
           exit $rc
 
+      # TC against the JVM on the device, bit for bit: the java and strict-fp self-checks and a fixed-seed
+      # slice of tornado-fuzz phase 3 (typed random programs). They catch what the unit tests, which mostly
+      # compare with tolerances, do not: device compilers that miscompile Java semantics (NaN tests, abs,
+      # contraction). About 30 s. CUDA and OpenCL, where both are verified.
+      - name: TC self-checks and fuzz against the JVM (${{ matrix.backend }})
+        if: matrix.backend == 'cuda' || matrix.backend == 'opencl'
+        run: |
+          source $VENV_PATH/bin/activate
+          tornado-selftest -d 0:0 -g backend,java,strict-fp
+          tornado -m tornado.fuzz/uk.ac.manchester.tornado.fuzz.FuzzMain --params="phase=3 seed=1 count=100 backend=${{ matrix.backend }}" | tee fuzz.txt
+          # The fuzzer exits 0 whatever it finds: fail on any outcome other than pass.
+          if grep -E '^\s+[0-9]+x\s+' fuzz.txt | grep -vE '^\s+[0-9]+x\s+pass\s*$'; then exit 1; fi
+
       - name: Install the SDK's TornadoVM jars into the local Maven repo
         run: |
           # The sample apps take their TornadoVM coordinate from a tornadovm.version property.
