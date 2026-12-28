@@ -167,7 +167,8 @@ final class HostCopies {
             }
         }
         if (executionContext.getObjectsAccesses().get(object) != Access.READ_ONLY) {
-            throw new TornadoRuntimeException("[ERROR] The task-graph " + executionContext.getId() + " ran in batches, and the device only holds the last batch of an object that is not one of its outputs. "
+            throw new TornadoRuntimeException("[ERROR] The task-graph " + executionContext.getId() + " ran in batches, and the device only holds the last batch of an object "
+                    + "that is not one of its outputs. "
                     + "Declare the object with transferToHost in the task-graph to copy it to the host.");
         }
     }
