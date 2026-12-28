@@ -64,12 +64,19 @@ public class LibraryRegistryTest {
     private static final String LIBRARY = "test/library";
 
     private static final TornadoXPUDevice DEVICE = (TornadoXPUDevice) Proxy.newProxyInstance(LibraryRegistryTest.class.getClassLoader(), new Class<?>[] { TornadoXPUDevice.class },
-            (proxy, method, args) -> switch (method.getName()) {
-                case "hashCode" -> System.identityHashCode(proxy);
-                case "equals" -> proxy == args[0];
-                case "toString" -> "test device";
-                default -> null;
-            });
+            (proxy, method, args) -> deviceMethod(proxy, method.getName(), args));
+
+    private static final TornadoXPUDevice OTHER_DEVICE = (TornadoXPUDevice) Proxy.newProxyInstance(LibraryRegistryTest.class.getClassLoader(), new Class<?>[] { TornadoXPUDevice.class },
+            (proxy, method, args) -> deviceMethod(proxy, method.getName(), args));
+
+    private static Object deviceMethod(Object proxy, String method, Object[] args) {
+        return switch (method) {
+            case "hashCode" -> System.identityHashCode(proxy);
+            case "equals" -> proxy == args[0];
+            case "toString" -> "test device";
+            default -> null;
+        };
+    }
 
     /** A fence of {@link FakeDevice}: complete when the test says so. */
     private static final class FakeFence {
@@ -156,6 +163,11 @@ public class LibraryRegistryTest {
         private final Set<String> functions;
         final List<LibraryContext> destroyed = Collections.synchronizedList(new ArrayList<>());
         final List<LibraryContext> unbound = Collections.synchronizedList(new ArrayList<>());
+        private final AtomicInteger canHandleCalls = new AtomicInteger();
+        private final AtomicInteger supportsCalls = new AtomicInteger();
+        private volatile Object state;
+        private volatile Runnable whileAsked = () -> {
+        };
 
         /** {@code functions} null: the whole library (the default {@link #supports}). */
         Provider(String name, boolean handles, Set<String> functions) {
@@ -171,12 +183,20 @@ public class LibraryRegistryTest {
 
         @Override
         public boolean canHandle(TornadoXPUDevice device) {
-            return handles;
+            canHandleCalls.incrementAndGet();
+            whileAsked.run();
+            return state == null ? handles : (Boolean) state;
         }
 
         @Override
         public boolean supports(String functionName) {
+            supportsCalls.incrementAndGet();
             return functions == null || functions.contains(functionName);
+        }
+
+        @Override
+        public Object selectionState() {
+            return state;
         }
 
         @Override
@@ -1037,5 +1057,90 @@ public class LibraryRegistryTest {
         assertEquals(List.of(held.context()), pooled.destroyed);
         assertTrue(callFence.complete && callFence.released, "its fence was awaited, then released");
         assertEquals(1, pool.size());
+    }
+
+    @Test
+    public void testProvidersAreAskedOncePerFunctionAndDevice() {
+        Provider reads = new Provider("reads", true, Set.of("read", "write"));
+        LibraryRegistry.useProviders(List.of(reads));
+
+        for (int i = 0; i < 3; i++) {
+            assertSame(reads, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+            assertTrue(LibraryRegistry.isSupported(LIBRARY, "read", DEVICE));
+        }
+        assertEquals(1, reads.canHandleCalls.get());
+        assertEquals(1, reads.supportsCalls.get());
+
+        LibraryRegistry.findProvider(LIBRARY, "write", DEVICE);
+        assertEquals(2, reads.canHandleCalls.get(), "another function is another question");
+        LibraryRegistry.findProvider(LIBRARY, "read", OTHER_DEVICE);
+        assertEquals(3, reads.canHandleCalls.get(), "so is another device");
+        LibraryRegistry.findProvider(LIBRARY, DEVICE);
+        LibraryRegistry.findProvider(LIBRARY, DEVICE);
+        assertEquals(4, reads.canHandleCalls.get(), "and no function at all");
+    }
+
+    @Test
+    public void testHavingNoProviderIsRememberedToo() {
+        Provider declines = new Provider("declines", false, null);
+        LibraryRegistry.useProviders(List.of(declines));
+
+        String first = assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.findProvider(LIBRARY, "read", DEVICE)).getMessage();
+        assertEquals(first, assertThrows(TornadoRuntimeException.class, () -> LibraryRegistry.findProvider(LIBRARY, "read", DEVICE)).getMessage());
+        assertFalse(LibraryRegistry.isSupported(LIBRARY, "read", DEVICE));
+        assertEquals(1, declines.canHandleCalls.get());
+    }
+
+    @Test
+    public void testAProviderThatThrowsIsAskedAgain() {
+        Provider reads = new Provider("reads", true, null);
+        reads.whileAsked = () -> {
+            throw new IllegalStateException("not yet");
+        };
+        LibraryRegistry.useProviders(List.of(reads));
+        assertThrows(IllegalStateException.class, () -> LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+        reads.whileAsked = () -> {
+        };
+        assertSame(reads, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+    }
+
+    /** A dynamic option (e.g. {@code tornado.lib.tier}) changes which provider answers. */
+    @Test
+    public void testTheSelectionFollowsTheSelectionState() {
+        Provider vendor = new Provider("vendor", true, null);
+        Provider portable = new Provider("portable", true, null);
+        LibraryRegistry.useProviders(List.of(vendor, portable));
+
+        vendor.state = true;
+        assertSame(vendor, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+        vendor.state = false;
+        assertSame(portable, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+        vendor.state = true;
+        assertSame(vendor, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
+        assertEquals(2, vendor.canHandleCalls.get(), "each state is asked about once");
+    }
+
+    @Test
+    public void testAnAnswerGivenWhileTheStateChangedIsNotRemembered() {
+        Provider vendor = new Provider("vendor", true, null);
+        vendor.state = true;
+        vendor.whileAsked = () -> vendor.state = false;
+        LibraryRegistry.useProviders(List.of(vendor));
+
+        assertFalse(LibraryRegistry.isSupported(LIBRARY, "read", DEVICE));
+        vendor.whileAsked = () -> {
+        };
+        vendor.state = true;
+        assertTrue(LibraryRegistry.isSupported(LIBRARY, "read", DEVICE));
+    }
+
+    /** As the portable cuDF provider does: {@code canHandle} asks the registry about the same library. */
+    @Test
+    public void testCanHandleMayAskTheRegistry() {
+        Provider nativeTier = new Provider("native", false, null);
+        Provider portableTier = new Provider("portable", true, null);
+        portableTier.whileAsked = () -> assertFalse(LibraryRegistry.isSupported("other/library", DEVICE));
+        LibraryRegistry.useProviders(List.of(nativeTier, portableTier));
+        assertSame(portableTier, LibraryRegistry.findProvider(LIBRARY, "read", DEVICE));
     }
 }

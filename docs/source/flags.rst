@@ -153,6 +153,9 @@ Debugging and logging
    * - ``-Dtornado.debug.full``
      - ``false``
      - Print detailed debug information; more verbose than ``tornado.debug``. Formerly ``-Dtornado.fullDebug`` (until 8.4.0).
+   * - ``-Dtornado.debug.plan.leaks``
+     - ``false``
+     - Report execution plans that are garbage collected without having been closed, with the stack trace of their creation.
    * - ``-Dtornado.thread.info``
      - ``false``
      - Print the thread configuration (global and local work sizes) of every kernel launch. Formerly ``-Dtornado.threadInfo`` (until 8.4.0).

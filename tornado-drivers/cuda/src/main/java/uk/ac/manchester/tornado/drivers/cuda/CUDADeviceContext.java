@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.EnumMap;
@@ -144,7 +145,7 @@ public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBuff
     }
 
     private boolean isDeviceContextOfNvidia() {
-        return this.getPlatformContext().getPlatform().getName().toLowerCase().contains("nvidia");
+        return this.getPlatformContext().getPlatform().getName().toLowerCase(Locale.ROOT).contains("nvidia");
     }
 
     public static String checkKernelName(String entryPoint) {

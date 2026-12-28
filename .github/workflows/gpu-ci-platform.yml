@@ -287,6 +287,22 @@ jobs:
           test-native.sh || rc=1
           exit $rc
 
+      # Nightly only: building the image takes a minute or two. Native images need a jdk22plus SDK and
+      # GraalVM for JDK 25+, which not every runner has.
+      - name: Smoke-test a GraalVM native image
+        if: inputs.test_scope == 'full' && matrix.sdk == 'jdk22plus'
+        run: |
+          GRAALVM_HOME="$(ls -d /opt/jenkins/jdks/*25*/Contents/Home /opt/jenkins/jdks/*25* /opt/jenkins/jdks/*/*25* \
+                             "$HOME"/.sdkman/candidates/java/25*graal* /opt/jdks/*25* 2>/dev/null \
+                           | while read -r d; do [ -x "$d/bin/native-image" ] && echo "$d"; done | head -1 || true)"
+          if [ -z "$GRAALVM_HOME" ]; then
+            echo "::warning::no GraalVM for JDK 25 with native-image on this runner; native image smoke test skipped"
+            exit 0
+          fi
+          echo "GraalVM: $GRAALVM_HOME"
+          export GRAALVM_HOME
+          test-native-image.sh
+
       - name: Install the SDK's TornadoVM jars into the local Maven repo
         run: |
           # The sample apps take their TornadoVM coordinate from a tornadovm.version property.

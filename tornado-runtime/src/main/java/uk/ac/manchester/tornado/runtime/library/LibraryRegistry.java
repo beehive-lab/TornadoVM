@@ -51,6 +51,11 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
  * Other providers keep one context per (provider, device, plan), as do all providers with
  * {@code -Dtornado.lib.context.pool=false}.
  * </p>
+ *
+ * <p>
+ * Which provider serves a library (function) on a device is asked once and remembered, per
+ * {@link TornadoLibraryProvider#selectionState selection state} of the library's providers.
+ * </p>
  */
 public final class LibraryRegistry {
 
@@ -103,10 +108,22 @@ public final class LibraryRegistry {
         }
     }
 
+    private record SelectionKey(String libraryName, String functionName, TornadoXPUDevice device, List<Object> state) {
+    }
+
+    /** The answer for one {@link SelectionKey}; a null provider is remembered too, with why there is none. */
+    private record Selection(TornadoLibraryProvider provider, boolean libraryFound, boolean deviceHandled) {
+    }
+
+    private static final Map<SelectionKey, Selection> SELECTIONS = new ConcurrentHashMap<>();
+
     private LibraryRegistry() {
     }
 
-    /** Tests only: replaces the discovered providers (null discovers them again) and drops every context. */
+    /**
+     * Tests only: replaces the discovered providers (null discovers them again), drops every context
+     * and forgets every provider selection.
+     */
     static synchronized void useProviders(List<TornadoLibraryProvider> testProviders) {
         CONTEXTS.clear();
         synchronized (POOLS) {
@@ -114,6 +131,7 @@ public final class LibraryRegistry {
             poolArray = new ContextPool[0];
         }
         RUNNING_GRAPH_PLANS.clear();
+        SELECTIONS.clear();
         providers = testProviders == null ? null : List.copyOf(testProviders);
     }
 
@@ -156,6 +174,55 @@ public final class LibraryRegistry {
      * this function ("has no provider for ... on device").
      */
     public static TornadoLibraryProvider findProvider(String libraryName, String functionName, TornadoXPUDevice device) {
+        var selection = select(libraryName, functionName, device);
+        if (selection.provider() != null) {
+            return selection.provider();
+        }
+        if (selection.deviceHandled()) {
+            throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` has no provider for " + functionName + " on device: " + device
+                    + ". Select a compatible backend/device for this library task.");
+        }
+        if (selection.libraryFound()) {
+            throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` is not supported on device: " + device + ". Select a compatible backend/device for this library task.");
+        }
+        throw new TornadoRuntimeException(
+                "[ERROR] No provider found for library `" + libraryName + "`. Ensure the corresponding TornadoVM library module (e.g., tornado-cublas) is on the module path.");
+    }
+
+    /**
+     * The remembered {@link #scan} of the providers. Not {@code computeIfAbsent}: a provider's
+     * {@code canHandle} may itself ask the registry.
+     */
+    private static Selection select(String libraryName, String functionName, TornadoXPUDevice device) {
+        var key = new SelectionKey(libraryName, functionName, device, selectionState(libraryName));
+        var selection = SELECTIONS.get(key);
+        if (selection == null) {
+            selection = scan(libraryName, functionName, device);
+            // Not remembered if the state changed while the providers were being asked
+            if (key.state().equals(selectionState(libraryName))) {
+                SELECTIONS.put(key, selection);
+            }
+        }
+        return selection;
+    }
+
+    private static List<Object> selectionState(String libraryName) {
+        List<Object> states = List.of();
+        for (var provider : getProviders()) {
+            if (provider.libraryName().equals(libraryName)) {
+                Object state = provider.selectionState();
+                if (state != null) {
+                    if (states.isEmpty()) {
+                        states = new ArrayList<>(2);
+                    }
+                    states.add(state);
+                }
+            }
+        }
+        return states;
+    }
+
+    private static Selection scan(String libraryName, String functionName, TornadoXPUDevice device) {
         boolean libraryFound = false;
         boolean deviceHandled = false;
         for (var provider : getProviders()) {
@@ -164,20 +231,12 @@ public final class LibraryRegistry {
                 if (provider.canHandle(device)) {
                     deviceHandled = true;
                     if (functionName == null || provider.supports(functionName)) {
-                        return provider;
+                        return new Selection(provider, true, true);
                     }
                 }
             }
         }
-        if (deviceHandled) {
-            throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` has no provider for " + functionName + " on device: " + device
-                    + ". Select a compatible backend/device for this library task.");
-        }
-        if (libraryFound) {
-            throw new TornadoRuntimeException("[ERROR] Library `" + libraryName + "` is not supported on device: " + device + ". Select a compatible backend/device for this library task.");
-        }
-        throw new TornadoRuntimeException(
-                "[ERROR] No provider found for library `" + libraryName + "`. Ensure the corresponding TornadoVM library module (e.g., tornado-cublas) is on the module path.");
+        return new Selection(null, libraryFound, deviceHandled);
     }
 
     /**
@@ -207,12 +266,7 @@ public final class LibraryRegistry {
         if (!(device instanceof TornadoXPUDevice xpu)) {
             return false;
         }
-        for (var provider : getProviders()) {
-            if (provider.libraryName().equals(libraryName) && provider.canHandle(xpu) && (functionName == null || provider.supports(functionName))) {
-                return true;
-            }
-        }
-        return false;
+        return select(libraryName, functionName, xpu).provider() != null;
     }
 
     /**
