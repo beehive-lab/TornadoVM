@@ -146,7 +146,7 @@ public final class WebGpuDeviceContext implements TornadoDeviceContext, DeviceBu
     /** Waits for every command. */
     public synchronized void finish() {
         if (handle != 0) {
-            WgpuAPI.poll(handle, true);
+            WgpuAPI.await(handle);
             check("Waiting for the device");
         }
     }

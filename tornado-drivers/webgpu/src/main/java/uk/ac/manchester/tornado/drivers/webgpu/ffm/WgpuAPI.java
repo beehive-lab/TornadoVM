@@ -94,6 +94,8 @@ public final class WgpuAPI {
     private static final long WHOLE_SIZE = -1L;
     private static final long NULL_TERMINATED = -1L;
     private static final long BOUNDS_CHECKS = 1;
+    /** How long to poll for the end of submitted work before the blocking wait. */
+    private static final long POLL_NANOS = 2_000_000;
 
     private static final long LIMITS_BYTES = 152;
 
@@ -357,13 +359,32 @@ public final class WgpuAPI {
         }
     }
 
-    /** Runs what is due after finished work (freeing memory, callbacks); with {@code wait}, first waits for all submitted work. */
-    public static void poll(long device, boolean wait) {
+    /**
+     * Runs what is due after finished work (freeing memory, callbacks); with {@code wait}, first waits for all submitted work.
+     *
+     * @return whether all submitted work has finished
+     */
+    public static boolean poll(long device, boolean wait) {
         try {
-            int idle = (int) DEVICE_POLL.invokeExact(pointer(device), wait ? 1 : 0, MemorySegment.NULL);
+            return (int) DEVICE_POLL.invokeExact(pointer(device), wait ? 1 : 0, MemorySegment.NULL) != 0;
         } catch (Throwable t) {
             throw failure(t);
         }
+    }
+
+    /**
+     * Waits for all submitted work. The blocking wait of wgpu-native can take over a millisecond longer than the work, so this
+     * polls first, for a time short enough not to keep a CPU core busy during long kernels.
+     */
+    public static void await(long device) {
+        long start = System.nanoTime();
+        while (System.nanoTime() - start < POLL_NANOS) {
+            if (poll(device, false)) {
+                return;
+            }
+            Thread.onSpinWait();
+        }
+        poll(device, true);
     }
 
     public static float timestampPeriod(long queue) {
@@ -598,7 +619,7 @@ public final class WgpuAPI {
         try (var arena = Arena.ofConfined()) {
             var status = arena.allocate(C_INT);
             var future = (MemorySegment) BUFFER_MAP.invokeExact((SegmentAllocator) arena, pointer(buffer), (long) MAP_READ, 0L, bytes, callback(arena, MAP_DONE, status));
-            poll(device, true);
+            await(device);
             if (status.get(C_INT, 0) != 1) {
                 return null;
             }
