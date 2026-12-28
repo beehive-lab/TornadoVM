@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorFloat;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
@@ -57,7 +58,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
     public Matrix2DFloat4(int rows, int columns, FloatArray array) {
         super(rows, columns);
         storage = array;
-        numElements = columns * rows * VECTOR_ELEMENTS;
+        numElements = ElementCount.of(columns, rows, VECTOR_ELEMENTS);
     }
 
     /**
@@ -69,7 +70,7 @@ public final class Matrix2DFloat4 extends Matrix2DType implements TornadoMatrixI
      *     number of columns
      */
     public Matrix2DFloat4(int rows, int columns) {
-        this(rows, columns, new FloatArray(rows * columns * VECTOR_ELEMENTS));
+        this(rows, columns, new FloatArray(ElementCount.of(rows, columns, VECTOR_ELEMENTS)));
     }
 
     /**

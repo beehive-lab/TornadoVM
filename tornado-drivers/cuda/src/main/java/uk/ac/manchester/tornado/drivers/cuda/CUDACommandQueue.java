@@ -1136,6 +1136,22 @@ public class CUDACommandQueue extends CommandQueue {
         }
     }
 
+    /** Whether the event recorded by {@link #recordFenceEvent} has completed, without blocking. */
+    static boolean isFenceEventComplete(long handle) {
+        CUDAHandles.Event event = CUDAHandles.resolve(handle, CUDAHandles.Event.class);
+        if (event == null) {
+            return true;
+        }
+        int result = CUDADriverAPI.cuEventQuery(event.event());
+        if (result == CUDADriverAPI.CUDA_SUCCESS) {
+            return true;
+        }
+        if (result == CUDADriverAPI.CUDA_ERROR_NOT_READY) {
+            return false;
+        }
+        throw new TornadoBailoutRuntimeException(CUDADriverAPI.describe("cuEventQuery", result));
+    }
+
     /**
      * Releases an event recorded by {@link #recordFenceEvent}. Waits already enqueued on it are not
      * affected: the driver frees the event once it has completed.

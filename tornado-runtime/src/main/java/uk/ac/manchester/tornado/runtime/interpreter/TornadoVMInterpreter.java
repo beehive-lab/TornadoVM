@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -140,8 +141,8 @@ public class TornadoVMInterpreter {
 
     private GridScheduler gridScheduler;
 
-    private final Map<Object, Integer> currentBatchNumberPerObject = new HashMap<>();
-    private final Map<Object, Integer> totalEvenBatchesPerObject = new HashMap<>();
+    private final Map<Object, Integer> currentBatchNumberPerObject = new IdentityHashMap<>();
+    private final Map<Object, Integer> totalEvenBatchesPerObject = new IdentityHashMap<>();
     private final ExecutionGraphs executionGraphs;
     private final LibraryTaskLauncher libraryTasks;
 
@@ -728,6 +729,10 @@ public class TornadoVMInterpreter {
                 allocCounter++;
             } else {
                 XPUDeviceBufferState state = resolveObjectState(arg);
+                if (sizeBatch != 0) {
+                    // The buffer is kept from the previous batch, which can be larger than this one
+                    state.getXPUBuffer().setSizeSubRegion(sizeBatch);
+                }
                 preAllocatedSizes += state.getXPUBuffer().getAllocatedSize();
             }
         }

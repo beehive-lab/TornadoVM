@@ -19,6 +19,8 @@ package uk.ac.manchester.tornado.unittests.tasks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Arrays;
+
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
@@ -175,6 +177,51 @@ public class TestAliasedTaskArguments extends TornadoTestBase {
         }
         for (int i = 0; i < N; i++) {
             assertEquals(i * 2.0f, out.get(i), 0.0f);
+        }
+    }
+
+    /** An object whose {@code equals} and {@code hashCode} depend on its values, as for a record. */
+    private static final class Samples {
+        private final int[] values;
+
+        private Samples(int size) {
+            values = new int[size];
+        }
+
+        private void fill(KernelContext context, int value) {
+            values[context.globalIdx] = value;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Samples samples && Arrays.equals(values, samples.values);
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(values);
+        }
+    }
+
+    /** Two objects that are equal are still two objects: each one has its own buffer on the device. */
+    @Test
+    public void testEqualObjectsAreNotAliases() throws TornadoExecutionPlanException {
+        Samples first = new Samples(N);
+        Samples second = new Samples(N);
+        KernelContext context = new KernelContext();
+        TaskGraph graph = new TaskGraph("equal") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, first, second) //
+                .task("first", first::fill, context, 1) //
+                .task("second", second::fill, context, 2) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, first, second);
+        GridScheduler scheduler = new GridScheduler("equal.first", new WorkerGrid1D(N));
+        scheduler.addWorkerGrid("equal.second", new WorkerGrid1D(N));
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(scheduler).execute();
+        }
+        for (int i = 0; i < N; i++) {
+            assertEquals(1, first.values[i], "first, element " + i);
+            assertEquals(2, second.values[i], "second, element " + i);
         }
     }
 }

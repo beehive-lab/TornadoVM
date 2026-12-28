@@ -29,6 +29,7 @@ import java.util.List;
 
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
 import uk.ac.manchester.tornado.api.common.Access;
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
@@ -36,6 +37,7 @@ import uk.ac.manchester.tornado.drivers.cuda.runtime.CUDATornadoDevice;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
+import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
 import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
@@ -94,6 +96,9 @@ public class CUDADriver {
 
     public static void cleanup() {
         if (initialised) {
+            // library handles (cuBLAS, cuDNN, ...) pooled across execution plans outlive the plans:
+            // release them while their device contexts still exist
+            LibraryRegistry.shutdown(TornadoVMBackendType.CUDA);
             platforms.forEach(TornadoPlatformInterface::cleanup);
         }
     }

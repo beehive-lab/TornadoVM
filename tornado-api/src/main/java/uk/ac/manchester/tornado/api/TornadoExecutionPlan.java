@@ -90,6 +90,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
 
     protected ExecutorFrame executionFrame;
 
+    /** Only used on the root node. */
+    private PlanLeakDetector.Watch leakWatch;
+
     /**
      * Reference to the Root of the List.
      */
@@ -144,6 +147,16 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         executionFrame = new ExecutorFrame(id);
         updateAccess(immutableTaskGraphs);
         rootNode = this;
+        // Every node of the plan refers to the executor.
+        leakWatch = PlanLeakDetector.watch(tornadoExecutor, id);
+    }
+
+    /** A further action on the plan of {@code parent}: a node of the same plan, not a plan of its own. */
+    TornadoExecutionPlan(TornadoExecutionPlan parent) {
+        parentLink = parent;
+        rootNode = parent.rootNode;
+        tornadoExecutor = parent.tornadoExecutor;
+        executionFrame = parent.executionFrame;
     }
 
     /**
@@ -677,7 +690,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * Enable batch processing. TornadoVM will split the iteration space in smaller
      * batches (with batch size specified by the user). This is used mainly when
      * users want to execute big data applications that do not fit on the device's
-     * global memory.
+     * global memory. All outputs are copied to the host after each batch, including
+     * those declared with
+     * {@link uk.ac.manchester.tornado.api.enums.DataTransferMode#UNDER_DEMAND}.
      *
      * @param batchSize
      *     String in the format a number + "MB" Example "512MB".
@@ -971,6 +986,10 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * Releases what the plan holds on the devices: buffers, compiled kernels and command queues. The
+     * buffers of a plan that is not closed stay allocated until the JVM exits (see
+     * {@code tornado.debug.plan.leaks} to find such plans).
+     *
      * @since 1.0.4
      * 
      * @throws {@link
@@ -978,6 +997,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      */
     @Override
     public void close() throws TornadoExecutionPlanException {
+        rootNode.leakWatch.closed();
         tornadoExecutor.freeDeviceMemory();
     }
 

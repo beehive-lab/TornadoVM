@@ -153,6 +153,9 @@ Debugging and logging
    * - ``-Dtornado.debug.full``
      - ``false``
      - Print detailed debug information; more verbose than ``tornado.debug``. Formerly ``-Dtornado.fullDebug`` (until 8.4.0).
+   * - ``-Dtornado.debug.plan.leaks``
+     - ``false``
+     - Report execution plans that are garbage collected without having been closed, with the stack trace of their creation.
    * - ``-Dtornado.thread.info``
      - ``false``
      - Print the thread configuration (global and local work sizes) of every kernel launch. Formerly ``-Dtornado.threadInfo`` (until 8.4.0).
@@ -581,6 +584,12 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
      - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).
+   * - ``-Dtornado.lib.context.pool``
+     - ``true``
+     - Share library contexts (cuBLAS, cuDNN, cuFFT, ... handles and workspaces) between execution plans through a pool per library and device; ``false`` gives every plan contexts of its own.
+   * - ``-Dtornado.lib.context.pool.log``
+     - ``false``
+     - Print a line to stderr when a library context pool grows, and each pool's size and waits at shutdown.
    * - ``-Dtornado.lib.gpu.target.check``
      - ``true``
      - Use a ROCm library only on AMD GPUs it has code for; ``false`` skips the check. Formerly ``-Dtornado.lib.gpuTargetCheck`` (until 8.4.0).

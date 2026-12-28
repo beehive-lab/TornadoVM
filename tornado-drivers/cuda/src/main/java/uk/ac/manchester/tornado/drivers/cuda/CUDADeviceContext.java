@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.EnumMap;
@@ -144,7 +145,7 @@ public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBuff
     }
 
     private boolean isDeviceContextOfNvidia() {
-        return this.getPlatformContext().getPlatform().getName().toLowerCase().contains("nvidia");
+        return this.getPlatformContext().getPlatform().getName().toLowerCase(Locale.ROOT).contains("nvidia");
     }
 
     public static String checkKernelName(String entryPoint) {
@@ -245,6 +246,11 @@ public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBuff
     /** Blocks the calling thread until a fence recorded by {@link #recordFence} has completed. */
     public static void awaitFence(long fence) {
         CUDACommandQueue.awaitFenceEvent(fence);
+    }
+
+    /** Whether a fence recorded by {@link #recordFence} has completed, without blocking. */
+    public static boolean isFenceComplete(long fence) {
+        return CUDACommandQueue.isFenceEventComplete(fence);
     }
 
     /** Releases a fence recorded by {@link #recordFence}. */
