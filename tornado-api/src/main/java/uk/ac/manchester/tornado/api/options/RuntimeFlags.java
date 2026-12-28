@@ -36,9 +36,9 @@ public final class RuntimeFlags {
             .description("Index of the default device within the default backend.") //
             .category(CATEGORY).build();
 
-    public static final Option<String> ENABLED_BACKENDS = Option.choiceList("tornado.enabled.backends", "opencl", "cuda", "metal") //
+    public static final Option<String> ENABLED_BACKENDS = Option.choiceList("tornado.enabled.backends", "opencl", "cuda", "hip", "metal", "neuron", "tpu") //
             .defaultValue("") //
-            .description("Comma-separated backends to load (`opencl`, `cuda`, `metal`); empty loads every installed backend. "
+            .description("Comma-separated backends to load (`opencl`, `cuda`, `hip`, `metal`, `neuron`, `tpu`); empty loads every installed backend. "
                     + "A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.") //
             .category(CATEGORY).build();
 

@@ -82,6 +82,7 @@ public class TestCopyInPipelines extends TornadoTestBase {
     private void requireCudaGraphs() {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
     }
 
     public static void copyWithContext(KernelContext context, FloatArray input, FloatArray output) {

@@ -24,6 +24,7 @@ import java.lang.reflect.Array;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.common.PrimitiveStorage;
 
 /**
  * The element count a kernel sees for an array argument, whether folded by the compiler or passed as a
@@ -38,7 +39,7 @@ public final class KernelArrayLength {
      * The length of {@code argument} as a kernel sees it.
      *
      * @param argument
-     *     a TornadoVM native array or a Java primitive array
+     *     a TornadoVM native array, a Java primitive array, or an object that wraps one (a vector, a vector collection, an image or a matrix)
      * @param batchThreads
      *     elements per chunk when the task runs in batches, 0 otherwise
      */
@@ -48,6 +49,7 @@ public final class KernelArrayLength {
             case TornadoNativeArray array when array.isDeviceView() -> array.deviceViewBinding().logicalLength();
             case TornadoNativeArray array -> batchThreads > 0 ? batchThreads : array.getSizeLong();
             case Object array when array.getClass().isArray() -> batchThreads > 0 ? batchThreads : Array.getLength(array);
+            case PrimitiveStorage<?> object -> of(WrappedArray.of(object), batchThreads);
             case null -> throw new TornadoRuntimeException("[ERROR] A kernel takes the length of a null array argument");
             default -> throw new TornadoRuntimeException("[ERROR] A kernel takes the length of an argument that is not an array: " + argument.getClass().getName());
         };

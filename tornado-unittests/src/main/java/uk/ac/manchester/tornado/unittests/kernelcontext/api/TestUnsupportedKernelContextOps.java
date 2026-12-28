@@ -250,6 +250,8 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.CUDA);
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);
@@ -264,6 +266,8 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.CUDA);
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);
@@ -278,6 +282,8 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
         assertNotBackend(TornadoVMBackendType.CUDA);
         assertNotBackend(TornadoVMBackendType.HIP);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
+        assertNotBackend(TornadoVMBackendType.TPU);
         FloatArray in = new FloatArray(SIZE);
         FloatArray out = new FloatArray(SIZE);
         in.init(1.0f);
@@ -387,6 +393,7 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
      */
     @Test
     public void testLocalFlagWaitAcrossWarps() {
+        assertNotBackend(TornadoVMBackendType.NEURON);
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
         IntArray out = new IntArray(SIZE);
@@ -415,6 +422,7 @@ public class TestUnsupportedKernelContextOps extends TornadoTestBase {
      */
     @Test
     public void testLocalFlagWaitsThatComplete() {
+        assertNotBackend(TornadoVMBackendType.NEURON);
         runLocalWait("setBeforeBarrier", 64, TestUnsupportedKernelContextOps::localFlagSetBeforeBarrierKernel, 64);
         runLocalWait("ownFlag", 128, TestUnsupportedKernelContextOps::localOwnFlagWaitKernel, 128);
         runLocalWait("setBeforeWait", 64, TestUnsupportedKernelContextOps::localFlagSetBeforeWaitKernel, 64);

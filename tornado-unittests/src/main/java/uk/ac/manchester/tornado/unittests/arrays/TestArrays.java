@@ -424,6 +424,7 @@ public class TestArrays extends TornadoTestBase {
     public void testCUDAGraphWithKernelContextChained() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         final int numElements = 256;
 
@@ -489,6 +490,7 @@ public class TestArrays extends TornadoTestBase {
     public void testCUDAGraphPersistConsume() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         final int numElements = 256;
 

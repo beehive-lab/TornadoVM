@@ -81,6 +81,7 @@ final class BackendChecks {
             case OPENCL -> ".cl";
             case METAL -> ".metal";
             case HIP -> ".hip";
+            case HLO -> ".tcir";
         };
         var file = Files.createTempFile("tornado-selftest-" + name + "-", extension);
         file.toFile().deleteOnExit();

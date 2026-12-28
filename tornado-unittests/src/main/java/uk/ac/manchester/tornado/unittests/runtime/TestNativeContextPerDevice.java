@@ -68,6 +68,7 @@ public class TestNativeContextPerDevice extends TornadoTestBase {
     public void testOneContextPerDevice() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
         TornadoBackend backend = getTornadoRuntime().getBackend(getTornadoRuntime().getDefaultDevice().getBackendIndex());
 
         Map<Long, Integer> deviceOfContext = new HashMap<>();

@@ -1566,6 +1566,7 @@ final class Helpers {
                 all.putAll(HIP);
                 yield all.values();
             }
+            case HLO -> List.of();
         };
     }
 
@@ -1575,6 +1576,7 @@ final class Helpers {
             case OPENCL -> OPENCL.get(helper);
             case METAL -> METAL.get(helper);
             case HIP -> HIP.getOrDefault(helper, CUDA.get(helper));
+            case HLO -> null;
         };
         if (text == null) {
             throw new IllegalArgumentException("no " + dialect + " definition for helper " + helper);

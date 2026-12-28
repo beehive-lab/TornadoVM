@@ -150,6 +150,7 @@ public class TestTcDynamicShapes extends TornadoTestBase {
     public void testSharedAndSpecialisedKernelsInCUDAGraphs() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
         for (int k = 0; k < SIZES.length; k++) {
             int n = SIZES[k];
             float factor = 1.5f + k;

@@ -34,6 +34,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.NeuronFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
@@ -125,6 +126,7 @@ public abstract class AbstractRTContext implements TaskContextInterface {
         compilerOptionsPerBackend.put(TornadoVMBackendType.OPENCL, OpenCLFlags.COMPILER_FLAGS.get());
         compilerOptionsPerBackend.put(TornadoVMBackendType.CUDA, CompilerFlags.cudaDefaults());
         compilerOptionsPerBackend.put(TornadoVMBackendType.HIP, CompilerFlags.hipDefaults());
+        compilerOptionsPerBackend.put(TornadoVMBackendType.NEURON, NeuronFlags.COMPILER_FLAGS.get());
 
         // Thread Configurations
         openclGpuBlockX = TaskFlags.OPENCL_GPU_BLOCK_X.forTask(id);

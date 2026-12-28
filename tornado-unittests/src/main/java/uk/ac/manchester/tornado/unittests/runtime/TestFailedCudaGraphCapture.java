@@ -73,6 +73,7 @@ public class TestFailedCudaGraphCapture extends TornadoTestBase {
     public void testFailedCaptureDoesNotAffectTheNextOne() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.NEURON);
 
         if (!CuBlasLibraryProvider.isAvailable()) {
             throw new TornadoVMCUDANotSupported("This test makes a cuBLAS call fail during the capture; cuBLAS is not available");
