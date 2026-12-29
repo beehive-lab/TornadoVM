@@ -84,7 +84,7 @@ public final class ShortArray extends TornadoNativeArray {
      *         An array of {@link ShortArray} instances to be concatenated into the new instance.
      */
     public ShortArray(ShortArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

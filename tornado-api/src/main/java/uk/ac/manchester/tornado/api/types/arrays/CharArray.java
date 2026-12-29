@@ -83,7 +83,7 @@ public final class CharArray extends TornadoNativeArray {
      *         An array of {@link CharArray} instances to be concatenated into the new instance.
      */
     public CharArray(CharArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

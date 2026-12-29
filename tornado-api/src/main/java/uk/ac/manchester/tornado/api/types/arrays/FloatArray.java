@@ -88,7 +88,7 @@ public final class FloatArray extends TornadoNativeArray {
      *         An array of {@link FloatArray} instances to be concatenated into the new instance.
      */
     public FloatArray(FloatArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**
