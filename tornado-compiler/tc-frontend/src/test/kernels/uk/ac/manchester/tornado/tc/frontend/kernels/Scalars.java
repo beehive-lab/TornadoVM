@@ -81,6 +81,10 @@ public final class Scalars {
         return Math.sqrt(x) + Math.abs(y) + Math.min(x, 2.0);
     }
 
+    public static int bitCounts(int x, long y) {
+        return Integer.numberOfTrailingZeros(x) + Integer.numberOfLeadingZeros(x) + Integer.bitCount(x) + Long.numberOfTrailingZeros(y) + Long.numberOfLeadingZeros(y) + Long.bitCount(y);
+    }
+
     public static int localArray(int n) {
         int[] tmp = new int[8];
         for (int i = 0; i < 8; i++) {

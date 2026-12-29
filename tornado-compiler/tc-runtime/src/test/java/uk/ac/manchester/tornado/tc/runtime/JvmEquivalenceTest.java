@@ -62,7 +62,8 @@ public class JvmEquivalenceTest {
 
     private static final Path CLASSES = Path.of("../tc-frontend/target/test-classes");
     private static final String PACKAGE = "uk.ac.manchester.tornado.tc.frontend.kernels.";
-    private static final Set<String> EXACT_MATH = Set.of("abs", "min", "max", "sqrt", "fma", "floor", "ceil", "rint");
+    private static final Set<String> EXACT_MATH = Set.of("abs", "min", "max", "sqrt", "fma", "floor", "ceil", "rint", "ctz32", "ctz64", "clz32", "clz64", "popcount32",
+            "popcount64");
     private static final int INPUTS = 24;
     private static final int LENGTH = 16;
 

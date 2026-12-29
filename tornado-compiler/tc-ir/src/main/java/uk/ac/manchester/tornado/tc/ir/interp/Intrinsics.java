@@ -144,6 +144,12 @@ final class Intrinsics {
                 case "abs" -> Bits.wrap(type.equals(Type.I64) ? Math.abs(args[0]) : Math.abs((int) args[0]), type);
                 case "min" -> Math.min(args[0], args[1]);
                 case "max" -> Math.max(args[0], args[1]);
+                case "ctz32" -> Integer.numberOfTrailingZeros((int) args[0]);
+                case "ctz64" -> Long.numberOfTrailingZeros(args[0]);
+                case "clz32" -> Integer.numberOfLeadingZeros((int) args[0]);
+                case "clz64" -> Long.numberOfLeadingZeros(args[0]);
+                case "popcount32" -> Integer.bitCount((int) args[0]);
+                case "popcount64" -> Long.bitCount(args[0]);
                 default -> throw new Interpreter.UnsupportedException("math." + function + " on " + type.text());
             };
         }

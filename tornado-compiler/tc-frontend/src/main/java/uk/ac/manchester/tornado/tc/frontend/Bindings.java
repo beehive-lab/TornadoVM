@@ -537,6 +537,13 @@ final class Bindings {
         METHODS.put(STRICT_MATH + ".sqrt(D)D", new Intrinsic("math.sqrt", Type.F64));
         METHODS.put(JAVA_MATH + ".fma(FFF)F", new Intrinsic("math.fma", Type.F32));
         METHODS.put(JAVA_MATH + ".fma(DDD)D", new Intrinsic("math.fma", Type.F64));
+        // Bit counts: the JDK's bodies are chains of shifts, and in numberOfTrailingZeros branches that
+        // split a warp; devices have an instruction. All give the width of the type for 0, as Java does.
+        for (var width : List.of(Map.entry("java/lang/Integer.%s(I)I", "32"), Map.entry("java/lang/Long.%s(J)I", "64"))) {
+            METHODS.put(width.getKey().formatted("numberOfTrailingZeros"), new Intrinsic("math.ctz" + width.getValue(), Type.I32));
+            METHODS.put(width.getKey().formatted("numberOfLeadingZeros"), new Intrinsic("math.clz" + width.getValue(), Type.I32));
+            METHODS.put(width.getKey().formatted("bitCount"), new Intrinsic("math.popcount" + width.getValue(), Type.I32));
+        }
     }
 
     private Bindings() {
