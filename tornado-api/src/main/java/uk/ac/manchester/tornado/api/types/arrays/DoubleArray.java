@@ -60,7 +60,7 @@ public final class DoubleArray extends TornadoNativeArray {
      */
     public DoubleArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * DOUBLE_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, DOUBLE_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -188,7 +188,7 @@ public final class DoubleArray extends TornadoNativeArray {
      * @return A new {@link DoubleArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static DoubleArray concat(DoubleArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(DoubleArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(DoubleArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new DoubleArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

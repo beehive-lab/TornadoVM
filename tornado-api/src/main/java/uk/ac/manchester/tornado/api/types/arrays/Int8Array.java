@@ -166,7 +166,7 @@ public final class Int8Array extends TornadoNativeArray {
      * @return A new {@link Int8Array} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static Int8Array concat(Int8Array... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(Int8Array::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(Int8Array::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new Int8Array(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

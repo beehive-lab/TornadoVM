@@ -190,7 +190,7 @@ public final class ByteArray extends TornadoNativeArray {
      * @return A new {@link ByteArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static ByteArray concat(ByteArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(ByteArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(ByteArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new ByteArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

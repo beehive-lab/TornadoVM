@@ -62,7 +62,7 @@ public final class FloatArray extends TornadoNativeArray {
      */
     public FloatArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * FLOAT_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, FLOAT_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -190,7 +190,7 @@ public final class FloatArray extends TornadoNativeArray {
      * @return A new {@link FloatArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static FloatArray concat(FloatArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(FloatArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(FloatArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new FloatArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

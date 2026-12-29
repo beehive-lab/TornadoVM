@@ -57,7 +57,7 @@ public final class CharArray extends TornadoNativeArray {
      */
     public CharArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * CHAR_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, CHAR_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -185,7 +185,7 @@ public final class CharArray extends TornadoNativeArray {
      * @return A new {@link CharArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static CharArray concat(CharArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(CharArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(CharArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new CharArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {
