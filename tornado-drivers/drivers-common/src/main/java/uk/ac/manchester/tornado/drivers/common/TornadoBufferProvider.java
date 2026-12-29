@@ -81,7 +81,7 @@ public abstract class TornadoBufferProvider {
      *
      * @return True if a buffer to reuse is available, or false otherwise.
      */
-    public boolean reuseBufferForBatchProcessing(long batchSize, Access access, int numberOfBuffersForAccessType) {
+    public synchronized boolean reuseBufferForBatchProcessing(long batchSize, Access access, int numberOfBuffersForAccessType) {
         boolean matchFound = false;
         if (!usedBuffers.get(access).isEmpty()) {
             for (var bufferContainer : usedBuffers.get(access)) {
@@ -243,7 +243,7 @@ public abstract class TornadoBufferProvider {
      *     Number of free buffers.
      * @return boolean.
      */
-    public boolean isNumFreeBuffersAvailable(int numBuffers, Access access) {
+    public synchronized boolean isNumFreeBuffersAvailable(int numBuffers, Access access) {
         return freeBuffers.get(access).size() >= numBuffers;
     }
 

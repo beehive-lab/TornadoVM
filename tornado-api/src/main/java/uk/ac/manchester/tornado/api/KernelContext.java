@@ -382,8 +382,8 @@ public class KernelContext implements ExecutionContext {
      * <p>
      * CUDA equivalent: {@code atomicMin(&array[index], value)}
      * <p>
-     * Unlike {@link #atomicAdd(IntArray, int, int)}, there is currently no global-array
-     * ({@code IntArray}) overload of this method -- local/shared memory only.
+     * {@link #atomicMin(IntArray, int, int)} and {@link #atomicMin(LongArray, int, long)} are the
+     * forms for global arrays.
      *
      * @param array
      *     local (shared) array to update
@@ -398,6 +398,52 @@ public class KernelContext implements ExecutionContext {
         if (value < previous) {
             array[index] = value;
         }
+        return previous;
+    }
+
+    /**
+     * As {@link #atomicMin(int[], int, int)}, for a global array.
+     * <p>
+     * CUDA equivalent: {@code atomicMin(&array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public int atomicMin(IntArray array, int index, int value) {
+        int previous = array.get(index);
+        if (value < previous) {
+            array.set(index, value);
+        }
+        return previous;
+    }
+
+    /**
+     * As {@link #atomicMin(int[], int, int)}, for a global array of {@code long}s. A pair packed as
+     * {@code (key << 32) | payload} is replaced as a whole when its key is smaller.
+     * <p>
+     * CUDA equivalent: {@code atomicMin((long long *) &array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public long atomicMin(LongArray array, int index, long value) {
+        long previous = array.get(index);
+        if (value < previous) {
+            array.set(index, value);
+        }
+        return previous;
+    }
+
+    /**
+     * Atomically adds {@code value} to {@code array[index]} of a global array and returns the element's
+     * value before the call: every caller gets a distinct value, so {@code out.set(ctx.atomicGetAndAdd(next, bucket, 1), x)}
+     * claims a slot of {@code out} without a lock.
+     * <p>
+     * CUDA equivalent: {@code atomicAdd(&array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public int atomicGetAndAdd(IntArray array, int index, int value) {
+        int previous = array.get(index);
+        array.set(index, previous + value);
         return previous;
     }
 
@@ -1740,6 +1786,30 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * Builds the lane's m16n8k32 int8 A fragment from four registers the kernel computed, each four
+     * signed bytes, the lowest column in bits 0-7: the int8 counterpart of
+     * {@link #mmaFragmentA(int, int, int, int)}. For lane {@code L}, register {@code i} holds row
+     * {@code L / 4 + 8 * (i % 2)}, columns {@code (L % 4) * 4 + 16 * (i / 2)} and the next three.
+     *
+     * @return the lane's A fragment, to pass to {@link #mmaInt8(byte[], byte[], int[], MMAShape)}
+     */
+    public byte[] mmaFragmentAInt8(int a0, int a1, int a2, int a3) {
+        return new byte[16];
+    }
+
+    /**
+     * Builds the lane's m16n8k32 int8 B fragment from two registers the kernel computed, each four
+     * signed bytes, the lowest k in bits 0-7: the int8 counterpart of {@link #mmaFragmentB(int, int)}.
+     * For lane {@code L}, register {@code i} holds column {@code L / 4}, rows (k)
+     * {@code (L % 4) * 4 + 16 * i} and the next three.
+     *
+     * @return the lane's B fragment, to pass to {@link #mmaInt8(byte[], byte[], int[], MMAShape)}
+     */
+    public byte[] mmaFragmentBInt8(int b0, int b1) {
+        return new byte[8];
+    }
+
+    /**
      * Warp-collective int8 MMA: D = A*B + C.
      */
     public int[] mmaInt8(byte[] fragA, byte[] fragB, int[] fragC, MMAShape shape) {
@@ -1976,6 +2046,19 @@ public class KernelContext implements ExecutionContext {
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ByteArray src, int srcIndex) {
         for (int i = 0; i < 4; i++) {
             asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + 4 * i);
+        }
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of four adjacent ints, for data packed in words by the host
+     * (CUDA {@code cp.async.cg}). {@code dstIndex} and {@code srcIndex} must be multiples of four. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal16(int[] dstTile, int dstIndex, IntArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            dstTile[dstIndex + i] = src.get(srcIndex + i);
         }
     }
 

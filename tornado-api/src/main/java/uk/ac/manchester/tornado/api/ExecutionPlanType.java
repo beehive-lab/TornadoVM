@@ -58,21 +58,10 @@ public abstract sealed class ExecutionPlanType extends TornadoExecutionPlan //
         WithStagedTransfers, WithPlanResultsHistory, OffPlanResultsHistory { //
 
     public ExecutionPlanType(TornadoExecutionPlan parentNode) {
-
-        // Set link between the previous action (parent) and the new one
-        this.parentLink = parentNode;
-
-        // Propagate the root node of the current execution plan
-        this.rootNode = parentNode.rootNode;
+        super(parentNode);
 
         // Set Link the root node to the leaf
         this.rootNode.childLink = this;
-
-        // Copy the reference for the executor
-        this.tornadoExecutor = parentNode.tornadoExecutor;
-
-        // Copy the reference for the execution frame
-        this.executionFrame = parentNode.executionFrame;
 
         // Set child reference to this instance
         this.childLink = this;

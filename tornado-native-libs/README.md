@@ -1,7 +1,7 @@
 # TornadoVM native library tasks
 
 This directory holds the modules that let a TornadoVM `TaskGraph` call vendor libraries
-(cuBLAS, cuDNN, CLBlast, Apple MLX, NCCL, ...) as **library tasks**, next to JIT-compiled Java
+(cuBLAS, cuDNN, CLBlast, Apple MLX, Apple Core ML, NCCL, ...) as **library tasks**, next to JIT-compiled Java
 tasks, on the same device buffers and the same stream or command queue:
 
 ```java
@@ -34,6 +34,7 @@ not depend on any of them. See [`HYBRID_API_GUIDE.md`](HYBRID_API_GUIDE.md) for 
 | [`tornado-nccl`](tornado-nccl) | `tornado-nccl` | `tornado.nccl` | CUDA, HIP (multi-GPU) | NCCL; RCCL on HIP | [README](tornado-nccl/README.md), [ARCHITECTURE](tornado-nccl/ARCHITECTURE.md) |
 | [`tornado-clblast`](tornado-clblast) | `tornado-clblast` | `tornado.clblast` | OpenCL | CLBlast | |
 | [`tornado-mlx`](tornado-mlx) | `tornado-mlx` | `tornado.mlx` | Metal | Apple MLX kernels (`mlx.metallib`) | [README](tornado-mlx/README.md) |
+| [`tornado-coreml`](tornado-coreml) | `tornado-coreml` | `tornado.coreml` | Metal | Apple Core ML (part of macOS) | [README](tornado-coreml/README.md) |
 
 The Java modules are pure Java. They bind the vendor library with `java.lang.foreign` when the
 class initialises. If the library is not installed, the provider reports its tasks as
@@ -79,7 +80,7 @@ coordinate per JDK line. Pick the suffix that matches your TornadoVM SDK:
 ```
 
 The TornadoVM SDK already has every library jar in `share/java/tornado`. The `tornado` launcher
-adds each backend's library modules to `--add-modules`: CLBlast with OpenCL, MLX with Metal,
+adds each backend's library modules to `--add-modules`: CLBlast with OpenCL, MLX and Core ML with Metal,
 and the CUDA libraries with CUDA and with HIP (on HIP devices each runs on its ROCm counterpart).
 
 ## Building and testing

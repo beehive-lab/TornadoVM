@@ -20,84 +20,20 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.CommandQueueTable;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 
-public class CUDACommandQueueTable {
+public class CUDACommandQueueTable extends CommandQueueTable<CUDATargetDevice, CUDAContext, CUDACommandQueue> {
 
-    private final Map<CUDATargetDevice, ThreadCommandQueueTable> deviceCommandMap;
-
-    public CUDACommandQueueTable() {
-        deviceCommandMap = new ConcurrentHashMap<>();
-    }
-
-    public CUDACommandQueue get(CUDATargetDevice device, CUDAContext context) {
-        if (!deviceCommandMap.containsKey(device)) {
-            var table = new ThreadCommandQueueTable();
-            table.get(Thread.currentThread().threadId(), device, context);
-            deviceCommandMap.put(device, table);
-        }
-        return deviceCommandMap.get(device).get(Thread.currentThread().threadId(), device, context);
-    }
-
-    /**
-     * Releases the queues of every thread that used this execution plan on {@code device}. The
-     * plan is torn down by whichever thread closes it, which need not be a thread that executed
-     * it; releasing only the caller's queue leaked the CUDA stream of every other thread.
-     */
-    public void cleanup(CUDATargetDevice device) {
-        var table = deviceCommandMap.remove(device);
-        if (table != null) {
-            table.cleanupAll();
-        }
-    }
-
-    public int size() {
-        return deviceCommandMap.size();
-    }
-
-    private static class ThreadCommandQueueTable {
-        private final Map<Long, CUDACommandQueue> commandQueueMap;
-
-        ThreadCommandQueueTable() {
-            commandQueueMap = new ConcurrentHashMap<>();
-        }
-
-        public CUDACommandQueue get(long threadId, CUDATargetDevice device, CUDAContext context) {
-            if (!commandQueueMap.containsKey(threadId)) {
-                final int deviceVersion = device.deviceVersion();
-                long commandProperties = context.getProperties();
-                long commandQueuePtr;
-                try {
-                    commandQueuePtr = context.clCreateCommandQueue(context.getContextId(device.getIndex()), device.getDevicePointer(), commandProperties);
-                } catch (CUDAException e) {
-                    throw new TornadoRuntimeException(e);
-                }
-                var commandQueue = new CUDACommandQueue(commandQueuePtr, commandProperties, deviceVersion);
-                commandQueueMap.put(threadId, commandQueue);
-            }
-            return commandQueueMap.get(threadId);
-        }
-
-        public void cleanup(long threadId) {
-            if (commandQueueMap.containsKey(threadId)) {
-                var queue = commandQueueMap.remove(threadId);
-                queue.cleanup();
-            }
-        }
-
-        public void cleanupAll() {
-            for (var threadId : Set.copyOf(commandQueueMap.keySet())) {
-                cleanup(threadId);
-            }
-        }
-
-        public int size() {
-            return commandQueueMap.size();
+    @Override
+    protected CUDACommandQueue createQueue(CUDATargetDevice device, CUDAContext context) {
+        final long commandProperties = context.getProperties();
+        try {
+            final long commandQueuePtr = context.clCreateCommandQueue(context.getContextId(device.getIndex()), device.getDevicePointer(), commandProperties);
+            return new CUDACommandQueue(commandQueuePtr, commandProperties, device.deviceVersion());
+        } catch (CUDAException e) {
+            throw new TornadoRuntimeException(e);
         }
     }
 }

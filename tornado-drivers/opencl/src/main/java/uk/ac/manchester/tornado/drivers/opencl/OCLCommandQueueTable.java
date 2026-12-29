@@ -20,75 +20,20 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl;
 
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.CommandQueueTable;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 
-public class OCLCommandQueueTable {
+public class OCLCommandQueueTable extends CommandQueueTable<OCLTargetDevice, OCLContext, OCLCommandQueue> {
 
-    private final Map<OCLTargetDevice, ThreadCommandQueueTable> deviceCommandMap;
-
-    public OCLCommandQueueTable() {
-        deviceCommandMap = new ConcurrentHashMap<>();
-    }
-
-    public OCLCommandQueue get(OCLTargetDevice device, OCLContext context) {
-        if (!deviceCommandMap.containsKey(device)) {
-            var table = new ThreadCommandQueueTable();
-            table.get(Thread.currentThread().threadId(), device, context);
-            deviceCommandMap.put(device, table);
-        }
-        return deviceCommandMap.get(device).get(Thread.currentThread().threadId(), device, context);
-    }
-
-    public void cleanup(OCLTargetDevice device) {
-        if (deviceCommandMap.containsKey(device)) {
-            deviceCommandMap.get(device).cleanup(Thread.currentThread().threadId());
-        }
-        if (deviceCommandMap.get(device).size() == 0) {
-            deviceCommandMap.remove(device);
-        }
-    }
-
-    public int size() {
-        return deviceCommandMap.size();
-    }
-
-    private static class ThreadCommandQueueTable {
-        private final Map<Long, OCLCommandQueue> commandQueueMap;
-
-        ThreadCommandQueueTable() {
-            commandQueueMap = new ConcurrentHashMap<>();
-        }
-
-        public OCLCommandQueue get(long threadId, OCLTargetDevice device, OCLContext context) {
-            if (!commandQueueMap.containsKey(threadId)) {
-                final int deviceVersion = device.deviceVersion();
-                long commandProperties = context.getProperties();
-                long commandQueuePtr;
-                try {
-                    commandQueuePtr = context.clCreateCommandQueue(context.getContextId(), device.getDevicePointer(), commandProperties);
-                } catch (OCLException e) {
-                    throw new TornadoRuntimeException(e);
-                }
-                var commandQueue = new OCLCommandQueue(commandQueuePtr, commandProperties, deviceVersion);
-                commandQueueMap.put(threadId, commandQueue);
-            }
-            return commandQueueMap.get(threadId);
-        }
-
-        public void cleanup(long threadId) {
-            if (commandQueueMap.containsKey(threadId)) {
-                var queue = commandQueueMap.remove(threadId);
-                queue.cleanup();
-            }
-        }
-
-        public int size() {
-            return commandQueueMap.size();
+    @Override
+    protected OCLCommandQueue createQueue(OCLTargetDevice device, OCLContext context) {
+        final long commandProperties = context.getProperties();
+        try {
+            final long commandQueuePtr = context.clCreateCommandQueue(context.getContextId(), device.getDevicePointer(), commandProperties);
+            return new OCLCommandQueue(commandQueuePtr, commandProperties, device.deviceVersion());
+        } catch (OCLException e) {
+            throw new TornadoRuntimeException(e);
         }
     }
 }
