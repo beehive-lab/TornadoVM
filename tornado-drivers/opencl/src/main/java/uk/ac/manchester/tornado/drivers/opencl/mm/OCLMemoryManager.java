@@ -22,8 +22,10 @@ package uk.ac.manchester.tornado.drivers.opencl.mm;
 
 import static uk.ac.manchester.tornado.drivers.opencl.mm.OCLKernelStackFrame.RESERVED_SLOTS;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
@@ -41,7 +43,7 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final OCLDeviceContext deviceContext;
-    private Map<Long, OCLKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
+    private final Map<Long, List<OCLKernelStackFrame>> kernelStackFrames = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
     private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
@@ -54,19 +56,22 @@ public class OCLMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
         return RuntimeFlags.DEVICE_MEMORY.get();
     }
 
+    /**
+     * Creates a new stack frame on each call. The interpreter keeps one frame per task: tasks with different grids
+     * would overwrite each other's slots in a shared frame, and each launch would write it to the device again. All
+     * frames of a plan are released together by {@link #releaseKernelStackFrame(long)}.
+     */
     public OCLKernelStackFrame createKernelStackFrame(long executionPlanId, final int numberOfArguments) {
-        if (!oclKernelStackFrame.containsKey(executionPlanId)) {
-            // Create one stack frame per execution plan ID 
-            long kernelStackFramePtr = deviceContext.getPlatformContext().createBuffer(OCLMemFlags.CL_MEM_READ_ONLY, RESERVED_SLOTS * Long.BYTES).getBuffer();
-            oclKernelStackFrame.put(executionPlanId, new OCLKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext));
-        }
-        return oclKernelStackFrame.get(executionPlanId);
+        long kernelStackFramePtr = deviceContext.getPlatformContext().createBuffer(OCLMemFlags.CL_MEM_READ_ONLY, RESERVED_SLOTS * Long.BYTES).getBuffer();
+        var stackFrame = new OCLKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext);
+        kernelStackFrames.computeIfAbsent(executionPlanId, id -> new CopyOnWriteArrayList<>()).add(stackFrame);
+        return stackFrame;
     }
 
     public void releaseKernelStackFrame(long executionPlanId) {
-        OCLKernelStackFrame stackFrame = oclKernelStackFrame.remove(executionPlanId);
-        if (stackFrame != null) {
-            stackFrame.invalidate();
+        List<OCLKernelStackFrame> stackFrames = kernelStackFrames.remove(executionPlanId);
+        if (stackFrames != null) {
+            stackFrames.forEach(OCLKernelStackFrame::invalidate);
         }
         atomicsRegions.release(executionPlanId);
     }
