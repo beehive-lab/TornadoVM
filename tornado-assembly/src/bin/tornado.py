@@ -1208,39 +1208,14 @@ class TornadoVMRunnerTool():
             print(f"[ERROR] Unexpected error: {e}")
             sys.exit(1)
 
-    def buildOptionalParameters(self, args):
-        params = ""
-        if (args.param1 != None):
-            params += args.param1 + " "
-        if (args.param2 != None):
-            params += args.param2 + " "
-        if (args.param3 != None):
-            params += args.param3 + " "
-        if (args.param4 != None):
-            params += args.param4 + " "
-        if (args.param5 != None):
-            params += args.param5 + " "
-        if (args.param6 != None):
-            params += args.param6 + " "
-        if (args.param7 != None):
-            params += args.param7 + " "
-        if (args.param8 != None):
-            params += args.param8 + " "
-        if (args.param9 != None):
-            params += args.param9 + " "
-        if (args.param10 != None):
-            params += args.param10 + " "
-        if (args.param11 != None):
-            params += args.param11 + " "
-        if (args.param12 != None):
-            params += args.param12 + " "
-        if (args.param13 != None):
-            params += args.param13 + " "
-        if (args.param14 != None):
-            params += args.param14 + " "
-        if (args.param15 != None):
-            params += args.param15 + " "
-        return params
+    def buildApplicationParameters(self, args):
+        """ What the application receives: --params as written, for the shell to split, then its arguments, one word each. """
+        params = [args.application_parameters] if args.application_parameters else []
+        if os.name == 'nt':
+            params.append(subprocess.list2cmdline(args.application_arguments))
+        else:
+            params += [shlex.quote(argument) for argument in args.application_arguments]
+        return " ".join(params)
 
     def aotCacheFlags(self, args):
         """Project Leyden (JDK 25+): the first run with --aotCache FILE trains and writes the cache,
@@ -1364,11 +1339,11 @@ class TornadoVMRunnerTool():
         if args.jvm_options:
             command += shlex.split(args.jvm_options)
         command.append("io.github.mikepapadim.tcirviz.TcIrViz")
-        for value in [args.application, args.param1, args.param2, args.param3, args.param4]:
-            if value is not None:
-                command.append(value)
+        if args.application is not None:
+            command.append(args.application)
         if args.application_parameters:
             command += shlex.split(args.application_parameters)
+        command += args.application_arguments
         try:
             sys.exit(subprocess.call(command))
         except KeyboardInterrupt:
@@ -1403,19 +1378,10 @@ class TornadoVMRunnerTool():
             os.system(command)
             sys.exit(0)
 
-        params = ""
-        if (args.application_parameters != None):
-            params = args.application_parameters
-        else:
-            params = self.buildOptionalParameters(args)
-            if (args.module_application and args.application != None):
-                params = args.application + " " + params
-
+        params = self.buildApplicationParameters(args)
         if (args.module_application != None):
             command = javaFlags + " -m " + str(args.module_application) + " " + params
         elif (args.jar_file != None):
-            if (args.application != None):
-                params = args.application + " " + params
             command = javaFlags + " -jar " + str(args.jar_file) + " " + params
         else:
             command = javaFlags + " " + str(args.application) + " " + params
@@ -1452,6 +1418,42 @@ def splitPrintBytecodesStyle(argv):
         else:
             out.append(arg)
     return out
+
+
+def findOption(parser, arg):
+    """ The option of the launcher that arg names, or None, and whether arg also carries its value (--jvm=X, -JX). """
+    options = parser._option_string_actions
+    name, sep, _ = arg.partition("=")
+    if name in options:
+        return options[name], bool(sep)
+    if not arg.startswith("--") and arg[:2] in options:
+        return options[arg[:2]], True
+    abbreviated = {id(action): action for option, action in options.items() if option.startswith(name)}
+    return (abbreviated.popitem()[1] if len(abbreviated) == 1 else None), bool(sep)
+
+
+def splitApplicationArguments(parser, argv):
+    """ Splits the command line as java does: what follows the main class, -m MODULE or -jar FILE belongs to the
+    application. Only --params and --jvm are still options of the launcher when they come right after it. """
+    end = 0
+    while end < len(argv):
+        arg = argv[end]
+        end += 1
+        if arg == "--":
+            end += 1
+            break
+        if arg == "-" or not arg.startswith("-"):
+            break
+        option, hasValue = findOption(parser, arg)
+        if option is None:
+            continue
+        if option.nargs is None and not hasValue:
+            end += 1
+        if option.dest in ("module_application", "jar_file"):
+            break
+    while end < len(argv) and argv[end].partition("=")[0] in ("--params", "--jvm"):
+        end += 1 if "=" in argv[end] else 2
+    return argv[:end], argv[end:]
 
 
 def parseArguments():
@@ -1504,32 +1506,21 @@ def parseArguments():
                         help="Main Java application in a JAR File")
     parser.add_argument('--params', action="store", dest="application_parameters", default=None,
                         help="Command-line parameters for the host-application. Example: --params=\"param1 param2...\"")
-    parser.add_argument("application", nargs="?")
+    parser.add_argument("application", nargs="?", help="Main class, unless -m or -jar is used")
+    parser.add_argument("application_arguments", nargs="*", metavar="arguments",
+                        help="Arguments of the application: everything after the main class, -m MODULE or -jar FILE, options included")
     parser.add_argument('--dumpBC', action="store", dest="dump_bytecodes_dir", default=None,
                         help="Dump the TornadoVM bytecodes to a directory")
     parser.add_argument('--generate-argfile', action="store_true", dest="generate_argfile", default=False,
                         help="Generate tornado-argfile template and expanded argfile in current directory")
-    parser.add_argument("param1", nargs="?")
-    parser.add_argument("param2", nargs="?")
-    parser.add_argument("param3", nargs="?")
-    parser.add_argument("param4", nargs="?")
-    parser.add_argument("param5", nargs="?")
-    parser.add_argument("param6", nargs="?")
-    parser.add_argument("param7", nargs="?")
-    parser.add_argument("param8", nargs="?")
-    parser.add_argument("param9", nargs="?")
-    parser.add_argument("param10", nargs="?")
-    parser.add_argument("param11", nargs="?")
-    parser.add_argument("param12", nargs="?")
-    parser.add_argument("param13", nargs="?")
-    parser.add_argument("param14", nargs="?")
-    parser.add_argument("param15", nargs="?")
 
     if len(sys.argv) == 1:
         parser.print_help()
         sys.exit(0)
 
-    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    launcherArguments, applicationArguments = splitApplicationArguments(parser, sys.argv[1:])
+    args = parser.parse_args(splitPrintBytecodesStyle(launcherArguments))
+    args.application_arguments = applicationArguments
     exportTerminalWidth()
     return args
 
