@@ -1160,6 +1160,7 @@ public class CUDACommandQueue extends CommandQueue {
         discardEvent(handle);
     }
 
+    @Override
     public void cleanup() {
         try {
             clReleaseCommandQueue(commandQueuePtr);

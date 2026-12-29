@@ -112,4 +112,21 @@ public class TestCudaGraphPlanTeardown extends TornadoTestBase {
             }
         }
     }
+
+    /** A reset unloads the kernels that the captured graph launches, so the graph has to be captured again. */
+    @Test
+    public void testResetDeviceBetweenExecutions() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.OPENCL);
+        assertNotBackend(TornadoVMBackendType.METAL);
+        FloatArray input = new FloatArray(SIZE);
+        FloatArray output = new FloatArray(SIZE);
+        try (TornadoExecutionPlan plan = graphPlan("reset", input, output, 2f)) {
+            for (int round = 1; round <= ROUNDS; round++) {
+                input.init(round);
+                plan.execute();
+                assertEquals(2f * round, output.get(SIZE - 1));
+                plan.resetDevice();
+            }
+        }
+    }
 }

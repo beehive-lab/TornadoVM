@@ -1214,6 +1214,10 @@ public class TaskGraph implements TaskGraphInterface {
         taskGraphImpl.freeDeviceMemory();
     }
 
+    void resetDevice(long executionPlanId) {
+        taskGraphImpl.resetDevice(executionPlanId);
+    }
+
     void syncRuntimeTransferToHost(Object... objects) {
         taskGraphImpl.syncRuntimeTransferToHost(objects);
     }

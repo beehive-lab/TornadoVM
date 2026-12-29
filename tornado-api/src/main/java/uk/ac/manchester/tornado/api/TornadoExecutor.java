@@ -353,8 +353,8 @@ class TornadoExecutor {
         return result;
     }
 
-    void resetDevice() {
-        immutableTaskGraphList.forEach(ImmutableTaskGraph::resetDevice);
+    void resetDevice(long executionPlanId) {
+        immutableTaskGraphList.forEach(immutableTaskGraph -> immutableTaskGraph.resetDevice(executionPlanId));
     }
 
     long getTotalTime() {
