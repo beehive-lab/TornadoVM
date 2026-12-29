@@ -50,8 +50,11 @@ final class MlxKernelRoutes {
 
     private static final double INF = Double.POSITIVE_INFINITY;
 
-    /** The oldest Apple GPU generation the routes support: applegpu_g16 (M4). */
-    static final int MIN_GENERATION = 16;
+    /**
+     * The oldest Apple GPU generation the routes support: applegpu_g15 (M3). MLX picks the same kernels for
+     * generations 15 and 16; on older ones it uses other kernels for some matrix products.
+     */
+    static final int MIN_GENERATION = 15;
 
     /** For a call MLX runs with its NAX kernels on {@code architecture}, which have no route. */
     private static TornadoLibraryTaskNotSupported naxNotSupported(String function, String architecture) {
@@ -3591,7 +3594,7 @@ final class MlxKernelRoutes {
         var view = new View(invocation);
         var architecture = view.architecture();
         if (architecture != null && MlxMetalKernels.architectureGeneration(architecture) < MIN_GENERATION) {
-            throw new TornadoLibraryTaskNotSupported("MLX library tasks need an Apple GPU of generation " + MIN_GENERATION + " (M4) or newer; this device is " + architecture);
+            throw new TornadoLibraryTaskNotSupported("MLX library tasks need an Apple GPU of generation " + MIN_GENERATION + " (M3) or newer; this device is " + architecture);
         }
         var encoder = route.plan(view);
         if (encoder == null) {

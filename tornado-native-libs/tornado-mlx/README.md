@@ -22,7 +22,7 @@ try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot()))
 
 ## Requirements
 
-- macOS on Apple silicon with an M4-class GPU (`applegpu_g16`) or newer. On older GPUs every MLX
+- macOS on Apple silicon with an M3-class GPU (`applegpu_g15`) or newer. On older GPUs every MLX
   library task throws `TornadoLibraryTaskNotSupported`.
 - MLX 0.32.3's kernel library: `brew install mlx` installs `/opt/homebrew/opt/mlx/lib/mlx.metallib`.
 - JDK 21
