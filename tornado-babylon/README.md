@@ -225,7 +225,7 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 
   Tile-by-tile `add`/`sub`/`mul`, `sum` over each axis, `mma`, `transpose`, `reshape` and `permute` pass the checker.
 - `TestNbody` updates body positions inside the kernel that also reads them (a race). Its expected-precision result is the same on HAT's own backends.
-- Babylon is an OpenJDK project branch, not a JDK release, and HAT's API is still changing. This module is tested with `code-reflection` at `dc10b57875a` (2026-12-24). The tile operations HAT added in December 2026 (`axes` reductions, `where`, `exp`, `exp2`, `sqrt`, `rsqrt`, `log`, `log2`) are not supported yet: they are refused with TC-E1003.
+- Babylon is an OpenJDK project branch, not a JDK release, and HAT's API is still changing. This module is tested with `code-reflection` at `dc10b57875a` (2026-12-24). The tile operations HAT added in December 2026 (`axes` reductions, `where`, `exp`, `exp2`, `sqrt`, `rsqrt`, `log`, `log2`, and a `RoundingMode` argument) are not supported yet: they are refused with TC-E1003.
 
 ## Build and run
 
@@ -327,7 +327,7 @@ Options:
 
 | Device | TornadoVM (TC) | HAT's own backend (of 156, at `87aaaa4b0`) |
 |---|---|---|
-| RTX 4090, CUDA | **177** pass, 4 expected-precision; 23 tests of tile operations not supported yet refused (TC-E1003) | 130 pass, 6 fail, 4 expected-precision, some classes not launched |
+| RTX 4090, CUDA | **175** pass, 4 expected-precision; 25 tests of tile operations not supported yet refused (TC-E1003) | 130 pass, 6 fail, 4 expected-precision, some classes not launched |
 | RTX 4090, OpenCL | **140** pass, 2 expected-precision; 62 tile tests refused (CUDA only) | 133 pass, 21 fail, 2 expected-precision |
 | Intel UHD 770, OpenCL | **137** pass, 1 expected-precision; 62 tile tests refused (CUDA only) and 4 kernels using `Math.exp` in double precision on a device without FP64 (TC-E4012) | not run |
 

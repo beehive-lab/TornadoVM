@@ -1858,6 +1858,9 @@ final class BabylonTranslator {
                 }
             }
             case "add", "sub", "mul", "truediv" -> {
+                if (operands.size() > 2) {
+                    throw new Unsupported("TC-E1003", "Tile." + name + " with a RoundingMode is not supported yet");
+                }
                 var x = v(operands.get(0));
                 var y = v(operands.get(1));
                 var intrinsic = "tile.binary." + (name.equals("truediv") ? "div" : name);
