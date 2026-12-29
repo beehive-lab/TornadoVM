@@ -145,6 +145,11 @@ public abstract class AbstractBackend<C, B extends DeviceBackend<?>> implements 
         return platforms.size();
     }
 
+    /** Whether the device at this position in the driver is ready for use. */
+    public final boolean isDeviceInitialised(int platform, int device) {
+        return platforms.get(platform).devices().get(device).isInitialised();
+    }
+
     /** A device by its position in the driver, ready for use: its context and memory. */
     public final B getDeviceBackend(int platform, int device) {
         B backend = platforms.get(platform).devices().get(device);

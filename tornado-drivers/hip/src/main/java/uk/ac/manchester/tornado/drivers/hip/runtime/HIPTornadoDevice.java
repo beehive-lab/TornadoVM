@@ -227,6 +227,16 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     }
 
     @Override
+    public boolean isLoaded() {
+        return driver.isDeviceInitialised(platformIndex, deviceIndex);
+    }
+
+    @Override
+    public void compileAhead(SchedulableTask task) {
+        TcKernels.compileAhead(task, tcTarget());
+    }
+
+    @Override
     public KernelStackFrame createKernelStackFrame(long executionPlanId, int numArgs, Access access) {
         return getDeviceContext().getMemoryManager().createKernelStackFrame(executionPlanId, numArgs);
     }
@@ -264,10 +274,13 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         return new MatrixFragmentCaps(32, 8, wmma && !MatrixFragmentCaps.portableForced());
     }
 
-    /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
+    /**
+     * What TC may use on this device, from the device's own queries (TC never queries devices itself).
+     * It does not wait for the device to load.
+     */
     @Override
     public TargetCaps tcTarget() {
-        if (!(getDeviceContext().getDevice() instanceof HIPDevice d)) {
+        if (!(device instanceof HIPDevice d)) {
             return TargetCaps.HIP_GFX942;
         }
         // fp64 and fp16 arithmetic on every AMD GPU HIP supports; the wavefront is 64 lanes on CDNA and
