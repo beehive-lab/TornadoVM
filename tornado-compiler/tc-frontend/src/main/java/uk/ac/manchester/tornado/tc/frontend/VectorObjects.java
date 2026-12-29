@@ -32,6 +32,7 @@ import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.IrBuilder;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
+import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
 
@@ -51,6 +52,14 @@ final class VectorObjects {
     record Alias(String message, int bci) {
     }
 
+    /**
+     * The vector parameters a method returns, by index: {@code always} the parameter itself on every path,
+     * {@code sometimes} on some; {@code other} if it may also return another vector.
+     */
+    record Returned(List<Integer> always, List<Integer> sometimes, boolean other) {
+        static final Returned NEW = new Returned(List.of(), List.of(), true);
+    }
+
     /** {@code marker(held, old, replacement)}: a variable's vector after a setter that may have changed it. */
     private static final String MARKER = "tc.vector_maybe_changed";
     /** {@code v.set(u)}: the contents of {@code u} in another object. */
@@ -59,6 +68,8 @@ final class VectorObjects {
     private final Function function;
     /** The value a setter made, to the value the same object had before. */
     private final Map<Value, Value> previous = new IdentityHashMap<>();
+    /** Calls that may return one of their arguments. */
+    private final Map<Value, Returned> calls = new IdentityHashMap<>();
     private final List<Inst> markers = new ArrayList<>();
     private final List<Inst> copies = new ArrayList<>();
     private DominatorTree dominators;
@@ -78,7 +89,58 @@ final class VectorObjects {
         previous.put(replacement, old);
     }
 
-    /** False when {@code held} and {@code old} are certainly different objects: neither comes from a merge. */
+    /** {@code call} returns one of the arguments {@code returned} names, or another vector. */
+    void mayReturn(Value call, Returned returned) {
+        calls.put(call, returned);
+    }
+
+    /** What the method returns of its own parameters; asked before {@link #resolve}. */
+    Returned returned() {
+        var results = new ArrayList<Value>();
+        for (var block : function.blocks()) {
+            block.terminator().filter(t -> t.opcode() instanceof Opcode.Return && t.operandCount() == 1).ifPresent(t -> results.add(t.operand(0)));
+        }
+        var always = new ArrayList<Integer>();
+        var sometimes = new ArrayList<Integer>();
+        var parameters = function.entry().args();
+        for (int i = 0; i < parameters.size(); i++) {
+            var parameter = parameters.get(i);
+            if (!(parameter.type() instanceof Type.VectorType) || results.isEmpty() || results.stream().anyMatch(r -> !r.type().equals(parameter.type()))) {
+                continue;
+            }
+            if (results.stream().allMatch(r -> sameObject(r, parameter, true, new ArrayList<>()))) {
+                always.add(i);
+            } else if (results.stream().anyMatch(r -> sameObject(r, parameter, false, new ArrayList<>()))) {
+                sometimes.add(i);
+            }
+        }
+        if (always.isEmpty() && sometimes.isEmpty()) {
+            return Returned.NEW;
+        }
+        return new Returned(always, sometimes, returnsOther(results));
+    }
+
+    private boolean returnsOther(List<Value> results) {
+        Set<Value> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        var work = new ArrayDeque<Value>(results);
+        while (!work.isEmpty()) {
+            var object = object(work.pop());
+            if (!seen.add(object)) {
+                continue;
+            }
+            if (isMerge(object)) {
+                if (calls.containsKey(object) && calls.get(object).other()) {
+                    return true;
+                }
+                work.addAll(incoming(object));
+            } else if (!(object instanceof BlockArg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** False when {@code held} and {@code old} are certainly different objects: neither comes from a merge or such a call. */
     boolean mayNeedMarker(Value held, Value old) {
         return held.type().equals(old.type()) && (isMerge(object(held)) || isMerge(object(old)));
     }
@@ -96,7 +158,6 @@ final class VectorObjects {
         copies.removeIf(c -> c.block().isEmpty());
         var undecided = new ArrayList<Inst>();
         if (!markers.isEmpty()) {
-            dominators = new DominatorTree(function);
             // All verdicts first: they follow the markers' operands. The verdict is the operand to use.
             var verdicts = new IdentityHashMap<Inst, Integer>();
             for (var marker : markers) {
@@ -140,9 +201,9 @@ final class VectorObjects {
         }
     }
 
-    /** Whether {@code object} is a block argument that merges objects (a parameter is one object). */
+    /** Whether {@code object} is one of several: a block argument (not a parameter) or a call that may return an argument. */
     private boolean isMerge(Value object) {
-        return object instanceof BlockArg arg && arg.block() != function.entry();
+        return object instanceof BlockArg arg ? arg.block() != function.entry() : calls.containsKey(object);
     }
 
     private record Pair(Value a, Value b) {
@@ -152,7 +213,8 @@ final class VectorObjects {
      * Whether {@code a} and {@code b}, both current at one point, are one object on every path
      * ({@code always}) or on some path. The later of two merges is followed into its predecessors, where the
      * earlier value is still current. A merge is never an object made after it: what reaches a loop
-     * header from the loop's body is the object of an earlier iteration.
+     * header from the loop's body is the object of an earlier iteration. A call that may return an argument
+     * is followed into its arguments the same way.
      */
     private boolean sameObject(Value a, Value b, boolean always, List<Pair> visited) {
         var x = object(a);
@@ -164,20 +226,21 @@ final class VectorObjects {
             return always; // no path so far tells them apart (always), or joins them
         }
         visited.add(new Pair(x, y));
-        var xs = isMerge(x) ? ((BlockArg) x).block() : null;
-        var ys = isMerge(y) ? ((BlockArg) y).block() : null;
         List<Value> left;
         List<Value> right;
-        if (xs != null && xs == ys) {
+        if (isMerge(x) && isMerge(y) && x instanceof BlockArg p && y instanceof BlockArg q && p.block() == q.block()) {
             left = incoming(x);
             right = incoming(y);
-        } else if (xs != null && definedBefore(y, xs)) {
+        } else if (isMerge(x) && definedBefore(y, x)) {
             left = incoming(x);
             right = Collections.nCopies(left.size(), y);
-        } else if (ys != null && definedBefore(x, ys)) {
+        } else if (isMerge(y) && definedBefore(x, y)) {
             right = incoming(y);
             left = Collections.nCopies(right.size(), x);
         } else {
+            return false;
+        }
+        if (always && (isOther(x) || isOther(y))) {
             return false;
         }
         for (int i = 0; i < left.size(); i++) {
@@ -188,13 +251,35 @@ final class VectorObjects {
         return always;
     }
 
-    private boolean definedBefore(Value v, Block block) {
-        var definition = v instanceof BlockArg arg ? arg.block() : ((Inst) v).block().orElseThrow();
-        return definition != block && dominators.dominates(definition, block);
+    private boolean isOther(Value object) {
+        return calls.containsKey(object) && calls.get(object).other();
     }
 
-    /** The values passed to a block argument, one per edge, in the same order for all arguments of the block. */
+    private boolean definedBefore(Value v, Value w) {
+        var a = blockOf(v);
+        var b = blockOf(w);
+        if (a == b) {
+            return w instanceof Inst later && (!(v instanceof Inst earlier) || a.insts().indexOf(earlier) < a.insts().indexOf(later));
+        }
+        if (dominators == null) {
+            dominators = new DominatorTree(function);
+        }
+        return dominators.dominates(a, b);
+    }
+
+    private static Block blockOf(Value v) {
+        return v instanceof BlockArg arg ? arg.block() : ((Inst) v).block().orElseThrow();
+    }
+
+    /**
+     * The values a merge may be: those passed to a block argument, one per edge, in the same order for all
+     * arguments of the block, or the arguments a call may return.
+     */
     private List<Value> incoming(Value merge) {
+        if (merge instanceof Inst call) {
+            var returned = calls.get(call);
+            return returned.sometimes().stream().map(call::operand).toList();
+        }
         var arg = (BlockArg) merge;
         int index = arg.block().args().indexOf(arg);
         var values = new ArrayList<Value>();

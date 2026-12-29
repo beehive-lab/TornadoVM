@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -353,7 +354,7 @@ public final class Frontend {
      * name unless {@code descriptor} is given).
      */
     public static Result translate(BytecodeSource source, String className, String methodName, String descriptor) {
-        return translateKernel(source, className, methodName, descriptor).result();
+        return translateKernel(source, className, methodName, descriptor, new HashMap<>()).result();
     }
 
     /** A kernel's translation: the result, and the function with its callees when it succeeded. */
@@ -363,7 +364,7 @@ public final class Frontend {
         }
     }
 
-    private static Kernel translateKernel(BytecodeSource source, String className, String methodName, String descriptor) {
+    private static Kernel translateKernel(BytecodeSource source, String className, String methodName, String descriptor, Map<String, Optional<Translator.Translated>> known) {
         var internal = className.replace('.', '/');
         Optional<ClassFile> parsed;
         try {
@@ -385,7 +386,7 @@ public final class Frontend {
         }
         Supplier<String> listing = () -> Disassembler.print(classFile, method.get());
         try {
-            var translated = Translator.translate(source, classFile, method.get(), Function.Kind.KERNEL);
+            var translated = Translator.translate(source, classFile, method.get(), Function.Kind.KERNEL, known);
             return new Kernel(new Result(Optional.of(translated.function()), List.of(), listing), Optional.of(translated));
         } catch (Translator.FrontendError e) {
             return new Kernel(new Result(Optional.empty(), List.of(e.diagnostic), listing));
@@ -488,6 +489,10 @@ public final class Frontend {
      * for a model frontend's calls into code that has no model.
      */
     public static ModuleResult translateCallee(BytecodeSource source, String owner, String methodName, String descriptor, String name) {
+        return translateCallee(source, owner, methodName, descriptor, name, new HashMap<>());
+    }
+
+    private static ModuleResult translateCallee(BytecodeSource source, String owner, String methodName, String descriptor, String name, Map<String, Optional<Translator.Translated>> known) {
         var parsed = source.classFile(owner);
         if (parsed.isEmpty()) {
             return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1007", "class " + owner.replace('/', '.') + " not found", "", Loc.UNKNOWN)), () -> "");
@@ -506,11 +511,11 @@ public final class Frontend {
         }
         var module = new uk.ac.manchester.tornado.tc.ir.IrModule();
         try {
-            var translated = Translator.translateDevice(source, classFile, method.get(), name);
+            var translated = Translator.translateDevice(source, classFile, method.get(), name, known);
             module.add(translated.function());
             for (var callee : translated.callees().entrySet()) {
                 var ref = callee.getValue();
-                var inner = translateCallee(source, ref.owner(), ref.name(), ref.descriptor(), callee.getKey());
+                var inner = translateCallee(source, ref.owner(), ref.name(), ref.descriptor(), callee.getKey(), known);
                 if (inner.module().isEmpty()) {
                     return inner;
                 }
@@ -579,7 +584,8 @@ public final class Frontend {
                 return result.get();
             }
         }
-        var kernel = translateKernel(source, className, methodName, descriptor);
+        var known = new HashMap<String, Optional<Translator.Translated>>();
+        var kernel = translateKernel(source, className, methodName, descriptor, known);
         if (kernel.translated().isEmpty()) {
             return new ModuleResult(Optional.empty(), kernel.result().diagnostics(), kernel.result().listing());
         }
@@ -595,35 +601,17 @@ public final class Frontend {
                 continue;
             }
             var ref = entry.getValue();
-            var parsed = source.classFile(ref.owner());
-            if (parsed.isEmpty()) {
+            if (source.classFile(ref.owner()).isEmpty()) {
                 var why = "class " + ref.owner().replace('/', '.') + " of called method " + ref.name() + " not found";
                 return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1007", why, "", Loc.UNKNOWN)), kernel.result().listing());
             }
-            var calleeClass = parsed.get();
-            var calleeMethod = calleeClass.method(ref.name(), ref.descriptor());
-            // An inherited instance method is declared in a superclass.
-            while (calleeMethod.isEmpty() && calleeClass.superName().isPresent()) {
-                var superClass = source.classFile(calleeClass.superName().get());
-                if (superClass.isEmpty()) {
-                    break;
-                }
-                calleeClass = superClass.get();
-                calleeMethod = calleeClass.method(ref.name(), ref.descriptor());
-            }
-            if (calleeMethod.isEmpty() || calleeMethod.get().code().isEmpty()) {
-                var body = strictMathBody(source, ref.owner(), ref.name(), ref.descriptor());
-                if (body.isPresent()) {
-                    calleeClass = body.get().getKey();
-                    calleeMethod = Optional.of(body.get().getValue());
-                }
-            }
-            if (calleeMethod.isEmpty() || calleeMethod.get().code().isEmpty()) {
+            var target = findMethod(source, ref.owner(), ref.name(), ref.descriptor());
+            if (target.isEmpty()) {
                 var why = "called method " + ref.owner().replace('/', '.') + "." + ref.name() + ref.descriptor() + " has no bytecode";
                 return new ModuleResult(Optional.empty(), List.of(new Diagnostic("TC-E1003", why, "", Loc.UNKNOWN)), kernel.result().listing());
             }
             try {
-                var translated = Translator.translateDevice(source, calleeClass, calleeMethod.get(), entry.getKey());
+                var translated = Translator.translateDevice(source, target.get().getKey(), target.get().getValue(), entry.getKey(), known);
                 module.add(translated.function());
                 work.addAll(translated.callees().entrySet());
             } catch (Translator.FrontendError e) {
@@ -637,6 +625,25 @@ public final class Frontend {
             }
         }
         return new ModuleResult(Optional.of(module), List.of(), kernel.result().listing());
+    }
+
+    /**
+     * The method a call runs, with the class that declares it (a superclass for an inherited method) and a
+     * body; empty if there is none.
+     */
+    static Optional<Map.Entry<ClassFile, ClassFile.Method>> findMethod(BytecodeSource source, String owner, String name, String descriptor) {
+        var declaring = source.classFile(owner);
+        while (declaring.isPresent()) {
+            var method = declaring.get().method(name, descriptor);
+            if (method.isPresent()) {
+                if (method.get().code().isPresent()) {
+                    return Optional.of(Map.entry(declaring.get(), method.get()));
+                }
+                break;
+            }
+            declaring = declaring.get().superName().flatMap(source::classFile);
+        }
+        return strictMathBody(source, owner, name, descriptor);
     }
 
     private static Result failure(String code, String message) {

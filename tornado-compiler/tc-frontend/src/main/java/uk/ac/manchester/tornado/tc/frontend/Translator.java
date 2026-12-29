@@ -97,6 +97,8 @@ final class Translator {
     private static final String PARALLEL = "Luk/ac/manchester/tornado/api/annotations/Parallel;";
 
     private final Frontend.BytecodeSource source;
+    /** The callees translated so far, by TC name, shared by one kernel's translation; empty while in progress or refused. */
+    private final Map<String, Optional<Translated>> known;
     private final ClassFile classFile;
     private final ClassFile.Method method;
     private final ClassFile.Code code;
@@ -112,6 +114,7 @@ final class Translator {
 
     // SSA construction (Braun et al.), over the bytecode CFG.
     private final SsaVariables ssa;
+    private VectorObjects.Returned returned = VectorObjects.Returned.NEW;
     /** Which vector values are the same Java object. */
     private final VectorObjects vectors;
     /** The operand stack a block starts with, as the first translated predecessor left it. */
@@ -135,13 +138,10 @@ final class Translator {
     /** A read-only table of constants ({@link #constantTable}). */
     static final String TABLE = "tc.table";
 
-    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind) {
-        this(source, classFile, method, kind, null);
-    }
-
     /** {@code name} overrides the function name (an inherited method is called by its subclass name). */
-    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, String name) {
+    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, String name, Map<String, Optional<Translated>> known) {
         this.source = source;
+        this.known = known;
         this.classFile = classFile;
         this.method = method;
         this.code = method.code().orElseThrow(() -> new IllegalArgumentException(method.name() + " has no code"));
@@ -159,19 +159,50 @@ final class Translator {
         this.ssa = new SsaVariables(function, preds, (key, block) -> error("TC-E1006", "read of " + SsaVariables.describe(key) + " before it is assigned", insns.get(startIndex.getOrDefault(block, 0)).bci()));
     }
 
-    /** The function and the static methods it calls (by TC function name), for transitive translation. */
-    record Translated(Function function, Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees) {
+    /**
+     * The function, the static methods it calls (by TC function name), for transitive translation, and the
+     * vector parameters it may return.
+     */
+    record Translated(Function function, Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees, VectorObjects.Returned returned) {
     }
 
-    static Translated translate(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind) {
-        var translator = new Translator(source, classFile, method, kind);
-        return new Translated(translator.run(), translator.callees);
+    static Translated translate(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, Map<String, Optional<Translated>> known) {
+        var translator = new Translator(source, classFile, method, kind, null, known);
+        return new Translated(translator.run(), translator.callees, translator.returned);
     }
 
     /** A device function translated under the name its callers use. */
-    static Translated translateDevice(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, String name) {
-        var translator = new Translator(source, classFile, method, Function.Kind.DEVICE, name);
-        return new Translated(translator.run(), translator.callees);
+    static Translated translateDevice(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, String name, Map<String, Optional<Translated>> known) {
+        var translated = known.get(name);
+        if (translated == null || translated.isEmpty()) {
+            var translator = new Translator(source, classFile, method, Function.Kind.DEVICE, name, known);
+            translated = Optional.of(new Translated(translator.run(), translator.callees, translator.returned));
+            known.put(name, translated);
+        }
+        return translated.get();
+    }
+
+    /**
+     * Which of its vector arguments {@code callee} may return: the caller's vector itself, as Java passes
+     * and returns references. Nothing for a callee that cannot be translated: its error is reported when
+     * the module's callees are.
+     */
+    private VectorObjects.Returned returnedBy(String callee, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, Type returnType, List<Value> args) {
+        if (!(returnType instanceof Type.VectorType) || args.stream().noneMatch(a -> a.type().equals(returnType))) {
+            return VectorObjects.Returned.NEW;
+        }
+        if (!known.containsKey(callee)) {
+            known.put(callee, Optional.empty()); // a recursive call ends here; it is refused later (TC-E1009)
+            var target = Frontend.findMethod(source, ref.owner(), ref.name(), ref.descriptor());
+            if (target.isPresent()) {
+                try {
+                    translateDevice(source, target.get().getKey(), target.get().getValue(), callee, known);
+                } catch (FrontendError e) {
+                    return VectorObjects.Returned.NEW;
+                }
+            }
+        }
+        return known.get(callee).map(Translated::returned).orElse(VectorObjects.Returned.NEW);
     }
 
     /**
@@ -258,6 +289,9 @@ final class Translator {
             translateBlock(block);
         }
         removeUnreachable();
+        if (function.kind() == Function.Kind.DEVICE) {
+            returned = vectors.returned();
+        }
         vectors.resolve().ifPresent(alias -> {
             throw error("TC-E1018", alias.message(), alias.bci());
         });
@@ -701,14 +735,7 @@ final class Translator {
                 b.switchOn(selector, keys, cases, deflt);
             }
             case RETURN -> {
-                vectorParams.forEach((key, param) -> {
-                    var current = ssa.read(key, block, param.type(), param.name());
-                    if (current != param) {
-                        // Kernel: write the new value back. Device function: a marker checked once the
-                        // trivial block arguments are gone (the value may still collapse to the parameter).
-                        b.intrinsic(function.kind() == Function.Kind.KERNEL ? "tornado.vector.store_param" : PARAM_UNCHANGED, Type.VOID, List.of(param, current));
-                    }
-                });
+                vectorParamsAtReturn(block);
                 b.ret();
             }
             case GETFIELD, GETSTATIC -> {
@@ -891,13 +918,26 @@ final class Translator {
                 } else if (op >= IRETURN && op <= DRETURN || op == ARETURN && !stack.isEmpty()) {
                     // A device method may return any value it has (arrays, objects, f16, vectors, enum
                     // ordinals): it is inlined. Kernels return void; the verifier checks the type.
-                    b.ret(pop());
+                    var result = pop();
+                    vectorParamsAtReturn(block);
+                    b.ret(result);
                 } else {
                     throw error("TC-E1002", "bytecode '" + Bytecode.name(op) + "' is not supported in kernels", insn.bci());
                 }
             }
         }
         return i;
+    }
+
+    private void vectorParamsAtReturn(Block block) {
+        vectorParams.forEach((key, param) -> {
+            var current = ssa.read(key, block, param.type(), param.name());
+            if (current != param) {
+                // Kernel: write the new value back. Device function: a marker checked once the
+                // trivial block arguments are gone (the value may still collapse to the parameter).
+                builder.intrinsic(function.kind() == Function.Kind.KERNEL ? "tornado.vector.store_param" : PARAM_UNCHANGED, Type.VOID, List.of(param, current));
+            }
+        });
     }
 
     private void conditionalBranch(Block block, Value condition, Insn insn) {
@@ -1188,13 +1228,14 @@ final class Translator {
     /**
      * Java passes a vector object by reference: a helper's {@code v.setX(..)} changes the caller's
      * vector. TC's vectors are values, so a device function that changes a vector parameter is
-     * refused (TC-E1012) rather than compiled with the change lost.
+     * refused (TC-E1012) rather than compiled with the change lost, unless it always returns that
+     * parameter: the caller then takes the returned value as its vector's.
      */
     private void checkVectorParamsUnchanged() {
         for (var block : function.blocks()) {
             for (var inst : List.copyOf(block.insts())) {
                 if (inst.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(PARAM_UNCHANGED)) {
-                    if (inst.operand(1) != inst.operand(0)) {
+                    if (inst.operand(1) != inst.operand(0) && !returned.always().contains(function.entry().args().indexOf(inst.operand(0)))) {
                         throw error("TC-E1012", "this method changes its vector argument " + inst.operand(0).name()
                                 + " (Java passes vectors by reference); return the changed vector instead", inst.loc().bci());
                     }
@@ -1607,9 +1648,15 @@ final class Translator {
                     || binding.filter(Bindings.InlineJava.class::isInstance).isPresent()) {
                 var callee = calleeName(ref.owner(), ref.name(), ref.descriptor());
                 callees.put(callee, ref);
+                var fromCallee = returnedBy(callee, ref, returnType, args);
                 var call = builder.call(callee, returnType, args);
                 if (call.producesValue()) {
                     push(call);
+                }
+                if (!fromCallee.always().isEmpty()) {
+                    rebind(args.get(fromCallee.always().get(0)), call); // v = f(v): f's changes are the vector's
+                } else if (!fromCallee.sometimes().isEmpty()) {
+                    vectors.mayReturn(call, fromCallee);
                 }
                 return;
             }
