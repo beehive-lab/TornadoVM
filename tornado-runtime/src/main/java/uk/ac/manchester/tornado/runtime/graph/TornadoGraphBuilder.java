@@ -47,6 +47,7 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.PersistedObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.StreamInNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.TaskNode;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
+import uk.ac.manchester.tornado.runtime.tasks.LocalObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.TornadoGraphBitcodes;
 
 public class TornadoGraphBuilder {
@@ -111,6 +112,15 @@ public class TornadoGraphBuilder {
 
     private static boolean shouldPerformSharedObjectCopy(AbstractNode arg, ContextNode contextNode) {
         return ((ContextOpNode) arg).getContext().getUses().size() != 1 && contextNode.getDeviceIndex() != ((ContextOpNode) arg).getContext().getDeviceIndex();
+    }
+
+    /**
+     * Whether an object that no task of this graph uses still has to be uploaded once: it is
+     * persisted for the graphs that consume it, and its data is not on the device yet. An object
+     * consumed from another graph already has a buffer, and one under demand is uploaded on request.
+     */
+    private static boolean isUploadedForOtherGraphs(TornadoExecutionContext executionContext, LocalObjectState state) {
+        return !state.isOnDevice() && !state.isUnderDemand() && !state.isUnifiedMemory() && executionContext.getPersistedObjects().contains(state.getObject());
     }
 
     /**
@@ -330,6 +340,14 @@ public class TornadoGraphBuilder {
                 context.addUse(streamInNode);
                 assert persist != null;
                 persist.addValue((ObjectNode) objectNodes[i]);
+            } else if (objectNodes[i] instanceof ObjectNode objectNode && isUploadedForOtherGraphs(executionContext, states.get(i))) {
+                final var copyInNode = new CopyInNode(context);
+                copyInNode.setValue(objectNode);
+                graph.add(copyInNode);
+                assert context != null;
+                context.addUse(copyInNode);
+                assert persist != null;
+                persist.addValue(objectNode);
             }
         }
 

@@ -294,6 +294,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestOnDemandCopyIn"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestCopyInPipelines"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestConsumeNamedAndUnnamed"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestPersistUnusedArray"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestCudaGraphPlanTeardown"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestExecutionAllocation"),
     TestEntry("uk.ac.manchester.tornado.unittests.runtime.TestFailedCudaGraphCapture"),
