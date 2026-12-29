@@ -165,7 +165,7 @@ public class OCLCommandQueue extends CommandQueue {
         try (Arena arena = Arena.ofConfined()) {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
-            MemorySegment staging = TRANSFER_STAGING.forBytes(bytes);
+            MemorySegment staging = TRANSFER_STAGING.forOverwrite(bytes);
             MemorySegment.copy(array, elementOffset, staging, layout, 0, elementCount);
             MemorySegment event = FFMSupport.allocatePointer(arena);
             OpenCLStatus.check(OpenCLAPI.clEnqueueWriteBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event), "clEnqueueWriteBuffer");
@@ -178,7 +178,7 @@ public class OCLCommandQueue extends CommandQueue {
         try (Arena arena = Arena.ofConfined()) {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
-            MemorySegment staging = TRANSFER_STAGING.forBytes(bytes);
+            MemorySegment staging = TRANSFER_STAGING.forOverwrite(bytes);
             MemorySegment event = FFMSupport.allocatePointer(arena);
             OpenCLStatus.check(OpenCLAPI.clEnqueueReadBuffer(queueId, ptr, OpenCLAPI.CL_TRUE, offset, bytes, staging.address(), count[0], waitList, event), "clEnqueueReadBuffer");
             MemorySegment.copy(staging, layout, 0, array, elementOffset, elementCount);

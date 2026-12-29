@@ -619,7 +619,7 @@ public class HIPCommandQueue extends CommandQueue {
         if (queue == null) {
             return 0;
         }
-        MemorySegment staging = STAGING.forBytes(bytes);
+        MemorySegment staging = STAGING.forOverwrite(bytes);
         MemorySegment.copy(array, elementOffset, staging, layout, 0, elementCount);
         return transferToDevice(queue, staging.address(), 0, offset, bytes, ptr, events, true);
     }
@@ -629,7 +629,7 @@ public class HIPCommandQueue extends CommandQueue {
         if (queue == null) {
             return 0;
         }
-        MemorySegment staging = STAGING.forBytes(bytes);
+        MemorySegment staging = STAGING.forOverwrite(bytes);
         long event = transferToHost(queue, staging.address(), 0, offset, bytes, ptr, events, true);
         MemorySegment.copy(staging, layout, 0, array, elementOffset, elementCount);
         return event;

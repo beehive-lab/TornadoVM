@@ -18,6 +18,7 @@ open module tornado.unittests {
     requires tornado.coreml;
     requires tornado.portable;
     requires java.desktop;
+    requires jdk.management;
     requires jdk.incubator.vector;
 
     exports uk.ac.manchester.tornado.unittests;

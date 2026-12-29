@@ -28,9 +28,12 @@ import java.util.TreeSet;
 public final class LayeredSource implements OptionSource {
 
     private final List<OptionSource> layers;
+    /** The layers of the layers. Kept, because every read of an option walks them. */
+    private final List<OptionSource> flattened;
 
     public LayeredSource(List<OptionSource> layers) {
         this.layers = List.copyOf(layers);
+        this.flattened = layers.stream().flatMap(layer -> layer.layers().stream()).toList();
     }
 
     @Override
@@ -46,7 +49,7 @@ public final class LayeredSource implements OptionSource {
 
     @Override
     public List<OptionSource> layers() {
-        return layers.stream().flatMap(layer -> layer.layers().stream()).toList();
+        return flattened;
     }
 
     @Override
