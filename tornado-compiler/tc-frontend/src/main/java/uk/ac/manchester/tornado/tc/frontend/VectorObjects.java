@@ -94,6 +94,15 @@ final class VectorObjects {
         calls.put(call, returned);
     }
 
+    /** The operands of {@code inst} it may be the same object as: what a marker's variable held, the arguments a call may return. */
+    List<Value> sameObjectAs(Inst inst) {
+        if (isIntrinsic(inst, MARKER)) {
+            return List.of(inst.operand(0));
+        }
+        var returned = calls.get(inst);
+        return returned == null ? List.of() : java.util.stream.Stream.concat(returned.always().stream(), returned.sometimes().stream()).map(inst::operand).toList();
+    }
+
     /** What the method returns of its own parameters; asked before {@link #resolve}. */
     Returned returned() {
         var results = new ArrayList<Value>();

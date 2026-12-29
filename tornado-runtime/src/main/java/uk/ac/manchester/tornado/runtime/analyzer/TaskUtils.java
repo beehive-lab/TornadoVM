@@ -34,6 +34,7 @@ import java.util.List;
 import uk.ac.manchester.tornado.api.common.PrebuiltTaskPackage;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.runtime.common.ValueObjectArguments;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.runtime.tasks.PrebuiltTask;
 import uk.ac.manchester.tornado.runtime.tasks.meta.ScheduleContext;
@@ -249,6 +250,13 @@ public class TaskUtils {
      *     {@link PrebuiltTaskPackage}
      * @return {@link PrebuiltTask}
      */
+    private static Class<?>[] prepend(Class<?> first, Class<?>[] rest) {
+        var all = new Class<?>[rest.length + 1];
+        all[0] = first;
+        System.arraycopy(rest, 0, all, 1, rest.length);
+        return all;
+    }
+
     public static PrebuiltTask createTask(ScheduleContext meta, PrebuiltTaskPackage taskPackage) {
         PrebuiltTask prebuiltTask = new PrebuiltTask(meta, //
                 taskPackage.getId(), //
@@ -287,6 +295,10 @@ public class TaskUtils {
             parameters[index] = arg;
             index++;
         }
+        // Null value objects (JEP 401) are refused when the task is defined, before any device buffer
+        // is allocated for them; TcArguments checks again when the kernel is compiled.
+        var declared = java.lang.reflect.Modifier.isStatic(method.getModifiers()) ? method.getParameterTypes() : prepend(method.getDeclaringClass(), method.getParameterTypes());
+        ValueObjectArguments.check(method, declared, parameters);
         return new CompilableTask(meta, id, method, parameters);
     }
 
