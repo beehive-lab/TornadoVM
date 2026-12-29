@@ -90,6 +90,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
 
     protected ExecutorFrame executionFrame;
 
+    /** Only used on the root node. */
+    private PlanLeakDetector.Watch leakWatch;
+
     /**
      * Reference to the Root of the List.
      */
@@ -144,6 +147,16 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         executionFrame = new ExecutorFrame(id);
         updateAccess(immutableTaskGraphs);
         rootNode = this;
+        // Every node of the plan refers to the executor.
+        leakWatch = PlanLeakDetector.watch(tornadoExecutor, id);
+    }
+
+    /** A further action on the plan of {@code parent}: a node of the same plan, not a plan of its own. */
+    TornadoExecutionPlan(TornadoExecutionPlan parent) {
+        parentLink = parent;
+        rootNode = parent.rootNode;
+        tornadoExecutor = parent.tornadoExecutor;
+        executionFrame = parent.executionFrame;
     }
 
     /**
@@ -276,7 +289,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * The buffer is <b>borrowed</b>: TornadoVM reads and (for a read-write view) writes through it
      * and does nothing else to it -- no allocation, no implicit transfer in either direction, no
-     * header written into it, no free. Keeping it alive while the plan may run, freeing it after,
+     * free. Keeping it alive while the plan may run, freeing it after,
      * and making another stream's data visible to this one are the caller's. Rebinding between
      * batches is the expected use; one view belongs to one plan at a time.
      * </p>
@@ -364,7 +377,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         Objects.requireNonNull(view, "view");
         if (!view.isDeviceView()) {
             throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device buffer. "
-                    + "A normal array owns a TornadoVM buffer with a header, and overwriting that with a foreign buffer would corrupt both.");
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign buffer would corrupt both.");
         }
         TornadoDevice planDevice = tornadoExecutor.getDevice(0);
         if (planDevice == null) {
@@ -457,7 +470,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
         Objects.requireNonNull(view, "view");
         if (!view.isDeviceView()) {
             throw new IllegalArgumentException("Only an array created by a deviceView factory can be bound to an external device address. "
-                    + "A normal array owns a TornadoVM buffer with a header, and overwriting that with a foreign pointer would corrupt both.");
+                    + "A normal array owns a TornadoVM buffer, and overwriting that with a foreign pointer would corrupt both.");
         }
         TornadoDevice planDevice = tornadoExecutor.getDevice(0);
         if (planDevice != null && planDevice.getTornadoVMBackend() != TornadoVMBackendType.CUDA) {
@@ -677,7 +690,9 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * Enable batch processing. TornadoVM will split the iteration space in smaller
      * batches (with batch size specified by the user). This is used mainly when
      * users want to execute big data applications that do not fit on the device's
-     * global memory.
+     * global memory. All outputs are copied to the host after each batch, including
+     * those declared with
+     * {@link uk.ac.manchester.tornado.api.enums.DataTransferMode#UNDER_DEMAND}.
      *
      * @param batchSize
      *     String in the format a number + "MB" Example "512MB".
@@ -747,12 +762,12 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * Reset the execution context for the current execution plan. The TornadoVM
      * runtime system will clean the code cache and all events associated with the
      * current execution. It resets the internal GPU/CPU execution context to
-     * its default values.
+     * its default values. Other execution plans on the same device are not affected.
      *
      * @return {@link TornadoExecutionPlan}
      */
     public TornadoExecutionPlan resetDevice() {
-        tornadoExecutor.resetDevice();
+        tornadoExecutor.resetDevice(executionFrame.getExecutionPlanId());
         return new WithResetDevice(this);
     }
 
@@ -956,7 +971,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * Shared code is less specialised: it can need more registers and run slower than code
      * compiled for one size, so use it only for workloads whose shapes change, such as model
-     * serving with changing batch or sequence sizes. {@code -Dtornado.tc.dynamicShapes=true}
+     * serving with changing batch or sequence sizes. {@code -Dtornado.tc.dynamic.shapes=true}
      * turns it on for every plan.
      *
      * <p>
@@ -971,6 +986,10 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
     }
 
     /**
+     * Releases what the plan holds on the devices: buffers, compiled kernels and command queues. The
+     * buffers of a plan that is not closed stay allocated until the JVM exits (see
+     * {@code tornado.debug.plan.leaks} to find such plans).
+     *
      * @since 1.0.4
      * 
      * @throws {@link
@@ -978,6 +997,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      */
     @Override
     public void close() throws TornadoExecutionPlanException {
+        rootNode.leakWatch.closed();
         tornadoExecutor.freeDeviceMemory();
     }
 
@@ -1142,7 +1162,7 @@ public sealed class TornadoExecutionPlan implements AutoCloseable permits Execut
      * <p>
      * It sets {@code CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT} on the device's CUDA context before
      * the plan runs, so it holds for everything that runs on that device from then on. Without it,
-     * {@code -Dtornado.cuda.dp.pendingLaunchCount} applies, or else the driver's default (2048).
+     * {@code -Dtornado.cuda.dp.pending.launch.count} applies, or else the driver's default (2048).
      * CUDA backend only; a no-op on other backends.
      * </p>
      *

@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.collections;
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.vectors.Double16;
 
@@ -63,7 +64,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
      * @param numElements
      */
     public VectorDouble16(int numElements) {
-        this(numElements, new DoubleArray(numElements * ELEMENT_SIZE));
+        this(numElements, new DoubleArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {
@@ -85,7 +86,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
     }
 
     private Double16 loadFromArray(final DoubleArray array, int index) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < ELEMENT_SIZE; i++) {
             result.set(i, array.get(index + i));
         }
@@ -125,7 +126,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
      * @param values
      */
     public void set(DoubleArray values) {
-        VectorDouble16 vector = new VectorDouble16(values);
+        var vector = new VectorDouble16(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -143,7 +144,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
      * @return
      */
     public VectorDouble16 duplicate() {
-        VectorDouble16 vector = new VectorDouble16(numElements);
+        var vector = new VectorDouble16(numElements);
         vector.set(this);
         return vector;
     }
@@ -152,7 +153,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorDouble16 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -160,7 +161,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
     }
 
     public Double16 sum() {
-        Double16 result = new Double16();
+        var result = new Double16();
         for (int i = 0; i < numElements; i++) {
             result = Double16.add(result, get(i));
         }
@@ -168,7 +169,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
     }
 
     public Double16 min() {
-        Double16 result = new Double16();
+        var result = new Double16();
         for (int i = 0; i < numElements; i++) {
             result = Double16.min(result, get(i));
         }
@@ -176,7 +177,7 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
     }
 
     public Double16 max() {
-        Double16 result = new Double16();
+        var result = new Double16();
         for (int i = 0; i < numElements; i++) {
             result = Double16.max(result, get(i));
         }
@@ -220,18 +221,8 @@ public final class VectorDouble16 implements TornadoCollectionInterface<DoubleBu
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

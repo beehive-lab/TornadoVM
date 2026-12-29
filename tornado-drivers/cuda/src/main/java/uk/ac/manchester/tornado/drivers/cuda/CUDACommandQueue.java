@@ -32,11 +32,10 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.common.CommandQueue;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
@@ -936,10 +935,10 @@ public class CUDACommandQueue extends CommandQueue {
     private boolean capturing = false;
 
     /**
-     * With {@code tornado.cuda.graph.asyncLaunch}, a graph that copies nothing back to the host is
+     * With {@code tornado.cuda.graph.async.launch}, a graph that copies nothing back to the host is
      * launched without waiting for it, so the next launch on the stream overlaps its execution.
      */
-    private static final boolean ASYNC_GRAPH_LAUNCH = Boolean.getBoolean("tornado.cuda.graph.asyncLaunch");
+    private static final boolean ASYNC_GRAPH_LAUNCH = CudaFlags.GRAPH_ASYNC_LAUNCH.get();
 
     /** Streams whose capture in progress has recorded a device-to-host copy. */
     private static final Set<Long> HOST_COPY_CAPTURES = ConcurrentHashMap.newKeySet();
@@ -1012,7 +1011,7 @@ public class CUDACommandQueue extends CommandQueue {
      * Launches a previously instantiated graph on this queue's stream and
      * blocks until completion so that captured device-to-host copies are
      * visible to the host once this call returns. With
-     * {@code tornado.cuda.graph.asyncLaunch}, a graph that copies nothing to
+     * {@code tornado.cuda.graph.async.launch}, a graph that copies nothing to
      * the host returns as soon as it is launched.
      */
     public void launchGraph(long graphExecHandle) {
@@ -1060,8 +1059,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             clFlush(commandQueuePtr);
         } catch (CUDAException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1072,8 +1070,7 @@ public class CUDACommandQueue extends CommandQueue {
             clGetCommandQueueInfo(commandQueuePtr, CL_QUEUE_CONTEXT.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -1085,8 +1082,7 @@ public class CUDACommandQueue extends CommandQueue {
             clGetCommandQueueInfo(commandQueuePtr, CL_QUEUE_DEVICE.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -1115,7 +1111,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return clEnqueueMarkerWithWaitList(commandQueuePtr, null);
         } catch (CUDAException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1124,7 +1120,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             clEnqueueWaitForEvents(commandQueuePtr, new long[] { 1, handle });
         } catch (CUDAException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1140,6 +1136,22 @@ public class CUDACommandQueue extends CommandQueue {
         }
     }
 
+    /** Whether the event recorded by {@link #recordFenceEvent} has completed, without blocking. */
+    static boolean isFenceEventComplete(long handle) {
+        CUDAHandles.Event event = CUDAHandles.resolve(handle, CUDAHandles.Event.class);
+        if (event == null) {
+            return true;
+        }
+        int result = CUDADriverAPI.cuEventQuery(event.event());
+        if (result == CUDADriverAPI.CUDA_SUCCESS) {
+            return true;
+        }
+        if (result == CUDADriverAPI.CUDA_ERROR_NOT_READY) {
+            return false;
+        }
+        throw new TornadoBailoutRuntimeException(CUDADriverAPI.describe("cuEventQuery", result));
+    }
+
     /**
      * Releases an event recorded by {@link #recordFenceEvent}. Waits already enqueued on it are not
      * affected: the driver frees the event once it has completed.
@@ -1148,12 +1160,12 @@ public class CUDACommandQueue extends CommandQueue {
         discardEvent(handle);
     }
 
+    @Override
     public void cleanup() {
         try {
             clReleaseCommandQueue(commandQueuePtr);
         } catch (CUDAException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1166,8 +1178,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1176,8 +1187,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1186,8 +1196,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1196,8 +1205,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1206,8 +1214,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1216,8 +1223,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1226,8 +1232,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1236,8 +1241,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1246,8 +1250,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1256,8 +1259,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1266,8 +1268,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1276,8 +1277,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1286,8 +1286,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1296,8 +1295,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1306,8 +1304,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1316,8 +1313,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1326,8 +1322,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return readArrayFromDeviceOffHeap(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1335,8 +1330,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             clFinish(commandQueuePtr);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1344,7 +1338,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             clFlush(commandQueuePtr);
         } catch (CUDAException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1358,8 +1352,7 @@ public class CUDACommandQueue extends CommandQueue {
                 clEnqueueWaitForEvents(commandQueuePtr, events);
             }
         } catch (CUDAException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return 0;
     }
@@ -1368,8 +1361,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return clEnqueueBarrierWithWaitList(commandQueuePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1385,8 +1377,7 @@ public class CUDACommandQueue extends CommandQueue {
         try {
             return clEnqueueMarkerWithWaitList(commandQueuePtr, waitEvents);
         } catch (CUDAException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1399,9 +1390,8 @@ public class CUDACommandQueue extends CommandQueue {
         if (offset == 0) {
             ptr = NativeCommandQueue.mapOnDeviceMemoryRegion(destDevicePtr, srcDevicePtr);
         } else {
-            // FIXME: PoC to check custom ranges from the source array
-            final long headerSize = TornadoNativeArray.ARRAY_HEADER / JavaKind.Int.getByteCount(); // Header always contains integer values
-            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, headerSize, sizeSource, sizeDest);
+            // A copy of the source elements from element offset on, into the destination's own buffer.
+            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, sizeSource, sizeDest);
         }
         return ptr;
     }

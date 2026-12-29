@@ -29,22 +29,7 @@ public interface KernelStackFrame {
     class KernelContextArgument {
     }
 
-    class CallArgument {
-        private final Object value;
-        private final boolean isReferenceType;
-
-        public CallArgument(Object value, boolean isReferenceType) {
-            this.value = value;
-            this.isReferenceType = isReferenceType;
-        }
-
-        public Object getValue() {
-            return value;
-        }
-
-        public boolean isReferenceType() {
-            return isReferenceType;
-        }
+    record CallArgument(Object value, boolean isReferenceType) {
     }
 
     void reset();

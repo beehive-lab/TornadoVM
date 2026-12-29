@@ -22,38 +22,28 @@
  */
 package uk.ac.manchester.tornado.drivers.hip;
 
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
+import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
+import uk.ac.manchester.tornado.drivers.common.DeviceBackend;
+import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 
 /**
  * One HIP device as the runtime uses it: its device context and the TornadoVM memory regions on
  * it.
  */
-public final class HIPDeviceBackend {
-
-    private final HIPDeviceContextInterface deviceContext;
-    private volatile boolean initialised;
+public final class HIPDeviceBackend extends DeviceBackend<HIPDeviceContextInterface> {
 
     HIPDeviceBackend(HIPDeviceContextInterface deviceContext) {
-        this.deviceContext = deviceContext;
+        super(deviceContext, TornadoDeviceType.GPU);
     }
 
-    public HIPDeviceContextInterface getDeviceContext() {
-        return deviceContext;
+    @Override
+    protected void prepareDevice() {
+        getDeviceContext().getMemoryManager().allocateDeviceMemoryRegions();
+        getDeviceContext().warmUp();
     }
 
-    public boolean isInitialised() {
-        return initialised;
-    }
-
-    /** Allocates the TornadoVM memory regions on the device (once). */
-    public synchronized void init() {
-        if (initialised) {
-            return;
-        }
-        if (!VIRTUAL_DEVICE_ENABLED) {
-            deviceContext.getMemoryManager().allocateDeviceMemoryRegions();
-            deviceContext.warmUp();
-        }
-        initialised = true;
+    @Override
+    protected TornadoXPUDevice toDevice() {
+        return getDeviceContext().toDevice();
     }
 }

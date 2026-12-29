@@ -32,11 +32,10 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
+import uk.ac.manchester.tornado.api.options.HipFlags;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.drivers.common.CommandQueue;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
@@ -513,6 +512,11 @@ public class HIPCommandQueue extends CommandQueue {
             waitEvents(queue, events);
             long start = beginEvent(queue);
             queue.markPending();
+            if (isCapturing(queue)) {
+                // The captured copy re-reads the host buffer on every launch, so the host must
+                // not write it again until the graph has run.
+                HOST_COPY_CAPTURES.add(queue.stream());
+            }
             long dispatchStart = System.nanoTime();
             int result = HIPDriverAPI.hipMemcpyHtoDAsync(devicePointer + deviceOffset, hostPointer + hostOffset, numBytes, queue.stream());
             // Record the completion event BEFORE draining, not after. Recording afterwards puts
@@ -914,15 +918,17 @@ public class HIPCommandQueue extends CommandQueue {
     private boolean capturing = false;
 
     /**
-     * With {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing back to the host is
-     * launched without waiting for it, so the next launch on the stream overlaps its execution.
+     * With {@code tornado.hip.graph.async.launch}, a graph that copies nothing between the host and
+     * the device is launched without waiting for it, so the next launch on the stream overlaps its
+     * execution. A captured copy reads or writes host memory when the graph runs, so a graph with
+     * one is waited for.
      */
-    private static final boolean ASYNC_GRAPH_LAUNCH = Boolean.getBoolean("tornado.hip.graph.asyncLaunch");
+    private static final boolean ASYNC_GRAPH_LAUNCH = HipFlags.GRAPH_ASYNC_LAUNCH.get();
 
-    /** Streams whose capture in progress has recorded a device-to-host copy. */
+    /** Streams whose capture in progress has recorded a copy to or from the host. */
     private static final Set<Long> HOST_COPY_CAPTURES = ConcurrentHashMap.newKeySet();
 
-    /** The instantiated graphs of this queue that copy to the host. */
+    /** The instantiated graphs of this queue that copy to or from the host. */
     private final Set<Long> hostCopyGraphs = ConcurrentHashMap.newKeySet();
 
     private long streamOf() {
@@ -990,8 +996,8 @@ public class HIPCommandQueue extends CommandQueue {
      * Launches a previously instantiated graph on this queue's stream and
      * blocks until completion so that captured device-to-host copies are
      * visible to the host once this call returns. With
-     * {@code tornado.hip.graph.asyncLaunch}, a graph that copies nothing to
-     * the host returns as soon as it is launched.
+     * {@code tornado.hip.graph.async.launch}, a graph that copies nothing to
+     * or from the host returns as soon as it is launched.
      */
     public void launchGraph(long graphExecHandle) {
         if (ASYNC_GRAPH_LAUNCH && !hostCopyGraphs.contains(graphExecHandle)) {
@@ -1021,8 +1027,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             clFlush(commandQueuePtr);
         } catch (HIPException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1033,8 +1038,7 @@ public class HIPCommandQueue extends CommandQueue {
             clGetCommandQueueInfo(commandQueuePtr, CL_QUEUE_CONTEXT.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -1046,8 +1050,7 @@ public class HIPCommandQueue extends CommandQueue {
             clGetCommandQueueInfo(commandQueuePtr, CL_QUEUE_DEVICE.getValue(), buffer.array());
             result = buffer.getLong();
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -1067,12 +1070,12 @@ public class HIPCommandQueue extends CommandQueue {
         return enqueueMarker(null);
     }
 
+    @Override
     public void cleanup() {
         try {
             clReleaseCommandQueue(commandQueuePtr);
         } catch (HIPException e) {
-            e.printStackTrace();
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1085,8 +1088,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1095,8 +1097,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1105,8 +1106,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1115,8 +1115,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1125,8 +1124,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1135,8 +1133,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1145,8 +1142,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1155,8 +1151,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1165,8 +1160,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return writeArrayToDevice(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1175,8 +1169,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1185,8 +1178,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1195,8 +1187,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1205,8 +1196,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1215,8 +1205,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1225,8 +1214,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1235,8 +1223,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDevice(commandQueuePtr, array, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1245,8 +1232,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return readArrayFromDeviceOffHeap(commandQueuePtr, hostPointer, hostOffset, blocking, offset, bytes, devicePtr, waitEvents);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1254,8 +1240,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             clFinish(commandQueuePtr);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1263,7 +1248,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             clFlush(commandQueuePtr);
         } catch (HIPException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1277,8 +1262,7 @@ public class HIPCommandQueue extends CommandQueue {
                 clEnqueueWaitForEvents(commandQueuePtr, events);
             }
         } catch (HIPException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return 0;
     }
@@ -1287,8 +1271,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return clEnqueueBarrierWithWaitList(commandQueuePtr, waitEvents);
         } catch (HIPException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1304,8 +1287,7 @@ public class HIPCommandQueue extends CommandQueue {
         try {
             return clEnqueueMarkerWithWaitList(commandQueuePtr, waitEvents);
         } catch (HIPException e) {
-            logger.fatal(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -1318,9 +1300,8 @@ public class HIPCommandQueue extends CommandQueue {
         if (offset == 0) {
             ptr = NativeCommandQueue.mapOnDeviceMemoryRegion(destDevicePtr, srcDevicePtr);
         } else {
-            // FIXME: PoC to check custom ranges from the source array
-            final long headerSize = TornadoNativeArray.ARRAY_HEADER / JavaKind.Int.getByteCount(); // Header always contains integer values
-            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, headerSize, sizeSource, sizeDest);
+            // A copy of the source elements from element offset on, into the destination's own buffer.
+            ptr = NativeCommandQueue.mapOnDeviceMemoryNDRegion(commandQueuePtr, destDevicePtr, srcDevicePtr, offset, sizeOfType, sizeSource, sizeDest);
         }
         return ptr;
     }

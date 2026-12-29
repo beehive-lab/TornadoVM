@@ -25,6 +25,7 @@ import java.lang.ref.Cleaner;
 import java.util.HashMap;
 import java.util.Map;
 
+import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAContext;
 
 /**
@@ -74,7 +75,7 @@ import uk.ac.manchester.tornado.drivers.cuda.CUDAContext;
 public final class CUDAPinnedMemoryRegistry {
 
     /** Kill switch: {@code -Dtornado.cuda.host.pinning=false} disables pinning (pageable transfers). */
-    public static final boolean HOST_PINNING_ENABLED = Boolean.parseBoolean(System.getProperty("tornado.cuda.host.pinning", "True"));
+    public static final boolean HOST_PINNING_ENABLED = CudaFlags.HOST_PINNING.get();
 
     /**
      * {@code -Dtornado.cuda.host.pinning.all=true} pins the host memory of every device buffer. By
@@ -83,7 +84,7 @@ public final class CUDAPinnedMemoryRegistry {
      * and pinning gigabytes of them per plan makes the driver fail allocations and copies when
      * plans are created and closed often.
      */
-    public static final boolean PIN_ALL_BUFFERS = Boolean.parseBoolean(System.getProperty("tornado.cuda.host.pinning.all", "False"));
+    public static final boolean PIN_ALL_BUFFERS = CudaFlags.HOST_PINNING_ALL.get();
 
     /** Unregisters the pins of segments whose owners were collected. */
     private static final Cleaner CLEANER = Cleaner.create();
@@ -139,7 +140,7 @@ public final class CUDAPinnedMemoryRegistry {
             // a region still being unregistered stays pageable this time
             return false;
         }
-        Registration entry = registrations.get(hostPointer);
+        var entry = registrations.get(hostPointer);
         if (entry != null) {
             if (entry.numBytes == numBytes && (entry.external || entry.segment == segment)) {
                 // Same segment: share (or revive) the existing driver pin.
@@ -152,7 +153,7 @@ public final class CUDAPinnedMemoryRegistry {
         }
         int result = context.registerPinnedMemory(hostPointer, numBytes);
         if (result == 0) {
-            Registration registration = new Registration(numBytes, 1, false, segment);
+            var registration = new Registration(numBytes, 1, false, segment);
             registration.ownerWatch = CLEANER.register(owner, () -> ownerCollected(hostPointer, registration));
             registrations.put(hostPointer, registration);
             return true;
@@ -175,7 +176,7 @@ public final class CUDAPinnedMemoryRegistry {
      * {@link #unpinUnheld} / {@link #unpinAll}.
      */
     public synchronized void unpin(long hostPointer) {
-        Registration entry = registrations.get(hostPointer);
+        var entry = registrations.get(hostPointer);
         if (entry != null && entry.refCount > 0) {
             entry.refCount--;
         }
@@ -190,7 +191,7 @@ public final class CUDAPinnedMemoryRegistry {
     public synchronized void unpinUnheld() {
         var it = registrations.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<Long, Registration> entry = it.next();
+            var entry = it.next();
             if (entry.getValue().refCount == 0) {
                 it.remove();
                 drop(entry.getKey(), entry.getValue());
@@ -221,12 +222,12 @@ public final class CUDAPinnedMemoryRegistry {
 
     /** A registration removed from the map: unregisters an owned pin, keeping its memory until then. */
     private void drop(long hostPointer, Registration registration) {
-        MemorySegment segment = registration.segment;
+        var segment = registration.segment;
         registration.segment = null;
         if (registration.ownerWatch != null) {
             // An owner that is still alive needs no watching now: clean() deregisters it and runs
             // ownerCollected, a no-op for a registration no longer in the map.
-            Cleaner.Cleanable watch = registration.ownerWatch;
+            var watch = registration.ownerWatch;
             registration.ownerWatch = null;
             watch.clean();
         }

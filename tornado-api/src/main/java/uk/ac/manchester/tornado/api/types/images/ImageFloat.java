@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
@@ -63,7 +64,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y;
+        numElements = ElementCount.of(X, Y);
     }
 
     /**
@@ -75,7 +76,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
      *     number of columns
      */
     public ImageFloat(int width, int height) {
-        this(width, height, new FloatArray(width * height));
+        this(width, height, new FloatArray(ElementCount.of(width, height)));
     }
 
     public ImageFloat(float[][] matrix) {
@@ -148,7 +149,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public ImageFloat duplicate() {
-        final ImageFloat matrix = new ImageFloat(X, Y);
+        final var matrix = new ImageFloat(X, Y);
         matrix.set(this);
         return matrix;
     }
@@ -158,7 +159,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
                 str.append(String.format(fmt, get(j, i))).append(" ");
@@ -169,7 +170,7 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString() {
-        String result = String.format("ImageFloat <%d x %d>", X, Y);
+        var result = String.format("ImageFloat <%d x %d>", X, Y);
         if (Y < 16 && X < 16) {
             result += "\n" + toString(FloatOps.FMT);
         }
@@ -263,17 +264,8 @@ public final class ImageFloat implements TornadoImagesInterface<FloatBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

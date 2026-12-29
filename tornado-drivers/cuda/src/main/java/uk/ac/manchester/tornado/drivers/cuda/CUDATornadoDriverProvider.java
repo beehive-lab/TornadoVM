@@ -40,7 +40,7 @@ public class CUDATornadoDriverProvider implements TornadoBackendProvider {
 
     @Override
     public TornadoAcceleratorBackend createBackend(TornadoVMConfigAccess vmConfig) {
-        return new CUDABackendImpl(vmConfig);
+        return new CUDABackendImpl();
     }
 
     @Override

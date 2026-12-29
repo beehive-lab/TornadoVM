@@ -83,8 +83,7 @@ The main methods that the off-heap types expose to manage the Memory Segment of 
           FloatArray floatArray = new FloatArray(16);
           int size = floatArray.getSize(); // returns 16
    public float[] toHeapArray(); // Converts the data from off-heap to on-heap
-   public long getNumBytesOfSegment(); // Returns the total number of bytes the underlying Memory Segment occupies, including the header bytes
-   public long getNumBytesWithoutHeader(); // Returns the total number of bytes the underlying Memory Segment occupies, excluding the header bytes
+   public long getNumBytesOfSegment(); // Returns the number of bytes the underlying Memory Segment occupies: the number of elements times the element size
    
 **NOTE:** The methods ``init()`` and ``clear()`` are essential because, contrary to their counterpart primitive arrays which are initialized by default with 0, the new types contain garbage values when first created.
 
@@ -222,6 +221,10 @@ fallback, which would run without complaint and produce a wrong result.
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``atomicCAS``, ``atomicExchange``, ``atomicMin``, ``atomicMax`` | local only | no     | no    |
 +-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicGetAndAdd`` (IntArray), ``atomicMin`` (IntArray)        | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicMin`` (LongArray)                                       | yes        | no     | no    |
++-----------------------------------------------------------------+------------+--------+-------+
 | ``simdSum``, ``simdShuffleDown``, ``simdBroadcastFirst``        | yes        | no     | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``simdShuffle`` (int, float)                                    | yes        | no     | yes   |
@@ -337,6 +340,7 @@ TF32-rounded operands in single precision, without matrix cores.
   into a ``float[]`` local array (one or four floats per copy) and from a
   ``ShortArray`` (for example bf16 bits) into an ``int[]`` one (two or eight
   values per copy), to stage FP32 and BF16 tiles with ``cp.async``.
+  ``asyncCopyToLocal16`` also copies four values of an ``IntArray``.
 - ``loadLocalFloat4(tile, index)`` reads four consecutive floats of a local
   array with one 16-byte load; ``index`` must be a multiple of four.
 - ``FloatArray.setFloat4(index, value)`` writes a ``Float4`` with one 16-byte
@@ -505,7 +509,7 @@ too, including each other. The main points:
 - At most 2048 device-side launches may be pending at once by default. A plan
   that launches more (for example one child per thread block of a large grid)
   raises the limit with ``executionPlan.withCUDAPendingLaunchCount(n)``, or,
-  for all plans, with ``-Dtornado.cuda.dp.pendingLaunchCount=n``.
+  for all plans, with ``-Dtornado.cuda.dp.pending.launch.count=n``.
 
 See ``tornado-examples/.../kernelcontext/compute/DynamicParallelismRouting.java``
 for a mixture-of-experts style example.
@@ -805,7 +809,7 @@ executed as ordinary Java.
      - write an ordinary Java loop; there is no iterator API, which would allocate in the kernel
 
 The full surface (the remaining math and bitwise operations, the scans, the strided and raw-byte views, the
-element types, the rank supported per operation, the launch hints and the known limitations) is documented in the
+element types, the rank supported per operation and the known limitations) is documented in the
 :ref:`CUDA Tile Programming guide <tile_api>`.
 You can see more examples on
 `GitHub <https://github.com/beehive-lab/TornadoVM/tree/master/tornado-examples/src/main/java/uk/ac/manchester/tornado/examples/tile>`__.
@@ -1170,6 +1174,9 @@ In these cases, developers can enable batch processing by simply calling ``withB
 
 
 The batch method-call receives a Java string representing the batch to be allocated, copied-in and copied-out to/from the heap of the target device.
+
+The device only holds one batch at a time, so all outputs are copied to the host after each batch.
+This includes the outputs declared with ``DataTransferMode.UNDER_DEMAND``: their data is on the host when ``execute`` returns.
 
 Examples of allowed sizes are:
 

@@ -44,7 +44,7 @@ public class HipMmaRoutingTest {
             String source = Helpers.source(helper, Dialect.HIP);
             assertTrue(source.contains("#error"), helper + " has no #error for an architecture without a lowering");
             for (String arch : ARCHITECTURES) {
-                TargetCaps target = TargetCaps.hip(arch, true, true, 16, 1024, 64 * 1024, arch.startsWith("gfx9") ? 64 : 32);
+                TargetCaps target = TargetCaps.hip(arch, true, true, 1024, 64 * 1024, arch.startsWith("gfx9") ? 64 : 32);
                 String macro = switch (target.matrixCores()) {
                     case MFMA -> "defined(__" + arch + "__)";
                     case WMMA_GFX11 -> "defined(__GFX11__)";

@@ -119,8 +119,8 @@ template <typename Ds>
 using RowTuple = std::conditional_t<Ds::Size() == 0, ck::Tuple<>, ck::Tuple<Row>>;
 
 /*
- * The operations. Operand addresses are only 8-byte aligned (a TornadoVM array's data follows a
- * 24-byte header), so the 2-byte types load at most 4 elements per vector, and FP32 loads one
+ * The operations. Operand addresses are only guaranteed 8-byte alignment (an operand can start at an
+ * offset into its TornadoVM buffer), so the 2-byte types load at most 4 elements per vector, and FP32 loads one
  * (any shape). MNK padding handles shapes that are not tile multiples.
  */
 template <typename T, typename Ds, typename Op>

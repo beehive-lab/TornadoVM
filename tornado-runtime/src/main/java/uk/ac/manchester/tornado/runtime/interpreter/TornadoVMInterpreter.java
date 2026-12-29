@@ -21,13 +21,13 @@
 package uk.ac.manchester.tornado.runtime.interpreter;
 
 import static uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus.COMPLETE;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VM_USE_DEPS;
 import static uk.ac.manchester.tornado.runtime.interpreter.EventLists.NO_EVENT;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
+import uk.ac.manchester.tornado.api.exceptions.TornadoErrorCode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoErrorContext;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.common.Access;
@@ -57,11 +59,14 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.EmptyEvent;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
+import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -105,6 +110,8 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
  */
 public class TornadoVMInterpreter {
     private static final Event EMPTY_EVENT = new EmptyEvent();
+    /** Events the interpreter keeps alive per device for a task graph, to wait on. */
+    private static final int MAX_EVENTS = 32768;
 
     private boolean useDependencies;
 
@@ -120,6 +127,8 @@ public class TornadoVMInterpreter {
     private final List<Object> constants;
     private final List<SchedulableTask> taskExecutionContexts;
     private final List<SchedulableTask> localTaskList;
+    /** The tasks the program launches, in program order: the bytecode table names their task graphs. */
+    private final List<SchedulableTask> programTasks;
     /** {@link #globalToLocalTaskIndex}'s answers, -1 where not yet computed. */
     private int[] globalToLocal;
     private int globalToLocalLocalSize;
@@ -132,8 +141,8 @@ public class TornadoVMInterpreter {
 
     private GridScheduler gridScheduler;
 
-    private final Map<Object, Integer> currentBatchNumberPerObject = new HashMap<>();
-    private final Map<Object, Integer> totalEvenBatchesPerObject = new HashMap<>();
+    private final Map<Object, Integer> currentBatchNumberPerObject = new IdentityHashMap<>();
+    private final Map<Object, Integer> totalEvenBatchesPerObject = new IdentityHashMap<>();
     private final ExecutionGraphs executionGraphs;
     private final LibraryTaskLauncher libraryTasks;
 
@@ -179,7 +188,7 @@ public class TornadoVMInterpreter {
 
         // NOTE: useDependencies is (re)computed at the start of execute() rather than latched here,
         // because plan-level withIntraPlanConcurrency() is applied after this interpreter is built.
-        useDependencies = VM_USE_DEPS || isIntraPlanConcurrencyActive();
+        useDependencies = isIntraPlanConcurrencyActive();
         totalTime = 0;
         invocations = 0;
 
@@ -188,7 +197,7 @@ public class TornadoVMInterpreter {
         this.bytecodeResult.getLong(); // Skips bytes not needed
 
         kernelStackFrame = graphExecutionContext.getKernelStackFrame();
-        eventLists = new EventLists(this.bytecodeResult.getInt(), TornadoOptions.MAX_EVENTS);
+        eventLists = new EventLists(this.bytecodeResult.getInt(), MAX_EVENTS);
 
         localTaskList = graphExecutionContext.getTasksForDevice(interpreterDevice.getDeviceContext());
 
@@ -208,6 +217,13 @@ public class TornadoVMInterpreter {
         taskExecutionContexts = graphExecutionContext.getTasks();
 
         program = BytecodeDecoder.decode(bytecodeResult, "device %s, plan %d".formatted(interpreterDevice, planId()));
+        final List<SchedulableTask> launched = new ArrayList<>();
+        for (Instruction instruction : program) {
+            if (instruction instanceof Launch launch) {
+                launched.add(taskExecutionContexts.get(launch.task()));
+            }
+        }
+        programTasks = List.copyOf(launched);
         logger.debug("interpreter for device %s is ready to go: %d instructions", device, program.length);
     }
 
@@ -273,7 +289,7 @@ public class TornadoVMInterpreter {
     }
 
     public void dumpEvents() {
-        if (!TornadoOptions.TORNADO_PROFILER) {
+        if (!ProfilerActivation.isEnabledFromApi()) {
             logger.info("profiling and/or event dumping is not enabled");
             return;
         }
@@ -327,7 +343,6 @@ public class TornadoVMInterpreter {
     }
 
     private Event execute(boolean isWarmup) {
-        isWarmup = isWarmup || VIRTUAL_DEVICE_ENABLED;
         interpreterDevice.enableThreadSharing();
 
         // Push the per-plan intra-plan-concurrency setting to the backend before issuing any
@@ -347,7 +362,7 @@ public class TornadoVMInterpreter {
         // Recompute here (not just in the constructor): plan-level withIntraPlanConcurrency() is
         // applied after this interpreter is built, so latching it at construction misses it and the
         // dependency DAG (waitList -> cross-stream events) would never engage for concurrent plans.
-        useDependencies = VM_USE_DEPS || isIntraPlanConcurrencyActive();
+        useDependencies = isIntraPlanConcurrencyActive();
 
         // Batched plans: reset the per-object chunk counters so every execution behaves like the
         // first (per-chunk DEALLOCs stay no-ops until the last even chunk). Without this reset the
@@ -368,18 +383,19 @@ public class TornadoVMInterpreter {
 
         eventLists.clear();
 
-        StringBuilder logBuilder = null;
-        if (TornadoOptions.LOG_BYTECODES() && !isWarmup) {
-            logBuilder = new StringBuilder();
-            logBuilder.append(InterpreterUtilities.debugHighLightHelper("Interpreter instance running bytecodes for: ")).append(interpreterDevice).append(InterpreterUtilities.debugHighLightHelper(
-                    " Running in thread: ")).append(Thread.currentThread().getName()).append("\n");
+        BytecodeTrace trace = null;
+        if (InterpreterUtilities.logBytecodes() && !isWarmup) {
+            trace = new BytecodeTrace(interpreterDevice, Thread.currentThread().getName(), planId(), objects, programTasks);
         }
 
-        final ExecutionState state = new ExecutionState(isWarmup, logBuilder);
+        final ExecutionState state = new ExecutionState(isWarmup, trace);
         walk: for (int pc = 0; pc < program.length; pc++) {
             final Instruction instruction = program[pc];
             if (transfersOnly && isSkippedInTransfersOnly(instruction)) {
                 continue;
+            }
+            if (trace != null) {
+                trace.at(pc);
             }
             switch (instruction) {
                 case Alloc alloc -> runAlloc(alloc, state);
@@ -399,7 +415,7 @@ public class TornadoVMInterpreter {
                 case DestroyGraph destroy -> runDestroyGraph(destroy, state);
                 case End end -> {
                     if (state.log != null) {
-                        state.log.append("bc: ").append(InterpreterUtilities.debugHighLightBC("END\n")).append("\n");
+                        state.log.end();
                     }
                     break walk;
                 }
@@ -417,7 +433,7 @@ public class TornadoVMInterpreter {
                 // The uploads are the whole point of this pass, so wait for them: the caller is
                 // entitled to assume the data is on the device once the call returns.
                 interpreterDevice.sync(planId());
-            } else if (TornadoOptions.USE_VM_FLUSH && !graphExecutionContext.isDeviceWaitDeferred()) {
+            } else if (!graphExecutionContext.isDeviceWaitDeferred()) {
                 // A deferred wait leaves the device running; the plan waits for it once at the end.
                 interpreterDevice.flush(planId());
             }
@@ -434,15 +450,30 @@ public class TornadoVMInterpreter {
             logger.debug("bc: complete elapsed=%.9f s (%d iterations, %.9f s mean)", elapsed, invocations, (totalTime / invocations));
         }
 
-        if (TornadoOptions.PRINT_BYTECODES && logBuilder != null) {
-            System.out.println(logBuilder);
-        }
-
-        if (!TornadoOptions.DUMP_BYTECODES.isBlank()) {
-            RuntimeUtilities.writeBytecodeToFile(logBuilder);
+        if (trace != null) {
+            printBytecodes(trace);
         }
 
         return barrier;
+    }
+
+    /**
+     * Prints the bytecodes of an execution ({@code tornado.print.bytecodes}) and appends them to the
+     * dump file ({@code tornado.dump.bytecodes.dir}), in the style {@code tornado.print.bytecodes.style}
+     * selects.
+     */
+    private void printBytecodes(BytecodeTrace trace) {
+        final BytecodeStyle style = BytecodeStyle.selected();
+        final TerminalText text = new TerminalText(DebugFlags.PRINT_BYTECODES_COLOR.get());
+        final int width = TerminalText.terminalWidth();
+        final StringBuilder out = new StringBuilder();
+        out.append(style == BytecodeStyle.LEGACY ? LegacyBytecodeRenderer.render(trace) : PrettyBytecodeRenderer.render(trace, text, width) + "\n");
+        if (DebugFlags.PRINT_BYTECODES.get()) {
+            System.out.println(out);
+        }
+        if (!DebugFlags.DUMP_BYTECODES_DIR.get().isBlank()) {
+            RuntimeUtilities.writeBytecodeToFile(out);
+        }
     }
 
     public void destroyExecutionGraphs() {
@@ -491,8 +522,7 @@ public class TornadoVMInterpreter {
         }
         if (executionGraphs.hasGraphs()) {
             if (state.log != null) {
-                state.log.append("bc: ").append(InterpreterUtilities.debugHighLightNonExecBC("DEALLOC")).append(" [SKIPPED - execution graph active] ").append(objects.get(dealloc.object()))
-                        .append("\n");
+                state.log.deallocSkipped(objects.get(dealloc.object()));
             }
             return;
         }
@@ -657,7 +687,7 @@ public class TornadoVMInterpreter {
         return new ObjectAllocationInfo(persistentObjectsInArgs, objectsToAlloc);
     }
 
-    private int executeAlloc(StringBuilder logBuilder, int[] args, long sizeBatch) {
+    private int executeAlloc(BytecodeTrace logBuilder, int[] args, long sizeBatch) {
         // Extract the counting and classification of objects into a separate method
         ObjectAllocationInfo allocationInfo = countAndClassifyObjects(args);
 
@@ -699,12 +729,39 @@ public class TornadoVMInterpreter {
                 allocCounter++;
             } else {
                 XPUDeviceBufferState state = resolveObjectState(arg);
+                if (sizeBatch != 0) {
+                    // The buffer is kept from the previous batch, which can be larger than this one
+                    state.getXPUBuffer().setSizeSubRegion(sizeBatch);
+                }
                 preAllocatedSizes += state.getXPUBuffer().getAllocatedSize();
             }
         }
 
         // total size of objects pre-allocated and current allocation
-        long allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+        XPUBuffer[] previousBuffers = new XPUBuffer[objectStates.length];
+        boolean[] previousLocks = new boolean[objectStates.length];
+        boolean[] previousContents = new boolean[objectStates.length];
+        long allocationSize;
+        // allocateObjects is synchronized on the device. Keep the snapshot and rollback under the
+        // same monitor: plans can share object states, and a rollback must not free a buffer another
+        // plan has just installed into one of them.
+        synchronized (interpreterDevice) {
+            for (int i = 0; i < objectStates.length; i++) {
+                XPUDeviceBufferState state = objectStates[i];
+                previousBuffers[i] = state.getXPUBuffer();
+                previousLocks[i] = state.isLockedBuffer();
+                previousContents[i] = state.hasContent();
+            }
+            try {
+                allocationSize = interpreterDevice.allocateObjects(objects, sizeBatch, objectStates, accesses);
+            } catch (RuntimeException e) {
+                // Typically out of device memory part-way through the objects. Return any replacement
+                // buffers to the provider and restore the states this allocation call received.
+                releaseAllocationsOfFailedAlloc(
+                        objectStates, previousBuffers, previousLocks, previousContents, e);
+                throw e;
+            }
+        }
         long allocationsTotalSize = allocationSize + preAllocatedSizes;
         for (XPUDeviceBufferState state : objectStates) {
             if (state.isUnifiedMemory()) {
@@ -718,7 +775,7 @@ public class TornadoVMInterpreter {
         // ImmutableTaskGraph (the first plan's close() unlocked the shared object states) would
         // run with unlocked buffers: every per-execution DEALLOC frees for real, resetting the
         // buffer contents, and every TRANSFER_HOST_TO_DEVICE_ONCE re-uploads on each execution.
-        if (TornadoOptions.isReusedBuffersEnabled()) {
+        if (RuntimeFlags.REUSE_DEVICE_BUFFERS.get()) {
             for (XPUDeviceBufferState objectState : objectStates) {
                 objectState.setLockBuffer(true);
             }
@@ -727,13 +784,11 @@ public class TornadoVMInterpreter {
         // Dump printing after object allocation, so the XPU-Buffer is created,
         // and we can query the size without having to use Java type analysis
         // to obtain the size at this point. 
-        if (TornadoOptions.LOG_BYTECODES()) {
+        if (logBuilder != null) {
             int objIndex = 0;
             for (XPUDeviceBufferState state : objectStates) {
-                long size = state.getXPUBuffer().size();
                 if (!state.isBufferReused()) {
-                    logBuilder.append(executionGraphs.logIndent());
-                    DebugInterpreter.logAllocObject(objects[objIndex], interpreterDevice, size, sizeBatch, logBuilder);
+                    logBuilder.alloc(objects[objIndex], state.getXPUBuffer().size(), sizeBatch);
                 }
                 objIndex++;
             }
@@ -745,6 +800,33 @@ public class TornadoVMInterpreter {
         return NO_EVENT;
     }
 
+    /** Releases buffers replaced by a failed {@link #executeAlloc}, restoring each prior state. */
+    private void releaseAllocationsOfFailedAlloc(
+            XPUDeviceBufferState[] objectStates,
+            XPUBuffer[] previousBuffers,
+            boolean[] previousLocks,
+            boolean[] previousContents,
+            RuntimeException allocationFailure) {
+        for (int i = 0; i < objectStates.length; i++) {
+            XPUDeviceBufferState state = objectStates[i];
+            XPUBuffer previous = previousBuffers[i];
+            XPUBuffer current = state.getXPUBuffer();
+            if (current == null || current == previous || state.isUnifiedMemory()) {
+                continue;
+            }
+            state.setLockBuffer(false); // deallocate() never frees a locked buffer
+            try {
+                interpreterDevice.deallocate(state);
+            } catch (RuntimeException cleanupFailure) {
+                allocationFailure.addSuppressed(cleanupFailure);
+            } finally {
+                state.setXPUBuffer(previous);
+                state.setContents(previousContents[i]);
+                state.setLockBuffer(previousLocks[i]);
+            }
+        }
+    }
+
     private void increaseBatchNumber(long sizeBatch) {
         if (sizeBatch != 0) {
             for (Object object : objects) {
@@ -754,15 +836,15 @@ public class TornadoVMInterpreter {
         }
     }
 
-    private int executeDeAlloc(StringBuilder tornadoVMBytecodeList, final int objectIndex) {
+    private int executeDeAlloc(BytecodeTrace tornadoVMBytecodeList, final int objectIndex) {
         Object object = objects.get(objectIndex);
 
         // Fast path for buffer reuse (the default): a locked buffer is never freed, so there is nothing
         // to do here. Taking it early skips the batch bookkeeping and the synchronized device call, both
         // of which are paid once per object per execution - dominant for plans made of many small graphs.
         if (resolveObjectState(objectIndex).isLockedBuffer()) {
-            if (TornadoOptions.LOG_BYTECODES() && isNotObjectAtomic(object)) {
-                DebugInterpreter.logDeallocObject(object, interpreterDevice, tornadoVMBytecodeList, false);
+            if (tornadoVMBytecodeList != null && isNotObjectAtomic(object)) {
+                tornadoVMBytecodeList.dealloc(object, false);
             }
             return NO_EVENT;
         }
@@ -779,33 +861,32 @@ public class TornadoVMInterpreter {
         final XPUDeviceBufferState objectState = resolveObjectState(objectIndex);
         long spaceDeallocated = interpreterDevice.deallocate(objectState);
         // Update current device area use
-        if (TornadoOptions.LOG_BYTECODES() && isNotObjectAtomic(object)) {
-            boolean materializeDealloc = spaceDeallocated != 0;
-            DebugInterpreter.logDeallocObject(object, interpreterDevice, tornadoVMBytecodeList, materializeDealloc);
+        if (tornadoVMBytecodeList != null && isNotObjectAtomic(object)) {
+            tornadoVMBytecodeList.dealloc(object, spaceDeallocated != 0);
         }
         graphExecutionContext.setCurrentDeviceMemoryUsage(graphExecutionContext.getCurrentDeviceMemoryUsage() - spaceDeallocated);
         return NO_EVENT;
     }
 
-    private int executeOnDevice(StringBuilder logBuilder, final int objectIndex, final int eventId) {
+    private int executeOnDevice(BytecodeTrace logBuilder, final int objectIndex, final int eventId) {
         Object object = objects.get(objectIndex);
-        if (TornadoOptions.LOG_BYTECODES()) {
-            DebugInterpreter.logOnDeviceObject(object, interpreterDevice, logBuilder);
+        if (logBuilder != null) {
+            logBuilder.onDevice(object, eventId);
         }
         eventLists.rewind(eventId);
         return NO_EVENT;
     }
 
-    private int executePersist(StringBuilder logBuilder, final int objectIndex, final int eventId) {
+    private int executePersist(BytecodeTrace logBuilder, final int objectIndex, final int eventId) {
         Object object = objects.get(objectIndex);
-        if (TornadoOptions.LOG_BYTECODES()) {
-            DebugInterpreter.logPersistedObject(object, interpreterDevice, logBuilder);
+        if (logBuilder != null) {
+            logBuilder.persist(object, eventId);
         }
         eventLists.rewind(eventId);
         return NO_EVENT;
     }
 
-    private int transferHostToDeviceOnce(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
+    private int transferHostToDeviceOnce(BytecodeTrace logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
         Object object = objects.get(objectIndex);
 
         if (isHostOnlyContext(object)) {
@@ -823,17 +904,15 @@ public class TornadoVMInterpreter {
         }
         eventLists.rewind(eventId);
 
-        if (TornadoOptions.LOG_BYTECODES() && isNotObjectAtomic(object)) {
-            long sizeObject = objectState.getXPUBuffer().size();
-            logBuilder.append(executionGraphs.logIndent());
-            DebugInterpreter.logTransferToDeviceOnce(allEvents, object, interpreterDevice, sizeObject, sizeBatch, offset, eventId, logBuilder);
+        if (logBuilder != null && isNotObjectAtomic(object)) {
+            logBuilder.copyInOnce(object, objectState.getXPUBuffer().size(), sizeBatch, offset, eventId, allEvents != null);
         }
 
         profiler.accountCopyIn(allEvents, objectState);
         return lastEventOf(allEvents);
     }
 
-    private int transferHostToDeviceAlways(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
+    private int transferHostToDeviceAlways(BytecodeTrace logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
         Object object = objects.get(objectIndex);
 
         if (isHostOnlyContext(object)) {
@@ -845,17 +924,15 @@ public class TornadoVMInterpreter {
 
         eventLists.rewind(eventId);
 
-        if (TornadoOptions.LOG_BYTECODES() && isNotObjectAtomic(object)) {
-            long sizeObject = objectState.getXPUBuffer().size();
-            logBuilder.append(executionGraphs.logIndent());
-            DebugInterpreter.logTransferToDeviceAlways(object, interpreterDevice, sizeObject, sizeBatch, offset, eventId, logBuilder);
+        if (logBuilder != null && isNotObjectAtomic(object)) {
+            logBuilder.copyInAlways(object, objectState.getXPUBuffer().size(), sizeBatch, offset, eventId);
         }
 
         profiler.accountCopyIn(allEvents, objectState);
         return lastEventOf(allEvents);
     }
 
-    private int transferDeviceToHost(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
+    private int transferDeviceToHost(BytecodeTrace logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
         Object object = objects.get(objectIndex);
 
         if (isHostOnlyContext(object)) {
@@ -863,10 +940,8 @@ public class TornadoVMInterpreter {
         }
 
         final XPUDeviceBufferState objectState = resolveObjectState(objectIndex);
-        if (TornadoOptions.LOG_BYTECODES()) {
-            long sizeObject = objectState.getXPUBuffer().size();
-            logBuilder.append(executionGraphs.logIndent());
-            DebugInterpreter.logTransferToHostAlways(object, interpreterDevice, sizeObject, sizeBatch, offset, eventId, logBuilder);
+        if (logBuilder != null) {
+            logBuilder.copyOut(object, objectState.getXPUBuffer().size(), sizeBatch, offset, eventId);
         }
 
         // TRANSFER_DEVICE_TO_HOST_ALWAYS is the non-terminal copy-out: the graph compiler patches
@@ -890,7 +965,7 @@ public class TornadoVMInterpreter {
         return readEvent;
     }
 
-    private void transferDeviceToHostBlocking(StringBuilder logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
+    private void transferDeviceToHostBlocking(BytecodeTrace logBuilder, final int objectIndex, final long offset, final int eventId, final long sizeBatch, final int[] eventWaitList) {
 
         Object object = objects.get(objectIndex);
 
@@ -899,10 +974,8 @@ public class TornadoVMInterpreter {
         }
 
         final XPUDeviceBufferState objectState = resolveObjectState(objectIndex);
-        if (TornadoOptions.LOG_BYTECODES()) {
-            long sizeOfObject = objectState.getXPUBuffer().size();
-            logBuilder.append(executionGraphs.logIndent());
-            DebugInterpreter.logTransferToHostAlwaysBlocking(object, interpreterDevice, logBuilder, sizeOfObject, sizeBatch, offset, eventId);
+        if (logBuilder != null) {
+            logBuilder.copyOutBlocking(object, objectState.getXPUBuffer().size(), sizeBatch, offset, eventId);
         }
         final int readEvent = interpreterDevice.streamOutBlocking(planId(), object, offset, objectState, eventWaitList);
         profiler.accountCopyOut(readEvent, objectState);
@@ -1021,21 +1094,19 @@ public class TornadoVMInterpreter {
                     task.setBatchNumber(++currentBatch);
                 }
             } catch (TornadoBailoutRuntimeException e) {
-                throw new TornadoBailoutRuntimeException("Unable to compile task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e.getMessage()), e);
+                throw new TornadoBailoutRuntimeException("Unable to compile task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e.getMessage()), e, //
+                        TornadoErrorCode.COMPILATION_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             } catch (TornadoDeviceFP64NotSupported e) {
                 throw e;
             } catch (InternalError e) {
-                // The bailout's constructor takes an Exception: attach the Error with initCause.
-                final TornadoBailoutRuntimeException bailout = new TornadoBailoutRuntimeException("Internal error while compiling task %s for %s: %s".formatted(task.getFullName(),
-                        interpreterDevice, e));
-                bailout.initCause(e);
-                throw bailout;
+                throw new TornadoBailoutRuntimeException("Internal error while compiling task %s for %s: %s".formatted(task.getFullName(), interpreterDevice, e), e, //
+                        TornadoErrorCode.COMPILATION_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             }
         }
         return new XPUExecutionFrame(kernelStackFrame, waitList);
     }
 
-    private int executeLaunch(StringBuilder logBuilder, Launch launch, XPUExecutionFrame executionFrame) {
+    private int executeLaunch(BytecodeTrace logBuilder, Launch launch, XPUExecutionFrame executionFrame) {
         final int taskIndex = launch.task();
         final int eventId = launch.slot();
         final long batchThreads = launch.batchThreads();
@@ -1109,21 +1180,23 @@ public class TornadoVMInterpreter {
             }
         }
 
+        // The array lengths the compiler could not fold: hidden long arguments after the task's own.
+        for (int position : installedCode.getLengthArguments()) {
+            stackFrame.addCallArgument(KernelArrayLength.of(objects.get(launch.arguments()[position]), batchThreads), false);
+        }
+
         if (atomicsArray != null) {
-            bufferAtomics = interpreterDevice.createOrReuseAtomicsBuffer(atomicsArray, Access.READ_WRITE);
+            bufferAtomics = interpreterDevice.createAtomicsBuffer(atomicsArray, Access.READ_WRITE);
             List<Integer> allEvents = bufferAtomics.enqueueWrite(planId(), null, 0, 0, null, false);
             profiler.accountAtomicsUpload(allEvents);
-            if (TornadoOptions.LOG_BYTECODES()) {
-                logBuilder.append(executionGraphs.logIndent());
-                DebugInterpreter.logStreamInAtomic(bufferAtomics, interpreterDevice, eventId, logBuilder);
-
+            if (logBuilder != null) {
+                logBuilder.streamInAtomic(bufferAtomics, eventId);
             }
         }
 
-        if (TornadoOptions.LOG_BYTECODES()) {
-            logBuilder.append(executionGraphs.logIndent());
-            DebugInterpreter.logLaunchTask(task, interpreterDevice, batchThreads, launch.offset(), eventId, logBuilder);
-            DebugInterpreter.logDeviceLaunches(installedCode.getDeviceLaunchTree(), executionGraphs.logIndent(), logBuilder);
+        if (logBuilder != null) {
+            logBuilder.launch(task, batchThreads, launch.offset(), eventId);
+            logBuilder.deviceLaunches(installedCode.getDeviceLaunchTree());
         }
 
         if (task.meta() instanceof TaskDataContext dataContext) {
@@ -1132,26 +1205,48 @@ public class TornadoVMInterpreter {
             dataContext.setGridScheduler(gridScheduler);
             dataContext.setThreadInfoEnabled(graphExecutionContext.meta().isThreadInfoEnabled());
 
+            int launched;
             try {
                 int lastEvent = useDependencies
                         ? installedCode.launchWithDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads, waitList)
                         : installedCode.launchWithoutDependencies(planId(), stackFrame, bufferAtomics, dataContext, batchThreads);
 
                 eventLists.rewind(eventId);
-                return lastEvent;
+                launched = lastEvent;
 
             } catch (Exception e) {
-                if (TornadoOptions.DEBUG) {
-                    e.printStackTrace();
-                }
-                throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e);
+                throw new TornadoBailoutRuntimeException("Kernel launch failed for task %s on %s: %s".formatted(task.getId(), interpreterDevice, e), e, //
+                        TornadoErrorCode.KERNEL_LAUNCH_FAILED.code(), new TornadoErrorContext(interpreterDevice.toString(), task.getId(), planId()));
             }
+            // Outside the launch's try: an out-of-bounds access is the task's exception, not a failed launch.
+            checkBounds(task, bufferAtomics);
+            return launched;
         } else {
             throw new TornadoRuntimeException("Cannot launch task %s: its metadata is a %s, not a TaskDataContext".formatted(task.getId(), task.meta().getClass().getName()));
         }
     }
 
-    private int executeLibraryLaunch(StringBuilder logBuilder, LibraryTask task, Launch launch, int[] waitList) {
+    /**
+     * A kernel compiled with bounds checks ({@code tornado.tc.bounds.check}): reads its atomics region back
+     * once the launch has finished and throws Java's exception for the first out-of-bounds access. Not while a
+     * CUDA graph is captured or replayed: nothing may synchronise then, so the kernel still skips the
+     * out-of-bounds access but the failure is not reported.
+     */
+    private void checkBounds(SchedulableTask task, XPUBuffer bufferAtomics) {
+        var sites = uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks.of(task.meta().getCompiledResolvedJavaMethod());
+        if (sites == null || bufferAtomics == null || executionGraphs.isCapturing() || executionGraphs.hasGraphs()) {
+            return;
+        }
+        interpreterDevice.sync(planId());
+        bufferAtomics.enqueueRead(planId(), null, 0, null, false);
+        interpreterDevice.sync(planId());
+        var failure = uk.ac.manchester.tornado.runtime.common.KernelBoundsChecks.failure(sites, bufferAtomics.getIntBuffer(), task.getId());
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private int executeLibraryLaunch(BytecodeTrace logBuilder, LibraryTask task, Launch launch, int[] waitList) {
         final LibraryTaskLauncher.Arguments arguments = LibraryTaskLauncher.Arguments.of(launch.argumentCount());
         for (int i = 0; i < launch.argumentCount(); i++) {
             final int argIndex = launch.arguments()[i];
@@ -1159,7 +1254,7 @@ public class TornadoVMInterpreter {
                 arguments.callArgs()[i] = constants.get(argIndex);
             } else {
                 arguments.callArgs()[i] = objects.get(argIndex);
-                // First data element past the array header, as the backend exposes it to native libraries
+                // The array's element 0, as the backend exposes it to native libraries
                 final XPUBuffer buffer = resolveObjectState(argIndex).getXPUBuffer();
                 arguments.devicePointers()[i] = buffer.libraryAddress();
                 arguments.nativeBuffers()[i] = buffer.toBuffer();
@@ -1177,18 +1272,18 @@ public class TornadoVMInterpreter {
      * dependency slot {@code eventId}, which the next operation naming the slot waits on. Skipped
      * when dependencies are not tracked, or when the operation issued no event.
      */
-    private void executeDependency(StringBuilder logBuilder, int lastEvent, int eventId) {
+    private void executeDependency(BytecodeTrace logBuilder, int lastEvent, int eventId) {
         if (useDependencies && lastEvent != NO_EVENT) {
-            if (TornadoOptions.LOG_BYTECODES()) {
-                DebugInterpreter.logAddDependency(lastEvent, eventId, logBuilder);
+            if (logBuilder != null) {
+                logBuilder.addDependency(lastEvent, eventId);
             }
             eventLists.append(eventId, lastEvent);
         }
     }
 
-    private int executeBarrier(StringBuilder logBuilder, int eventId) {
-        if (TornadoOptions.LOG_BYTECODES()) {
-            DebugInterpreter.logBarrier(eventId, logBuilder);
+    private int executeBarrier(BytecodeTrace logBuilder, int eventId) {
+        if (logBuilder != null) {
+            logBuilder.barrier(eventId);
         }
 
         // A marker without a wait-list: events created during a CUDA-graph capture are invalid
@@ -1331,6 +1426,14 @@ public class TornadoVMInterpreter {
     }
 
     /**
+     * Waits until the work this interpreter launched on its device has finished. Call it on the
+     * thread that ran {@link #execute()}.
+     */
+    public void waitForDevice() {
+        interpreterDevice.sync(planId());
+    }
+
+    /**
      * Allocates this interpreter's buffers and uploads the task-graph's inputs, without running
      * any task. The transfers are complete when this returns.
      */
@@ -1365,7 +1468,7 @@ public class TornadoVMInterpreter {
         /** A warm-up pass compiles the tasks and issues nothing to the device. */
         final boolean warmup;
         /** The bytecode log; {@code null} when bytecodes are not logged and in a warm-up pass. */
-        final StringBuilder log;
+        final BytecodeTrace log;
         /**
          * The event of the last operation issued, or {@link EventLists#NO_EVENT}. The ADD_DEPENDENCY that
          * follows an operation appends it to a dependency slot's wait-list, which is handed to
@@ -1374,7 +1477,7 @@ public class TornadoVMInterpreter {
          */
         int lastEvent = NO_EVENT;
 
-        ExecutionState(boolean warmup, StringBuilder log) {
+        ExecutionState(boolean warmup, BytecodeTrace log) {
             this.warmup = warmup;
             this.log = log;
         }

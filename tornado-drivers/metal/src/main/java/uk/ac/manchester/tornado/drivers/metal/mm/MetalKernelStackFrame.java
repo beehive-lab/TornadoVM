@@ -45,6 +45,14 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
         this.isValid = true;
     }
 
+    /**
+     * The region that holds the atomic integers of an execution plan. Plans made from the same task-graph share the
+     * frame, so it is asked for with each launch.
+     */
+    public long toAtomicAddress(long executionPlanId) {
+        return deviceContext.getMemoryManager().toAtomicAddress(executionPlanId);
+    }
+
     @Override
     public void addCallArgument(Object value, boolean isReferenceType) {
         callArguments.add(new CallArgument(value, isReferenceType));
@@ -76,7 +84,7 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
      * bound to this copy reads the values it was launched with, whatever the frame holds later.
      */
     public ByteBuffer contents() {
-        ByteBuffer copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
+        var copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
         copy.position(RESERVED_SLOTS << 3);
         return copy;
     }

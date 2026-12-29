@@ -23,7 +23,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
@@ -111,8 +110,8 @@ final class HipFftNativeLib {
         if (HIPFFT_PLAN_1D == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment plan = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var plan = FFMSupport.allocatePointer(arena);
             if ((int) HIPFFT_PLAN_1D.invokeExact(plan, n, type, batch) != HIPFFT_SUCCESS) {
                 return 0;
             }
@@ -135,8 +134,8 @@ final class HipFftNativeLib {
         if (HIPFFT_PLAN_2D == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment plan = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var plan = FFMSupport.allocatePointer(arena);
             if ((int) HIPFFT_PLAN_2D.invokeExact(plan, nx, ny, type) != HIPFFT_SUCCESS) {
                 return 0;
             }
@@ -190,8 +189,8 @@ final class HipFftNativeLib {
         if (HIPFFT_GET_VERSION == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment version = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var version = FFMSupport.allocateInt(arena);
             if ((int) HIPFFT_GET_VERSION.invokeExact(version) != HIPFFT_SUCCESS) {
                 return 0;
             }

@@ -51,8 +51,8 @@ public final class PortableCudf {
     /** Stable ascending order of {@code keys}: {@code outOrder[i]} is the row that sorts i-th. */
     public static void sortedOrder(PortableGraph pg, IntArray meta, int capacity, IntArray keys, IntArray outOrder) {
         int length = PortableGraph.padded(capacity);
-        IntArray k = pg.scratchInt(length);
-        IntArray idx = pg.scratchInt(length);
+        var k = pg.scratchInt(length);
+        var idx = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyInt, pg.context(), keys, k, meta);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), idx, meta);
         pg.radixSortInt(meta, capacity, k, idx);
@@ -62,8 +62,8 @@ public final class PortableCudf {
     /** Keys sorted ascending into {@code out}. */
     public static void sortKeys(PortableGraph pg, IntArray meta, int capacity, IntArray keys, IntArray out) {
         int length = PortableGraph.padded(capacity);
-        IntArray idx = pg.scratchInt(length);
-        IntArray k = pg.scratchInt(length);
+        var idx = pg.scratchInt(length);
+        var k = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyInt, pg.context(), keys, k, meta);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), idx, meta);
         pg.radixSortInt(meta, capacity, k, idx);
@@ -73,8 +73,8 @@ public final class PortableCudf {
     /** {@link #sortKeys(PortableGraph, IntArray, int, IntArray, IntArray)} over 64-bit keys. */
     public static void sortKeys(PortableGraph pg, IntArray meta, int capacity, LongArray keys, LongArray out) {
         int length = PortableGraph.padded(capacity);
-        IntArray idx = pg.scratchInt(length);
-        LongArray k = pg.scratchLong(length);
+        var idx = pg.scratchInt(length);
+        var k = pg.scratchLong(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyLong, pg.context(), keys, k, meta);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), idx, meta);
         pg.radixSortLong(meta, capacity, k, idx);
@@ -88,8 +88,8 @@ public final class PortableCudf {
      */
     public static void sortedOrderMulti(PortableGraph pg, IntArray meta, int capacity, int keyColumns, int descendingMask, IntArray keys, int stride, IntArray outOrder) {
         int length = PortableGraph.padded(capacity);
-        IntArray k = pg.scratchInt(length);
-        IntArray perm = pg.scratchInt(length);
+        var k = pg.scratchInt(length);
+        var perm = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), perm, meta);
         for (int c = keyColumns - 1; c >= 0; c--) {
             int descending = (descendingMask >>> c) & 1;
@@ -104,15 +104,15 @@ public final class PortableCudf {
      * lexicographically. The column count is fixed when the graph is built.
      */
     public static void sortedOrderLongs(PortableGraph pg, IntArray meta, int capacity, int keyColumns, LongArray keys, int stride, IntArray outOrder) {
-        IntArray perm = sortedPermLongs(pg, meta, capacity, keyColumns, keys, stride);
+        var perm = sortedPermLongs(pg, meta, capacity, keyColumns, keys, stride);
         int length = PortableGraph.padded(capacity);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyInt, pg.context(), perm, outOrder, meta);
     }
 
     private static IntArray sortedPermLongs(PortableGraph pg, IntArray meta, int capacity, int keyColumns, LongArray keys, int stride) {
         int length = PortableGraph.padded(capacity);
-        LongArray k = pg.scratchLong(length);
-        IntArray perm = pg.scratchInt(length);
+        var k = pg.scratchLong(length);
+        var perm = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), perm, meta);
         for (int c = keyColumns - 1; c >= 0; c--) {
             pg.graph().task(pg.nextTask(length), PortableKernels::gatherLongKey, pg.context(), keys, perm, k, meta, c * stride);
@@ -129,11 +129,11 @@ public final class PortableCudf {
     public static void groupAggregate(PortableGraph pg, IntArray meta, int capacity, int columns, int aggregation, IntArray keys, DoubleArray values, int stride,
             IntArray outKeys, DoubleArray outResults, IntArray outGroups) {
         int length = PortableGraph.padded(capacity);
-        IntArray k = pg.scratchInt(length);
-        IntArray perm = pg.scratchInt(length);
-        IntArray flags = pg.scratchInt(length);
-        IntArray scan = pg.scratchInt(length);
-        IntArray starts = pg.scratchInt(length);
+        var k = pg.scratchInt(length);
+        var perm = pg.scratchInt(length);
+        var flags = pg.scratchInt(length);
+        var scan = pg.scratchInt(length);
+        var starts = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyInt, pg.context(), keys, k, meta);
         pg.graph().task(pg.nextTask(length), PortableKernels::iotaInt, pg.context(), perm, meta);
         pg.radixSortInt(meta, capacity, k, perm);
@@ -156,10 +156,10 @@ public final class PortableCudf {
     public static void groupAggregateLongs(PortableGraph pg, IntArray meta, int capacity, int keyColumns, int valueColumns, int aggregation, LongArray keys, DoubleArray values,
             int stride, LongArray outKeys, DoubleArray outResults, IntArray outGroups) {
         int length = PortableGraph.padded(capacity);
-        IntArray perm = sortedPermLongs(pg, meta, capacity, keyColumns, keys, stride);
-        IntArray flags = pg.scratchInt(length);
-        IntArray scan = pg.scratchInt(length);
-        IntArray starts = pg.scratchInt(length);
+        var perm = sortedPermLongs(pg, meta, capacity, keyColumns, keys, stride);
+        var flags = pg.scratchInt(length);
+        var scan = pg.scratchInt(length);
+        var starts = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::groupHeadsLongs, pg.context(), keys, perm, flags, meta, keyColumns, stride);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyIntAll, pg.context(), flags, scan);
         pg.exclusiveScanInt(scan, length);
@@ -185,12 +185,12 @@ public final class PortableCudf {
         LongArray olk = outLongKeys != null ? outLongKeys : pg.scratchLong(1);
         int blockSize = PortableGraph.B;
         int rangeBlocks = Math.max(1, Math.min(PortableKernels.RANGE_WORKGROUPS, PortableGraph.padded(capacity) / blockSize));
-        LongArray rangePartials = pg.scratchLong(2 * rangeBlocks);
+        var rangePartials = pg.scratchLong(2 * rangeBlocks);
         int slots = PortableKernels.DENSE_SLOTS;
-        DoubleArray partials = pg.scratchDouble(PortableKernels.DENSE_WORKGROUPS * slots * columns);
-        IntArray counts = pg.scratchInt(PortableKernels.DENSE_WORKGROUPS * slots);
-        DoubleArray slotResults = pg.scratchDouble(columns * slots);
-        IntArray slotCounts = pg.scratchInt(slots);
+        var partials = pg.scratchDouble(PortableKernels.DENSE_WORKGROUPS * slots * columns);
+        var counts = pg.scratchInt(PortableKernels.DENSE_WORKGROUPS * slots);
+        var slotResults = pg.scratchDouble(columns * slots);
+        var slotCounts = pg.scratchInt(slots);
         pg.graph().task(pg.nextTask(rangeBlocks * blockSize), PortableKernels::keyRangeBlocks, pg.context(), ik, lk, rangePartials, meta, useLongKeys, rangeBlocks * blockSize);
         pg.graph().task(pg.nextTask(blockSize), PortableKernels::keyRangeFinal, pg.context(), rangePartials, range, meta, rangeBlocks, slots);
         pg.graph().task(pg.nextTask(PortableKernels.DENSE_WORKGROUPS * blockSize), PortableKernels::denseTiles, pg.context(), ik, lk, values, range, partials, counts, meta, columns,
@@ -204,7 +204,7 @@ public final class PortableCudf {
     /** Inclusive running total. Summation order differs from cuDF's, so results agree to rounding. */
     public static void runningSum(PortableGraph pg, IntArray meta, int capacity, DoubleArray values, DoubleArray out) {
         int length = PortableGraph.padded(capacity);
-        DoubleArray work = pg.scratchDouble(length);
+        var work = pg.scratchDouble(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::loadPaddedDouble, pg.context(), values, work, meta);
         pg.exclusiveScanDouble(work, length);
         pg.graph().task(pg.nextTask(length), PortableKernels::inclusiveFromExclusiveDouble, pg.context(), work, values, out, meta);
@@ -214,7 +214,7 @@ public final class PortableCudf {
     public static void reduce(PortableGraph pg, IntArray meta, int capacity, int operation, DoubleArray values, DoubleArray out) {
         int blocks = Math.min(1024, PortableGraph.padded(capacity) / PortableGraph.B);
         int gridSize = blocks * PortableGraph.B;
-        DoubleArray partials = pg.scratchDouble(blocks);
+        var partials = pg.scratchDouble(blocks);
         pg.graph().task(pg.nextTask(gridSize), PortableKernels::reduceBlocksDouble, pg.context(), values, partials, meta, operation, gridSize);
         pg.graph().task(pg.nextTask(PortableGraph.B), PortableKernels::reduceFinalDouble, pg.context(), partials, out, meta, operation, blocks);
     }
@@ -226,8 +226,8 @@ public final class PortableCudf {
      */
     public static void selectedIndices(PortableGraph pg, IntArray meta, int capacity, int outCapacity, ByteArray mask, IntArray outIndices, IntArray outCount) {
         int length = PortableGraph.padded(capacity);
-        IntArray flags = pg.scratchInt(length);
-        IntArray scan = pg.scratchInt(length);
+        var flags = pg.scratchInt(length);
+        var scan = pg.scratchInt(length);
         pg.graph().task(pg.nextTask(length), PortableKernels::maskToFlags, pg.context(), mask, flags, meta);
         pg.graph().task(pg.nextTask(length), PortableKernels::copyIntAll, pg.context(), flags, scan);
         pg.exclusiveScanInt(scan, length);
@@ -240,8 +240,8 @@ public final class PortableCudf {
      * device, then probed by binary search.
      */
     public static void containedIn(PortableGraph pg, IntArray meta, int keyCapacity, int setCapacity, IntArray keys, IntArray set, ByteArray outMask) {
-        IntArray setMeta = pg.scratchInt(2);
-        IntArray sorted = pg.scratchInt(PortableGraph.padded(setCapacity));
+        var setMeta = pg.scratchInt(2);
+        var sorted = pg.scratchInt(PortableGraph.padded(setCapacity));
         pg.graph().task(pg.nextTask(PortableGraph.B), PortableKernels::setSizeAsRows, pg.context(), meta, setMeta);
         sortKeys(pg, setMeta, setCapacity, set, sorted);
         int length = PortableGraph.padded(keyCapacity);
@@ -250,8 +250,8 @@ public final class PortableCudf {
 
     /** {@link #containedIn(PortableGraph, IntArray, int, int, IntArray, IntArray, ByteArray)} over 64-bit keys. */
     public static void containedIn(PortableGraph pg, IntArray meta, int keyCapacity, int setCapacity, LongArray keys, LongArray set, ByteArray outMask) {
-        IntArray setMeta = pg.scratchInt(2);
-        LongArray sorted = pg.scratchLong(PortableGraph.padded(setCapacity));
+        var setMeta = pg.scratchInt(2);
+        var sorted = pg.scratchLong(PortableGraph.padded(setCapacity));
         pg.graph().task(pg.nextTask(PortableGraph.B), PortableKernels::setSizeAsRows, pg.context(), meta, setMeta);
         sortKeys(pg, setMeta, setCapacity, set, sorted);
         int length = PortableGraph.padded(keyCapacity);
@@ -271,7 +271,7 @@ public final class PortableCudf {
     private static void twoLevelReduce(PortableGraph pg, IntArray meta, int length, IntArray intKeys, LongArray longKeys, IntArray perm, IntArray starts, IntArray groups,
             DoubleArray values, IntArray outIntKeys, LongArray outLongKeys, DoubleArray outResults, int keyColumns, int columns, int aggregation, int stride) {
         int tiles = (length + PortableKernels.GROUP_TILE - 1) / PortableKernels.GROUP_TILE;
-        DoubleArray partials = pg.scratchDouble(Math.max(1, columns * tiles * 2));
+        var partials = pg.scratchDouble(Math.max(1, columns * tiles * 2));
         int useLongKeys = longKeys != null ? 1 : 0;
         IntArray ik = intKeys != null ? intKeys : pg.scratchInt(1);
         IntArray oik = outIntKeys != null ? outIntKeys : pg.scratchInt(1);

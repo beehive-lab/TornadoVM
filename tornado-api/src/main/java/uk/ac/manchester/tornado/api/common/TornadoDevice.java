@@ -186,7 +186,22 @@ public interface TornadoDevice {
 
     void flush(long executionPlanId);
 
+    /**
+     * Resets the state of every execution plan on this device: the compiled kernels, the events and the command queues.
+     * No plan may be running on the device.
+     */
     void clean();
+
+    /**
+     * Resets the state of one execution plan on this device: its compiled kernels, events and command queues. The other
+     * plans are not affected, and may be running. Does nothing if the plan has not used the device.
+     *
+     * @param executionPlanId
+     *     the execution plan to reset
+     */
+    default void clean(long executionPlanId) {
+        clean();
+    }
 
     void dumpEvents(long executionPlanId);
 
@@ -219,18 +234,26 @@ public interface TornadoDevice {
     int getBackendIndex();
 
     /**
-     * Returns the number of processors available to the JVM. We need to overwrite
-     * this function only for Virtual Devices, where we read the value from the
-     * descriptor file.
+     * Returns the number of processors available to the JVM.
      */
     default int getAvailableProcessors() {
         return Runtime.getRuntime().availableProcessors();
     }
 
-    Object getAtomic();
-
+    /**
+     * @deprecated The atomics belong to an execution plan and not to a device. Always returns {@code null}.
+     */
     @Deprecated
-    void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics);
+    default Object getAtomic() {
+        return null;
+    }
+
+    /**
+     * @deprecated The atomics belong to an execution plan and not to a device. Has no effect.
+     */
+    @Deprecated
+    default void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
+    }
 
     TornadoVMBackendType getTornadoVMBackend();
 

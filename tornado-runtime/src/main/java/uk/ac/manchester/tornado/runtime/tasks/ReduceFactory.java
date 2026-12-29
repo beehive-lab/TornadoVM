@@ -288,126 +288,58 @@ class ReduceFactory {
     }
 
     static void handleAdd(Object newArray, TaskGraph task, int sizeReduceArray, String taskName) {
-        switch (newArray.getClass().getTypeName()) {
-            case "int[]":
-                task.task(taskName, ReduceFactory::rAdd, (int[]) newArray, sizeReduceArray);
-                break;
-            case "long[]":
-                task.task(taskName, ReduceFactory::rAdd, (long[]) newArray, sizeReduceArray);
-                break;
-            case "float[]":
-                task.task(taskName, ReduceFactory::rAdd, (float[]) newArray, sizeReduceArray);
-                break;
-            case "double[]":
-                task.task(taskName, ReduceFactory::rAdd, (double[]) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.IntArray":
-                task.task(taskName, ReduceFactory::rAdd, (IntArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.FloatArray":
-                task.task(taskName, ReduceFactory::rAdd, (FloatArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.DoubleArray":
-                task.task(taskName, ReduceFactory::rAdd, (DoubleArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.LongArray":
-                task.task(taskName, ReduceFactory::rAdd, (LongArray) newArray, sizeReduceArray);
-                break;
-            default:
-                throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
+        switch (newArray) {
+            case int[] array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case long[] array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case float[] array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case double[] array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case IntArray array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case FloatArray array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case DoubleArray array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            case LongArray array -> task.task(taskName, ReduceFactory::rAdd, array, sizeReduceArray);
+            default -> throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
         }
     }
 
     static void handleMul(Object newArray, TaskGraph task, int sizeReduceArray, String taskName) {
-        switch (newArray.getClass().getTypeName()) {
-            case "int[]":
-                task.task(taskName, ReduceFactory::rMul, (int[]) newArray, sizeReduceArray);
-                break;
-            case "long[]":
-                task.task(taskName, ReduceFactory::rMul, (long[]) newArray, sizeReduceArray);
-                break;
-            case "float[]":
-                task.task(taskName, ReduceFactory::rMul, (float[]) newArray, sizeReduceArray);
-                break;
-            case "double[]":
-                task.task(taskName, ReduceFactory::rMul, (double[]) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.IntArray":
-                task.task(taskName, ReduceFactory::rMul, (IntArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.FloatArray":
-                task.task(taskName, ReduceFactory::rMul, (FloatArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.DoubleArray":
-                task.task(taskName, ReduceFactory::rMul, (DoubleArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.LongArray":
-                task.task(taskName, ReduceFactory::rMul, (LongArray) newArray, sizeReduceArray);
-                break;
-            default:
-                throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
+        switch (newArray) {
+            case int[] array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case long[] array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case float[] array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case double[] array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case IntArray array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case FloatArray array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case DoubleArray array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            case LongArray array -> task.task(taskName, ReduceFactory::rMul, array, sizeReduceArray);
+            default -> throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
         }
     }
 
     static void handleMax(Object newArray, TaskGraph task, int sizeReduceArray, String taskName) {
-        switch (newArray.getClass().getTypeName()) {
-            case "int[]":
-                task.task(taskName, ReduceFactory::rMax, (int[]) newArray, sizeReduceArray);
-                break;
-            case "long[]":
-                task.task(taskName, ReduceFactory::rMax, (long[]) newArray, sizeReduceArray);
-                break;
-            case "float[]":
-                task.task(taskName, ReduceFactory::rMax, (float[]) newArray, sizeReduceArray);
-                break;
-            case "double[]":
-                task.task(taskName, ReduceFactory::rMax, (double[]) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.IntArray":
-                task.task(taskName, ReduceFactory::rMax, (IntArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.FloatArray":
-                task.task(taskName, ReduceFactory::rMax, (FloatArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.DoubleArray":
-                task.task(taskName, ReduceFactory::rMax, (DoubleArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.LongArray":
-                task.task(taskName, ReduceFactory::rMax, (LongArray) newArray, sizeReduceArray);
-                break;
-            default:
-                throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
+        switch (newArray) {
+            case int[] array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case long[] array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case float[] array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case double[] array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case IntArray array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case FloatArray array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case DoubleArray array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            case LongArray array -> task.task(taskName, ReduceFactory::rMax, array, sizeReduceArray);
+            default -> throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
         }
     }
 
     static void handleMin(Object newArray, TaskGraph task, int sizeReduceArray, String taskName) {
-        switch (newArray.getClass().getTypeName()) {
-            case "int[]":
-                task.task(taskName, ReduceFactory::rMin, (int[]) newArray, sizeReduceArray);
-                break;
-            case "long[]":
-                task.task(taskName, ReduceFactory::rMin, (long[]) newArray, sizeReduceArray);
-                break;
-            case "float[]":
-                task.task(taskName, ReduceFactory::rMin, (float[]) newArray, sizeReduceArray);
-                break;
-            case "double[]":
-                task.task(taskName, ReduceFactory::rMin, (double[]) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.IntArray":
-                task.task(taskName, ReduceFactory::rMin, (IntArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.FloatArray":
-                task.task(taskName, ReduceFactory::rMin, (FloatArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.DoubleArray":
-                task.task(taskName, ReduceFactory::rMin, (DoubleArray) newArray, sizeReduceArray);
-                break;
-            case "uk.ac.manchester.tornado.api.types.arrays.LongArray":
-                task.task(taskName, ReduceFactory::rMin, (LongArray) newArray, sizeReduceArray);
-                break;
-            default:
-                throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
+        switch (newArray) {
+            case int[] array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case long[] array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case float[] array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case double[] array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case IntArray array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case FloatArray array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case DoubleArray array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            case LongArray array -> task.task(taskName, ReduceFactory::rMin, array, sizeReduceArray);
+            default -> throw new TornadoRuntimeException(ERROR_MESSAGE + newArray.getClass().getTypeName());
         }
     }
 }

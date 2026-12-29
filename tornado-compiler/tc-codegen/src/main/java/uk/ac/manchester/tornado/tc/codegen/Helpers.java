@@ -1130,14 +1130,22 @@ final class Helpers {
             Map.entry("tc_atomic_exchange_i32", atomicOverloads("int", "exchange", "int v", "atomic_exchange_explicit(a, v, memory_order_relaxed)")),
             Map.entry("tc_atomic_min_i32", atomicOverloads("int", "min", "int v", "atomic_fetch_min_explicit(a, v, memory_order_relaxed)")),
             Map.entry("tc_atomic_max_i32", atomicOverloads("int", "max", "int v", "atomic_fetch_max_explicit(a, v, memory_order_relaxed)")),
+            // MSL has only the weak compare-exchange, which may fail although the value equals the
+            // expected one. The caller tells success by comparing the returned value with its expected
+            // value, so a spurious failure would read as a success with nothing stored: retry until the
+            // exchange succeeds or the value really differs.
             Map.entry("tc_atomic_cas_i32", """
                     static inline int tc_atomic_cas(device int *p, int expected, int desired) {
-                      atomic_compare_exchange_weak_explicit((device atomic_int *) p, &expected, desired, memory_order_relaxed, memory_order_relaxed);
-                      return expected;
+                      int seen = expected;
+                      while (!atomic_compare_exchange_weak_explicit((device atomic_int *) p, &seen, desired, memory_order_relaxed, memory_order_relaxed) && seen == expected) {
+                      }
+                      return seen;
                     }
                     static inline int tc_atomic_cas(threadgroup int *p, int expected, int desired) {
-                      atomic_compare_exchange_weak_explicit((threadgroup atomic_int *) p, &expected, desired, memory_order_relaxed, memory_order_relaxed);
-                      return expected;
+                      int seen = expected;
+                      while (!atomic_compare_exchange_weak_explicit((threadgroup atomic_int *) p, &seen, desired, memory_order_relaxed, memory_order_relaxed) && seen == expected) {
+                      }
+                      return seen;
                     }
                     """),
             // No 64-bit add in MSL: add the low words, then the high word plus the carry. The sum is
@@ -1253,18 +1261,24 @@ final class Helpers {
         return GUARD_OPEN + fragmentPortable(fn, asFloat, g, l, gw, lw) + "#endif\n";
     }
 
-    /** {@code -Dtornado.fragment.portable=true}: the portable fragment lowering even where a native one exists (for comparison). */
+    /** The portable fragment lowering even where a native one exists, for comparison ({@link FragmentLowering}). */
     private static String forcePortable() {
-        return Boolean.getBoolean("tornado.fragment.portable") ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
+        return FragmentLowering.portableForced() ? "#define TC_FRAGMENT_PORTABLE 1\n" : "";
     }
     private static final String GUARD_OPEN = "#ifndef TC_FRAGMENT\n#define TC_FRAGMENT 1\n";
 
-    /** The portable fragment helpers without the include guard (see {@link #fragment}). */
+    /**
+     * The portable fragment helpers without the include guard (see {@link #fragment}). A lane holds eight
+     * rows of A (128 elements) and one column of B, and uses each A element exactly once: A stays in FP16
+     * and is converted where the multiply reads it, which halves its registers (a float A made a 16 x 16
+     * multiply 168 registers on NVIDIA OpenCL, too many for a 512-thread work-group; 40 this way) for the
+     * same number of conversions.
+     */
     private static String fragmentPortable(String fn, String asFloat, String g, String l, String gw, String lw) {
         var sb = new StringBuilder();
         sb.append("""
                 typedef struct { float v[8]; } tc_frag_acc;
-                typedef struct { float v[128]; } tc_frag_a;
+                typedef struct { unsigned short v[128]; } tc_frag_a;
                 typedef struct { float v[16]; } tc_frag_b;
                 """);
         sb.append(fn).append("""
@@ -1304,7 +1318,7 @@ final class Helpers {
                   for (int e = 0; e < 8; e++) {
                     float s = c.v[e];
                     for (int k = 0; k < 16; k++) {
-                      s += a.v[e * 16 + k] * b.v[k];
+                      s += tc_frag_h2f(a.v[e * 16 + k]) * b.v[k];
                     }
                     d.v[e] = s;
                   }
@@ -1336,7 +1350,7 @@ final class Helpers {
                       int r = row0 + 8 * ((lane & 31) >> 4);
                       for (int e = 0; e < 8; e++) {
                         for (int k = 0; k < 16; k++) {
-                          f.v[e * 16 + k] = tc_frag_h2f(p[(r + e) * ld + k0 + k]);
+                          f.v[e * 16 + k] = p[(r + e) * ld + k0 + k];
                         }
                       }
                       return f;

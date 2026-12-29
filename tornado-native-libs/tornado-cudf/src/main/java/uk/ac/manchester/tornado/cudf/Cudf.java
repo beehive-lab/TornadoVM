@@ -98,7 +98,7 @@ public final class Cudf {
      * never exercise. It belongs with null support, not before it.
      */
     public static LibraryTaskDescriptor sortedOrder(int n, IntArray keys, IntArray outOrder) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("sortedOrder") //
@@ -116,7 +116,7 @@ public final class Cudf {
      * a device-side count is the only honest answer.
      */
     public static LibraryTaskDescriptor groupSum(int n, IntArray keys, DoubleArray values, IntArray outKeys, DoubleArray outSums, IntArray outGroups) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("groupSum") //
@@ -129,7 +129,7 @@ public final class Cudf {
      * ROWS UNBOUNDED PRECEDING)}.
      */
     public static LibraryTaskDescriptor runningSum(int n, DoubleArray values, DoubleArray out) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("runningSum") //
@@ -151,7 +151,7 @@ public final class Cudf {
      * receives the number of pairs written.
      */
     public static LibraryTaskDescriptor innerJoin(int leftCount, IntArray leftKeys, int rightCount, IntArray rightKeys, int capacity, IntArray outLeft, IntArray outRight, IntArray outCount) {
-        Access[] access = new Access[8];
+        var access = new Access[8];
         Arrays.fill(access, Access.READ_ONLY);
         access[5] = Access.WRITE_ONLY; // outLeft
         access[6] = Access.WRITE_ONLY; // outRight
@@ -190,7 +190,7 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor groupAggregate(int n, int columns, int aggregation, IntArray keys, DoubleArray values, IntArray outKeys, DoubleArray outResults,
             IntArray outGroups) {
-        Access[] access = new Access[8];
+        var access = new Access[8];
         Arrays.fill(access, Access.READ_ONLY);
         access[5] = Access.WRITE_ONLY; // outKeys
         access[6] = Access.WRITE_ONLY; // outResults
@@ -219,7 +219,7 @@ public final class Cudf {
      *     the code from {@link CudfAggregation#code()}, excluding {@code COUNT}.
      */
     public static LibraryTaskDescriptor reduce(int n, int operation, DoubleArray values, DoubleArray out) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("reduce") //
@@ -248,7 +248,7 @@ public final class Cudf {
      *     rows {@code outIndices} can hold; sizing it to {@code n} is always safe.
      */
     public static LibraryTaskDescriptor selectedIndices(int n, int capacity, ByteArray mask, IntArray outIndices, IntArray outCount) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("selectedIndices") //
@@ -271,7 +271,7 @@ public final class Cudf {
      *     what {@link #sortedOrder} does.
      */
     public static LibraryTaskDescriptor sortedOrderMulti(int n, int keyColumns, int descendingMask, IntArray keys, IntArray outOrder) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("sortedOrderMulti") //
@@ -313,7 +313,7 @@ public final class Cudf {
 
     private static LibraryTaskDescriptor readParquet(Object pathOrHolder, int rowGroupStart, int rowGroupCount, int intColumn, int[] doubleColumns, long rows, IntArray outKeys,
             Object outValues, int valueWidth) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY,
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY,
                 Access.WRITE_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -349,7 +349,7 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor readParquetStrings(StringBuilder pathHolder, int rowGroupStart, int rowGroupCount, int column, long rows, IntArray outOffsets,
             ByteArray outChars, long charsCapacity) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY,
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY,
                 Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -371,7 +371,7 @@ public final class Cudf {
      * graph is built cannot change between executions.
      */
     public static LibraryTaskDescriptor containsRe(long rows, IntArray offsets, ByteArray chars, long charsBytes, StringBuilder pattern, ByteArray outMask) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("containsRe") //
@@ -420,11 +420,17 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int rowGroupStart, int rowGroupCount, int[] columns, CudfType[] types, long[] rowsHolder,
             int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        return readParquetColumnsTask(pathHolder, rowGroupStart, rowGroupCount, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
+    }
+
+    /** A {@code readParquetColumns} task whose range arguments are two ints, or the same holder twice. */
+    private static LibraryTaskDescriptor readParquetColumnsTask(StringBuilder pathHolder, Object rowGroupStart, Object rowGroupCount, int[] columns, CudfType[] types,
+            long[] rowsHolder, int stride, IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
         if (columns.length != types.length) {
             throw new IllegalArgumentException("readParquetColumns: " + columns.length + " columns but " + types.length + " types");
         }
-        int[] kinds = Arrays.stream(types).mapToInt(CudfType::code).toArray();
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY,
+        var kinds = Arrays.stream(types).mapToInt(CudfType::code).toArray();
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY,
                 Access.WRITE_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -432,6 +438,24 @@ public final class Cudf {
                 .withParameters(new Object[] { pathHolder, rowGroupStart, rowGroupCount, columns, kinds, rowsHolder, (long) stride, outInt32, outInt64, outFloat64, outValid,
                         nullable }) //
                 .withAccess(access);
+    }
+
+    /**
+     * {@link #readParquetColumns(StringBuilder, int, int, int[], CudfType[], long[], int, IntArray, LongArray, DoubleArray, ByteArray, boolean)}
+     * of the row groups {@code rowGroupHolder[0]} on, {@code rowGroupHolder[1]} of them (0 for all
+     * from the first), read when the task runs, as the path and the row count are. One plan then
+     * reads any range of any file: the row groups a reader's statistics keep, or one window of a
+     * large file at a time into arrays sized for the window.
+     *
+     * @param rowGroupHolder {@code [start, count]} of the range the task reads when it runs
+     */
+    public static LibraryTaskDescriptor readParquetColumns(StringBuilder pathHolder, int[] rowGroupHolder, int[] columns, CudfType[] types, long[] rowsHolder, int stride,
+            IntArray outInt32, LongArray outInt64, DoubleArray outFloat64, ByteArray outValid, boolean nullable) {
+        if (rowGroupHolder.length != 2) {
+            throw new IllegalArgumentException("readParquetColumns: the row-group holder is [start, count], not " + rowGroupHolder.length + " ints");
+        }
+        // both range arguments are the holder: providers read the range through ParquetReadArgs
+        return readParquetColumnsTask(pathHolder, rowGroupHolder, rowGroupHolder, columns, types, rowsHolder, stride, outInt32, outInt64, outFloat64, outValid, nullable);
     }
 
     /**
@@ -456,7 +480,7 @@ public final class Cudf {
     }
 
     private static LibraryTaskDescriptor containedIn(int[] sizes, Object keys, Object set, ByteArray outMask, CudfType type) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.READ_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("containedIn") //
@@ -502,7 +526,7 @@ public final class Cudf {
         if (fieldIds.length != types.length || types.length != optional.length) {
             throw new IllegalArgumentException("writeParquetColumns: field ids, types and optional flags must be the same length");
         }
-        int[] codes = new int[types.length];
+        var codes = new int[types.length];
         for (int i = 0; i < types.length; i++) {
             codes[i] = types[i].code();
             if (types[i] == ParquetColumnType.DECIMAL64) {
@@ -518,11 +542,11 @@ public final class Cudf {
                 codes[i] |= (precision << 8) | (scale << 16);
             }
         }
-        int[] nullable = new int[optional.length];
+        var nullable = new int[optional.length];
         for (int i = 0; i < optional.length; i++) {
             nullable[i] = optional[i] ? 1 : 0;
         }
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY,
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY,
                 Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -559,8 +583,8 @@ public final class Cudf {
         if (settings.length != 4) {
             throw new IllegalArgumentException("writeParquetColumnsWithStrings: settings are {compression, rowGroupRows, charsStride, readRows}");
         }
-        int[] codes = new int[types.length];
-        int[] nullable = new int[optional.length];
+        var codes = new int[types.length];
+        var nullable = new int[optional.length];
         for (int i = 0; i < types.length; i++) {
             codes[i] = types[i].code();
             nullable[i] = optional[i] ? 1 : 0;
@@ -578,7 +602,7 @@ public final class Cudf {
                 codes[i] |= columnDetail[i] << 8;
             }
         }
-        Access[] access = new Access[18];
+        var access = new Access[18];
         Arrays.fill(access, Access.READ_ONLY);
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -612,7 +636,7 @@ public final class Cudf {
     }
 
     private static LibraryTaskDescriptor sortKeys(int[] size, Object keys, Object out, CudfType type) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.READ_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("sortKeys") //
@@ -630,7 +654,7 @@ public final class Cudf {
      * compute -- sort here without a host round trip; the order then drives a gather.
      */
     public static LibraryTaskDescriptor sortedOrderLongs(int[] size, LongArray keys, int stride, IntArray outOrder) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
                 .withFunction("sortedOrderLongs") //
@@ -650,7 +674,7 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor readParquetStringColumns(StringBuilder pathHolder, int[] columns, long[] rowsHolder, int stride, IntArray outOffsets,
             ByteArray outChars, long charsStride, ByteArray outValid, int validBase) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.READ_ONLY,
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY, Access.READ_ONLY,
                 Access.WRITE_ONLY, Access.READ_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //
@@ -667,7 +691,7 @@ public final class Cudf {
      */
     public static LibraryTaskDescriptor groupAggregateLongs(int[] size, int aggregation, LongArray keys, DoubleArray values, int stride, LongArray outKeys,
             DoubleArray outResults, IntArray outGroups) {
-        Access[] access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY,
+        var access = new Access[] { Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.READ_ONLY, Access.WRITE_ONLY, Access.WRITE_ONLY,
                 Access.WRITE_ONLY };
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //

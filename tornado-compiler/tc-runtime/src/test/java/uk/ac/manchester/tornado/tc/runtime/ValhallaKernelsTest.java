@@ -356,6 +356,19 @@ public class ValhallaKernelsTest {
                     }
                 }
 
+                static Float4 pick(Float4 a, Float4 b, boolean first) {
+                    return first ? a : b;
+                }
+
+                public static void helperReturnsHeldVector(FloatArray in, FloatArray out) {
+                    for (@Parallel int i = 0; i < in.getSize(); i++) {
+                        Holder h = new Holder(new Float4(in.get(i), 0f, 0f, 0f), 1f);
+                        Float4 f = pick(h.v(), new Float4(0f, 0f, 0f, 0f), in.get(i) > 0f);
+                        f.setX(100f);
+                        out.set(i, h.v().getX());
+                    }
+                }
+
                 // A vector of the kernel's own changed in a loop next to a value object: allowed, and the
                 // value object stays one.
                 public static void vectorBesideValueObject(FloatArray in, FloatArray out) {
@@ -505,7 +518,7 @@ public class ValhallaKernelsTest {
 
     @Test
     public void valueClassContainingItself() {
-        fails("selfContaining", "TC-E1018", "contains itself");
+        fails("selfContaining", "TC-E1020", "contains itself");
     }
 
     /** An identity record needs escape analysis to prove what a value record guarantees; this one stays in the kernel. */
@@ -518,32 +531,37 @@ public class ValhallaKernelsTest {
 
     @Test
     public void vectorChangedWhileAValueObjectHoldsIt() {
-        fails("sharedVector", "TC-E1018", "vector held by a value object");
+        fails("sharedVector", "TC-E1020", "vector held by a value object");
     }
 
     @Test
     public void equalityRefusedForVectorFields() {
-        fails("eqVector", "TC-E1018", "holds a TornadoVM vector");
+        fails("eqVector", "TC-E1020", "holds a TornadoVM vector");
     }
 
     @Test
     public void equalityRefusedForHalfFloatFields() {
-        fails("eqHalf", "TC-E1018", "holds a HalfFloat");
+        fails("eqHalf", "TC-E1020", "holds a HalfFloat");
     }
 
     @Test
     public void equalityRefusedForNestedVectorFields() {
-        fails("eqNestedVector", "TC-E1018", "holds a TornadoVM vector");
+        fails("eqNestedVector", "TC-E1020", "holds a TornadoVM vector");
     }
 
     @Test
     public void heldVectorChangedInALoop() {
-        fails("loopChangesHeldVector", "TC-E1018", "vector held by a value object");
+        fails("loopChangesHeldVector", "TC-E1020", "vector held by a value object");
     }
 
     @Test
     public void heldVectorChangedAfterAConditional() {
-        fails("ternaryChangesHeldVector", "TC-E1018", "vector held by a value object");
+        fails("ternaryChangesHeldVector", "TC-E1020", "vector held by a value object");
+    }
+
+    @Test
+    public void heldVectorReturnedByAHelperAndChanged() {
+        fails("helperReturnsHeldVector", "TC-E1020", "vector held by a value object");
     }
 
     @Test
@@ -563,17 +581,17 @@ public class ValhallaKernelsTest {
 
     @Test
     public void valueObjectAsObject() {
-        fails("boxed", "TC-E1018", "as obj<java.lang.Object>");
+        fails("boxed", "TC-E1020", "as obj<java.lang.Object>");
     }
 
     @Test
     public void valueClassWithAValueSuperclass() {
-        fails("superclass", "TC-E1018", "extends");
+        fails("superclass", "TC-E1020", "extends");
     }
 
     @Test
     public void recordEqualsIsNotCompiled() {
-        fails("equalsCall", "TC-E1018", "as obj<java.lang.Object>");
+        fails("equalsCall", "TC-E1020", "as obj<java.lang.Object>");
     }
 
     /** {@code ACC_STRICT_INIT} (JEP 539): set by javac on every field of a value class. */

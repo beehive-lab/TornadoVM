@@ -35,6 +35,7 @@
         <module>tornado-cutlass</module>
         <module>tornado-cuvs</module>
         <module>tornado-mlx</module>
+        <module>tornado-coreml</module>
         <module>tornado-nccl</module>
         <module>tornado-portable</module>
         <module>tornado-portable-parquet</module>

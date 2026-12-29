@@ -104,6 +104,7 @@ public final class IrPrinter {
             case Opcode.FieldLoad(var field) -> sb.append(mnemonic).append(' ').append(ref(inst.operand(0))).append(", ").append(quote(field));
             case Opcode.FieldStore(var field) -> sb.append(mnemonic).append(' ').append(ref(inst.operand(0))).append(", ").append(quote(field)).append(", ").append(ref(inst.operand(1)));
             case Opcode.PointerOffset _p -> sb.append(mnemonic).append(' ').append(operands(inst));
+            case Opcode.PointerIndex(var element) -> sb.append(mnemonic).append(' ').append(element.text()).append(' ').append(ref(inst.operand(0))).append('[').append(ref(inst.operand(1))).append(']');
             case Opcode.Load _l -> sb.append(mnemonic).append(' ').append(operands(inst));
             case Opcode.Store _s -> sb.append(mnemonic).append(' ').append(operands(inst));
             case Opcode.Alloca(var space, var element, var count) -> sb.append(mnemonic).append(' ').append(element.text()).append('[').append(count).append(']');
@@ -163,10 +164,17 @@ public final class IrPrinter {
         }
     }
 
-    /** The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). */
+    /**
+     * The text form of a floating-point constant of {@code type} (nan, inf, -0.0, shortest digits). A NaN
+     * other than the canonical one prints with its bits, {@code nan(0x...)} (those of the double that
+     * carries the constant), so that its sign and payload survive a round trip through text.
+     */
+    private static final long CANONICAL_NAN = Double.doubleToRawLongBits(Double.NaN);
+
     public static String floatText(double value, Type type) {
         if (Double.isNaN(value)) {
-            return "nan";
+            long bits = Double.doubleToRawLongBits(value);
+            return bits == CANONICAL_NAN ? "nan" : String.format("nan(0x%016x)", bits);
         }
         if (Double.isInfinite(value)) {
             return value > 0 ? "inf" : "-inf";

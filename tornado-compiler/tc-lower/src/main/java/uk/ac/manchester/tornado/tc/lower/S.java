@@ -42,8 +42,9 @@ public final class S {
 
     /**
      * One structured kernel or device function. {@code elementTypes} gives, for pointer variables that
-     * are only used to access elements of one type (array data pointers), that element type, so
-     * emitters can declare them typed and print {@code a_data[i]}.
+     * are only used to access elements of one type (array parameters of a kernel, and array
+     * references decoded from fields), that element type, so emitters can declare them typed and
+     * print {@code a_data[i]}.
      */
     public record Kernel(Function source, List<Var> params, List<Var> locals, List<Alloca> allocas, List<Stmt> body, java.util.Map<Var, Type> elementTypes) {
     }

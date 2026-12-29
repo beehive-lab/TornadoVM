@@ -69,7 +69,7 @@ public final class HIPHandles {
     /** Resolves a handle, or returns {@code null} if it was never registered or has been released. */
     @SuppressWarnings("unchecked")
     public static <T> T resolve(long handle, Class<T> type) {
-        Object object = OBJECTS.get(handle);
+        var object = OBJECTS.get(handle);
         return type.isInstance(object) ? (T) object : null;
     }
 

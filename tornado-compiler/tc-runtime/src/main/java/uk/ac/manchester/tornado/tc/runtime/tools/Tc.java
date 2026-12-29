@@ -258,6 +258,14 @@ public final class Tc {
                 }
                 continue;
             }
+            if (!c.lengthArguments().isEmpty()) {
+                // A prebuilt kernel is launched with the task's arguments only: say what else it needs.
+                int n = c.lengthArguments().size();
+                var note = location(kernel) + "note: the kernel takes " + n + " array length" + (n == 1 ? "" : "s") + " as hidden trailing long parameter" + (n == 1 ? "" : "s")
+                        + " (the *_len parameters): a prebuilt task must pass them after its own arguments, or fold them with --arg name=length";
+                err.println(note);
+                out.println("// " + note);
+            }
             out.print(c.source());
             if (all) {
                 out.println();
@@ -277,12 +285,12 @@ public final class Tc {
     static TargetCaps target(TargetCaps.Dialect dialect, int cc, Boolean fp16, Boolean fp64) {
         var base = switch (dialect) {
             // Native fp16 arithmetic from sm_53, device-side launches from sm_35 (as CUDATornadoDevice).
-            case CUDA -> new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, cc >= 53, 16, 1024, 48 * 1024, 32, cc >= 35, 0);
+            case CUDA -> new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, cc >= 53, 1024, 48 * 1024, 32, cc >= 35, 0);
             case OPENCL -> TargetCaps.OPENCL_GENERIC;
             case METAL -> TargetCaps.METAL_APPLE;
             case HIP -> TargetCaps.HIP_GFX942;
         };
-        return new TargetCaps(base.dialect(), base.computeCapability(), fp64 == null ? base.fp64() : fp64, fp16 == null ? base.fp16() : fp16, base.arrayHeaderBytes(), base.maxWorkGroupSize(),
+        return new TargetCaps(base.dialect(), base.computeCapability(), fp64 == null ? base.fp64() : fp64, fp16 == null ? base.fp16() : fp16, base.maxWorkGroupSize(),
                 base.localMemoryBytes(), base.warpSize(), base.deviceLaunch(), base.nvrtcVersion(), base.arch());
     }
 

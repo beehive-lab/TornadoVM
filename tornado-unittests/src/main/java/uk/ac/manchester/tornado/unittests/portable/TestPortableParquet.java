@@ -256,10 +256,10 @@ public class TestPortableParquet extends TestCudfColumns {
         int[] columns = { 0, 1 };
         CudfType[] types = { CudfType.INT32, CudfType.FLOAT64 };
         int[] kinds = java.util.Arrays.stream(types).mapToInt(CudfType::code).toArray();
-        String previous = System.getProperty("tornado.parquet.prefetchUpload");
+        String previous = System.getProperty("tornado.parquet.prefetch.upload");
         try {
             for (String upload : new String[] { "true", "false" }) {
-                System.setProperty("tornado.parquet.prefetchUpload", upload);
+                System.setProperty("tornado.parquet.prefetch.upload", upload);
                 for (int compression = 0; compression <= 2; compression++) {
                     String what = "upload ahead " + upload + ", codec " + compression;
                     Path path = Files.createTempFile("tornado-tierc-prepared-" + compression, ".parquet");
@@ -283,9 +283,9 @@ public class TestPortableParquet extends TestCudfColumns {
             }
         } finally {
             if (previous == null) {
-                System.clearProperty("tornado.parquet.prefetchUpload");
+                System.clearProperty("tornado.parquet.prefetch.upload");
             } else {
-                System.setProperty("tornado.parquet.prefetchUpload", previous);
+                System.setProperty("tornado.parquet.prefetch.upload", previous);
             }
         }
     }

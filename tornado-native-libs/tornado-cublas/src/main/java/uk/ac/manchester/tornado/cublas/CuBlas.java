@@ -59,7 +59,7 @@ public final class CuBlas {
      * READ_WRITE for TornadoVM to keep its device contents valid.
      */
     private static Access[] readOnlyExcept(int numArgs, int outputIndex, float beta) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         accesses[outputIndex] = (beta != 0.0f) ? Access.READ_WRITE : Access.WRITE_ONLY;
         return accesses;
@@ -71,7 +71,7 @@ public final class CuBlas {
      * 0.0f and mark an operand WRITE_ONLY that cuBLAS is going to read.
      */
     private static Access[] readOnlyExcept(int numArgs, int outputIndex, double beta) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         accesses[outputIndex] = (beta != 0.0d) ? Access.READ_WRITE : Access.WRITE_ONLY;
         return accesses;
@@ -123,7 +123,7 @@ public final class CuBlas {
      *            single-element device buffer receiving the dot product.
      */
     public static LibraryTaskDescriptor cublasSdot(int n, FloatArray x, int incx, FloatArray y, int incy, FloatArray result) {
-        Access[] access = new Access[6];
+        var access = new Access[6];
         Arrays.fill(access, Access.READ_ONLY);
         access[5] = Access.WRITE_ONLY; // result
         return new LibraryTaskDescriptor() //
@@ -139,7 +139,7 @@ public final class CuBlas {
      * the device.
      */
     public static LibraryTaskDescriptor cublasSnrm2(int n, FloatArray x, int incx, FloatArray result) {
-        Access[] access = new Access[4];
+        var access = new Access[4];
         Arrays.fill(access, Access.READ_ONLY);
         access[3] = Access.WRITE_ONLY; // result
         return new LibraryTaskDescriptor() //
@@ -155,7 +155,7 @@ public final class CuBlas {
      * the device.
      */
     public static LibraryTaskDescriptor cublasSasum(int n, FloatArray x, int incx, FloatArray result) {
-        Access[] access = new Access[4];
+        var access = new Access[4];
         Arrays.fill(access, Access.READ_ONLY);
         access[3] = Access.WRITE_ONLY; // result
         return new LibraryTaskDescriptor() //
@@ -176,7 +176,7 @@ public final class CuBlas {
      * it and the call is legal inside a CUDA Graph.</p>
      */
     public static LibraryTaskDescriptor cublasIsamax(int n, FloatArray x, int incx, IntArray result) {
-        Access[] access = new Access[4];
+        var access = new Access[4];
         Arrays.fill(access, Access.READ_ONLY);
         access[3] = Access.WRITE_ONLY; // result
         return new LibraryTaskDescriptor() //
@@ -192,7 +192,7 @@ public final class CuBlas {
      * {@link #cublasIsamax}.
      */
     public static LibraryTaskDescriptor cublasIsamin(int n, FloatArray x, int incx, IntArray result) {
-        Access[] access = new Access[4];
+        var access = new Access[4];
         Arrays.fill(access, Access.READ_ONLY);
         access[3] = Access.WRITE_ONLY; // result
         return new LibraryTaskDescriptor() //
@@ -439,7 +439,7 @@ public final class CuBlas {
             int ldc, //
             int offsetC) {
         checkOutputBlock(m, n, matrixC.getSize(), ldc, offsetC);
-        Access[] accesses = readOnlyExcept(14, 11, beta);
+        var accesses = readOnlyExcept(14, 11, beta);
         accesses[11] = Access.READ_WRITE;
         return new LibraryTaskDescriptor() //
                 .withLibrary(LIBRARY_NAME) //

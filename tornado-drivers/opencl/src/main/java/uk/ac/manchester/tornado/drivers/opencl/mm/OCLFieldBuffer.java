@@ -25,7 +25,6 @@ package uk.ac.manchester.tornado.drivers.opencl.mm;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.unimplemented;
 import static uk.ac.manchester.tornado.runtime.TornadoCoreRuntime.getVMConfig;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -39,15 +38,17 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
-import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
-import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
-import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.IntArray;
-import uk.ac.manchester.tornado.api.types.arrays.LongArray;
-import uk.ac.manchester.tornado.api.types.arrays.ShortArray;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -75,7 +76,6 @@ public class OCLFieldBuffer implements XPUBuffer {
         this.logger = new TornadoLogger(this.getClass());
         this.access = access;
 
-
         hubOffset = getVMConfig().hubOffset;
         fieldsOffset = getVMConfig().instanceKlassFieldsOffset();
 
@@ -88,7 +88,7 @@ public class OCLFieldBuffer implements XPUBuffer {
             final Field reflectedField = fields[index];
             final Class<?> type = reflectedField.getType();
 
-            if (DEBUG) {
+            if (DebugFlags.DEBUG.get()) {
                 logger.trace("field: name=%s, kind=%s, offset=%d", reflectedField.getName(), type.getName(), offsetOf(reflectedField));
             }
 
@@ -96,52 +96,27 @@ public class OCLFieldBuffer implements XPUBuffer {
             if (type.isArray()) {
                 Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
                 if (type == int[].class) {
-                    wrappedField = new OCLIntArrayWrapper((int[]) objectFromField, device, 0, access);
+                    wrappedField = new IntArrayWrapper((int[]) objectFromField, device, 0, access);
                 } else if (type == float[].class) {
-                    wrappedField = new OCLFloatArrayWrapper((float[]) objectFromField, device, 0, access);
+                    wrappedField = new FloatArrayWrapper((float[]) objectFromField, device, 0, access);
                 } else if (type == double[].class) {
-                    wrappedField = new OCLDoubleArrayWrapper((double[]) objectFromField, device, 0, access);
+                    wrappedField = new DoubleArrayWrapper((double[]) objectFromField, device, 0, access);
                 } else if (type == long[].class) {
-                    wrappedField = new OCLLongArrayWrapper((long[]) objectFromField, device, 0, access);
+                    wrappedField = new LongArrayWrapper((long[]) objectFromField, device, 0, access);
                 } else if (type == short[].class) {
-                    wrappedField = new OCLShortArrayWrapper((short[]) objectFromField, device, 0, access);
+                    wrappedField = new ShortArrayWrapper((short[]) objectFromField, device, 0, access);
                 } else if (type == char[].class) {
-                    wrappedField = new OCLCharArrayWrapper((char[]) objectFromField, device, 0, access);
+                    wrappedField = new CharArrayWrapper((char[]) objectFromField, device, 0, access);
                 } else if (type == byte[].class) {
-                    wrappedField = new OCLByteArrayWrapper((byte[]) objectFromField, device, 0, access);
+                    wrappedField = new ByteArrayWrapper((byte[]) objectFromField, device, 0, access);
                 } else {
                     logger.warn("cannot wrap field: array type=%s", type.getName());
                 }
-            } else if (type == FloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((FloatArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Float.BYTES);
-            } else if (type == ByteArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ByteArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Byte.BYTES);
-            } else if (type == DoubleArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((DoubleArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Double.BYTES);
-            } else if (type == IntArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((IntArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Integer.BYTES);
-            } else if (type == ShortArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((ShortArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
-            } else if (type == LongArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((LongArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Long.BYTES);
-            } else if (type == HalfFloatArray.class) {
-                Object objectFromField = TornadoUtils.getObjectFromField(reflectedField, object);
-                long size = ((HalfFloatArray) objectFromField).getSegmentWithHeader().byteSize();
-                wrappedField = new OCLMemorySegmentWrapper(size, device, 0, access, Short.BYTES);
+            } else if (TornadoNativeArray.class.isAssignableFrom(type)) {
+                TornadoNativeArray nativeArray = (TornadoNativeArray) TornadoUtils.getObjectFromField(reflectedField, object);
+                wrappedField = new OCLMemorySegmentWrapper(nativeArray.getNumBytesOfSegment(), device, 0, access, nativeArray.getElementSize());
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                wrappedField = new OCLVectorWrapper(device, object, 0, access);
+                wrappedField = new VectorWrapper(device, object, 0, access);
             } else if (!type.isPrimitive()) {
                 // We capture the field by the scope definition of the input
                 // lambda expression
@@ -176,7 +151,7 @@ public class OCLFieldBuffer implements XPUBuffer {
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.debug("object: object=0x%x, class=%s", reference.hashCode(), reference.getClass().getName());
         }
 
@@ -184,7 +159,7 @@ public class OCLFieldBuffer implements XPUBuffer {
         this.bufferOffset = 0;
         setBuffer(new XPUBufferWrapper(bufferId, bufferOffset));
 
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.debug("object: object=0x%x @ bufferId 0x%x", reference.hashCode(), bufferId);
         }
     }
@@ -194,8 +169,6 @@ public class OCLFieldBuffer implements XPUBuffer {
         deviceContext.getBufferProvider().markBufferReleased(this.bufferId, this.access);
         bufferId = -1;
     }
-
-
 
     private static int offsetOf(Field field) {
         return FieldLayout.of(field.getDeclaringClass()).offset(field);
@@ -211,12 +184,10 @@ public class OCLFieldBuffer implements XPUBuffer {
             try {
                 PrimitiveSerialiser.put(buffer, FieldLayout.get(field, obj));
             } catch (IllegalArgumentException e) {
-                shouldNotReachHere("unable to write primitive to buffer: ", e.getMessage());
+                shouldNotReachHere("unable to write primitive to buffer: %s", e.getMessage());
             }
         } else if (wrappedFields[index] != null) {
-            // A compressed reference: the field's copy relative to this object's, scaled (see FieldLayout).
-            long relativeOffset = wrappedFields[index].getBufferOffset() - this.bufferOffset;
-            buffer.putInt((int) (relativeOffset / FieldLayout.REFERENCE_SCALE));
+            FieldLayout.putReference(buffer, field, obj, wrappedFields[index].getBufferOffset() - this.bufferOffset);
         } else {
             unimplemented("field type %s", fieldType.getName());
         }
@@ -264,7 +235,7 @@ public class OCLFieldBuffer implements XPUBuffer {
             buffer.position(offsetOf(fields[0]));
             for (int i = 0; i < fields.length; i++) {
                 Field f = fields[i];
-                if (DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     logger.trace("writing field: name=%s, offset=%d", f.getName(), offsetOf(f));
                 }
 
@@ -282,7 +253,7 @@ public class OCLFieldBuffer implements XPUBuffer {
 
             for (int i = 0; i < fields.length; i++) {
                 Field f = fields[i];
-                if (DEBUG) {
+                if (DebugFlags.DEBUG.get()) {
                     logger.trace("reading field: name=%s, offset=%d", f.getName(), offsetOf(f));
                 }
                 buffer.position(offsetOf(f));
@@ -321,6 +292,8 @@ public class OCLFieldBuffer implements XPUBuffer {
                 continue;
             }
 
+            // Each field's copy starts at a multiple of the reference scale from this object's copy.
+            bufferWrapper.bufferOffset = bufferOffset + FieldLayout.alignToReference(bufferWrapper.bufferOffset - bufferOffset);
             fieldBuffer.setBuffer(bufferWrapper);
         }
     }
@@ -441,7 +414,7 @@ public class OCLFieldBuffer implements XPUBuffer {
         long size = getObjectSize();
         for (FieldBuffer wrappedField : wrappedFields) {
             if (wrappedField != null) {
-                size += wrappedField.size();
+                size += FieldLayout.alignToReference(wrappedField.size());
             }
         }
         return size;

@@ -71,7 +71,7 @@ public class TestReductionsDoublesKernelContext extends TornadoTestBase {
 
         for (int stride = (localGroupSize / 2); stride > 0; stride /= 2) {
             // Insert a local barrier to guarantee order in local-memory (OpenCL)
-            context.localBarrier();
+            context.globalBarrier();
             if (localIdx < stride) {
                 a.set(id, a.get(id) + a.get(id + stride));
                 //a[id] += a[id + stride];
@@ -189,7 +189,7 @@ public class TestReductionsDoublesKernelContext extends TornadoTestBase {
         int id = localGroupSize * groupID + localIdx;
 
         for (int stride = (localGroupSize / 2); stride > 0; stride /= 2) {
-            context.localBarrier();
+            context.globalBarrier();
             if (localIdx < stride) {
                 a.set(id, TornadoMath.max(a.get(id), a.get(id + stride)));
             }
@@ -233,7 +233,7 @@ public class TestReductionsDoublesKernelContext extends TornadoTestBase {
         int id = localGroupSize * groupID + localIdx;
 
         for (int stride = (localGroupSize / 2); stride > 0; stride /= 2) {
-            context.localBarrier();
+            context.globalBarrier();
             if (localIdx < stride) {
                 a.set(id, TornadoMath.min(a.get(id), a.get(id + stride)));
             }

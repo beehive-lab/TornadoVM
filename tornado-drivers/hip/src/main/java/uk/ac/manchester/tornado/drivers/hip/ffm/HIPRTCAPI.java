@@ -90,11 +90,11 @@ public final class HIPRTCAPI {
     /** The hipRTC DLL names under the ROCm roots, newest version first, then the unversioned name. */
     private static List<String> windowsNames() {
         List<String> names = new ArrayList<>();
-        for (String root : ROCmLibraries.roots()) {
-            File[] files = new File(root, "bin").listFiles((directory, name) -> name.startsWith("hiprtc") && name.endsWith(".dll") && !name.contains("builtins"));
+        for (var root : ROCmLibraries.roots()) {
+            var files = new File(root, "bin").listFiles((directory, name) -> name.startsWith("hiprtc") && name.endsWith(".dll") && !name.contains("builtins"));
             if (files != null) {
                 Arrays.sort(files, Comparator.comparing(File::getName).reversed());
-                for (File file : files) {
+                for (var file : files) {
                     if (!names.contains(file.getName())) {
                         names.add(file.getName());
                     }
@@ -122,8 +122,8 @@ public final class HIPRTCAPI {
 
     public static String hiprtcGetErrorString(int result) {
         try {
-            MemorySegment text = (MemorySegment) HIPRTC_GET_ERROR_STRING.invokeExact(result);
-            String message = FFMSupport.readCString(text);
+            var text = (MemorySegment) HIPRTC_GET_ERROR_STRING.invokeExact(result);
+            var message = FFMSupport.readCString(text);
             return message == null ? Integer.toString(result) : message;
         } catch (Throwable t) {
             throw rethrow(t);

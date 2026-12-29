@@ -20,18 +20,25 @@ package uk.ac.manchester.tornado.unittests.fails;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoFailureException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -119,4 +126,37 @@ public class TestFails extends TornadoTestBase {
         }
     }
 
+    private static void addOne(KernelContext context, IntArray input, IntArray output) {
+        output.set(context.globalIdx, input.get(context.globalIdx) + 1);
+    }
+
+    /**
+     * 1000 threads do not divide into groups of 7. A driver may refuse such a launch, which has to be reported: the
+     * status of the launch used to be ignored on OpenCL, and execute() returned without having run the kernel.
+     */
+    @Test
+    public void testRefusedLaunchIsReported() throws TornadoExecutionPlanException {
+        final int size = 1000;
+        IntArray input = new IntArray(size);
+        IntArray output = new IntArray(size);
+        input.init(1);
+
+        TaskGraph taskGraph = new TaskGraph("refused") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestFails::addOne, new KernelContext(), input, output) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        WorkerGrid1D grid = new WorkerGrid1D(size);
+        grid.setLocalWork(7, 1, 1);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("refused.t0", grid)).execute();
+        } catch (TornadoBailoutRuntimeException e) {
+            assertTrue(e.getMessage().contains("refused.t0"), e.getMessage());
+            return;
+        }
+        // The driver accepted the launch.
+        for (int i = 0; i < size; i++) {
+            assertEquals(2, output.get(i), "element " + i);
+        }
+    }
 }
