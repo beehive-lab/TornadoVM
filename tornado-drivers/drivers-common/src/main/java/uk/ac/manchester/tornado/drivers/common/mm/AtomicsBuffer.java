@@ -112,7 +112,9 @@ public class AtomicsBuffer implements XPUBuffer {
         if (atomicsList.length == 0) {
             return null;
         }
-        return new ArrayList<>(deviceContext.enqueueWriteBuffer(executionPlanId, atomicsRegion.acquireAtomicRegion(executionPlanId), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
+        List<Integer> uploadEvents = new ArrayList<>();
+        uploadEvents.add(deviceContext.enqueueWriteBuffer(executionPlanId, atomicsRegion.acquireAtomicRegion(executionPlanId), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
+        return uploadEvents;
     }
 
     @Override

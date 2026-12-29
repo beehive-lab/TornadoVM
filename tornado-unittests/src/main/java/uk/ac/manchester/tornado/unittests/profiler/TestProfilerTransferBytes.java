@@ -20,6 +20,8 @@ package uk.ac.manchester.tornado.unittests.profiler;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -102,6 +104,39 @@ public class TestProfilerTransferBytes extends TornadoTestBase {
                 previous = copyOut;
             }
             assertTrue(previous > 0);
+        }
+    }
+
+    public static void count(FloatArray output, AtomicInteger counter) {
+        for (@Parallel int i = 0; i < output.getSize(); i++) {
+            int value = counter.incrementAndGet();
+            output.set(i, value);
+        }
+    }
+
+    /**
+     * The values of the atomics are uploaded before each launch. Here, nothing else is copied to the device after the
+     * first execution. One upload can be too short for the timer of the device, so the test adds up many.
+     */
+    @Test
+    public void testUploadOfAtomicsIsTimed() throws TornadoExecutionPlanException {
+        final int executions = 50;
+        FloatArray output = new FloatArray(SIZE);
+        AtomicInteger counter = new AtomicInteger(5);
+
+        TaskGraph taskGraph = new TaskGraph("atomicsUpload") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, counter) //
+                .task("t", TestProfilerTransferBytes::count, output, counter) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output, counter);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.withProfiler(ProfilerMode.SILENT).execute();
+            long uploadTime = 0;
+            for (int i = 0; i < executions; i++) {
+                uploadTime += plan.execute().getProfilerResult().getDeviceWriteTime();
+            }
+            assertEquals(5 + (executions + 1) * SIZE, counter.get());
+            assertTrue(uploadTime > 0, "the upload of the atomics should be timed");
         }
     }
 }
