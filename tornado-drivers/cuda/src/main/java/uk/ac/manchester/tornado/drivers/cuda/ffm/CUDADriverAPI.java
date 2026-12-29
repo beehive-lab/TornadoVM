@@ -20,15 +20,15 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda.ffm;
 
+import uk.ac.manchester.tornado.runtime.ffm.DowncallHandles;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_CHAR;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_INT;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.downcall;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_CHAR;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_INT;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_LONG;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_POINTER;
+import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.findSymbol;
 
 import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
@@ -107,69 +107,69 @@ public final class CUDADriverAPI {
 
     private static final SymbolLookup LIBCUDA = FFMSupport.loadLibrary("libcuda.so.1", "libcuda.so", "nvcuda.dll", "libcuda.dylib");
 
-    private static final MethodHandle CU_INIT;
-    private static final MethodHandle CU_DRIVER_GET_VERSION;
-    private static final MethodHandle CU_GET_ERROR_NAME;
-    private static final MethodHandle CU_GET_ERROR_STRING;
+    private static final MemorySegment CU_INIT;
+    private static final MemorySegment CU_DRIVER_GET_VERSION;
+    private static final MemorySegment CU_GET_ERROR_NAME;
+    private static final MemorySegment CU_GET_ERROR_STRING;
 
-    private static final MethodHandle CU_DEVICE_GET;
-    private static final MethodHandle CU_DEVICE_GET_COUNT;
-    private static final MethodHandle CU_DEVICE_GET_NAME;
-    private static final MethodHandle CU_DEVICE_TOTAL_MEM;
-    private static final MethodHandle CU_DEVICE_GET_ATTRIBUTE;
+    private static final MemorySegment CU_DEVICE_GET;
+    private static final MemorySegment CU_DEVICE_GET_COUNT;
+    private static final MemorySegment CU_DEVICE_GET_NAME;
+    private static final MemorySegment CU_DEVICE_TOTAL_MEM;
+    private static final MemorySegment CU_DEVICE_GET_ATTRIBUTE;
 
-    private static final MethodHandle CU_CTX_SET_CURRENT;
-    private static final MethodHandle CU_CTX_SYNCHRONIZE;
-    private static final MethodHandle CU_DEVICE_PRIMARY_CTX_RETAIN;
-    private static final MethodHandle CU_DEVICE_PRIMARY_CTX_RELEASE;
-    private static final MethodHandle CU_DEVICE_PRIMARY_CTX_SET_FLAGS;
+    private static final MemorySegment CU_CTX_SET_CURRENT;
+    private static final MemorySegment CU_CTX_SYNCHRONIZE;
+    private static final MemorySegment CU_DEVICE_PRIMARY_CTX_RETAIN;
+    private static final MemorySegment CU_DEVICE_PRIMARY_CTX_RELEASE;
+    private static final MemorySegment CU_DEVICE_PRIMARY_CTX_SET_FLAGS;
 
-    private static final MethodHandle CU_STREAM_CREATE;
-    private static final MethodHandle CU_STREAM_DESTROY;
-    private static final MethodHandle CU_STREAM_SYNCHRONIZE;
-    private static final MethodHandle CU_STREAM_WAIT_EVENT;
+    private static final MemorySegment CU_STREAM_CREATE;
+    private static final MemorySegment CU_STREAM_DESTROY;
+    private static final MemorySegment CU_STREAM_SYNCHRONIZE;
+    private static final MemorySegment CU_STREAM_WAIT_EVENT;
 
-    private static final MethodHandle CU_EVENT_CREATE;
-    private static final MethodHandle CU_EVENT_DESTROY;
-    private static final MethodHandle CU_EVENT_RECORD;
-    private static final MethodHandle CU_EVENT_QUERY;
-    private static final MethodHandle CU_EVENT_SYNCHRONIZE;
-    private static final MethodHandle CU_EVENT_ELAPSED_TIME;
+    private static final MemorySegment CU_EVENT_CREATE;
+    private static final MemorySegment CU_EVENT_DESTROY;
+    private static final MemorySegment CU_EVENT_RECORD;
+    private static final MemorySegment CU_EVENT_QUERY;
+    private static final MemorySegment CU_EVENT_SYNCHRONIZE;
+    private static final MemorySegment CU_EVENT_ELAPSED_TIME;
 
-    private static final MethodHandle CU_MEM_ALLOC;
-    private static final MethodHandle CU_MEM_FREE;
-    private static final MethodHandle CU_MEM_ALLOC_HOST;
-    private static final MethodHandle CU_MEM_FREE_HOST;
-    private static final MethodHandle CU_MEM_HOST_REGISTER;
-    private static final MethodHandle CU_MEM_HOST_UNREGISTER;
-    private static final MethodHandle CU_MEMCPY_HTOD_ASYNC;
-    private static final MethodHandle CU_MEMCPY_DTOH_ASYNC;
-    private static final MethodHandle CU_MEMCPY_DTOD;
-    private static final MethodHandle CU_MEMSET_D8;
+    private static final MemorySegment CU_MEM_ALLOC;
+    private static final MemorySegment CU_MEM_FREE;
+    private static final MemorySegment CU_MEM_ALLOC_HOST;
+    private static final MemorySegment CU_MEM_FREE_HOST;
+    private static final MemorySegment CU_MEM_HOST_REGISTER;
+    private static final MemorySegment CU_MEM_HOST_UNREGISTER;
+    private static final MemorySegment CU_MEMCPY_HTOD_ASYNC;
+    private static final MemorySegment CU_MEMCPY_DTOH_ASYNC;
+    private static final MemorySegment CU_MEMCPY_DTOD;
+    private static final MemorySegment CU_MEMSET_D8;
 
-    private static final MethodHandle CU_MODULE_LOAD_DATA_EX;
-    private static final MethodHandle CU_MODULE_GET_FUNCTION;
-    private static final MethodHandle CU_MODULE_UNLOAD;
-    private static final MethodHandle CU_LAUNCH_KERNEL;
-    private static final MethodHandle CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE;
-    private static final MethodHandle CU_FUNC_GET_ATTRIBUTE;
-    private static final MethodHandle CU_FUNC_SET_ATTRIBUTE;
+    private static final MemorySegment CU_MODULE_LOAD_DATA_EX;
+    private static final MemorySegment CU_MODULE_GET_FUNCTION;
+    private static final MemorySegment CU_MODULE_UNLOAD;
+    private static final MemorySegment CU_LAUNCH_KERNEL;
+    private static final MemorySegment CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE;
+    private static final MemorySegment CU_FUNC_GET_ATTRIBUTE;
+    private static final MemorySegment CU_FUNC_SET_ATTRIBUTE;
 
-    private static final MethodHandle CU_LINK_CREATE;
-    private static final MethodHandle CU_LINK_ADD_DATA;
-    private static final MethodHandle CU_LINK_ADD_FILE;
-    private static final MethodHandle CU_LINK_COMPLETE;
-    private static final MethodHandle CU_LINK_DESTROY;
-    private static final MethodHandle CU_CTX_SET_LIMIT;
+    private static final MemorySegment CU_LINK_CREATE;
+    private static final MemorySegment CU_LINK_ADD_DATA;
+    private static final MemorySegment CU_LINK_ADD_FILE;
+    private static final MemorySegment CU_LINK_COMPLETE;
+    private static final MemorySegment CU_LINK_DESTROY;
+    private static final MemorySegment CU_CTX_SET_LIMIT;
 
-    private static final MethodHandle CU_STREAM_BEGIN_CAPTURE;
-    private static final MethodHandle CU_STREAM_END_CAPTURE;
-    private static final MethodHandle CU_STREAM_IS_CAPTURING;
-    private static final MethodHandle CU_GRAPH_INSTANTIATE;
-    private static final MethodHandle CU_GRAPH_EXEC_UPDATE;
-    private static final MethodHandle CU_GRAPH_LAUNCH;
-    private static final MethodHandle CU_GRAPH_EXEC_DESTROY;
-    private static final MethodHandle CU_GRAPH_DESTROY;
+    private static final MemorySegment CU_STREAM_BEGIN_CAPTURE;
+    private static final MemorySegment CU_STREAM_END_CAPTURE;
+    private static final MemorySegment CU_STREAM_IS_CAPTURING;
+    private static final MemorySegment CU_GRAPH_INSTANTIATE;
+    private static final MemorySegment CU_GRAPH_EXEC_UPDATE;
+    private static final MemorySegment CU_GRAPH_LAUNCH;
+    private static final MemorySegment CU_GRAPH_EXEC_DESTROY;
+    private static final MemorySegment CU_GRAPH_DESTROY;
 
     static {
         if (LIBCUDA == null) {
@@ -229,75 +229,141 @@ public final class CUDADriverAPI {
             CU_GRAPH_EXEC_DESTROY = null;
             CU_GRAPH_DESTROY = null;
         } else {
-            CU_INIT = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT), "cuInit");
-            CU_DRIVER_GET_VERSION = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER), "cuDriverGetVersion");
-            CU_GET_ERROR_NAME = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT, C_POINTER), "cuGetErrorName");
-            CU_GET_ERROR_STRING = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT, C_POINTER), "cuGetErrorString");
+            CU_INIT = findSymbol(LIBCUDA, "cuInit");
+            CU_DRIVER_GET_VERSION = findSymbol(LIBCUDA, "cuDriverGetVersion");
+            CU_GET_ERROR_NAME = findSymbol(LIBCUDA, "cuGetErrorName");
+            CU_GET_ERROR_STRING = findSymbol(LIBCUDA, "cuGetErrorString");
 
-            CU_DEVICE_GET = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT), "cuDeviceGet");
-            CU_DEVICE_GET_COUNT = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER), "cuDeviceGetCount");
-            CU_DEVICE_GET_NAME = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT, C_INT), "cuDeviceGetName");
-            CU_DEVICE_TOTAL_MEM = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT), "cuDeviceTotalMem_v2", "cuDeviceTotalMem");
-            CU_DEVICE_GET_ATTRIBUTE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT, C_INT), "cuDeviceGetAttribute");
+            CU_DEVICE_GET = findSymbol(LIBCUDA, "cuDeviceGet");
+            CU_DEVICE_GET_COUNT = findSymbol(LIBCUDA, "cuDeviceGetCount");
+            CU_DEVICE_GET_NAME = findSymbol(LIBCUDA, "cuDeviceGetName");
+            CU_DEVICE_TOTAL_MEM = findSymbol(LIBCUDA, "cuDeviceTotalMem_v2", "cuDeviceTotalMem");
+            CU_DEVICE_GET_ATTRIBUTE = findSymbol(LIBCUDA, "cuDeviceGetAttribute");
 
-            CU_CTX_SET_CURRENT = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuCtxSetCurrent");
-            CU_CTX_SYNCHRONIZE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT), "cuCtxSynchronize");
-            CU_DEVICE_PRIMARY_CTX_RETAIN = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT), "cuDevicePrimaryCtxRetain");
-            CU_DEVICE_PRIMARY_CTX_RELEASE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT), "cuDevicePrimaryCtxRelease_v2", "cuDevicePrimaryCtxRelease");
-            CU_DEVICE_PRIMARY_CTX_SET_FLAGS = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT, C_INT), "cuDevicePrimaryCtxSetFlags_v2", "cuDevicePrimaryCtxSetFlags");
+            CU_CTX_SET_CURRENT = findSymbol(LIBCUDA, "cuCtxSetCurrent");
+            CU_CTX_SYNCHRONIZE = findSymbol(LIBCUDA, "cuCtxSynchronize");
+            CU_DEVICE_PRIMARY_CTX_RETAIN = findSymbol(LIBCUDA, "cuDevicePrimaryCtxRetain");
+            CU_DEVICE_PRIMARY_CTX_RELEASE = findSymbol(LIBCUDA, "cuDevicePrimaryCtxRelease_v2", "cuDevicePrimaryCtxRelease");
+            CU_DEVICE_PRIMARY_CTX_SET_FLAGS = findSymbol(LIBCUDA, "cuDevicePrimaryCtxSetFlags_v2", "cuDevicePrimaryCtxSetFlags");
 
-            CU_STREAM_CREATE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT), "cuStreamCreate");
-            CU_STREAM_DESTROY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuStreamDestroy_v2", "cuStreamDestroy");
-            CU_STREAM_SYNCHRONIZE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuStreamSynchronize");
-            CU_STREAM_WAIT_EVENT = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_INT), "cuStreamWaitEvent");
+            CU_STREAM_CREATE = findSymbol(LIBCUDA, "cuStreamCreate");
+            CU_STREAM_DESTROY = findSymbol(LIBCUDA, "cuStreamDestroy_v2", "cuStreamDestroy");
+            CU_STREAM_SYNCHRONIZE = findSymbol(LIBCUDA, "cuStreamSynchronize");
+            CU_STREAM_WAIT_EVENT = findSymbol(LIBCUDA, "cuStreamWaitEvent");
 
-            CU_EVENT_CREATE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT), "cuEventCreate");
-            CU_EVENT_DESTROY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuEventDestroy_v2", "cuEventDestroy");
-            CU_EVENT_RECORD = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG), "cuEventRecord");
-            CU_EVENT_QUERY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuEventQuery");
-            CU_EVENT_SYNCHRONIZE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuEventSynchronize");
-            CU_EVENT_ELAPSED_TIME = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG, C_LONG), "cuEventElapsedTime_v2", "cuEventElapsedTime");
+            CU_EVENT_CREATE = findSymbol(LIBCUDA, "cuEventCreate");
+            CU_EVENT_DESTROY = findSymbol(LIBCUDA, "cuEventDestroy_v2", "cuEventDestroy");
+            CU_EVENT_RECORD = findSymbol(LIBCUDA, "cuEventRecord");
+            CU_EVENT_QUERY = findSymbol(LIBCUDA, "cuEventQuery");
+            CU_EVENT_SYNCHRONIZE = findSymbol(LIBCUDA, "cuEventSynchronize");
+            CU_EVENT_ELAPSED_TIME = findSymbol(LIBCUDA, "cuEventElapsedTime_v2", "cuEventElapsedTime");
 
-            CU_MEM_ALLOC = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG), "cuMemAlloc_v2", "cuMemAlloc");
-            CU_MEM_FREE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuMemFree_v2", "cuMemFree");
-            CU_MEM_ALLOC_HOST = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG), "cuMemAllocHost_v2", "cuMemAllocHost");
-            CU_MEM_FREE_HOST = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuMemFreeHost");
-            CU_MEM_HOST_REGISTER = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_INT), "cuMemHostRegister_v2", "cuMemHostRegister");
-            CU_MEM_HOST_UNREGISTER = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuMemHostUnregister");
-            CU_MEMCPY_HTOD_ASYNC = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG), "cuMemcpyHtoDAsync_v2", "cuMemcpyHtoDAsync");
-            CU_MEMCPY_DTOH_ASYNC = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG), "cuMemcpyDtoHAsync_v2", "cuMemcpyDtoHAsync");
-            CU_MEMCPY_DTOD = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG), "cuMemcpyDtoD_v2", "cuMemcpyDtoD");
-            CU_MEMSET_D8 = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_CHAR, C_LONG), "cuMemsetD8_v2", "cuMemsetD8");
+            CU_MEM_ALLOC = findSymbol(LIBCUDA, "cuMemAlloc_v2", "cuMemAlloc");
+            CU_MEM_FREE = findSymbol(LIBCUDA, "cuMemFree_v2", "cuMemFree");
+            CU_MEM_ALLOC_HOST = findSymbol(LIBCUDA, "cuMemAllocHost_v2", "cuMemAllocHost");
+            CU_MEM_FREE_HOST = findSymbol(LIBCUDA, "cuMemFreeHost");
+            CU_MEM_HOST_REGISTER = findSymbol(LIBCUDA, "cuMemHostRegister_v2", "cuMemHostRegister");
+            CU_MEM_HOST_UNREGISTER = findSymbol(LIBCUDA, "cuMemHostUnregister");
+            CU_MEMCPY_HTOD_ASYNC = findSymbol(LIBCUDA, "cuMemcpyHtoDAsync_v2", "cuMemcpyHtoDAsync");
+            CU_MEMCPY_DTOH_ASYNC = findSymbol(LIBCUDA, "cuMemcpyDtoHAsync_v2", "cuMemcpyDtoHAsync");
+            CU_MEMCPY_DTOD = findSymbol(LIBCUDA, "cuMemcpyDtoD_v2", "cuMemcpyDtoD");
+            CU_MEMSET_D8 = findSymbol(LIBCUDA, "cuMemsetD8_v2", "cuMemsetD8");
 
-            CU_MODULE_LOAD_DATA_EX = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_POINTER, C_INT, C_POINTER, C_POINTER), "cuModuleLoadDataEx");
-            CU_MODULE_GET_FUNCTION = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG, C_POINTER), "cuModuleGetFunction");
-            CU_MODULE_UNLOAD = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuModuleUnload");
-            CU_LAUNCH_KERNEL = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_INT, C_INT, C_INT, C_INT, C_INT, C_INT, C_LONG, C_POINTER, C_POINTER), "cuLaunchKernel");
-            CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_POINTER, C_LONG, C_LONG, C_LONG, C_INT), "cuOccupancyMaxPotentialBlockSize");
-            CU_FUNC_GET_ATTRIBUTE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_INT, C_LONG), "cuFuncGetAttribute");
-            CU_FUNC_SET_ATTRIBUTE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_INT), "cuFuncSetAttribute");
+            CU_MODULE_LOAD_DATA_EX = findSymbol(LIBCUDA, "cuModuleLoadDataEx");
+            CU_MODULE_GET_FUNCTION = findSymbol(LIBCUDA, "cuModuleGetFunction");
+            CU_MODULE_UNLOAD = findSymbol(LIBCUDA, "cuModuleUnload");
+            CU_LAUNCH_KERNEL = findSymbol(LIBCUDA, "cuLaunchKernel");
+            CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE = findSymbol(LIBCUDA, "cuOccupancyMaxPotentialBlockSize");
+            CU_FUNC_GET_ATTRIBUTE = findSymbol(LIBCUDA, "cuFuncGetAttribute");
+            CU_FUNC_SET_ATTRIBUTE = findSymbol(LIBCUDA, "cuFuncSetAttribute");
 
             // Linker, used only for modules that launch kernels from the device: their relocatable
             // image has to be linked against libcudadevrt before it can be loaded.
-            CU_LINK_CREATE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT, C_POINTER, C_POINTER, C_POINTER), "cuLinkCreate_v2", "cuLinkCreate");
-            CU_LINK_ADD_DATA = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_POINTER, C_LONG, C_POINTER, C_INT, C_POINTER, C_POINTER), "cuLinkAddData_v2", "cuLinkAddData");
-            CU_LINK_ADD_FILE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_POINTER, C_INT, C_POINTER, C_POINTER), "cuLinkAddFile_v2", "cuLinkAddFile");
-            CU_LINK_COMPLETE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER, C_POINTER), "cuLinkComplete");
-            CU_LINK_DESTROY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuLinkDestroy");
-            CU_CTX_SET_LIMIT = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_INT, C_LONG), "cuCtxSetLimit");
+            CU_LINK_CREATE = findSymbol(LIBCUDA, "cuLinkCreate_v2", "cuLinkCreate");
+            CU_LINK_ADD_DATA = findSymbol(LIBCUDA, "cuLinkAddData_v2", "cuLinkAddData");
+            CU_LINK_ADD_FILE = findSymbol(LIBCUDA, "cuLinkAddFile_v2", "cuLinkAddFile");
+            CU_LINK_COMPLETE = findSymbol(LIBCUDA, "cuLinkComplete");
+            CU_LINK_DESTROY = findSymbol(LIBCUDA, "cuLinkDestroy");
+            CU_CTX_SET_LIMIT = findSymbol(LIBCUDA, "cuCtxSetLimit");
 
-            CU_STREAM_BEGIN_CAPTURE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_INT), "cuStreamBeginCapture_v2", "cuStreamBeginCapture");
-            CU_STREAM_END_CAPTURE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "cuStreamEndCapture");
-            CU_STREAM_IS_CAPTURING = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER), "cuStreamIsCapturing");
-            CU_GRAPH_INSTANTIATE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG, C_LONG), "cuGraphInstantiateWithFlags");
-            CU_GRAPH_EXEC_UPDATE = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_POINTER), "cuGraphExecUpdate_v2");
-            CU_GRAPH_LAUNCH = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG, C_LONG), "cuGraphLaunch");
-            CU_GRAPH_EXEC_DESTROY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuGraphExecDestroy");
-            CU_GRAPH_DESTROY = downcall(LIBCUDA, FunctionDescriptor.of(C_INT, C_LONG), "cuGraphDestroy");
+            CU_STREAM_BEGIN_CAPTURE = findSymbol(LIBCUDA, "cuStreamBeginCapture_v2", "cuStreamBeginCapture");
+            CU_STREAM_END_CAPTURE = findSymbol(LIBCUDA, "cuStreamEndCapture");
+            CU_STREAM_IS_CAPTURING = findSymbol(LIBCUDA, "cuStreamIsCapturing");
+            CU_GRAPH_INSTANTIATE = findSymbol(LIBCUDA, "cuGraphInstantiateWithFlags");
+            CU_GRAPH_EXEC_UPDATE = findSymbol(LIBCUDA, "cuGraphExecUpdate_v2");
+            CU_GRAPH_LAUNCH = findSymbol(LIBCUDA, "cuGraphLaunch");
+            CU_GRAPH_EXEC_DESTROY = findSymbol(LIBCUDA, "cuGraphExecDestroy");
+            CU_GRAPH_DESTROY = findSymbol(LIBCUDA, "cuGraphDestroy");
         }
     }
 
     private CUDADriverAPI() {
+    }
+
+    /**
+     * The handles of the functions above, which take the address as their first argument. Initialised
+     * when a native image is built, so nothing here may depend on the machine it runs on; see
+     * {@link DowncallHandles}.
+     */
+    private static final class Handles {
+        static final MethodHandle CU_INIT = DowncallHandles.ofInt(C_INT);
+        static final MethodHandle CU_DRIVER_GET_VERSION = DowncallHandles.ofInt(C_POINTER);
+        static final MethodHandle CU_GET_ERROR_NAME = DowncallHandles.ofInt(C_INT, C_POINTER);
+        static final MethodHandle CU_GET_ERROR_STRING = DowncallHandles.ofInt(C_INT, C_POINTER);
+        static final MethodHandle CU_DEVICE_GET = DowncallHandles.ofInt(C_POINTER, C_INT);
+        static final MethodHandle CU_DEVICE_GET_COUNT = DowncallHandles.ofInt(C_POINTER);
+        static final MethodHandle CU_DEVICE_GET_NAME = DowncallHandles.ofInt(C_POINTER, C_INT, C_INT);
+        static final MethodHandle CU_DEVICE_TOTAL_MEM = DowncallHandles.ofInt(C_POINTER, C_INT);
+        static final MethodHandle CU_DEVICE_GET_ATTRIBUTE = DowncallHandles.ofInt(C_POINTER, C_INT, C_INT);
+        static final MethodHandle CU_CTX_SET_CURRENT = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_CTX_SYNCHRONIZE = DowncallHandles.ofInt();
+        static final MethodHandle CU_DEVICE_PRIMARY_CTX_RETAIN = DowncallHandles.ofInt(C_POINTER, C_INT);
+        static final MethodHandle CU_DEVICE_PRIMARY_CTX_RELEASE = DowncallHandles.ofInt(C_INT);
+        static final MethodHandle CU_DEVICE_PRIMARY_CTX_SET_FLAGS = DowncallHandles.ofInt(C_INT, C_INT);
+        static final MethodHandle CU_STREAM_CREATE = DowncallHandles.ofInt(C_POINTER, C_INT);
+        static final MethodHandle CU_STREAM_DESTROY = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_STREAM_SYNCHRONIZE = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_STREAM_WAIT_EVENT = DowncallHandles.ofInt(C_LONG, C_LONG, C_INT);
+        static final MethodHandle CU_EVENT_CREATE = DowncallHandles.ofInt(C_POINTER, C_INT);
+        static final MethodHandle CU_EVENT_DESTROY = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_EVENT_RECORD = DowncallHandles.ofInt(C_LONG, C_LONG);
+        static final MethodHandle CU_EVENT_QUERY = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_EVENT_SYNCHRONIZE = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_EVENT_ELAPSED_TIME = DowncallHandles.ofInt(C_POINTER, C_LONG, C_LONG);
+        static final MethodHandle CU_MEM_ALLOC = DowncallHandles.ofInt(C_POINTER, C_LONG);
+        static final MethodHandle CU_MEM_FREE = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_MEM_ALLOC_HOST = DowncallHandles.ofInt(C_POINTER, C_LONG);
+        static final MethodHandle CU_MEM_FREE_HOST = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_MEM_HOST_REGISTER = DowncallHandles.ofInt(C_LONG, C_LONG, C_INT);
+        static final MethodHandle CU_MEM_HOST_UNREGISTER = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_MEMCPY_HTOD_ASYNC = DowncallHandles.ofInt(C_LONG, C_LONG, C_LONG, C_LONG);
+        static final MethodHandle CU_MEMCPY_DTOH_ASYNC = DowncallHandles.ofInt(C_LONG, C_LONG, C_LONG, C_LONG);
+        static final MethodHandle CU_MEMCPY_DTOD = DowncallHandles.ofInt(C_LONG, C_LONG, C_LONG);
+        static final MethodHandle CU_MEMSET_D8 = DowncallHandles.ofInt(C_LONG, C_CHAR, C_LONG);
+        static final MethodHandle CU_MODULE_LOAD_DATA_EX = DowncallHandles.ofInt(C_POINTER, C_POINTER, C_INT, C_POINTER, C_POINTER);
+        static final MethodHandle CU_MODULE_GET_FUNCTION = DowncallHandles.ofInt(C_POINTER, C_LONG, C_POINTER);
+        static final MethodHandle CU_MODULE_UNLOAD = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_LAUNCH_KERNEL = DowncallHandles.ofInt(C_LONG, C_INT, C_INT, C_INT, C_INT, C_INT, C_INT, C_INT, C_LONG, C_POINTER, C_POINTER);
+        static final MethodHandle CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE = DowncallHandles.ofInt(C_POINTER, C_POINTER, C_LONG, C_LONG, C_LONG, C_INT);
+        static final MethodHandle CU_FUNC_GET_ATTRIBUTE = DowncallHandles.ofInt(C_POINTER, C_INT, C_LONG);
+        static final MethodHandle CU_FUNC_SET_ATTRIBUTE = DowncallHandles.ofInt(C_LONG, C_INT, C_INT);
+        static final MethodHandle CU_LINK_CREATE = DowncallHandles.ofInt(C_INT, C_POINTER, C_POINTER, C_POINTER);
+        static final MethodHandle CU_LINK_ADD_DATA = DowncallHandles.ofInt(C_LONG, C_INT, C_POINTER, C_LONG, C_POINTER, C_INT, C_POINTER, C_POINTER);
+        static final MethodHandle CU_LINK_ADD_FILE = DowncallHandles.ofInt(C_LONG, C_INT, C_POINTER, C_INT, C_POINTER, C_POINTER);
+        static final MethodHandle CU_LINK_COMPLETE = DowncallHandles.ofInt(C_LONG, C_POINTER, C_POINTER);
+        static final MethodHandle CU_LINK_DESTROY = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_CTX_SET_LIMIT = DowncallHandles.ofInt(C_INT, C_LONG);
+        static final MethodHandle CU_STREAM_BEGIN_CAPTURE = DowncallHandles.ofInt(C_LONG, C_INT);
+        static final MethodHandle CU_STREAM_END_CAPTURE = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle CU_STREAM_IS_CAPTURING = DowncallHandles.ofInt(C_LONG, C_POINTER);
+        static final MethodHandle CU_GRAPH_INSTANTIATE = DowncallHandles.ofInt(C_POINTER, C_LONG, C_LONG);
+        static final MethodHandle CU_GRAPH_EXEC_UPDATE = DowncallHandles.ofInt(C_LONG, C_LONG, C_POINTER);
+        static final MethodHandle CU_GRAPH_LAUNCH = DowncallHandles.ofInt(C_LONG, C_LONG);
+        static final MethodHandle CU_GRAPH_EXEC_DESTROY = DowncallHandles.ofInt(C_LONG);
+        static final MethodHandle CU_GRAPH_DESTROY = DowncallHandles.ofInt(C_LONG);
+
+        private Handles() {
+        }
     }
 
     /** Whether libcuda could be opened at all; false on a machine with no NVIDIA driver. */
@@ -317,7 +383,7 @@ public final class CUDADriverAPI {
 
     public static int cuInit(int flags) {
         try {
-            return (int) CU_INIT.invokeExact(flags);
+            return (int) Handles.CU_INIT.invokeExact(CU_INIT, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -325,7 +391,7 @@ public final class CUDADriverAPI {
 
     public static int cuDriverGetVersion(MemorySegment driverVersion) {
         try {
-            return (int) CU_DRIVER_GET_VERSION.invokeExact(driverVersion);
+            return (int) Handles.CU_DRIVER_GET_VERSION.invokeExact(CU_DRIVER_GET_VERSION, driverVersion);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -333,7 +399,7 @@ public final class CUDADriverAPI {
 
     public static int cuGetErrorName(int error, MemorySegment str) {
         try {
-            return (int) CU_GET_ERROR_NAME.invokeExact(error, str);
+            return (int) Handles.CU_GET_ERROR_NAME.invokeExact(CU_GET_ERROR_NAME, error, str);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -341,7 +407,7 @@ public final class CUDADriverAPI {
 
     public static int cuGetErrorString(int error, MemorySegment str) {
         try {
-            return (int) CU_GET_ERROR_STRING.invokeExact(error, str);
+            return (int) Handles.CU_GET_ERROR_STRING.invokeExact(CU_GET_ERROR_STRING, error, str);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -349,7 +415,7 @@ public final class CUDADriverAPI {
 
     public static int cuDeviceGet(MemorySegment device, int ordinal) {
         try {
-            return (int) CU_DEVICE_GET.invokeExact(device, ordinal);
+            return (int) Handles.CU_DEVICE_GET.invokeExact(CU_DEVICE_GET, device, ordinal);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -357,7 +423,7 @@ public final class CUDADriverAPI {
 
     public static int cuDeviceGetCount(MemorySegment count) {
         try {
-            return (int) CU_DEVICE_GET_COUNT.invokeExact(count);
+            return (int) Handles.CU_DEVICE_GET_COUNT.invokeExact(CU_DEVICE_GET_COUNT, count);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -365,7 +431,7 @@ public final class CUDADriverAPI {
 
     public static int cuDeviceGetName(MemorySegment name, int len, int device) {
         try {
-            return (int) CU_DEVICE_GET_NAME.invokeExact(name, len, device);
+            return (int) Handles.CU_DEVICE_GET_NAME.invokeExact(CU_DEVICE_GET_NAME, name, len, device);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -373,7 +439,7 @@ public final class CUDADriverAPI {
 
     public static int cuDeviceTotalMem(MemorySegment bytes, int device) {
         try {
-            return (int) CU_DEVICE_TOTAL_MEM.invokeExact(bytes, device);
+            return (int) Handles.CU_DEVICE_TOTAL_MEM.invokeExact(CU_DEVICE_TOTAL_MEM, bytes, device);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -381,7 +447,7 @@ public final class CUDADriverAPI {
 
     public static int cuDeviceGetAttribute(MemorySegment value, int attribute, int device) {
         try {
-            return (int) CU_DEVICE_GET_ATTRIBUTE.invokeExact(value, attribute, device);
+            return (int) Handles.CU_DEVICE_GET_ATTRIBUTE.invokeExact(CU_DEVICE_GET_ATTRIBUTE, value, attribute, device);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -389,7 +455,7 @@ public final class CUDADriverAPI {
 
     public static int cuCtxSetCurrent(long context) {
         try {
-            return (int) CU_CTX_SET_CURRENT.invokeExact(context);
+            return (int) Handles.CU_CTX_SET_CURRENT.invokeExact(CU_CTX_SET_CURRENT, context);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -397,7 +463,7 @@ public final class CUDADriverAPI {
 
     public static int cuCtxSynchronize() {
         try {
-            return (int) CU_CTX_SYNCHRONIZE.invokeExact();
+            return (int) Handles.CU_CTX_SYNCHRONIZE.invokeExact(CU_CTX_SYNCHRONIZE);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -405,7 +471,7 @@ public final class CUDADriverAPI {
 
     public static int cuDevicePrimaryCtxRetain(MemorySegment context, int device) {
         try {
-            return (int) CU_DEVICE_PRIMARY_CTX_RETAIN.invokeExact(context, device);
+            return (int) Handles.CU_DEVICE_PRIMARY_CTX_RETAIN.invokeExact(CU_DEVICE_PRIMARY_CTX_RETAIN, context, device);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -413,7 +479,7 @@ public final class CUDADriverAPI {
 
     public static int cuDevicePrimaryCtxRelease(int device) {
         try {
-            return (int) CU_DEVICE_PRIMARY_CTX_RELEASE.invokeExact(device);
+            return (int) Handles.CU_DEVICE_PRIMARY_CTX_RELEASE.invokeExact(CU_DEVICE_PRIMARY_CTX_RELEASE, device);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -421,7 +487,7 @@ public final class CUDADriverAPI {
 
     public static int cuDevicePrimaryCtxSetFlags(int device, int flags) {
         try {
-            return (int) CU_DEVICE_PRIMARY_CTX_SET_FLAGS.invokeExact(device, flags);
+            return (int) Handles.CU_DEVICE_PRIMARY_CTX_SET_FLAGS.invokeExact(CU_DEVICE_PRIMARY_CTX_SET_FLAGS, device, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -429,7 +495,7 @@ public final class CUDADriverAPI {
 
     public static int cuStreamCreate(MemorySegment stream, int flags) {
         try {
-            return (int) CU_STREAM_CREATE.invokeExact(stream, flags);
+            return (int) Handles.CU_STREAM_CREATE.invokeExact(CU_STREAM_CREATE, stream, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -437,7 +503,7 @@ public final class CUDADriverAPI {
 
     public static int cuStreamDestroy(long stream) {
         try {
-            return (int) CU_STREAM_DESTROY.invokeExact(stream);
+            return (int) Handles.CU_STREAM_DESTROY.invokeExact(CU_STREAM_DESTROY, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -445,7 +511,7 @@ public final class CUDADriverAPI {
 
     public static int cuStreamSynchronize(long stream) {
         try {
-            return (int) CU_STREAM_SYNCHRONIZE.invokeExact(stream);
+            return (int) Handles.CU_STREAM_SYNCHRONIZE.invokeExact(CU_STREAM_SYNCHRONIZE, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -453,7 +519,7 @@ public final class CUDADriverAPI {
 
     public static int cuStreamWaitEvent(long stream, long event, int flags) {
         try {
-            return (int) CU_STREAM_WAIT_EVENT.invokeExact(stream, event, flags);
+            return (int) Handles.CU_STREAM_WAIT_EVENT.invokeExact(CU_STREAM_WAIT_EVENT, stream, event, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -461,7 +527,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventCreate(MemorySegment event, int flags) {
         try {
-            return (int) CU_EVENT_CREATE.invokeExact(event, flags);
+            return (int) Handles.CU_EVENT_CREATE.invokeExact(CU_EVENT_CREATE, event, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -469,7 +535,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventDestroy(long event) {
         try {
-            return (int) CU_EVENT_DESTROY.invokeExact(event);
+            return (int) Handles.CU_EVENT_DESTROY.invokeExact(CU_EVENT_DESTROY, event);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -477,7 +543,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventRecord(long event, long stream) {
         try {
-            return (int) CU_EVENT_RECORD.invokeExact(event, stream);
+            return (int) Handles.CU_EVENT_RECORD.invokeExact(CU_EVENT_RECORD, event, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -485,7 +551,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventQuery(long event) {
         try {
-            return (int) CU_EVENT_QUERY.invokeExact(event);
+            return (int) Handles.CU_EVENT_QUERY.invokeExact(CU_EVENT_QUERY, event);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -493,7 +559,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventSynchronize(long event) {
         try {
-            return (int) CU_EVENT_SYNCHRONIZE.invokeExact(event);
+            return (int) Handles.CU_EVENT_SYNCHRONIZE.invokeExact(CU_EVENT_SYNCHRONIZE, event);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -501,7 +567,7 @@ public final class CUDADriverAPI {
 
     public static int cuEventElapsedTime(MemorySegment milliseconds, long start, long end) {
         try {
-            return (int) CU_EVENT_ELAPSED_TIME.invokeExact(milliseconds, start, end);
+            return (int) Handles.CU_EVENT_ELAPSED_TIME.invokeExact(CU_EVENT_ELAPSED_TIME, milliseconds, start, end);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -509,7 +575,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemAlloc(MemorySegment devicePointer, long byteSize) {
         try {
-            return (int) CU_MEM_ALLOC.invokeExact(devicePointer, byteSize);
+            return (int) Handles.CU_MEM_ALLOC.invokeExact(CU_MEM_ALLOC, devicePointer, byteSize);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -517,7 +583,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemFree(long devicePointer) {
         try {
-            return (int) CU_MEM_FREE.invokeExact(devicePointer);
+            return (int) Handles.CU_MEM_FREE.invokeExact(CU_MEM_FREE, devicePointer);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -525,7 +591,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemAllocHost(MemorySegment hostPointer, long byteSize) {
         try {
-            return (int) CU_MEM_ALLOC_HOST.invokeExact(hostPointer, byteSize);
+            return (int) Handles.CU_MEM_ALLOC_HOST.invokeExact(CU_MEM_ALLOC_HOST, hostPointer, byteSize);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -533,7 +599,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemFreeHost(long hostPointer) {
         try {
-            return (int) CU_MEM_FREE_HOST.invokeExact(hostPointer);
+            return (int) Handles.CU_MEM_FREE_HOST.invokeExact(CU_MEM_FREE_HOST, hostPointer);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -541,7 +607,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemHostRegister(long hostPointer, long byteSize, int flags) {
         try {
-            return (int) CU_MEM_HOST_REGISTER.invokeExact(hostPointer, byteSize, flags);
+            return (int) Handles.CU_MEM_HOST_REGISTER.invokeExact(CU_MEM_HOST_REGISTER, hostPointer, byteSize, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -549,7 +615,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemHostUnregister(long hostPointer) {
         try {
-            return (int) CU_MEM_HOST_UNREGISTER.invokeExact(hostPointer);
+            return (int) Handles.CU_MEM_HOST_UNREGISTER.invokeExact(CU_MEM_HOST_UNREGISTER, hostPointer);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -557,7 +623,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemcpyHtoDAsync(long destinationDevice, long sourceHost, long byteCount, long stream) {
         try {
-            return (int) CU_MEMCPY_HTOD_ASYNC.invokeExact(destinationDevice, sourceHost, byteCount, stream);
+            return (int) Handles.CU_MEMCPY_HTOD_ASYNC.invokeExact(CU_MEMCPY_HTOD_ASYNC, destinationDevice, sourceHost, byteCount, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -565,7 +631,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemcpyDtoHAsync(long destinationHost, long sourceDevice, long byteCount, long stream) {
         try {
-            return (int) CU_MEMCPY_DTOH_ASYNC.invokeExact(destinationHost, sourceDevice, byteCount, stream);
+            return (int) Handles.CU_MEMCPY_DTOH_ASYNC.invokeExact(CU_MEMCPY_DTOH_ASYNC, destinationHost, sourceDevice, byteCount, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -573,7 +639,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemcpyDtoD(long destinationDevice, long sourceDevice, long byteCount) {
         try {
-            return (int) CU_MEMCPY_DTOD.invokeExact(destinationDevice, sourceDevice, byteCount);
+            return (int) Handles.CU_MEMCPY_DTOD.invokeExact(CU_MEMCPY_DTOD, destinationDevice, sourceDevice, byteCount);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -581,7 +647,7 @@ public final class CUDADriverAPI {
 
     public static int cuMemsetD8(long destinationDevice, byte value, long count) {
         try {
-            return (int) CU_MEMSET_D8.invokeExact(destinationDevice, value, count);
+            return (int) Handles.CU_MEMSET_D8.invokeExact(CU_MEMSET_D8, destinationDevice, value, count);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -589,7 +655,7 @@ public final class CUDADriverAPI {
 
     public static int cuModuleLoadDataEx(MemorySegment module, MemorySegment image, int numOptions, MemorySegment options, MemorySegment optionValues) {
         try {
-            return (int) CU_MODULE_LOAD_DATA_EX.invokeExact(module, image, numOptions, options, optionValues);
+            return (int) Handles.CU_MODULE_LOAD_DATA_EX.invokeExact(CU_MODULE_LOAD_DATA_EX, module, image, numOptions, options, optionValues);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -597,7 +663,7 @@ public final class CUDADriverAPI {
 
     public static int cuLinkCreate(int numOptions, MemorySegment options, MemorySegment optionValues, MemorySegment stateOut) {
         try {
-            return (int) CU_LINK_CREATE.invokeExact(numOptions, options, optionValues, stateOut);
+            return (int) Handles.CU_LINK_CREATE.invokeExact(CU_LINK_CREATE, numOptions, options, optionValues, stateOut);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -605,7 +671,7 @@ public final class CUDADriverAPI {
 
     public static int cuLinkAddData(long state, int type, MemorySegment data, long size, MemorySegment name, int numOptions, MemorySegment options, MemorySegment optionValues) {
         try {
-            return (int) CU_LINK_ADD_DATA.invokeExact(state, type, data, size, name, numOptions, options, optionValues);
+            return (int) Handles.CU_LINK_ADD_DATA.invokeExact(CU_LINK_ADD_DATA, state, type, data, size, name, numOptions, options, optionValues);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -613,7 +679,7 @@ public final class CUDADriverAPI {
 
     public static int cuLinkAddFile(long state, int type, MemorySegment path, int numOptions, MemorySegment options, MemorySegment optionValues) {
         try {
-            return (int) CU_LINK_ADD_FILE.invokeExact(state, type, path, numOptions, options, optionValues);
+            return (int) Handles.CU_LINK_ADD_FILE.invokeExact(CU_LINK_ADD_FILE, state, type, path, numOptions, options, optionValues);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -621,7 +687,7 @@ public final class CUDADriverAPI {
 
     public static int cuLinkComplete(long state, MemorySegment cubinOut, MemorySegment sizeOut) {
         try {
-            return (int) CU_LINK_COMPLETE.invokeExact(state, cubinOut, sizeOut);
+            return (int) Handles.CU_LINK_COMPLETE.invokeExact(CU_LINK_COMPLETE, state, cubinOut, sizeOut);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -629,7 +695,7 @@ public final class CUDADriverAPI {
 
     public static int cuLinkDestroy(long state) {
         try {
-            return (int) CU_LINK_DESTROY.invokeExact(state);
+            return (int) Handles.CU_LINK_DESTROY.invokeExact(CU_LINK_DESTROY, state);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -637,7 +703,7 @@ public final class CUDADriverAPI {
 
     public static int cuCtxSetLimit(int limit, long value) {
         try {
-            return (int) CU_CTX_SET_LIMIT.invokeExact(limit, value);
+            return (int) Handles.CU_CTX_SET_LIMIT.invokeExact(CU_CTX_SET_LIMIT, limit, value);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -645,7 +711,7 @@ public final class CUDADriverAPI {
 
     public static int cuModuleGetFunction(MemorySegment function, long module, MemorySegment name) {
         try {
-            return (int) CU_MODULE_GET_FUNCTION.invokeExact(function, module, name);
+            return (int) Handles.CU_MODULE_GET_FUNCTION.invokeExact(CU_MODULE_GET_FUNCTION, function, module, name);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -653,7 +719,7 @@ public final class CUDADriverAPI {
 
     public static int cuModuleUnload(long module) {
         try {
-            return (int) CU_MODULE_UNLOAD.invokeExact(module);
+            return (int) Handles.CU_MODULE_UNLOAD.invokeExact(CU_MODULE_UNLOAD, module);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -662,7 +728,7 @@ public final class CUDADriverAPI {
     public static int cuLaunchKernel(long function, int gridDimX, int gridDimY, int gridDimZ, int blockDimX, int blockDimY, int blockDimZ, int sharedMemBytes, long stream, MemorySegment kernelParams,
             MemorySegment extra) {
         try {
-            return (int) CU_LAUNCH_KERNEL.invokeExact(function, gridDimX, gridDimY, gridDimZ, blockDimX, blockDimY, blockDimZ, sharedMemBytes, stream, kernelParams, extra);
+            return (int) Handles.CU_LAUNCH_KERNEL.invokeExact(CU_LAUNCH_KERNEL, function, gridDimX, gridDimY, gridDimZ, blockDimX, blockDimY, blockDimZ, sharedMemBytes, stream, kernelParams, extra);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -670,7 +736,8 @@ public final class CUDADriverAPI {
 
     public static int cuOccupancyMaxPotentialBlockSize(MemorySegment minGridSize, MemorySegment blockSize, long function, long blockSizeToDynamicSMemSize, long dynamicSMemSize, int blockSizeLimit) {
         try {
-            return (int) CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE.invokeExact(minGridSize, blockSize, function, blockSizeToDynamicSMemSize, dynamicSMemSize, blockSizeLimit);
+            return (int) Handles.CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE.invokeExact(CU_OCCUPANCY_MAX_POTENTIAL_BLOCK_SIZE, minGridSize, blockSize, function, blockSizeToDynamicSMemSize,
+                    dynamicSMemSize, blockSizeLimit);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -678,7 +745,7 @@ public final class CUDADriverAPI {
 
     public static int cuFuncSetAttribute(long function, int attribute, int value) {
         try {
-            return (int) CU_FUNC_SET_ATTRIBUTE.invokeExact(function, attribute, value);
+            return (int) Handles.CU_FUNC_SET_ATTRIBUTE.invokeExact(CU_FUNC_SET_ATTRIBUTE, function, attribute, value);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -686,7 +753,7 @@ public final class CUDADriverAPI {
 
     public static int cuFuncGetAttribute(MemorySegment value, int attribute, long function) {
         try {
-            return (int) CU_FUNC_GET_ATTRIBUTE.invokeExact(value, attribute, function);
+            return (int) Handles.CU_FUNC_GET_ATTRIBUTE.invokeExact(CU_FUNC_GET_ATTRIBUTE, value, attribute, function);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -697,7 +764,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_STREAM_BEGIN_CAPTURE.invokeExact(stream, mode);
+            return (int) Handles.CU_STREAM_BEGIN_CAPTURE.invokeExact(CU_STREAM_BEGIN_CAPTURE, stream, mode);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -708,7 +775,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_STREAM_END_CAPTURE.invokeExact(stream, graph);
+            return (int) Handles.CU_STREAM_END_CAPTURE.invokeExact(CU_STREAM_END_CAPTURE, stream, graph);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -719,7 +786,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_STREAM_IS_CAPTURING.invokeExact(stream, captureStatus);
+            return (int) Handles.CU_STREAM_IS_CAPTURING.invokeExact(CU_STREAM_IS_CAPTURING, stream, captureStatus);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -730,7 +797,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_GRAPH_INSTANTIATE.invokeExact(graphExec, graph, flags);
+            return (int) Handles.CU_GRAPH_INSTANTIATE.invokeExact(CU_GRAPH_INSTANTIATE, graphExec, graph, flags);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -741,7 +808,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_GRAPH_EXEC_UPDATE.invokeExact(graphExec, graph, resultInfo);
+            return (int) Handles.CU_GRAPH_EXEC_UPDATE.invokeExact(CU_GRAPH_EXEC_UPDATE, graphExec, graph, resultInfo);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -752,7 +819,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_GRAPH_LAUNCH.invokeExact(graphExec, stream);
+            return (int) Handles.CU_GRAPH_LAUNCH.invokeExact(CU_GRAPH_LAUNCH, graphExec, stream);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -763,7 +830,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_GRAPH_EXEC_DESTROY.invokeExact(graphExec);
+            return (int) Handles.CU_GRAPH_EXEC_DESTROY.invokeExact(CU_GRAPH_EXEC_DESTROY, graphExec);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -774,7 +841,7 @@ public final class CUDADriverAPI {
             return CUDA_ERROR_NOT_SUPPORTED;
         }
         try {
-            return (int) CU_GRAPH_DESTROY.invokeExact(graph);
+            return (int) Handles.CU_GRAPH_DESTROY.invokeExact(CU_GRAPH_DESTROY, graph);
         } catch (Throwable t) {
             throw rethrow(t);
         }

@@ -3,14 +3,14 @@
 The **hybrid API** lets a single TornadoVM `TaskGraph` mix JIT-compiled Java
 tasks (`@Parallel` / `KernelContext`) with calls into vendor-optimized native
 GPU libraries — **cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, CUTLASS and cuVS** on
-NVIDIA GPUs, and **Apple MLX** on Apple silicon.
+NVIDIA GPUs, and **Apple MLX** and **Core ML** on Apple silicon.
 A native call becomes a **library task**: it shares TornadoVM-managed device
 buffers with the surrounding kernels, runs on the same CUDA stream, and is
 captured into CUDA Graphs — so data produced by a JIT kernel feeds a library
 call (and vice-versa) with **no extra copies and no manual memory management**.
 
 > The NVIDIA providers require the **CUDA backend** (`make BACKEND=cuda`) and an NVIDIA GPU; the
-> Apple MLX provider requires the **Metal backend** (`make BACKEND=metal`) on Apple silicon. A library
+> Apple MLX and Core ML providers require the **Metal backend** (`make BACKEND=metal`) on Apple silicon. A library
 > task on a backend its provider does not support is reported as `UNSUPPORTED`.
 >
 > On AMD GPUs, with the **HIP backend** (`make BACKEND=hip`), the same factories run unchanged on the
@@ -26,7 +26,7 @@ call (and vice-versa) with **no extra copies and no manual memory management**.
 
 1. [Quick start](#1-quick-start)
 2. [Core concepts](#2-core-concepts)
-3. [Provider catalog](#3-provider-catalog) — cuBLAS · cuBLASLt · cuFFT · cuDNN · CUTLASS · cuSPARSE · cuVS · Apple MLX · NCCL
+3. [Provider catalog](#3-provider-catalog) — cuBLAS · cuBLASLt · cuFFT · cuDNN · CUTLASS · cuSPARSE · cuVS · Apple MLX · NCCL · Apple Core ML
 4. [Composition patterns](#4-composition-patterns)
 5. [CUDA Graphs](#5-cuda-graphs)
 6. [Execution-plan controls](#6-execution-plan-controls)
@@ -128,6 +128,7 @@ Each provider registers a unique id, matched by the factory:
 | `nvidia/cutlass` | `tornado-cutlass` |
 | `nvidia/cuvs` | `tornado-cuvs` |
 | `apple/mlx` | `tornado-mlx` |
+| `apple/coreml` | `tornado-coreml` |
 | `nvidia/nccl` | `tornado-nccl` |
 
 ---
@@ -474,6 +475,53 @@ refers to it.
 exchange against handing the buffers on through the host (`--cuda-graph` runs every plan as a CUDA
 graph).
 
+### 3.10 Apple Core ML — whole-model inference on CPU, GPU and Neural Engine (`apple/coreml`)
+
+[Core ML](https://developer.apple.com/documentation/coreml) predictions as library tasks, through the
+Metal backend. Unlike the other providers, one task is a whole model: an `.mlpackage`, `.mlmodel` or
+compiled `.mlmodelc`, typically converted from PyTorch with
+[coremltools](https://github.com/apple/coremltools). Core ML decides which parts of the model run on
+the CPU, the GPU or the Neural Engine, within the compute units you allow.
+
+A model is loaded once; each `CoreML::predict` task runs one prediction, with the model's inputs and
+then its outputs as TornadoVM arrays:
+
+```java
+CoreMLModel model = CoreML.load("Classifier.mlpackage", CoreMLOptions.computeUnits(ComputeUnits.ALL));
+
+TaskGraph graph = new TaskGraph("g")
+    .transferToDevice(DataTransferMode.EVERY_EXECUTION, image)
+    .task("pre", MyKernels::normalise, context, image, pixels)        // KernelContext kernel
+    .libraryTask("classify", CoreML::predict, model, pixels, logits)  // Core ML, in place
+    .task("post", MyKernels::softmax, context, logits, probabilities) // KernelContext kernel
+    .transferToHost(DataTransferMode.EVERY_EXECUTION, probabilities);
+```
+
+- **Feature order.** Inputs are passed in the order of their names, then outputs, also by name. Set
+  another order with `CoreMLOptions.inputs(...)` / `.outputs(...)`; `model.getInputs()` and
+  `model.getOutputs()` list it.
+- **Types.** Every input and output is a multi-array: `FloatArray` (float32), `HalfFloatArray`
+  (float16), `DoubleArray` (float64), `IntArray` (int32) or `ByteArray` (int8, macOS 26+). Each array
+  has exactly as many elements as its feature's shape, and a task takes up to 17 arrays. A feature with a flexible shape needs `CoreMLOptions.shape(name, dims...)`.
+- **Compute units.** `CPU_ONLY`, `CPU_AND_GPU`, `CPU_AND_NEURAL_ENGINE` or `ALL` (default).
+  `CoreMLOptions.function(name)` picks a function of a multi-function model (macOS 15+).
+- **No copies where Core ML allows it.** TornadoVM's Metal buffers are shared with the CPU, so each
+  input is wrapped in place as an `MLMultiArray`, and each output is handed to Core ML as an output
+  backing that it writes directly. An output Core ML returns elsewhere (for example with padded
+  strides from the Neural Engine) is copied into the TornadoVM buffer after the prediction.
+- **Synchronisation.** Core ML runs on the host and returns when the prediction is done. The kernels
+  queued before the task are finished first, and the kernels after it see its outputs.
+- **Asynchronous predictions.** `CoreML::predictAsync` starts a prediction and lets the kernels after it
+  run meanwhile (macOS 14+); a `CoreML::await` task on its outputs waits for it.
+- **States.** `model.newState()` creates the state buffers of a stateful model, such as a KV cache
+  (macOS 15+). Pass the `CoreMLState` to `CoreML::predict` in place of the model.
+- **Placement.** `model.computePlan()` (macOS 14.4+) reports the device Core ML prefers for each
+  operation (`CPU`, `GPU`, `NEURAL_ENGINE`) and, for ML programs, its estimated cost; use it to check
+  that a model actually reaches the Neural Engine.
+- Close the model (`CoreMLModel` is `AutoCloseable`) after the last execution plan that uses it.
+
+See [`tornado-coreml/README.md`](tornado-coreml/README.md).
+
 > **cuTENSOR** (`nvidia/cutensor`, tensor contractions / einsum) is implemented
 > on branch `hybrid-cutensor` but is **not part of this build**.
 
@@ -639,6 +687,8 @@ The Apple MLX provider (`tornado-mlx`) builds with the Metal backend and has no 
 make BACKEND=metal       # activates the metal-backend Maven profile
 ```
 
+The Apple Core ML provider (`tornado-coreml`) builds the same way, also with no native module.
+
 ### 8.2 Per-library install requirements
 
 | Provider | Extra dependency | How to get it |
@@ -649,6 +699,7 @@ make BACKEND=metal       # activates the metal-backend Maven profile
 | CUTLASS | header-only, **CUDA 12+** | fetched by CMake `FetchContent` (v3.5.1); no install |
 | cuSPARSE | in the CUDA toolkit | nothing |
 | Apple MLX | `mlx.metallib` (MLX) | `brew install mlx`; or `-Dtornado.mlx.metallib=<path>` |
+| Apple Core ML | `CoreML.framework`, macOS 13+ | part of macOS; models come from coremltools or Xcode |
 | cuVS | `libcuvs_c` (cuVS 26.08) | `pip install libcuvs-cu12` (or conda `libcuvs`), then add its `lib64` to `LD_LIBRARY_PATH` |
 | NCCL | `libnccl.so.2` (NCCL 2.x) | `apt install libnccl2` or `pip install nvidia-nccl-cu13` (then add its `nvidia/nccl/lib` to `LD_LIBRARY_PATH`) |
 
@@ -795,6 +846,9 @@ Key SPI types (in `tornado-runtime/.../runtime/library/spi/`):
 | CUTLASS FP16 rejects a shape | `k` or `n` not a multiple of 4 (8-byte alignment). Pad, or use `cutlassSgemm` (FP32, unconstrained). |
 | Wrong result from cuBLAS | Column-major mismatch — transpose (SGEMV) or swap operands (SGEMM). |
 | MLX task fails with ``Library `apple/mlx` is not supported`` | Default device is not Metal, or `mlx.metallib` is missing. Build `make BACKEND=metal`; `brew install mlx`. |
+| Core ML task fails with ``Library `apple/coreml` is not supported`` | Default device is not Metal, or macOS is older than 13. Build `make BACKEND=metal`. |
+| `Core ML model ... takes N inputs ... and M outputs ..., not K arrays` | Pass every input, then every output, in `model.getInputs()` / `getOutputs()` order. |
+| `... started with CoreML::predictAsync and not awaited` | Add a `CoreML::await` task on an output of that prediction, before anything uses its arrays again. |
 | `MLX <op>: no TornadoVM/MLX kernel takes these arguments` | The arguments are outside what the TornadoVM/MLX kernels reproduce (dtype or shape). Change the shape (e.g. reduce trailing axes) or the dtype. |
 | `CUDA_ERROR_LAUNCH_FAILED` after a tensor-core call | The kernel was built for the wrong SM. Rebuild with `CUDA_ARCH=<your cc>`. |
 
@@ -805,6 +859,7 @@ Key SPI types (in `tornado-runtime/.../runtime/library/spi/`):
 - `docs/source/hybrid-api.rst` — architecture reference (SPI internals).
 - Per-provider READMEs (index: [`tornado-native-libs/README.md`](README.md)), under
   `tornado-native-libs/`: `tornado-cublas/`, `tornado-cufft/`, `tornado-cudnn/`,
-  `tornado-cutlass/`, `tornado-cusparse/`, `tornado-cuvs/`, `tornado-mlx/`.
+  `tornado-cutlass/`, `tornado-cusparse/`, `tornado-cuvs/`, `tornado-mlx/`,
+  `tornado-coreml/`.
 - Unit tests double as worked examples:
-  `tornado-unittests/.../unittests/{cublas,cufft,cudnn,cusparse,cutlass,cuvs,mlx}/`.
+  `tornado-unittests/.../unittests/{cublas,cufft,cudnn,cusparse,cutlass,cuvs,mlx,coreml}/`.

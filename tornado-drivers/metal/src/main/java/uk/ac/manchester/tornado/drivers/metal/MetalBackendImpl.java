@@ -22,6 +22,7 @@ package uk.ac.manchester.tornado.drivers.metal;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
@@ -35,7 +36,7 @@ public final class MetalBackendImpl extends AbstractBackend<MetalContextInterfac
 
     private static List<Platform<MetalContextInterface, MetalDeviceBackend>> discoverPlatforms() {
         // Only allow Metal backend initialization on macOS hosts.
-        String osName = System.getProperty("os.name").toLowerCase();
+        String osName = System.getProperty("os.name").toLowerCase(Locale.ROOT); // check-flags: allow JDK property
         if (!osName.contains("mac") && !osName.contains("darwin")) {
             throw new TornadoBailoutRuntimeException("[WARNING] Metal backend only supported on macOS hosts. Deoptimizing to sequential execution.");
         }

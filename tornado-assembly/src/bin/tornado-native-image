@@ -53,6 +53,26 @@ if [ $trace = 1 ]; then
   done
 fi
 
+# From GraalVM 25.2, build the drivers' FFM call handles into the image: a driver call then costs
+# nanoseconds instead of microseconds. GraalVM 25.0 cannot compile a handle that is a constant
+# (the build fails with "unexpected input could not be handled: linkToNative"), so there, and on
+# other distributions, the handles are made at run time.
+handles=()
+version=$("$GRAALVM_HOME/bin/native-image" --version | sed -n 's/.*GraalVM[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -1)
+read -r major minor <<< "${version:-0 0}"
+if [ "$major" -gt 25 ] || { [ "$major" -eq 25 ] && [ "$minor" -ge 2 ]; }; then
+  drivers=uk.ac.manchester.tornado.drivers
+  classes=uk.ac.manchester.tornado.runtime.ffm.DowncallHandles
+  case ",$mods," in *,tornado.drivers.opencl,*) classes=$classes,$drivers.opencl.ffm.OpenCLAPI\$Handles ;; esac
+  case ",$mods," in *,tornado.drivers.metal,*) classes=$classes,$drivers.metal.ffm.MetalDowncalls ;; esac
+  case ",$mods," in *,tornado.drivers.cuda,*)
+    classes=$classes,$drivers.cuda.ffm.CUDADriverAPI\$Handles,$drivers.cuda.ffm.NVRTCAPI\$Handles,$drivers.cuda.ffm.NVTXAPI\$Handles ;;
+  esac
+  handles=("--initialize-at-build-time=$classes")
+else
+  echo "[native-image] driver calls are slower in images built with GraalVM older than 25.2" >&2
+fi
+
 "$GRAALVM_HOME/bin/native-image" --no-fallback -H:+UnlockExperimentalVMOptions -H:+ForeignAPISupport \
-  -H:ConfigurationFileDirectories="$config" "${jvm[@]}" -cp "$cp" -o "$out" "$main"
+  -H:ConfigurationFileDirectories="$config" ${handles[@]+"${handles[@]}"} "${jvm[@]}" -cp "$cp" -o "$out" "$main"
 echo "[native-image] built ./$out"

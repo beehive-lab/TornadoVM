@@ -1070,6 +1070,7 @@ public class HIPCommandQueue extends CommandQueue {
         return enqueueMarker(null);
     }
 
+    @Override
     public void cleanup() {
         try {
             clReleaseCommandQueue(commandQueuePtr);

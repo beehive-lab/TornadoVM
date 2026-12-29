@@ -1,0 +1,21 @@
+///usr/bin/env -S -u TORNADOVM_HOME jbang "$0" "$@" ; exit $?
+//JAVA 25+
+//DESCRIPTION __TITLE__
+//DEPS io.quarkus:quarkus-bom:4.0.1@pom
+//DEPS io.quarkus:quarkus-rest-jackson
+//DEPS io.quarkus:quarkus-websockets-next
+//DEPS io.github.beehive-lab:tornado-api:__VERSION__
+//DEPS io.github.beehive-lab:tornado-runtime:__VERSION__
+//DEPS io.github.beehive-lab:tornado-drivers-cuda:__VERSION__
+//DEPS io.github.beehive-lab:tornado-drivers-metal:__VERSION__
+//SOURCES src/main/java/demo/app/Main.java
+//SOURCES src/main/java/demo/app/Pond.java
+//SOURCES src/main/java/demo/app/PondApi.java
+//SOURCES src/main/java/demo/app/PondSocket.java
+//SOURCES src/main/java/demo/app/Start.java
+//SOURCES src/main/java/demo/app/Waves.java
+//FILES META-INF/resources/index.html=src/main/resources/META-INF/resources/index.html
+//FILES application.properties=src/main/resources/application.properties
+//FILES code/Waves.java=src/main/java/demo/app/Waves.java
+//COMPILE_OPTIONS -parameters
+//RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED

@@ -21,15 +21,28 @@
 package uk.ac.manchester.tornado.drivers.common.mm;
 
 /**
- * The memory region of a device that holds the atomic integers of its kernels. Each backend's memory manager owns one,
- * and it lives as long as the device.
+ * The device memory that holds the atomic integers of the kernels. Each execution plan that uses atomics has a region of
+ * its own, because plans may run at the same time on one device. The backend's memory manager owns the regions.
  */
 public interface AtomicsRegion {
 
-    /** Allocates the region, if this has not been done yet. */
-    void allocateAtomicRegion();
+    /**
+     * Returns the region of an execution plan, and allocates it on the first use.
+     *
+     * @param executionPlanId
+     *     the plan that launches the kernel
+     * @return the device buffer that holds the region
+     */
+    long acquireAtomicRegion(long executionPlanId);
 
-    /** The device buffer that holds the region. */
-    long toAtomicAddress();
+    /**
+     * Returns the region to pass to a kernel of an execution plan: the plan's own one or, for a plan that has not used
+     * atomics, a region of the device that no kernel accesses.
+     *
+     * @param executionPlanId
+     *     the plan that launches the kernel
+     * @return the device buffer that holds the region
+     */
+    long toAtomicAddress(long executionPlanId);
 
 }

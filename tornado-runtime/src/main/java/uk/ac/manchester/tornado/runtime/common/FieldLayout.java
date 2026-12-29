@@ -32,7 +32,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
@@ -72,7 +71,7 @@ public final class FieldLayout {
         }
     };
 
-    private static final Map<Field, VarHandle> HANDLES = new ConcurrentHashMap<>();
+    private static final MemberMap<Field, VarHandle> HANDLES = new MemberMap<>();
 
     private final Field[] all;
     private final Field[] own;

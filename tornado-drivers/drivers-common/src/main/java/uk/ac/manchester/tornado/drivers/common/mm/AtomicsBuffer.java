@@ -22,6 +22,7 @@ package uk.ac.manchester.tornado.drivers.common.mm;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -38,10 +39,12 @@ public class AtomicsBuffer implements XPUBuffer {
 
     private int[] atomicsList;
     private static final int OFFSET = 0;
+    private static final int NO_INDEX = -1;
     private final DeviceBufferOperations deviceContext;
     private final AtomicsRegion atomicsRegion;
     private long setSubRegionSize;
     private Access access;
+    private int index = NO_INDEX;
 
     private static final TornadoLogger logger = new TornadoLogger(AtomicsBuffer.class);
 
@@ -50,7 +53,22 @@ public class AtomicsBuffer implements XPUBuffer {
         this.atomicsRegion = atomicsRegion;
         this.atomicsList = arr;
         this.access = access;
-        atomicsRegion.allocateAtomicRegion();
+    }
+
+    /**
+     * Sets the position of the atomic integer that this buffer stands for in the region of the last kernel that used it.
+     */
+    public void setIndex(int index) {
+        this.index = index;
+    }
+
+    /**
+     * Copies the value that was last read from the device into the atomic integer that this buffer stands for.
+     */
+    public void copyValueTo(AtomicInteger atomic) {
+        if (index != NO_INDEX) {
+            atomic.set(atomicsList[index]);
+        }
     }
 
     @Override
@@ -85,7 +103,7 @@ public class AtomicsBuffer implements XPUBuffer {
 
     @Override
     public int enqueueRead(long executionPlanId, Object reference, long hostOffset, int[] events, boolean useDeps) {
-        return deviceContext.readBuffer(executionPlanId, atomicsRegion.toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events);
+        return deviceContext.readBuffer(executionPlanId, atomicsRegion.toAtomicAddress(executionPlanId), OFFSET, 4 * atomicsList.length, atomicsList, 0, events);
     }
 
     @Override
@@ -94,12 +112,12 @@ public class AtomicsBuffer implements XPUBuffer {
         if (atomicsList.length == 0) {
             return null;
         }
-        return new ArrayList<>(deviceContext.enqueueWriteBuffer(executionPlanId, atomicsRegion.toAtomicAddress(), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
+        return new ArrayList<>(deviceContext.enqueueWriteBuffer(executionPlanId, atomicsRegion.acquireAtomicRegion(executionPlanId), OFFSET, 4 * atomicsList.length, atomicsList, 0, events));
     }
 
     @Override
     public void allocate(Object reference, long batchSize, Access access) throws TornadoOutOfMemoryException, TornadoMemoryException {
-        atomicsRegion.allocateAtomicRegion();
+        // The region belongs to the execution plan, and is allocated with the first write.
     }
 
     @Override
@@ -144,7 +162,7 @@ public class AtomicsBuffer implements XPUBuffer {
 
     @Override
     public long deallocate() {
-        // The atomics region is shared by every kernel on the device, so it lives as long as the device.
+        // The atomics region is shared by the kernels of an execution plan, and is freed with the plan.
         return 0;
     }
 

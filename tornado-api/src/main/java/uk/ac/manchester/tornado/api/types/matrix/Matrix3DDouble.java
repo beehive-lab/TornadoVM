@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.utils.DoubleOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -46,7 +47,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     public Matrix3DDouble(int rows, int columns, int depth, DoubleArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -56,7 +57,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
      * @param columns number of columns
      */
     public Matrix3DDouble(int rows, int columns, int depth) {
-        this(rows, columns, depth, new DoubleArray(rows * columns * depth));
+        this(rows, columns, depth, new DoubleArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DDouble(double[][][] matrix) {

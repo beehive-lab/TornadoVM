@@ -26,7 +26,7 @@ import static uk.ac.manchester.tornado.runtime.interpreter.EventLists.NO_EVENT;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -142,8 +142,8 @@ public class TornadoVMInterpreter {
 
     private GridScheduler gridScheduler;
 
-    private final Map<Object, Integer> currentBatchNumberPerObject = new HashMap<>();
-    private final Map<Object, Integer> totalEvenBatchesPerObject = new HashMap<>();
+    private final Map<Object, Integer> currentBatchNumberPerObject = new IdentityHashMap<>();
+    private final Map<Object, Integer> totalEvenBatchesPerObject = new IdentityHashMap<>();
     private final ExecutionGraphs executionGraphs;
     private final LibraryTaskLauncher libraryTasks;
 
@@ -730,6 +730,10 @@ public class TornadoVMInterpreter {
                 allocCounter++;
             } else {
                 XPUDeviceBufferState state = resolveObjectState(arg);
+                if (sizeBatch != 0) {
+                    // The buffer is kept from the previous batch, which can be larger than this one
+                    state.getXPUBuffer().setSizeSubRegion(sizeBatch);
+                }
                 preAllocatedSizes += state.getXPUBuffer().getAllocatedSize();
             }
         }
@@ -1175,7 +1179,7 @@ public class TornadoVMInterpreter {
         }
 
         if (atomicsArray != null) {
-            bufferAtomics = interpreterDevice.createOrReuseAtomicsBuffer(atomicsArray, Access.READ_WRITE);
+            bufferAtomics = interpreterDevice.createAtomicsBuffer(atomicsArray, Access.READ_WRITE);
             List<Integer> allEvents = bufferAtomics.enqueueWrite(planId(), null, 0, 0, null, false);
             profiler.accountAtomicsUpload(allEvents);
             if (logBuilder != null) {

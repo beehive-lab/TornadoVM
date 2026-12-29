@@ -20,6 +20,12 @@
  */
 package uk.ac.manchester.tornado.drivers.common;
 
-public class CommandQueue {
+/**
+ * A command queue of a device.
+ */
+public abstract class CommandQueue {
+
+    /** Releases the native queue. */
+    public abstract void cleanup();
 
 }

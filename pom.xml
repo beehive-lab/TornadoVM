@@ -62,6 +62,9 @@
         <tornado.version>${project.version}</tornado.version>
         <tornado.backend>opencl</tornado.backend>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- The time stamp of every entry in the jars, so that the same commit always gives the same jars.
+             scripts/set-maven-version.py updates it. -->
+        <project.build.outputTimestamp>2026-12-23T00:00:00Z</project.build.outputTimestamp>
         <classifier>${platform}</classifier>
         <cmake.download>false</cmake.download>
         <checkstyle.config.location>tornado-assembly/src/etc/checkstyle.xml</checkstyle.config.location>
@@ -483,6 +486,19 @@
 
     </profiles>
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>NOTICE</include>
+                </includes>
+            </resource>
+        </resources>
         <finalName>${project.artifactId}-${project.version}-${buildNumber}</finalName>
         <plugins>
             <!-- CI-friendly versions: <revision> in <properties> above (default jdk21, overridden per
@@ -532,7 +548,7 @@
             </plugin>
             <plugin>
                 <artifactId>maven-assembly-plugin</artifactId>
-                <version>3.1.1</version>
+                <version>3.7.1</version>
                 <configuration>
                     <descriptors>
                         <descriptor>assembly.xml</descriptor>
@@ -542,7 +558,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
-                <version>3.1.2</version>
+                <version>3.4.2</version>
                 <configuration>
                     <archive>
                         <manifest>
@@ -592,6 +608,7 @@
         </dependencies>
     </dependencyManagement>
     <modules>
+        <module>tornado-bom</module>
         <module>tornado-compiler</module>
         <module>tornado-runtime</module>
         <module>tornado-matrices</module>

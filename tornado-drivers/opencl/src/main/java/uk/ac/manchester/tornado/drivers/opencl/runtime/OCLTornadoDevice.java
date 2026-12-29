@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Access;
@@ -72,6 +71,7 @@ import uk.ac.manchester.tornado.drivers.opencl.mm.OCLFieldBuffer;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLMultiDimArrayWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
+import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
@@ -82,7 +82,6 @@ import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.runtime.tasks.PrebuiltTask;
-import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 
@@ -97,8 +96,6 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     private final int deviceIndex;
     private final int platformIndex;
     private final String platformName;
-    private XPUBuffer atomicsBuffer;
-    private ConcurrentHashMap<Object, Integer> mappingAtomics;
     private TornadoLogger logger = new TornadoLogger(this.getClass());
 
     /**
@@ -120,7 +117,6 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
 
         platformName = driver.getPlatformContext(platformIndex).getPlatform().getName();
         device = driver.getPlatformContext(platformIndex).devices().get(deviceIndex);
-        mappingAtomics = new ConcurrentHashMap<>();
     }
 
     @Override
@@ -187,6 +183,14 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     @Override
+    public void clean(long executionPlanId) {
+        final var deviceContext = device.getDeviceContext();
+        if (deviceContext.getRegisteredPlanIds().contains(executionPlanId)) {
+            deviceContext.reset(executionPlanId);
+        }
+    }
+
+    @Override
     public String toString() {
         return String.format(" [" + getPlatformName() + "] -- " + device.getDeviceName());
     }
@@ -223,12 +227,8 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     @Override
-    public XPUBuffer createOrReuseAtomicsBuffer(int[] array, Access access) {
-        if (atomicsBuffer == null) {
-            atomicsBuffer = getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
-        }
-        atomicsBuffer.setIntBuffer(array);
-        return atomicsBuffer;
+    public XPUBuffer createAtomicsBuffer(int[] array, Access access) {
+        return getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
     }
 
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
@@ -246,7 +246,7 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
             var meta = executable.meta();
             var flags = meta.getCompilerFlags(TornadoVMBackendType.OPENCL);
             if (flags != null && new String(source, java.nio.charset.StandardCharsets.UTF_8).contains("#pragma OPENCL FP_CONTRACT OFF")) {
-                meta.setCompilerFlags(TornadoVMBackendType.OPENCL, TornadoTaskGraph.strictOpenCLFlags(flags));
+                meta.setCompilerFlags(TornadoVMBackendType.OPENCL, CompilerFlags.strictOpenCL(flags));
             }
             return deviceContext.installCode(executionPlanId, meta, task.getId(), entry, source);
         });
@@ -335,10 +335,9 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     @Override
     public int[] updateAtomicRegionAndObjectState(SchedulableTask task, int[] array, int paramIndex, Object value, XPUDeviceBufferState atomicState) {
         int[] atomicsArray = checkAtomicsForTask(task, array, paramIndex, value);
-        mappingAtomics.put(value, getAtomicsGlobalIndexForTask(task, paramIndex));
-        XPUBuffer xpuBufferForAtomic = atomicState.getXPUBuffer();
+        AtomicsBuffer xpuBufferForAtomic = (AtomicsBuffer) atomicState.getXPUBuffer();
+        xpuBufferForAtomic.setIndex(getAtomicsGlobalIndexForTask(task, paramIndex));
         xpuBufferForAtomic.setIntBuffer(atomicsArray);
-        this.atomicsBuffer = xpuBufferForAtomic;
         atomicState.setAtomicRegion(xpuBufferForAtomic);
         return atomicsArray;
     }
@@ -599,10 +598,8 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         if (state.isAtomicRegionPresent()) {
             // Read for Atomics
             int eventID = state.getXPUBuffer().enqueueRead(executionPlanId, null, 0, null, false);
-            if (object instanceof AtomicInteger) {
-                int[] arr = getAtomic().getIntBuffer();
-                int indexFromGlobalRegion = mappingAtomics.get(object);
-                ((AtomicInteger) object).set(arr[indexFromGlobalRegion]);
+            if (object instanceof AtomicInteger atomic && state.getXPUBuffer() instanceof AtomicsBuffer atomicsBuffer) {
+                atomicsBuffer.copyValueTo(atomic);
             }
             return eventID;
         } else {
@@ -752,23 +749,8 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     @Override
-    public XPUBuffer getAtomic() {
-        return atomicsBuffer;
-    }
-
-    @Override
-    public void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
-        this.mappingAtomics = mappingAtomics;
-    }
-
-    @Override
     public void enableThreadSharing() {
         // OpenCL device context is shared by different threads, by default
-    }
-
-    @Override
-    public void setAtomicRegion(XPUBuffer bufferAtomics) {
-        atomicsBuffer = bufferAtomics;
     }
 
     @Override

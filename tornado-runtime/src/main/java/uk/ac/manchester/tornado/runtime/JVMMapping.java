@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.runtime;
 
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.TornadoDeviceContext;
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
@@ -124,7 +123,7 @@ public class JVMMapping implements TornadoXPUDevice {
     }
 
     @Override
-    public XPUBuffer createOrReuseAtomicsBuffer(int[] arr, Access access) {
+    public XPUBuffer createAtomicsBuffer(int[] arr, Access access) {
         return null;
     }
 
@@ -239,11 +238,6 @@ public class JVMMapping implements TornadoXPUDevice {
     }
 
     @Override
-    public void setAtomicRegion(XPUBuffer bufferAtomics) {
-
-    }
-
-    @Override
     public long getMaxAllocMemory() {
         return Runtime.getRuntime().maxMemory();
     }
@@ -276,16 +270,6 @@ public class JVMMapping implements TornadoXPUDevice {
     @Override
     public int getBackendIndex() {
         return 0;
-    }
-
-    @Override
-    public Object getAtomic() {
-        return null;
-    }
-
-    @Override
-    public void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
-
     }
 
     @Override
