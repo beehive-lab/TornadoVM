@@ -110,6 +110,22 @@ public class TornadoGraphBuilder {
         graph.addDeviceDependency(writerContext.getDeviceIndex(), readerContext.getDeviceIndex());
     }
 
+    /**
+     * An output that this graph consumes from another one and that none of its tasks writes. Another
+     * graph wrote it, so the host does not have its value: copy it out after {@code task}.
+     */
+    private static void createCopyOutOfConsumedObject(TornadoGraph graph, OnDeviceObjectNode onDevice, TaskNode task) {
+        final var context = onDevice.getContext();
+        final var lastValue = new DependentReadNode(context);
+        lastValue.setValue(onDevice.getValue());
+        lastValue.setDependent(task);
+        graph.add(lastValue);
+        final var copyOutNode = new CopyOutNode(context);
+        copyOutNode.setValue(lastValue);
+        graph.add(copyOutNode);
+        context.addUse(copyOutNode);
+    }
+
     private static boolean shouldPerformSharedObjectCopy(AbstractNode arg, ContextNode contextNode) {
         return ((ContextOpNode) arg).getContext().getUses().size() != 1 && contextNode.getDeviceIndex() != ((ContextOpNode) arg).getContext().getDeviceIndex();
     }
@@ -166,6 +182,9 @@ public class TornadoGraphBuilder {
 
         // The node each object was bound to for its first appearance in the current task's argument list.
         final var argNodeInTask = new AbstractNode[objects.size()];
+
+        // The last task that read each object consumed from another graph.
+        final var consumedBy = new TaskNode[objects.size()];
 
         // Objects written on one device and read on another: the devices each one was uploaded to.
         final Map<DependentReadNode, Set<Integer>> crossDeviceUploads = new HashMap<>();
@@ -271,6 +290,9 @@ public class TornadoGraphBuilder {
                     argNodeInTask[variableIndex] = args[argIndex];
                 }
                 objectNodes[variableIndex] = nextAccessNode;
+                if (nextAccessNode instanceof OnDeviceObjectNode) {
+                    consumedBy[variableIndex] = taskNode;
+                }
                 argIndex++;
 
                 // end-of load reference condition
@@ -331,6 +353,16 @@ public class TornadoGraphBuilder {
                     copyOutNode.setValue(readNode);
                     graph.add(copyOutNode);
                     context.addUse(copyOutNode);
+                } else if (objectNodes[i] instanceof OnDeviceObjectNode onDevice) {
+                    createCopyOutOfConsumedObject(graph, onDevice, consumedBy[i]);
+                } else if (objectNodes[i] instanceof ObjectNode objectNode && states.get(i).isOnDevice()) {
+                    // no task of this graph uses it
+                    final var onDevice = new OnDeviceObjectNode(context);
+                    onDevice.setValue(objectNode);
+                    graph.add(onDevice);
+                    context.addUse(onDevice);
+                    persist.addValue(objectNode);
+                    createCopyOutOfConsumedObject(graph, onDevice, taskNode);
                 }
             } else if (states.get(i).isStreamIn() && objectNodes[i] instanceof ObjectNode objectNode) {
                 final var streamInNode = new StreamInNode(context);
