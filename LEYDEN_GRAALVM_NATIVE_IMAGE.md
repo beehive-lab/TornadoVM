@@ -73,8 +73,10 @@ The rest of each run is the JVM, the drivers and the GPU. Creating a CUDA contex
 
 | SDK (`make` target) | Runs on | `--enable-preview` | Leyden AOT cache | AppCDS | Native image |
 |---|---|---|---|---|---|
-| `jdk21` (`make BACKEND=...`) | JDK 21 | yes, the SDK and your application | no (needs JDK 25) | yes | no¹ |
-| `jdk22plus` (`make jdk22plus BACKEND=...`) | JDK 22–27 | no | JDK 25+ | yes | GraalVM for JDK 25+ |
+| `jdk21` (`make jdk21 BACKEND=...`) | JDK 21 | yes, the SDK and your application | no (needs JDK 25) | yes | no¹ |
+| `jdk22plus` (`make jdk22plus BACKEND=...`) | JDK 22+ | no | JDK 25+ | yes | GraalVM for JDK 25+ |
+
+A plain `make BACKEND=...` picks `jdk21` or `jdk22plus` from the `JAVA_HOME` it runs under.
 
 ¹ `build-tc-native` can build the stand-alone compiler `tc` with a GraalVM for JDK 21. Native images
 of whole applications need the FFM API without preview, so they need the `jdk22plus` SDK.
@@ -103,21 +105,14 @@ tornado --generate-argfile                # writes $TORNADOVM_HOME/tornado-argfi
 java @$TORNADOVM_HOME/tornado-argfile -cp app.jar com.example.Main
 ```
 
-The argfile has 11 flag lines and is the same on every JDK the SDK supports. For a
+The argfile has 4 flag lines and is the same on every JDK the SDK supports. For a
 `jdk22plus` SDK with OpenCL and CUDA it reads:
 
 ```
 -server
--Djava.library.path=$TORNADOVM_HOME/lib
---module-path .:$TORNADOVM_HOME/share/java/tornado
--Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph
--Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime
--Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado
---add-opens java.base/java.lang=tornado.runtime
+--module-path $TORNADOVM_HOME/share/java/tornado
 --enable-native-access=tornado.runtime
---add-opens java.base/java.lang=tornado.drivers.opencl
---add-opens java.base/java.lang=tornado.drivers.cuda
---add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...
+--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...
 ```
 
 The `jdk21` argfile also has `--enable-preview`. No `-XX:+EnableJVMCI`, `--patch-module` or
@@ -130,14 +125,17 @@ things on the default module path get in the way:
   cache refuses non-empty directories on them. `.` also makes the JVM treat any jar in the current
   directory as a module. If you run from a directory holding your application jar, that fails with
   `FindException: Unable to derive module descriptor`.
-- **The SDK's test and example modules.** `share/java/tornado` also holds `tornado-unittests` and
-  `tornado-examples`. `tornado.unittests` provides a `TornadoLibraryProvider`, so service binding
-  resolves it in every application, and with it the incubator module `jdk.incubator.vector` (the
-  `WARNING: Using incubator modules` line). With an incubator module in the boot layer, the JDK does
-  not store the module graph in an AOT cache: saxpy then starts in 558 ms from its cache instead
-  of 455 ms (JDK 25, CUDA).
+- **The SDK's test and example modules, in SDKs up to 8.3.0.** These SDKs keep
+  `tornado-unittests` and `tornado-examples` in `share/java/tornado`. `tornado.unittests` provides
+  a `TornadoLibraryProvider`, so service binding resolves it in every application, and with it the
+  incubator module `jdk.incubator.vector` (the `WARNING: Using incubator modules` line). With an
+  incubator module in the boot layer, the JDK does not store the module graph in an AOT cache:
+  saxpy then starts in 558 ms from its cache instead of 455 ms (JDK 25, CUDA). Later SDKs keep
+  both in `share/java/tornado-misc`, which `tornado` adds to the module path only for commands
+  that name them (`-m tornado.examples/...`, `-m tornado.unittests/...`, `tornado-test`).
 
-Point the argfile at a directory that holds every SDK module except those two:
+On an SDK up to 8.3.0, point the argfile at a directory that holds every SDK module except those
+two:
 
 ```bash
 mkdir -p ~/.tornado-app-modules
@@ -276,8 +274,7 @@ The equivalent manual commands, for a build system:
 ```bash
 J=$TORNADOVM_HOME/share/java/tornado
 MODS=tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda
-JVM="--enable-native-access=ALL-UNNAMED,$MODS -p $J --add-modules jdk.unsupported,java.management,jdk.management,$MODS \
-     --add-opens java.base/java.lang=tornado.runtime"
+JVM="--enable-native-access=ALL-UNNAMED,$MODS -p $J --add-modules jdk.unsupported,java.management,jdk.management,$MODS"
 
 # 1. tracing, once per backend (0, 1, ...)
 $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-config $JVM \
@@ -285,13 +282,23 @@ $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-
 $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-config $JVM \
     -Djava.library.path=$TORNADOVM_HOME/lib -Dtornado.backend=1 -cp app.jar com.example.Main
 
-# 2. build
+# 2. build; HANDLES only with GraalVM 25.2 or newer, and only the drivers in the SDK (see the notes)
+D=uk.ac.manchester.tornado.drivers
+HANDLES="--initialize-at-build-time=uk.ac.manchester.tornado.runtime.ffm.DowncallHandles"
+HANDLES="$HANDLES,$D.opencl.ffm.OpenCLAPI\$Handles"         # Metal: $D.metal.ffm.MetalDowncalls
+HANDLES="$HANDLES,$D.cuda.ffm.CUDADriverAPI\$Handles,$D.cuda.ffm.NVRTCAPI\$Handles,$D.cuda.ffm.NVTXAPI\$Handles"
 $GRAALVM_HOME/bin/native-image --no-fallback -H:+UnlockExperimentalVMOptions \
-    -H:+ForeignAPISupport -H:+SharedArenaSupport -H:ConfigurationFileDirectories=app.native-config \
-    $JVM -cp app.jar -o app com.example.Main
+    -H:+ForeignAPISupport -H:ConfigurationFileDirectories=app.native-config \
+    $HANDLES $JVM -cp app.jar -o app com.example.Main
 ```
 
 **Notes:**
+- **Use GraalVM 25.2 or newer.** `tornado-native-image` then builds the call handles of the OpenCL,
+  CUDA and Metal drivers into the image (`HANDLES` above), and a driver call costs nanoseconds.
+  GraalVM 25.0 cannot: with `HANDLES` its build fails with `unexpected input could not be handled:
+  linkToNative`. Without them the image works, but every driver call costs microseconds.
+- **Smoke test.** `test-native-image.sh` (`make test-native-image`) builds a small image, checks that
+  the call handles are in it and runs it on every installed backend.
 - **Extra modules.** If the application uses one of the library modules (`tornado.cublas`,
   `tornado.cufft`, ...), add it with `TORNADOVM_EXTRA_MODULES=tornado.cublas tornado-native-image ...`.
 - **The device libraries** (`libcuda`, `libnvrtc`, the OpenCL ICD, Metal) are loaded at run time,

@@ -20,12 +20,11 @@
  */
 package uk.ac.manchester.tornado.runtime.graph;
 
-import static uk.ac.manchester.tornado.runtime.common.Tornado.getProperty;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 import uk.ac.manchester.tornado.runtime.graph.nodes.AbstractNode;
@@ -36,7 +35,6 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.CopyInNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.CopyOutNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.DeallocateNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.DependentReadNode;
-import uk.ac.manchester.tornado.runtime.graph.nodes.ObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.OnDeviceObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.PersistedObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.StreamInNode;
@@ -44,7 +42,7 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.TaskNode;
 
 public class TornadoVMBytecodeBuilder {
 
-    public static final int MAX_TORNADO_VM_BYTECODE_SIZE = Integer.parseInt(getProperty("tornado.tvm.maxbytecodesize", "4096"));
+    public static final int MAX_TORNADO_VM_BYTECODE_SIZE = RuntimeFlags.MAX_BYTECODE_SIZE.get();
 
     private final byte[] code;
 
@@ -68,7 +66,7 @@ public class TornadoVMBytecodeBuilder {
      * an error.
      *
      * @param sizeInBytes
-     *     requested capacity; never smaller than {@code tornado.tvm.maxbytecodesize}, so an explicit
+     *     requested capacity; never smaller than {@code tornado.tvm.max.bytecode.size}, so an explicit
      *     setting still wins.
      */
     public TornadoVMBytecodeBuilder(boolean isSingleContext, int sizeInBytes) {
@@ -122,7 +120,7 @@ public class TornadoVMBytecodeBuilder {
         } else if (node instanceof AllocateNode allocateNode) {
             new TornadoLogger().info("[%s]: Skipping deprecated node %s", getClass().getSimpleName(), AllocateNode.class.getSimpleName());
         } else if (node instanceof CopyOutNode copyOutNode) {
-            ObjectNode value = copyOutNode.getValue().getValue();
+            var value = copyOutNode.getValue().getValue();
             bitcodeASM.transferToHost(value.getIndex(), dependencyBC, offset, batchSize);
         } else if (node instanceof StreamInNode streamInNode) {
             bitcodeASM.transferToDeviceAlways(streamInNode.getValue().getIndex(), dependencyBC, offset, batchSize);
@@ -131,7 +129,7 @@ public class TornadoVMBytecodeBuilder {
         } else if (node instanceof PersistedObjectNode persistedObjectNode) {
             bitcodeASM.persist(persistedObjectNode.getValue().getIndex(), dependencyBC);
         } else if (node instanceof TaskNode taskNodee) {
-            final TaskNode taskNode = taskNodee;
+            final var taskNode = taskNodee;
             bitcodeASM.launch(taskNode.getContext().getDeviceIndex(), taskNode.getTaskIndex(), taskNode.getNumArgs(), dependencyBC, offset, nThreads);
             emitArgList(taskNode);
         }
@@ -140,7 +138,7 @@ public class TornadoVMBytecodeBuilder {
     private void emitArgList(TaskNode taskNode) {
         final int numArgs = taskNode.getNumArgs();
         for (int i = 0; i < numArgs; i++) {
-            final AbstractNode argNode = taskNode.getArg(i);
+            final var argNode = taskNode.getArg(i);
             if (argNode instanceof ConstantNode) {
                 bitcodeASM.constantArg(argNode.getIndex());
             } else if (argNode instanceof CopyInNode copyInNode) {
@@ -243,7 +241,7 @@ public class TornadoVMBytecodeBuilder {
             buffer.put(TornadoVMBytecodes.ALLOC.value);
             buffer.putLong(batchSize);
             buffer.putInt(values.size());
-            for (AbstractNode node : values) {
+            for (var node : values) {
                 buffer.putInt(node.getIndex());
             }
         }

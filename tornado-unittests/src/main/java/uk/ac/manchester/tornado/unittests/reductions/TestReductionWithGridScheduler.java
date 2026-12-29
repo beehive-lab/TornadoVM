@@ -56,6 +56,12 @@ public class TestReductionWithGridScheduler extends TornadoTestBase {
         }
     }
 
+    private static void square(FloatArray input, FloatArray output) {
+        for (@Parallel int i = 0; i < input.getSize(); i++) {
+            output.set(i, input.get(i) * input.get(i));
+        }
+    }
+
     /** Sums each block of {@link #BLOCK} elements in local memory: correct only with that local size. */
     private static void blockSum(KernelContext context, FloatArray input, FloatArray partial) {
         float[] tile = context.allocateFloatLocalArray(BLOCK);
@@ -97,5 +103,29 @@ public class TestReductionWithGridScheduler extends TornadoTestBase {
         for (int g = 0; g < partial.getSize(); g++) {
             assertEquals(BLOCK, partial.get(g), 0.0f, "block " + g);
         }
+    }
+
+    /**
+     * A reduction over an intermediate array that the graph never transfers, as an intermediate
+     * between tasks may be in a graph without a reduction.
+     */
+    @Test
+    public void testReductionOfUndeclaredIntermediate() throws TornadoExecutionPlanException {
+        FloatArray input = new FloatArray(SIZE);
+        input.init(2.0f);
+        FloatArray squares = new FloatArray(SIZE);
+        FloatArray result = new FloatArray(1);
+
+        TaskGraph taskGraph = new TaskGraph("intermediate") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, input) //
+                .task("square", TestReductionWithGridScheduler::square, input, squares) //
+                .task("sum", TestReductionWithGridScheduler::sum, squares, result) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, result);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.execute();
+        }
+
+        assertEquals(4.0f * SIZE, result.get(0), 0.0f);
     }
 }

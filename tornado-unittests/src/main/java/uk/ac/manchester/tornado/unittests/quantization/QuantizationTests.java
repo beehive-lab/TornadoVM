@@ -130,19 +130,18 @@ public class QuantizationTests extends TornadoTestBase {
         int rowId = context.groupIdx;
         int localId = context.localIdx;
 
-        if (localId >= localSize) {
-            return 0.0f;
-        }
-
         int[] localSum = context.allocateIntLocalArray(localSize);
         int rowOffset = rowId * n;
-        int partialSum = 0;
 
-        for (int j = localId * 4; j < n; j += localSize * 4) {
-            partialSum = QuantizationUtils.dp4a(w_quant, rowOffset + j, x_quant, j, partialSum);
+        // Threads beyond localSize skip the work but not the barriers: every thread of the work-group
+        // must reach each localBarrier() (returning early here would leave the others waiting).
+        if (localId < localSize) {
+            int partialSum = 0;
+            for (int j = localId * 4; j < n; j += localSize * 4) {
+                partialSum = QuantizationUtils.dp4a(w_quant, rowOffset + j, x_quant, j, partialSum);
+            }
+            localSum[localId] = partialSum;
         }
-
-        localSum[localId] = partialSum;
         context.localBarrier();
 
         for (int stride = localSize / 2; stride > 0; stride >>= 1) {

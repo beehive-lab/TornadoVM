@@ -34,9 +34,9 @@ import ctypes.util
 # FLAGS FOR TORNADOVM
 # ########################################################
 __TORNADOVM_DEBUG__ = " -Dtornado.debug=True "
-__TORNADOVM_FULLDEBUG__ = __TORNADOVM_DEBUG__ + "-Dtornado.fullDebug=True -Ddump.taskgraph=True "
-__TORNADOVM_THREAD_INFO__ = " -Dtornado.threadInfo=True "
-__TORNADOVM_PRINT_KERNEL__ = " -Dtornado.printKernel=True "
+__TORNADOVM_FULLDEBUG__ = __TORNADOVM_DEBUG__ + "-Dtornado.debug.full=True "
+__TORNADOVM_THREAD_INFO__ = " -Dtornado.thread.info=True "
+__TORNADOVM_PRINT_KERNEL__ = " -Dtornado.print.kernel=True "
 __TORNADOVM_PRINT_BC__ = " -Dtornado.print.bytecodes=True "
 __TORNADOVM_DUMP_PROFILER__ = " -Dtornado.profiler=True -Dtornado.log.profiler=True -Dtornado.profiler.dump.dir="
 __TORNADOVM_ENABLE_PROFILER_SILENT__ = " -Dtornado.profiler=True -Dtornado.log.profiler=True "
@@ -45,25 +45,22 @@ __TORNADOVM_ENABLE_CONCURRENT__DEVICES__ = " -Dtornado.concurrent.devices=True "
 __TORNADOVM_DUMP_BYTECODES_DIR__ = " -Dtornado.print.bytecodes=True -Dtornado.dump.bytecodes.dir="
 
 # ########################################################
-# LIST OF TORNADOVM PROVIDERS: Set of Java Classes that
-# will be loaded at runtime.
-# ########################################################
-__TORNADOVM_PROVIDERS__ = """\
--Dtornado.load.api.implementation=uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph \
--Dtornado.load.runtime.implementation=uk.ac.manchester.tornado.runtime.TornadoCoreRuntime \
--Dtornado.load.tornado.implementation=uk.ac.manchester.tornado.runtime.common.Tornado """
-
-# ########################################################
 # BACKEND FILES AND MODULES
 # ########################################################
 __COMMON_EXPORTS__ = "/etc/exportLists/common-exports"
 __OPENCL_EXPORTS__ = "/etc/exportLists/opencl-exports"
 __METAL_EXPORTS__ = "/etc/exportLists/metal-exports"
 __CUDA_EXPORTS__ = "/etc/exportLists/cuda-exports"
-__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,java.naming,jdk.management,tornado.runtime,tornado.drivers.common"
+# Modules the SDK ships in share/java/tornado-misc instead of the runtime module path. Its directory joins
+# the module path only when the command names one of them (-m, --add-modules in --jvm).
+__MISC_DIR__ = "/share/java/tornado-misc"
+__MISC_MODULES_PATTERN__ = re.compile(r"(?<![\w.-])(tornado\.unittests|tornado\.examples|org\.junit\.platform\.console)(?=[/,\s\"']|$)")
+__HIP_EXPORTS__ = "/etc/exportLists/hip-exports"
+__TORNADOVM_ADD_MODULES__ = "--add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.portable,tornado.portable.parquet"
 __OPENCL_MODULE__ = "tornado.drivers.opencl"
 __METAL_MODULE__ = "tornado.drivers.metal"
 __CUDA_MODULE__ = "tornado.drivers.cuda"
+__HIP_MODULE__ = "tornado.drivers.hip"
 __ENABLE_NATIVE_ACCESS__ = "--enable-native-access="
 __FFM_MODULE__ = "tornado.runtime"
 __CUBLAS_MODULE__ = "tornado.cublas"
@@ -76,6 +73,7 @@ __CUDF_MODULE__ = "tornado.cudf"
 __CUVS_MODULE__ = "tornado.cuvs"
 __CUTLASS_MODULE__ = "tornado.cutlass"
 __MLX_MODULE__ = "tornado.mlx"
+__COREML_MODULE__ = "tornado.coreml"
 __NCCL_MODULE__ = "tornado.nccl"
 
 # ########################################################
@@ -314,6 +312,49 @@ def add_cuda_toolkit_to_path():
     if new_dirs:
         os.environ['PATH'] = os.pathsep.join(new_dirs) + os.pathsep + current_path
 
+def get_hip_bin_dirs():
+    """Return the ROCm bin directories (%ROCM_PATH%\\bin, then %HIP_PATH%\\bin) that exist."""
+    candidates = []
+    for variable in ('ROCM_PATH', 'HIP_PATH'):
+        root = os.environ.get(variable)
+        if root:
+            candidates.append(os.path.join(root, 'bin'))
+    return [d for d in candidates if os.path.isdir(d)]
+
+def add_hip_sdk_to_path():
+    """Prepend the ROCm bin directories to PATH on Windows.
+
+    The HIP backend loads amdhip64 and hipRTC by absolute path from %ROCM_PATH%\\bin (falling back
+    to %HIP_PATH%\\bin), but the DLLs they depend on (amd_comgr, the hipRTC builtins) are resolved by
+    Windows' search order. Prepending the same directories in the same order keeps them from the
+    same install as the libraries that load them.
+    """
+    if os.name != 'nt':
+        return
+    current_path = os.environ.get('PATH', '')
+    existing = [p.lower() for p in current_path.split(os.pathsep)]
+    new_dirs = [d for d in get_hip_bin_dirs() if d.lower() not in existing]
+    if new_dirs:
+        os.environ['PATH'] = os.pathsep.join(new_dirs) + os.pathsep + current_path
+
+def validate_hip_backend(sdk_path):
+    """Validate HIP backend dependencies on Windows: the HIP runtime and hipRTC from a ROCm installation."""
+    hip_bin_dirs = get_hip_bin_dirs()
+    if any(glob.glob(os.path.join(d, 'amdhip64*.dll')) for d in hip_bin_dirs) and any(glob.glob(os.path.join(d, 'hiprtc*.dll')) for d in hip_bin_dirs):
+        return
+    print("[ERROR] Cannot find the HIP runtime (amdhip64_*.dll) and hipRTC (hiprtc*.dll) the HIP backend needs")
+    print()
+    if hip_bin_dirs:
+        print("[CAUSE] They are not in: " + ", ".join(hip_bin_dirs))
+    else:
+        print("[CAUSE] Neither ROCM_PATH nor HIP_PATH names a ROCm installation with a bin directory.")
+    print()
+    print("[FIX] Install ROCm 10.1 or newer from TheRock's Python packages and set ROCM_PATH")
+    print("      to its root, which 'rocm-sdk path --root' prints. See: https://github.com/ROCm/TheRock")
+    print()
+    print("[NOTE] HIP backend is AMD-specific")
+    sys.exit(1)
+
 def validate_windows_dependencies(sdk_path):
     """Run all Windows-specific dependency checks."""
     if os.name != 'nt':
@@ -323,6 +364,7 @@ def validate_windows_dependencies(sdk_path):
     # check or java launch below, regardless of whether this shell sourced the
     # CUDA installer's PATH changes.
     add_cuda_toolkit_to_path()
+    add_hip_sdk_to_path()
 
     # Validate TORNADOVM_HOME path format
     validate_tornadovm_home_path(sdk_path)
@@ -341,6 +383,9 @@ def validate_windows_dependencies(sdk_path):
                 if 'cuda-backend' in content:
                     validate_cuda_backend(sdk_path)
 
+                if 'hip-backend' in content:
+                    validate_hip_backend(sdk_path)
+
 
         except (OSError, PermissionError, IOError):
             # Silently skip if we can't read the backend file
@@ -353,6 +398,11 @@ def validate_windows_dependencies(sdk_path):
 # ########################################################
 # TornadoVM Runner Tool
 # ########################################################
+def shellPath(path):
+    """ The path as one word of the shell command that starts the JVM. (Windows: only the java command is quoted.) """
+    return path if os.name == 'nt' else shlex.quote(path)
+
+
 class TornadoVMRunnerTool():
 
     def __init__(self):
@@ -414,7 +464,7 @@ class TornadoVMRunnerTool():
                                                   stdout=subprocess.PIPE,
                                                   stderr=subprocess.PIPE)
             else:
-                versionCommand = subprocess.Popen(shlex.split(self.cmd + " -version"), stdout=subprocess.PIPE,
+                versionCommand = subprocess.Popen([self.cmd, "-version"], stdout=subprocess.PIPE,
                                                   stderr=subprocess.PIPE)
             stdout, stderr = versionCommand.communicate()
         except FileNotFoundError:
@@ -959,6 +1009,11 @@ class TornadoVMRunnerTool():
         self.printRelease()
         self.getInstalledBackends(True)
 
+    def usesMiscModules(self, args):
+        """Whether the command runs a test or example module, which are not on the runtime module path."""
+        named = " ".join(value for value in (args.module_application, args.jvm_options) if value)
+        return __MISC_MODULES_PATTERN__.search(named) is not None
+
     def buildTornadoVMOptions(self, args):
         tornadoFlags = ""
         if (args.debug):
@@ -976,6 +1031,9 @@ class TornadoVMRunnerTool():
 
         if (args.printBytecodes):
             tornadoFlags = tornadoFlags + __TORNADOVM_PRINT_BC__
+
+        if (args.printBytecodesStyle != None):
+            tornadoFlags = tornadoFlags + " -Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
 
         if (args.dump_bytecodes_dir != None):
             tornadoFlags = tornadoFlags + __TORNADOVM_DUMP_BYTECODES_DIR__ + args.dump_bytecodes_dir + " "
@@ -995,12 +1053,13 @@ class TornadoVMRunnerTool():
         if (args.dump_profiler != None):
             tornadoFlags = tornadoFlags + __TORNADOVM_DUMP_PROFILER__ + args.dump_profiler + " "
 
-        tornadoFlags = tornadoFlags + "-Djava.library.path=" + self.sdk + "/lib "
         if (self.java_version == 8):
             tornadoFlags = tornadoFlags + " -Djava.ext.dirs=" + self.sdk + "/share/java/tornado "
         else:
             # An AOT cache (--aotCache) accepts no non-empty directory on its paths, so "." is left out.
-            tornadoFlags = tornadoFlags + " --module-path " + ("" if args.aot_cache != None else "." + os.pathsep) + self.sdk + "/share/java/tornado"
+            tornadoFlags = tornadoFlags + " --module-path " + ("" if args.aot_cache != None else "." + os.pathsep) + shellPath(self.sdk + "/share/java/tornado")
+            if self.usesMiscModules(args):
+                tornadoFlags = tornadoFlags + os.pathsep + shellPath(self.sdk + __MISC_DIR__)
             # The caller's --module-path EXTENDS the module path built above, and it may carry
             # further JVM options packed into the same argument (the TornadoVM-Ray-Tracer launcher
             # passes its whole JFLAGS this way), so nothing may be glued onto its tail.
@@ -1015,6 +1074,37 @@ class TornadoVMRunnerTool():
     def printVersion(self):
         self.printRelease()
         self.getInstalledBackends(True)
+
+    def expandArgfileTemplate(self, content):
+        """
+        The template with the path of this SDK. Paths with spaces are quoted, as java @argfile requires.
+        """
+        # On Windows, convert forward slashes to backslashes in the SDK path
+        sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
+        lines = content.split('\n')
+        for i, line in enumerate(lines):
+            if line.startswith('--module-path '):
+                option, path = line.split(' ', 1)
+                if os.name == 'nt':
+                    # The template uses : (Unix) but Windows needs ; (before the path adds its drive letter)
+                    path = path.replace(':', ';')
+                path = path.replace('${TORNADOVM_HOME}', sdk_path)
+                if ' ' in path:
+                    # A backslash escapes the next character inside quotes.
+                    path = '"' + path.replace('\\', '\\\\') + '"'
+                lines[i] = option + ' ' + path
+            else:
+                lines[i] = line.replace('${TORNADOVM_HOME}', sdk_path)
+        return '\n'.join(lines)
+
+    def argfileOfMovedSDK(self, argfile_path):
+        """ True if the argfile names an SDK directory that no longer exists. """
+        with open(argfile_path, 'r') as f:
+            for line in f:
+                if line.startswith('--module-path '):
+                    path = line.split(' ', 1)[1].strip().strip('"').replace('\\\\', '\\')
+                    return not any(os.path.isdir(entry) for entry in path.split(os.pathsep))
+        return False
 
     def ensureArgfileExists(self):
         """
@@ -1033,28 +1123,15 @@ class TornadoVMRunnerTool():
         if not os.path.exists(template_path):
             return
 
-        # If argfile doesn't exist or template is newer, expand it
+        # If argfile doesn't exist, template is newer, or the SDK has been moved, expand it
         if not os.path.exists(argfile_path) or \
-           os.path.getmtime(template_path) > os.path.getmtime(argfile_path):
+           os.path.getmtime(template_path) > os.path.getmtime(argfile_path) or \
+           self.argfileOfMovedSDK(argfile_path):
             try:
                 with open(template_path, 'r') as f:
                     content = f.read()
 
-                # Expand ${TORNADOVM_HOME} to actual path
-                # On Windows, convert forward slashes to backslashes in the SDK path
-                sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
-                expanded = content.replace('${TORNADOVM_HOME}', sdk_path)
-
-                # Fix module path separator for current platform
-                # Template uses : (Unix) but Windows needs ;
-                if os.name == 'nt':
-                    # Only replace : in module-path lines (not in all --add-exports)
-                    lines = expanded.split('\n')
-                    for i, line in enumerate(lines):
-                        if line.startswith('--module-path '):
-                            # Replace : with ; in module paths only
-                            lines[i] = line.replace(':', ';')
-                    expanded = '\n'.join(lines)
+                expanded = self.expandArgfileTemplate(content)
 
                 with open(argfile_path, 'w') as f:
                     f.write(expanded)
@@ -1104,21 +1181,7 @@ class TornadoVMRunnerTool():
             with open(template_file, 'r') as f:
                 content = f.read()
 
-            # Expand ${TORNADOVM_HOME} to actual SDK path
-            # On Windows, ensure backslashes are used
-            sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
-            expanded = content.replace('${TORNADOVM_HOME}', sdk_path)
-
-            # Fix module path separator for current platform
-            # Template uses OS-specific separator, but ensure consistency
-            if os.name == 'nt':
-                # Only replace : with ; in module-path lines (not in all --add-exports)
-                lines = expanded.split('\n')
-                for i, line in enumerate(lines):
-                    if line.startswith('--module-path '):
-                        # Replace : with ; in module paths only
-                        lines[i] = line.replace(':', ';')
-                expanded = '\n'.join(lines)
+            expanded = self.expandArgfileTemplate(content)
 
             header = f"# Generated by 'tornado --generate-argfile'.\n"
 
@@ -1205,12 +1268,13 @@ class TornadoVMRunnerTool():
             javaFlags = javaFlags + __JAVA_PREVIEW_OPTION__
         javaFlags = javaFlags + self.aotCacheFlags(args)
 
-        javaFlags = javaFlags + tornadoFlags + __TORNADOVM_PROVIDERS__ + " "
+        javaFlags = javaFlags + tornadoFlags + " "
 
-        common = self.sdk + __COMMON_EXPORTS__
-        opencl = self.sdk + __OPENCL_EXPORTS__
-        metal = self.sdk + __METAL_EXPORTS__
-        cuda = self.sdk + __CUDA_EXPORTS__
+        common = shellPath(self.sdk + __COMMON_EXPORTS__)
+        opencl = shellPath(self.sdk + __OPENCL_EXPORTS__)
+        metal = shellPath(self.sdk + __METAL_EXPORTS__)
+        cuda = shellPath(self.sdk + __CUDA_EXPORTS__)
+        hip = shellPath(self.sdk + __HIP_EXPORTS__)
 
         javaFlags = javaFlags + " @" + common + " "
         # The backends and the library-task providers reach their native libraries through
@@ -1223,10 +1287,14 @@ class TornadoVMRunnerTool():
             tornadoAddModules = tornadoAddModules + "," + __OPENCL_MODULE__ + "," + __CLBLAST_MODULE__
         if ("metal-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + metal + " "
-            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__
+            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__ + "," + __COREML_MODULE__
         if ("cuda-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + cuda + " "
             tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
+        if ("hip-backend" in self.listOfBackends):
+            javaFlags = javaFlags + "@" + hip + " "
+            hipModules = [__HIP_MODULE__, __CUBLAS_MODULE__, __CUFFT_MODULE__, __CURAND_MODULE__, __CUSPARSE_MODULE__, __NCCL_MODULE__, __CUDNN_MODULE__, __CUTLASS_MODULE__, __CUDF_MODULE__, __CUVS_MODULE__]
+            tornadoAddModules = tornadoAddModules + "," + ",".join(m for m in hipModules if m not in tornadoAddModules.split(","))
 
         javaFlags = javaFlags + tornadoAddModules + " "
 
@@ -1269,7 +1337,7 @@ class TornadoVMRunnerTool():
                 return self.cmd + " " + executionFlags
             return 'chcp 65001 >nul && "' + self.cmd + '" ' + executionFlags
         else:
-            return self.cmd + " " + executionFlags
+            return shellPath(self.cmd) + " " + executionFlags
 
     def findTcIrViz(self):
         """The tcirviz jar: $TCIRVIZ_JAR, the SDK's share/java/tcirviz, or $TCIRVIZ_HOME/build."""
@@ -1330,6 +1398,11 @@ class TornadoVMRunnerTool():
             os.system(command)
             sys.exit(0)
 
+        if (args.listFlags):
+            command = javaFlags + "uk.ac.manchester.tornado.api.options.OptionsDocTool --list" + (" --all" if args.listAllFlags else "")
+            os.system(command)
+            sys.exit(0)
+
         params = ""
         if (args.application_parameters != None):
             params = args.application_parameters
@@ -1358,6 +1431,29 @@ class TornadoVMRunnerTool():
         sys.exit(status)
 
 
+def exportTerminalWidth():
+    """ Bash does not export COLUMNS, so the JVM cannot tell how wide the terminal is: the bytecode
+    table (--printBytecodes) reads it from here. """
+    if "COLUMNS" not in os.environ:
+        try:
+            os.environ["COLUMNS"] = str(os.get_terminal_size(sys.__stdout__.fileno()).columns)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def splitPrintBytecodesStyle(argv):
+    """ --printBytecodes=legacy (or -pbc=legacy) becomes --printBytecodes --printBytecodesStyle legacy.
+    The bare flag takes no value, so that "--printBytecodes MyClass" keeps working. """
+    out = []
+    for arg in argv:
+        name, sep, value = arg.partition("=")
+        if sep and name in ("--printBytecodes", "-pbc"):
+            out += [name, "--printBytecodesStyle", value]
+        else:
+            out.append(arg)
+    return out
+
+
 def parseArguments():
     """ Parse command line arguments """
     parser = argparse.ArgumentParser(
@@ -1371,9 +1467,11 @@ def parseArguments():
     parser.add_argument('--threadInfo', action="store_true", dest="threadInfo", default=False,
                         help="Print thread deploy information per task on the accelerator")
     parser.add_argument('--printKernel', '-pk', action="store_true", dest="printKernel", default=False,
-                        help="Print generated kernel (OpenCL, CUDA or Metal)")
+                        help="Print generated kernel (OpenCL, CUDA, HIP or Metal)")
     parser.add_argument('--printBytecodes', '-pbc', action="store_true", dest="printBytecodes", default=False,
-                        help="Print the generated TornadoVM bytecodes from the Task-Graphs")
+                        help="Print the TornadoVM bytecodes of each execution as a table. --printBytecodes=legacy prints the old bc: lines")
+    parser.add_argument('--printBytecodesStyle', action="store", dest="printBytecodesStyle", default=None, choices=["pretty", "legacy"],
+                        help=argparse.SUPPRESS)
     parser.add_argument('--enableProfiler', action="store", dest="enable_profiler", default=None,
                         help="Enable the profiler {silent|console}")
     parser.add_argument('--dumpProfiler', action="store", dest="dump_profiler", default=None,
@@ -1386,6 +1484,10 @@ def parseArguments():
                         help="Start the TC IR visualiser in the browser: Java, bytecode, every TC stage and pass, and the generated CUDA/OpenCL code, linked line by line (optional: a .java file)")
     parser.add_argument('--devices', action="store_true", dest="showDevices", default=False,
                         help="Print information about the  accelerators available")
+    parser.add_argument('--list-flags', action="store_true", dest="listFlags", default=False,
+                        help="List the TornadoVM JVM flags (-Dtornado.*) with their type, default and current value")
+    parser.add_argument('--all', action="store_true", dest="listAllFlags", default=False,
+                        help="With --list-flags, also list internal and experimental flags")
     parser.add_argument('--enableConcurrentDevices', action="store_true", dest="enableConcurrentDevices", default=False,
                         help="Enable concurrent execution on multiple devices by multiple threads")
     parser.add_argument('--ea', '-ea', action="store_true", dest="enableAssertions", default=False,
@@ -1427,7 +1529,8 @@ def parseArguments():
         parser.print_help()
         sys.exit(0)
 
-    args = parser.parse_args()
+    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    exportTerminalWidth()
     return args
 
 

@@ -34,8 +34,9 @@ import uk.ac.manchester.tornado.tc.ir.Value;
  * double rounding is innocuous (float has 24 bits, at least 2 * 11 + 2: Figueroa, "When is double
  * rounding innocuous?", 1995), so a correctly rounded half operation gives the same bits. This pass
  * rewrites {@code ftrunc.f16(fop(fext a, fext b))} into {@code fop a, b : f16}, for targets with half
- * arithmetic. The emitters must not let the device compiler contract the result into an fma (CUDA:
- * the {@code _rn} intrinsics; OpenCL: FP_CONTRACT OFF). Division keeps the float path: native half
+ * arithmetic. In a strict-floating-point plan the emitters must not let the device compiler contract
+ * the result into an fma (CUDA: the {@code _rn} intrinsics; OpenCL: FP_CONTRACT OFF); otherwise CUDA
+ * lets it, as it does for float. Division keeps the float path: native half
  * division is not documented as correctly rounded on every target.
  */
 public final class NativeHalfArithmetic implements Pass {

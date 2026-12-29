@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.unittests.cublas;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Random;
 
@@ -46,7 +47,9 @@ import uk.ac.manchester.tornado.cublas.CuBlasOptions;
 import uk.ac.manchester.tornado.cublas.enums.CuBlasOperation;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 import uk.ac.manchester.tornado.cublas.provider.CuBlasLibraryProvider;
+import uk.ac.manchester.tornado.cublas.provider.HipBlasLibraryProvider;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
+import uk.ac.manchester.tornado.unittests.common.TornadoVMHIPNotSupported;
 
 /**
  * Unit tests for cuBLAS library tasks (hybrid API). Skipped (JUnit assumption)
@@ -66,7 +69,7 @@ public class TestCuBlas extends TornadoTestBase {
     private static final Random random = new Random(42);
 
     /**
-     * cuBLAS library tasks require the CUDA backend and libtornado-cublas.
+     * cuBLAS library tasks require the CUDA backend and cuBLAS, or the HIP backend and hipBLAS.
      * Following the test-infra convention, unavailable configurations throw the
      * typed *NotSupported exceptions that the TornadoTestRunner counts as
      * [UNSUPPORTED] (a JUnit Assume would be silently reported as PASS).
@@ -74,8 +77,14 @@ public class TestCuBlas extends TornadoTestBase {
     @BeforeEach
     public void cuBlasMustBeAvailable() {
         TornadoVMBackendType backendType = getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
+        if (backendType == TornadoVMBackendType.HIP) {
+            if (!HipBlasLibraryProvider.isAvailable()) {
+                throw new TornadoVMHIPNotSupported("hipBLAS is not available on this host");
+            }
+            return;
+        }
         if (backendType != TornadoVMBackendType.CUDA) {
-            String message = "cuBLAS library tasks require the CUDA backend (default device is " + backendType + ")";
+            String message = "cuBLAS library tasks require the CUDA or HIP backend (default device is " + backendType + ")";
             switch (backendType) {
                 case OPENCL, METAL -> assertNotBackend(backendType, message);
                 default -> throw new TornadoVMCUDANotSupported(message);
@@ -346,6 +355,110 @@ public class TestCuBlas extends TornadoTestBase {
                 assertEquals(sum, matrixC.get(i * SIZE + j), 1e-3f * Math.max(1.0f, Math.abs(sum)));
             }
         }
+    }
+
+    private static HalfFloatArray randomHalfArray(int size) {
+        HalfFloatArray array = new HalfFloatArray(size);
+        for (int i = 0; i < size; i++) {
+            array.set(i, new HalfFloat(random.nextFloat() - 0.5f));
+        }
+        return array;
+    }
+
+    /** Checks row-major {@code c[r][offset + j] = x[r] . w[j]} for {@code j < n}. */
+    private static void assertBlock(HalfFloatArray x, HalfFloatArray w, FloatArray c, int m, int n, int k, int ldc, int offset) {
+        for (int r = 0; r < m; r++) {
+            for (int j = 0; j < n; j++) {
+                float expected = 0.0f;
+                for (int p = 0; p < k; p++) {
+                    expected += x.get(r * k + p).getFloat32() * w.get(j * k + p).getFloat32();
+                }
+                assertEquals(expected, c.get(r * ldc + offset + j), 1e-3f * Math.max(1.0f, Math.abs(expected)));
+            }
+        }
+    }
+
+    /**
+     * Two GEMMs fill side-by-side column blocks of one output: {@code C [m][n0 + n1] = X . [W0 | W1]^T}.
+     */
+    @Test
+    public void testGemmExFP16FP32At() throws TornadoExecutionPlanException {
+        final int m = SIZE;
+        final int k = SIZE;
+        final int n0 = 192;
+        final int n1 = 64;
+        final int ldc = n0 + n1;
+        HalfFloatArray x = randomHalfArray(m * k);
+        HalfFloatArray w0 = randomHalfArray(n0 * k);
+        HalfFloatArray w1 = randomHalfArray(n1 * k);
+        FloatArray c = new FloatArray(m * ldc);
+
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+        TaskGraph taskGraph = new TaskGraph("g") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, w0, w1) //
+                .libraryTask("block0", CuBlas::cublasGemmExFP16FP32At, opT, opN, n0, m, k, 1.0f, w0, k, x, k, 0.0f, c, ldc, 0) //
+                .libraryTask("block1", CuBlas::cublasGemmExFP16FP32At, opT, opN, n1, m, k, 1.0f, w1, k, x, k, 0.0f, c, ldc, n0) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.execute();
+        }
+
+        assertBlock(x, w0, c, m, n0, k, ldc, 0);
+        assertBlock(x, w1, c, m, n1, k, ldc, n0);
+    }
+
+    /**
+     * A single block GEMM with {@code beta == 0} must leave the rest of {@code C} as the host set it.
+     */
+    @Test
+    public void testGemmExFP16FP32AtKeepsOtherColumns() throws TornadoExecutionPlanException {
+        final int m = SIZE;
+        final int k = SIZE;
+        final int n0 = 64;
+        final int n1 = 64;
+        final int ldc = n0 + n1;
+        final float sentinel = 42.0f;
+        HalfFloatArray x = randomHalfArray(m * k);
+        HalfFloatArray w1 = randomHalfArray(n1 * k);
+        FloatArray c = new FloatArray(m * ldc);
+        c.init(sentinel);
+
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+        TaskGraph taskGraph = new TaskGraph("g") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, x, w1, c) //
+                .libraryTask("block1", CuBlas::cublasGemmExFP16FP32At, opT, opN, n1, m, k, 1.0f, w1, k, x, k, 0.0f, c, ldc, n0) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.execute();
+        }
+
+        for (int r = 0; r < m; r++) {
+            for (int j = 0; j < n0; j++) {
+                assertEquals(sentinel, c.get(r * ldc + j), 0.0f);
+            }
+        }
+        assertBlock(x, w1, c, m, n1, k, ldc, n0);
+    }
+
+    @Test
+    public void testGemmExFP16FP32AtRejectsBadOffset() {
+        final int m = 16;
+        final int k = 16;
+        final int n = 16;
+        final int ldc = 2 * n;
+        HalfFloatArray x = new HalfFloatArray(m * k);
+        HalfFloatArray w = new HalfFloatArray(n * k);
+        FloatArray c = new FloatArray(m * ldc);
+        int opT = CuBlasOperation.CUBLAS_OP_T.operation();
+        int opN = CuBlasOperation.CUBLAS_OP_N.operation();
+
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, ldc, -1));
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, ldc, n + 1));
+        assertThrows(IllegalArgumentException.class, () -> CuBlas.cublasGemmExFP16FP32At(opT, opN, n, m, k, 1.0f, w, k, x, k, 0.0f, c, n - 1, 0));
     }
 
     /** A float rounded to bfloat16 (nearest even), as its raw 16 bits. */
@@ -1028,6 +1141,152 @@ public class TestCuBlas extends TornadoTestBase {
             for (int i = 0; i < n * n; i++) {
                 assertEquals(2.0f, c.get(i), 1e-3f, "element " + i);
             }
+        }
+    }
+
+    /** One plan of {@link #testTwoThreadsRunLibraryPlansAtOnce}: a slow kernel fills {@code a}, then a GEMM copies it to {@code c}. */
+    private record PooledPlan(TornadoExecutionPlan plan, FloatArray value, FloatArray c) {
+    }
+
+    private static PooledPlan pooledPlan(String name, boolean tf32, boolean cudaGraph) {
+        final int n = 256;
+        FloatArray a = new FloatArray(n * n);
+        FloatArray identity = new FloatArray(n * n);
+        FloatArray c = new FloatArray(n * n);
+        for (int i = 0; i < n; i++) {
+            identity.set(i * n + i, 1.0f);
+        }
+        FloatArray value = new FloatArray(1);
+        TaskGraph taskGraph = new TaskGraph(name) //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, identity) //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, value) //
+                .task("fill", TestCuBlas::slowFill, new KernelContext(), a, value, 20000);
+        if (tf32) {
+            taskGraph.libraryTask("sgemm", CuBlas::cublasSgemmTF32, CuBlasOperation.CUBLAS_OP_N.operation(), CuBlasOperation.CUBLAS_OP_N.operation(), //
+                    n, n, n, 1.0f, identity, n, a, n, 0.0f, c, n);
+        } else {
+            taskGraph.libraryTask("sgemm", CuBlas::cublasSgemm, CuBlasOperation.CUBLAS_OP_N.operation(), CuBlasOperation.CUBLAS_OP_N.operation(), //
+                    n, n, n, 1.0f, identity, n, a, n, 0.0f, c, n);
+        }
+        taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        WorkerGrid worker = new WorkerGrid1D(n * n);
+        worker.setLocalWork(256, 1, 1);
+        TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot());
+        plan.withGridScheduler(new GridScheduler(name + ".fill", worker));
+        if (cudaGraph) {
+            plan.withCUDAGraph();
+        }
+        return new PooledPlan(plan, value, c);
+    }
+
+    /** The values the plans are filled with: low mantissa bits that TF32 drops, so a GEMM run in the other plan's math mode gives other bits. */
+    private static float pooledValue(int iteration) {
+        return (1.0f + 0x1.0p-20f) * (1 + iteration % 4);
+    }
+
+    /**
+     * Two threads run plans with cuBLAS calls at once, one in FP32 and one in TF32 math mode, each
+     * after a slow kernel on its own stream. The plans borrow cuBLAS handles from one pool (unless
+     * {@code -Dtornado.lib.context.pool=false}): each result must still be bit for bit what the plan
+     * gives when it runs alone, as with a handle per plan. A call issued on the other plan's stream
+     * reads its input before the kernel has written it, and a call that runs in the other plan's
+     * math mode gives other low bits. Eager; replayed as CUDA graphs captured on one thread (both
+     * graphs point at one handle: their runs take turns); and replayed as CUDA graphs captured by
+     * the threads that run them (one handle each: they run at once).
+     */
+    @Test
+    public void testTwoThreadsRunLibraryPlansAtOnce() throws Exception {
+        if (getTornadoRuntime().getDefaultDevice().getTornadoVMBackend() == TornadoVMBackendType.HIP) {
+            throw new TornadoVMHIPNotSupported("TF32 math mode and pooled handles are CUDA only");
+        }
+        // {cudaGraph, captured by the worker threads}
+        for (boolean[] mode : new boolean[][] { { false, false }, { true, false }, { true, true } }) {
+            final boolean cudaGraph = mode[0];
+            final boolean onWorkers = mode[1];
+            final String label = "cudaGraph=" + cudaGraph + (cudaGraph ? ", captured " + (onWorkers ? "by each worker" : "on one thread") : "");
+            final int before = cublasHandles();
+            PooledPlan[] plans = { pooledPlan("pooledFp32" + cudaGraph + onWorkers, false, cudaGraph), pooledPlan("pooledTf32" + cudaGraph + onWorkers, true, cudaGraph) };
+            try {
+                // each plan alone, one value after the other: here, or on its worker thread, one worker after the other
+                float[][][] alone = new float[2][4][];
+                java.util.concurrent.Semaphore[] turn = { new java.util.concurrent.Semaphore(onWorkers ? 1 : 0), new java.util.concurrent.Semaphore(0) };
+                if (!onWorkers) {
+                    for (int p = 0; p < 2; p++) {
+                        runAlone(plans[p], alone[p]);
+                    }
+                }
+                final int iterations = 60;
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+                String[] failures = new String[2];
+                Thread[] threads = new Thread[2];
+                for (int p = 0; p < 2; p++) {
+                    final int index = p;
+                    threads[p] = new Thread(() -> {
+                        try {
+                            if (onWorkers) {
+                                turn[index].acquire();
+                                try {
+                                    runAlone(plans[index], alone[index]);
+                                } finally {
+                                    if (index == 0) {
+                                        turn[1].release();
+                                    }
+                                }
+                            }
+                            start.await();
+                            for (int it = 0; it < iterations && failures[index] == null; it++) {
+                                plans[index].value().set(0, pooledValue(it));
+                                plans[index].plan().execute();
+                                float[] got = plans[index].c().toHeapArray();
+                                if (!java.util.Arrays.equals(alone[index][it % 4], got)) {
+                                    int mismatches = 0;
+                                    for (int i = 0; i < got.length; i++) {
+                                        mismatches += Float.floatToRawIntBits(got[i]) == Float.floatToRawIntBits(alone[index][it % 4][i]) ? 0 : 1;
+                                    }
+                                    failures[index] = (index == 0 ? "FP32" : "TF32") + " plan, iteration " + it + ": " + mismatches + " elements differ from the plan run alone";
+                                }
+                            }
+                        } catch (Throwable t) {
+                            failures[index] = t.toString();
+                            start.reset();
+                        }
+                    });
+                    threads[p].start();
+                }
+                for (Thread thread : threads) {
+                    thread.join();
+                }
+                for (int v = 0; v < 4; v++) {
+                    assertEquals(false, java.util.Arrays.equals(alone[0][v], alone[1][v]), "TF32 and FP32 must give other bits, or the test cannot see a leaked math mode");
+                }
+                java.util.Map<String, Integer> pools = uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes();
+                System.out.println("testTwoThreadsRunLibraryPlansAtOnce " + label + ": context pools " + pools);
+                assertEquals(null, failures[0], label);
+                assertEquals(null, failures[1], label);
+                int cublas = cublasHandles();
+                if (Boolean.parseBoolean(System.getProperty("tornado.lib.context.pool", "true"))) {
+                    // pooled handles of plans other tests left open may serve these plans too
+                    int most = before + (cudaGraph && !onWorkers ? 1 : 2);
+                    assertEquals(true, cublas >= (onWorkers ? 2 : 1) && cublas <= most, label + ": one handle per capturing thread or call in flight, " + cublas + " (" + before + " before)");
+                }
+            } finally {
+                for (PooledPlan plan : plans) {
+                    plan.plan().close();
+                }
+            }
+        }
+    }
+
+    private static int cublasHandles() {
+        return uk.ac.manchester.tornado.runtime.library.LibraryRegistry.contextPoolSizes().entrySet().stream().filter(e -> e.getKey().startsWith(CuBlas.LIBRARY_NAME + "@"))
+                .mapToInt(java.util.Map.Entry::getValue).sum();
+    }
+
+    private static void runAlone(PooledPlan plan, float[][] results) throws TornadoExecutionPlanException {
+        for (int v = 0; v < results.length; v++) {
+            plan.value().set(0, pooledValue(v));
+            plan.plan().execute();
+            results[v] = plan.c().toHeapArray();
         }
     }
 }

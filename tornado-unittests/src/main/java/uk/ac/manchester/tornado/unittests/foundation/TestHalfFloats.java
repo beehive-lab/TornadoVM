@@ -131,6 +131,25 @@ public class TestHalfFloats extends TornadoTestBase {
         }
     }
 
+    /** Four accumulators per thread in a private HalfFloat[]: c[i, j] = sum over k of a[i, k] * b[k, j]. */
+    public static void privateHalfFloatArray(HalfFloatArray a, HalfFloatArray b, HalfFloatArray c) {
+        for (@Parallel int i = 0; i < c.getSize() / 4; i++) {
+            HalfFloat[] acc = new HalfFloat[4];
+            for (int j = 0; j < 4; j++) {
+                acc[j] = new HalfFloat(0.0f);
+            }
+            for (int k = 0; k < 8; k++) {
+                HalfFloat x = a.get(i * 8 + k);
+                for (int j = 0; j < 4; j++) {
+                    acc[j] = HalfFloat.add(acc[j], HalfFloat.mult(x, b.get(k * 4 + j)));
+                }
+            }
+            for (int j = 0; j < 4; j++) {
+                c.set(i * 4 + j, acc[j]);
+            }
+        }
+    }
+
     private static void fillRandomDataFp16(HalfFloatArray array, float min, float max, Random random) {
         float range = max - min;
         for (int i = 0; i < array.getSize(); i++) {
@@ -255,6 +274,32 @@ public class TestHalfFloats extends TornadoTestBase {
             assertEquals(outputSeq.get(i), output.get(i), 0.1f);
         }
 
+    }
+
+    @Test
+    public void testPrivateHalfFloatArray() throws TornadoExecutionPlanException {
+        Random random = new Random(7);
+        int rows = 4096;
+        HalfFloatArray a = new HalfFloatArray(rows * 8);
+        HalfFloatArray b = new HalfFloatArray(8 * 4);
+        HalfFloatArray c = new HalfFloatArray(rows * 4);
+        HalfFloatArray seq = new HalfFloatArray(rows * 4);
+        fillRandomDataFp16(a, -1.0f, 1.0f, random);
+        fillRandomDataFp16(b, -1.0f, 1.0f, random);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestHalfFloats::privateHalfFloatArray, a, b, c) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+
+        privateHalfFloatArray(a, b, seq);
+        for (int i = 0; i < c.getSize(); i++) {
+            assertEquals(seq.get(i).getFloat32(), c.get(i).getFloat32(), 0.01f);
+        }
     }
 
 }

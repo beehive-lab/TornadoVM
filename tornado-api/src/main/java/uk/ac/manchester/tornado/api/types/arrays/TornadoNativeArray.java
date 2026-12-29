@@ -18,8 +18,10 @@
 package uk.ac.manchester.tornado.api.types.arrays;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
-import java.util.List;
+import java.util.Objects;
+
+import uk.ac.manchester.tornado.api.memory.CUDADeviceViewBinding;
+import uk.ac.manchester.tornado.api.memory.DeviceViewBinding;
 
 import static java.lang.String.format;
 
@@ -28,11 +30,7 @@ import static java.lang.String.format;
  *
  * <p>
  * The class provides methods for retrieving the number of elements stored in the native arrays, for obtaining the underlying memory segment, for clearing the data, for calculating the total number of
- * bytes occupied by the memory segment, and for getting the number of bytes, excluding the array header size.
- * </p>
- *
- * <p>
- * The constant {@link ARRAY_HEADER} represents the size of the header in bytes.
+ * bytes occupied by the memory segment. The segment holds the elements and nothing else: element 0 is at byte 0.
  * </p>
  */
 public abstract sealed class TornadoNativeArray //
@@ -41,16 +39,19 @@ public abstract sealed class TornadoNativeArray //
         LongArray, ShortArray, Int8Array, FP8Array, BFloat16Array {
 
     /**
-     * The size of the header in bytes. It sets the default value either to 16 or 24, depending on whether the uncompressed flags are passed by the user. It can also be configurable through the
-     * "tornado.panama.objectHeader" system property.
+     * Checks that {@code segment} can back an array of {@code elementSize}-byte elements in place
+     * (native, element-aligned, whole elements); returns it unchanged.
      */
-    public static final long ARRAY_HEADER = Long.parseLong(System.getProperty("tornado.panama.objectHeader", getDefaultHeaderSize()));
-
-    private static String getDefaultHeaderSize() {
-        List<String> jvmArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-        boolean isUncompressed = jvmArgs.contains("-XX:-UseCompressedOops") || jvmArgs.contains("-XX:-UseCompressedClassPointers");
-
-        return isUncompressed ? "24" : "16";
+    static MemorySegment checkWrappable(MemorySegment segment, int elementSize) {
+        Objects.requireNonNull(segment, "segment");
+        if (!segment.isNative()) {
+            throw new IllegalArgumentException("Only a native segment can be wrapped: a heap segment has no address a device transfer can use");
+        }
+        if (segment.address() % elementSize != 0) {
+            throw new IllegalArgumentException(format("The segment address (0x%x) is not aligned to the element size (%d)", segment.address(), elementSize));
+        }
+        ensureMultipleOfElementSize(segment.byteSize(), elementSize);
+        return segment;
     }
 
     /**
@@ -112,28 +113,14 @@ public abstract sealed class TornadoNativeArray //
     public abstract long getSizeLong();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, without the Tornado Array header.
+     * Returns the underlying {@link MemorySegment} of the native array: its elements, element 0 at byte 0.
      *
      * @return The {@link MemorySegment} associated with the native array instance.
      */
     public abstract MemorySegment getSegment();
 
     /**
-     * Returns the underlying {@link MemorySegment} of the native array, including the header.
-     *
-     * @return The {@link MemorySegment} associated with the native array instance.
-     */
-    public abstract MemorySegment getSegmentWithHeader();
-
-    /**
-     * Returns the total number of bytes that the {@link MemorySegment} occupies, including the header bytes.
-     *
-     * @return The total number of bytes of the {@link MemorySegment}.
-     */
-    public abstract long getNumBytesOfSegmentWithHeader();
-
-    /**
-     * Returns the number of bytes of the {@link MemorySegment}, excluding the header bytes.
+     * Returns the number of bytes of the {@link MemorySegment}.
      *
      * @return The number of bytes of the raw data in the {@link MemorySegment}.
      */
@@ -148,4 +135,77 @@ public abstract sealed class TornadoNativeArray //
 
     public abstract int getElementSize();
 
+    /**
+     * The device-only state of this array when it was created by a {@code deviceView} factory, and
+     * {@code null} for an ordinary array. Set once, by the factory.
+     */
+    private DeviceViewBinding deviceView;
+
+    /**
+     * Marks this instance as a device view. Called by the {@code deviceView} factories only; an
+     * array that already allocated host storage must never become one.
+     */
+    protected final void markAsDeviceView(DeviceViewBinding binding) {
+        if (this.deviceView != null) {
+            throw new IllegalStateException("This array is already a device view");
+        }
+        this.deviceView = binding;
+    }
+
+    /**
+     * Whether this array is a device view: it has no host {@link MemorySegment}, its storage is a
+     * device allocation somebody else owns. The
+     * default for every array built with a constructor or a {@code fromX} factory is {@code false},
+     * and nothing about those arrays changes.
+     */
+    public final boolean isDeviceView() {
+        return deviceView != null;
+    }
+
+    /**
+     * The binding of this device view, for code that reads or changes the device buffer and the
+     * logical length.
+     *
+     * @throws IllegalStateException
+     *         if this array is not a device view.
+     */
+    public final DeviceViewBinding deviceViewBinding() {
+        if (deviceView == null) {
+            throw new IllegalStateException("This array is not a device view: it was allocated on the host");
+        }
+        return deviceView;
+    }
+
+    /**
+     * Whether this array is a device view created by a {@code cudaDeviceView} factory, the
+     * compatibility form of {@link #isDeviceView()} for code written against the CUDA-only API.
+     */
+    public final boolean isCUDADeviceView() {
+        return deviceView instanceof CUDADeviceViewBinding;
+    }
+
+    /**
+     * The binding of a view created by a {@code cudaDeviceView} factory, the compatibility form of
+     * {@link #deviceViewBinding()} for code written against the CUDA-only API.
+     *
+     * @throws IllegalStateException
+     *         if this array is not a device view, or if a {@code deviceView} factory created it.
+     */
+    public final CUDADeviceViewBinding cudaDeviceViewBinding() {
+        if (deviceView instanceof CUDADeviceViewBinding binding) {
+            return binding;
+        }
+        if (deviceView != null) {
+            throw new IllegalStateException("This device view was created by a deviceView factory: use deviceViewBinding()");
+        }
+        throw new IllegalStateException("This array is not a device view: it was allocated on the host");
+    }
+
+    /** Fails when an operation that needs host storage is attempted on a device view. */
+    protected final void checkNotDeviceView(String operation) {
+        if (deviceView != null) {
+            throw new UnsupportedOperationException(operation + " is not available on a device view: the data lives in memory that TornadoVM does not own and cannot read from the host. "
+                    + "Copy it out with the owning library instead. View: " + deviceView);
+        }
+    }
 }

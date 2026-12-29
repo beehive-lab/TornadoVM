@@ -42,8 +42,9 @@ public final class S {
 
     /**
      * One structured kernel or device function. {@code elementTypes} gives, for pointer variables that
-     * are only used to access elements of one type (array data pointers), that element type, so
-     * emitters can declare them typed and print {@code a_data[i]}.
+     * are only used to access elements of one type (array parameters of a kernel, and array
+     * references decoded from fields), that element type, so emitters can declare them typed and
+     * print {@code a_data[i]}.
      */
     public record Kernel(Function source, List<Var> params, List<Var> locals, List<Alloca> allocas, List<Stmt> body, java.util.Map<Var, Type> elementTypes) {
     }
@@ -126,8 +127,15 @@ public final class S {
     public record If(Expr condition, List<Stmt> thenBody, List<Stmt> elseBody) implements Stmt {
     }
 
-    /** An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. */
-    public record Loop(String label, List<Stmt> body) implements Stmt {
+    /**
+     * An infinite loop; leave it with {@link Break} to an enclosing {@link Labelled} block. {@code unroll}:
+     * the loop has a constant trip count and the target compiler should unroll it fully.
+     */
+    public record Loop(String label, List<Stmt> body, boolean unroll) implements Stmt {
+
+        public Loop(String label, List<Stmt> body) {
+            this(label, body, false);
+        }
     }
 
     /** A block whose end is the target of {@link Break}s with its label. */

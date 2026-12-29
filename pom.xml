@@ -58,10 +58,13 @@
              the active jdkNN profile (that regression is what broke the 6.0.0 to 6.0.1-dev bump:
              the SDK's tornado-api jar lost its -jdkNN suffix and a jdk21 preview-enabled jar
              leaked into jdk22plus consumer builds). -->
-        <revision>8.0.1-jdk21-dev</revision>
+        <revision>8.3.2-jdk21-dev</revision>
         <tornado.version>${project.version}</tornado.version>
         <tornado.backend>opencl</tornado.backend>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- The time stamp of every entry in the jars, so that the same commit always gives the same jars.
+             scripts/set-maven-version.py updates it. -->
+        <project.build.outputTimestamp>2026-12-23T00:00:00Z</project.build.outputTimestamp>
         <classifier>${platform}</classifier>
         <cmake.download>false</cmake.download>
         <checkstyle.config.location>tornado-assembly/src/etc/checkstyle.xml</checkstyle.config.location>
@@ -133,6 +136,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/opencl-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>
@@ -354,7 +358,7 @@
                 <activeByDefault>false</activeByDefault>
             </activation>
             <properties>
-                <revision>8.0.1-jdk21-dev</revision>
+                <revision>8.3.2-jdk21-dev</revision>
                 <!-- Runtime module access for pure-JVM unit tests (mirrors this profile's compilerArgs). -->
                 <tornado.test.argLine>--enable-preview --add-modules=jdk.incubator.vector</tornado.test.argLine>
             </properties>
@@ -402,6 +406,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/opencl-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>
@@ -437,7 +442,7 @@
                 <activeByDefault>false</activeByDefault>
             </activation>
             <properties>
-                <revision>8.0.1-jdk22plus-dev</revision>
+                <revision>8.3.2-jdk22plus-dev</revision>
                 <!-- Runtime module access for the opt-in pure-JVM unit tests. -->
                 <tornado.test.argLine>--add-modules=jdk.incubator.vector</tornado.test.argLine>
             </properties>
@@ -470,6 +475,7 @@
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/opencl-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/metal-exports</arg>
                                 <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/cuda-exports</arg>
+                                <arg>@${user.dir}/tornado-assembly/src/etc/exportLists/hip-exports</arg>
                             </compilerArgs>
                         </configuration>
                     </plugin>
@@ -480,6 +486,19 @@
 
     </profiles>
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>NOTICE</include>
+                </includes>
+            </resource>
+        </resources>
         <finalName>${project.artifactId}-${project.version}-${buildNumber}</finalName>
         <plugins>
             <!-- CI-friendly versions: <revision> in <properties> above (default jdk21, overridden per
@@ -494,6 +513,12 @@
                 <artifactId>flatten-maven-plugin</artifactId>
                 <version>1.6.0</version>
                 <configuration>
+                    <!-- Without this, install/deploy publishes the ORIGINAL pom.xml for the
+                         pom-packaged aggregators, placeholder and all: flatten writes a correct
+                         .flattened-pom.xml for them, and nothing picks it up. A consumer outside
+                         this reactor then fails on `tornado:pom:${revision} (absent)`, because
+                         ${revision} is only defined for builds of this project itself. -->
+                    <updatePomFile>true</updatePomFile>
                     <flattenMode>resolveCiFriendliesOnly</flattenMode>
                 </configuration>
                 <executions>
@@ -523,7 +548,7 @@
             </plugin>
             <plugin>
                 <artifactId>maven-assembly-plugin</artifactId>
-                <version>3.1.1</version>
+                <version>3.7.1</version>
                 <configuration>
                     <descriptors>
                         <descriptor>assembly.xml</descriptor>
@@ -533,7 +558,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
-                <version>3.1.2</version>
+                <version>3.4.2</version>
                 <configuration>
                     <archive>
                         <manifest>
@@ -583,6 +608,7 @@
         </dependencies>
     </dependencyManagement>
     <modules>
+        <module>tornado-bom</module>
         <module>tornado-compiler</module>
         <module>tornado-runtime</module>
         <module>tornado-matrices</module>
@@ -592,16 +618,6 @@
         <module>tornado-unittests</module>
         <module>tornado-assembly</module>
         <module>tornado-api</module>
-        <module>tornado-cublas</module>
-        <module>tornado-clblast</module>
-        <module>tornado-curand</module>
-        <module>tornado-cufft</module>
-        <module>tornado-cudnn</module>
-        <module>tornado-cusparse</module>
-        <module>tornado-cudf</module>
-        <module>tornado-cutlass</module>
-        <module>tornado-cuvs</module>
-        <module>tornado-mlx</module>
-        <module>tornado-nccl</module>
+        <module>tornado-native-libs</module>
     </modules>
 </project>

@@ -17,6 +17,8 @@
  */
 package uk.ac.manchester.tornado.tc.codegen;
 
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +36,16 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps.Dialect;
  * OpenCL runtime binds them with. Spellings follow the OpenCL C specification.
  */
 final class OpenClDialect implements CDialect {
+
+    @Override
+    public boolean unrollPrivateStoreLoops() {
+        return true;
+    }
+
+    @Override
+    public boolean alignsEveryLocalArray() {
+        return false;
+    }
 
     @Override
     public Dialect id() {
@@ -94,6 +106,12 @@ final class OpenClDialect implements CDialect {
         return space == AddressSpace.SHARED ? "__local " : "";
     }
 
+    /** OpenCL C allows __constant variables in the outermost scope of a kernel, where TC declares them. */
+    @Override
+    public Optional<String> tableQualifier() {
+        return Optional.of("__constant ");
+    }
+
     @Override
     public String pointee(AddressSpace space, String element) {
         return switch (space) {
@@ -107,6 +125,9 @@ final class OpenClDialect implements CDialect {
     @Override
     public Optional<String> typeName(Type type, Set<Feature> features) {
         return switch (type) {
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_A) -> Optional.of("tc_frag_a");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_B) -> Optional.of("tc_frag_b");
+            case Type.ObjectType o when o.equals(ApiTypes.MATRIX_FRAGMENT_ACC) -> Optional.of("tc_frag_acc");
             case Type.FloatType f when f.kind() == Type.FloatType.Kind.F16 -> {
                 features.add(Feature.HALF);
                 yield Optional.of("half");
@@ -126,6 +147,26 @@ final class OpenClDialect implements CDialect {
     @Override
     public String vector(String typeName, List<String> lanes) {
         return "(" + typeName + ") (" + String.join(", ", lanes) + ")";
+    }
+
+    /**
+     * TornadoVM builds OpenCL with {@code -cl-fast-relaxed-math} unless the plan is strict, and that lets the
+     * compiler fold {@code x != x} and {@code isnan(x)} to false (NVIDIA's does). NaN tests are therefore
+     * spelled on the bits, which no flag can change, so they hold whatever the build options.
+     */
+    @Override
+    public boolean fastMath() {
+        return true;
+    }
+
+    @Override
+    public String isNaN(String value, Type type) {
+        if (type.equals(Type.F64)) {
+            return "((as_ulong(" + value + ") & 0x7fffffffffffffffUL) > 0x7ff0000000000000UL)";
+        }
+        // A half NaN widens to a float NaN.
+        var f = type.equals(Type.F32) ? value : "(float) (" + value + ")";
+        return "((as_uint(" + f + ") & 0x7fffffffu) > 0x7f800000u)";
     }
 
     @Override

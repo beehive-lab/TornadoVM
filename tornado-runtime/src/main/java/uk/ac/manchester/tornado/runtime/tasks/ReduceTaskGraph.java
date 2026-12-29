@@ -22,6 +22,7 @@
  */
 package uk.ac.manchester.tornado.runtime.tasks;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,13 +31,13 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
-
 
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
-import uk.ac.manchester.tornado.api.KernelContext;
-import uk.ac.manchester.tornado.api.tile.TileContext;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.TornadoExecutionResult;
@@ -56,7 +57,6 @@ import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceCodeAnalysis;
 import uk.ac.manchester.tornado.runtime.analyzer.MetaReduceTasks;
 import uk.ac.manchester.tornado.runtime.analyzer.ReduceCodeAnalysis.REDUCE_OPERATION;
 import uk.ac.manchester.tornado.runtime.analyzer.TaskUtils;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils;
 import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.BackendSelectionContainer;
 
@@ -69,8 +69,8 @@ class ReduceTaskGraph {
     private static final int DEFAULT_GPU_WORK_GROUP = 256;
     // The device a task runs on when nothing names one (tornado.backend / tornado.device): the
     // generated reduction tasks must follow the same default as the tasks they finish.
-    private static final int DEFAULT_BACKEND_INDEX = TornadoOptions.DEFAULT_BACKEND_INDEX;
-    private static final int DEFAULT_DEVICE_INDEX = TornadoOptions.DEFAULT_DEVICE_INDEX;
+    private static final int DEFAULT_BACKEND_INDEX = RuntimeFlags.BACKEND_INDEX.get();
+    private static final int DEFAULT_DEVICE_INDEX = RuntimeFlags.DEVICE_INDEX.get();
     private static AtomicInteger counterName = new AtomicInteger(0);
     private static AtomicInteger counterSeqName = new AtomicInteger(0);
     private final List<StreamingObject> inputModeObjects;
@@ -82,7 +82,7 @@ class ReduceTaskGraph {
     private List<Object> streamInObjects;
     private Map<Object, Object> originalReduceVariables;
     private Map<Object, Object> hostHybridVariables;
-    private List<Thread> threadSequentialExecution;
+    private List<SequentialExecutionThread> threadSequentialExecution;
     private List<HybridThreadMeta> hybridThreadMetas;
     private Map<Object, Object> neutralElementsNew = new HashMap<>();
     private Map<Object, Object> neutralElementsOriginal = new HashMap<>();
@@ -165,13 +165,13 @@ class ReduceTaskGraph {
 
     private BackendSelectionContainer changeDriverAndDeviceIfNeeded(String taskScheduleName, String graphName, String taskName) {
         String idTaskGraph = graphName + "." + taskName;
-        boolean isDeviceDefined = MetaDataUtils.getProperty(idTaskGraph + ".device") != null;
+        Optional<String> device = TaskFlags.DEVICE.lookup(idTaskGraph);
 
-        if (isDeviceDefined) {
-            BackendSelectionContainer info = MetaDataUtils.resolveDriverDeviceIndexes(MetaDataUtils.getProperty(idTaskGraph + ".device"));
+        if (device.isPresent()) {
+            BackendSelectionContainer info = MetaDataUtils.resolveDriverDeviceIndexes(device.get());
             int backendIndex = info.backendIndex();
             int deviceNumber = info.deviceIndex();
-            TornadoRuntimeProvider.setProperty(taskScheduleName + "." + taskName + ".device", backendIndex + ":" + deviceNumber);
+            TornadoRuntimeProvider.setProperty(TaskFlags.DEVICE.taskKey(taskScheduleName + "." + taskName), backendIndex + ":" + deviceNumber);
             return info;
         }
         return null;
@@ -282,15 +282,24 @@ class ReduceTaskGraph {
     }
 
     private void joinHostThreads() {
-        if (threadSequentialExecution != null && !threadSequentialExecution.isEmpty()) {
-            threadSequentialExecution.forEach(thread -> {
-                try {
-                    thread.join();
-                    hybridInitialized = false;
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            });
+        if (threadSequentialExecution == null || threadSequentialExecution.isEmpty()) {
+            return;
+        }
+        Throwable failure = null;
+        for (SequentialExecutionThread thread : threadSequentialExecution) {
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new TornadoRuntimeException("Interrupted while waiting for the host part of a reduction", e);
+            }
+            if (failure == null) {
+                failure = thread.failure;
+            }
+        }
+        hybridInitialized = false;
+        if (failure != null) {
+            throw new TornadoRuntimeException("The host part of a reduction failed: " + failure, failure);
         }
     }
 
@@ -321,11 +330,11 @@ class ReduceTaskGraph {
                 streamInObjects.add(reduceArray.getValue());
             }
 
-            TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, streamInObjects, DataTransferMode.EVERY_EXECUTION);
+            rewrittenTaskGraph.transferToDevice(DataTransferMode.EVERY_EXECUTION, streamInObjects.toArray());
 
             for (StreamingObject so : inputModeObjects) {
-                if (so.getMode() == DataTransferMode.FIRST_EXECUTION) {
-                    TornadoTaskGraph.performStreamInObject(rewrittenTaskGraph, so.getObject(), DataTransferMode.FIRST_EXECUTION);
+                if (so.mode() == DataTransferMode.FIRST_EXECUTION) {
+                    rewrittenTaskGraph.transferToDevice(DataTransferMode.FIRST_EXECUTION, so.object());
                 }
             }
 
@@ -368,7 +377,7 @@ class ReduceTaskGraph {
 
         assert metaReduceTable != null;
 
-        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.getTable();
+        Map<Integer, MetaReduceTasks> tableReduce = metaReduceTable.table();
 
         String taskScheduleReduceName = TornadoTaskGraph.GENERATED_TASK_GRAPH_PREFIX + counterName.get();
         String graphName = idTaskGraph;
@@ -478,7 +487,7 @@ class ReduceTaskGraph {
         }
 
         rewrittenTaskGraph = new TaskGraph(taskScheduleReduceName);
-        updateStreamInOutVariables(metaReduceTable.getTable());
+        updateStreamInOutVariables(metaReduceTable.table());
 
         // Compose Task Schedule
         for (int taskNumber = 0; taskNumber < taskPackages.size(); taskNumber++) {
@@ -526,7 +535,7 @@ class ReduceTaskGraph {
                     for (REDUCE_OPERATION operation : operations) {
                         final String newTaskSequentialName = SEQUENTIAL_TASK_REDUCE_NAME + counterSeqName.get();
                         String fullName = rewrittenTaskGraph.getTaskGraphName() + "." + newTaskSequentialName;
-                        TornadoRuntimeProvider.setProperty(fullName + ".device", backendToRun + ":" + deviceToRun);
+                        TornadoRuntimeProvider.setProperty(TaskFlags.DEVICE.taskKey(fullName), backendToRun + ":" + deviceToRun);
 
                         switch (operation) {
                             case SUM -> ReduceFactory.handleAdd(newArray, rewrittenTaskGraph, sizeReduceArray, newTaskSequentialName);
@@ -550,7 +559,7 @@ class ReduceTaskGraph {
 
         // Copy-OUT Rewritten Rule for Reductions sets the outputs to EVERY_EXECUTION
         // mode.
-        TornadoTaskGraph.performStreamOutThreads(DataTransferMode.EVERY_EXECUTION, rewrittenTaskGraph, streamOutObjects);
+        rewrittenTaskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, streamOutObjects.toArray());
         ImmutableTaskGraph immutableTaskGraph = rewrittenTaskGraph.snapshot();
         this.executionPlan = new TornadoExecutionPlan(immutableTaskGraph);
         // The rewritten graph has a generated name, so the worker grids the user set for this graph's
@@ -587,11 +596,9 @@ class ReduceTaskGraph {
             // A lambda task's first element is the lambda (the computation); a method task has none.
             for (int i = argOffset(task); i < (taskParameters.length - 1); i++) {
                 Object parameter = taskParameters[i];
-                // TileContext is host-side only for the same reason KernelContext is: it exists
-                // to be intrinsified and is never transferred. This check is separate from the
-                // one in TornadoTaskGraph, so a graph that mixes a tile task with a reduction
-                // reaches this one instead and needs the same exemption.
-                if (parameter instanceof Number || parameter instanceof KernelContext || parameter instanceof TileContext) {
+                // The same exemptions as TornadoTaskGraph's check: a graph with a reduction reaches
+                // this one instead, and an intermediate array between its tasks need not be transferred.
+                if (TornadoTaskGraph.isArgumentIgnorable(parameter)) {
                     continue;
                 }
                 if (!rewrittenTaskGraph.getArgumentsLookup().contains(parameter)) {
@@ -627,10 +634,7 @@ class ReduceTaskGraph {
             executionPlan.withoutThreadInfo();
         }
 
-        // check parameter list
-        if (TornadoOptions.FORCE_CHECK_PARAMETERS) {
-            checkAllArgumentsPerTask();
-        }
+        checkAllArgumentsPerTask();
 
         setNeutralElement();
         if (hybridMode && !hybridInitialized) {
@@ -804,6 +808,8 @@ class ReduceTaskGraph {
         private final TaskPackage taskPackage;
         private final Map<Object, Object> hostHybridVariables;
         private final int sizeTargetDevice;
+        /** What stopped the host reduction, if anything; read after {@link #join()}. */
+        private Throwable failure;
 
         SequentialExecutionThread(TaskPackage taskPackage, Map<Object, Object> hostHybridVariables, int sizeTargetDevice) {
             this.taskPackage = taskPackage;
@@ -835,8 +841,10 @@ class ReduceTaskGraph {
                 // reduction's neutral element so the unmodified reduction method (which loops the full
                 // size) reduces only the tail; the output array is already pre-filled with the neutral.
                 runReflectiveTailReduction(taskPackage, args, hostHybridVariables, sizeTargetDevice);
-            } catch (ReflectiveOperationException e) {
-                e.printStackTrace();
+            } catch (InvocationTargetException e) {
+                failure = e.getCause();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                failure = e;
             }
         }
 

@@ -20,14 +20,11 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda;
 
-import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDACommandExecutionStatus.CL_COMPLETE;
-import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDACommandExecutionStatus.createCUDACommandExecutionStatus;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDAEventInfo.CL_EVENT_COMMAND_EXECUTION_STATUS;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo.CL_PROFILING_COMMAND_END;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo.CL_PROFILING_COMMAND_QUEUED;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo.CL_PROFILING_COMMAND_START;
 import static uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo.CL_PROFILING_COMMAND_SUBMIT;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.ENABLE_OPENCL_PROFILING;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
@@ -35,7 +32,9 @@ import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
-import uk.ac.manchester.tornado.drivers.cuda.enums.CUDACommandExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDAProfilingInfo;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
@@ -81,9 +80,9 @@ public class CUDAEvent implements Event {
             return;
         }
         CUDAHandles.Event event = CUDAHandles.resolve(eventId, CUDAHandles.Event.class);
-        CUDACommandExecutionStatus executionStatus = CL_COMPLETE;
+        CommandExecutionStatus executionStatus = CommandExecutionStatus.COMPLETE;
         if (event != null) {
-            executionStatus = CUDADriverAPI.cuEventQuery(event.event()) == CUDADriverAPI.CUDA_SUCCESS ? CL_COMPLETE : CUDACommandExecutionStatus.CL_RUNNING;
+            executionStatus = CUDADriverAPI.cuEventQuery(event.event()) == CUDADriverAPI.CUDA_SUCCESS ? CommandExecutionStatus.COMPLETE : CommandExecutionStatus.RUNNING;
         }
         ByteBuffer.wrap(buffer).order(CUDADriver.BYTE_ORDER).putInt(executionStatus.getValue());
     }
@@ -159,7 +158,7 @@ public class CUDAEvent implements Event {
     }
 
     private long readEventTime(CUDAProfilingInfo eventType) {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return -1;
         }
         long time = 0;
@@ -178,7 +177,7 @@ public class CUDAEvent implements Event {
         try {
             clWaitForEvents(new long[] { oclEventID });
         } catch (CUDAException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -198,9 +197,9 @@ public class CUDAEvent implements Event {
         return readEventTime(CL_PROFILING_COMMAND_END);
     }
 
-    private CUDACommandExecutionStatus getCLStatus() {
+    private CommandExecutionStatus getCLStatus() {
         if (status == 0) {
-            return CL_COMPLETE;
+            return CommandExecutionStatus.COMPLETE;
         }
 
         buffer.clear();
@@ -212,23 +211,22 @@ public class CUDAEvent implements Event {
             logger.error(e.getMessage());
         }
 
-        return createCUDACommandExecutionStatus(status);
+        return CommandExecutionStatus.of(status);
     }
 
     @Override
     public void waitOn() {
         switch (getCLStatus()) {
-            case CL_COMPLETE:
+            case COMPLETE:
                 break;
-            case CL_SUBMITTED:
+            case SUBMITTED:
                 queue.flush();
-            case CL_QUEUED:
-            case CL_RUNNING:
+            case QUEUED:
+            case RUNNING:
                 waitOnPassive();
                 break;
-            case CL_ERROR:
-            case CL_UNKNOWN:
-                logger.fatal("error on event: %s", name);
+            case ERROR:
+                throw new TornadoRuntimeException("The CUDA driver reports an error for event " + name);
         }
     }
 
@@ -238,7 +236,7 @@ public class CUDAEvent implements Event {
             internalBuffer[1] = oclEventID;
             clWaitForEvents(internalBuffer);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -263,7 +261,7 @@ public class CUDAEvent implements Event {
 
     @Override
     public long getElapsedTime() {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return 0;
         }
         // CUDA has no absolute event timestamps; use cuEventElapsedTime between the
@@ -277,7 +275,7 @@ public class CUDAEvent implements Event {
      */
     @Override
     public long getDriverDispatchTime() {
-        if (!ENABLE_OPENCL_PROFILING) {
+        if (!OpenCLFlags.PROFILING.get()) {
             return 0;
         }
         CUDAHandles.Event event = CUDAHandles.resolve(oclEventID, CUDAHandles.Event.class);

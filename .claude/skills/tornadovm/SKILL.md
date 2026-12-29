@@ -11,6 +11,7 @@ TornadoVM JIT-compiles Java bytecode to GPU code (OpenCL C, CUDA/NVRTC, Apple Me
 
 For backend internals (where codegen lives, how to add a node/intrinsic), see `references/codegen-map.md`.
 For profiling and optimisation work on the runtime, see the `tornadovm-perf-campaign` skill.
+For a public demo application built with TornadoVM, see the `tornadovm-demo` skill.
 
 ## Build
 
@@ -40,7 +41,7 @@ tornado-test uk.ac.manchester.tornado.unittests.arrays.TestArrays -V # a single 
 tornado-test 'uk.ac...TestArrays#testInitByteArray' -V               # a single method
 ```
 
-Useful flags: `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times — the flag is `--printExec`, **not** `--printExecutionTimes`), `-pk/--printKernel`, `--device s0.t0.device=0:1` (pick device), `-J/--jvm "-Dtornado.<opt>=..."` (extra JVM flags), `--ea` (assertions).
+Useful flags: `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times — the flag is `--printExec`, **not** `--printExecutionTimes`), `-pk/--printKernel`, `--device s0.t0.device=0:1` (pick device), `-J/--jvm="-Dtornado.<opt>=..."` (extra JVM flags; keep the `=`; which flags exist and what they do: the `tornadovm-flags` skill), `--ea` (assertions).
 
 ### Adding a unit test
 - Place it under `tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/<feature>/` (tests live in `src/main/java`, not `src/test`).

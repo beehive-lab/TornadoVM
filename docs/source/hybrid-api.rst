@@ -44,15 +44,15 @@ require it. The OpenCL SDK includes the Java binding module automatically.
 
 Both row-major and column-major storage are supported. Leading dimensions and
 vector increments are measured in elements; increments must be positive.
-TornadoVM passes the original ``cl_mem`` buffers with element offsets that
-skip native array headers. Results of DOT remain in a device array and can
+TornadoVM passes the original ``cl_mem`` buffers with the offset of each
+array's element 0. Results of DOT remain in a device array and can
 feed another library task or JIT kernel directly.
 
 For GEMM/GEMV with non-zero ``beta``, the output is marked ``READ_WRITE``;
 include it in ``transferToDevice`` when its initial values come from the host.
 AXPY also reads its output. CLBlast uses the execution plan's command queue
 on the calling thread and requires in-order execution
-(``tornado.ooo-execution.enable=false``, the default). FP64 routines require
+(``tornado.ooo.execution.enable=false``, the default). FP64 routines require
 device support for double precision. Batch processing with ``withBatch`` is
 not supported for library tasks.
 
@@ -77,7 +77,7 @@ The binding and provider tests require no GPU or CLBlast installation:
 
 .. code:: bash
 
-   mvn -Pjdk21 -pl tornado-clblast -am test -DskipTests=false -Dtest=CLBlastTest,CLBlastBindingsTest -Dsurefire.failIfNoSpecifiedTests=false
+   mvn -Pjdk21 -pl tornado-native-libs/tornado-clblast -am test -DskipTests=false -Dtest=CLBlastTest,CLBlastBindingsTest -Dsurefire.failIfNoSpecifiedTests=false
 
 Example: cuBLAS (dense linear algebra)
 ---------------------------------------
@@ -218,7 +218,7 @@ Widening any of those is more entry points rather than a different design.
    tornado-test -V uk.ac.manchester.tornado.unittests.cudf.TestCudf
 
 Unlike the other providers, cuDF needs RAPIDS ``libcudf`` rather than a CUDA
-Toolkit component — see ``tornado-cudf/README.md`` for the install recipe. Without
+Toolkit component — see ``tornado-native-libs/tornado-cudf/README.md`` for the install recipe. Without
 it the module loads, reports itself unavailable, and the tests skip.
 
 Performance
@@ -250,7 +250,7 @@ task): its per-argument :code:`Access[]` comes from the library binding, and it
 flows through the standard data-flow graph and bytecode pipeline. The regular
 ``ALLOC`` / ``TRANSFER`` / ``LAUNCH`` bytecodes manage its buffers and
 dependencies; at ``LAUNCH`` the interpreter resolves each argument to the raw
-device pointer of its TornadoVM buffer (past the array header) and dispatches
+device pointer of its element 0 in the TornadoVM buffer and dispatches
 the call through a library provider instead of launching a kernel.
 
 The native library runs on the **same CUDA stream** as the backend's kernels
@@ -342,8 +342,8 @@ example tests.
 See also
 --------
 
-`HYBRID_API_GUIDE.md <https://github.com/beehive-lab/TornadoVM/blob/master/HYBRID_API_GUIDE.md>`__
-(repository root) is a complete, example-driven guide to every provider
+`HYBRID_API_GUIDE.md <https://github.com/beehive-lab/TornadoVM/blob/master/tornado-native-libs/HYBRID_API_GUIDE.md>`__
+(in ``tornado-native-libs/``) is a complete, example-driven guide to every provider
 (cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, CUTLASS): factory tables, code
 snippets, composition patterns, CUDA-Graph usage, build/install
 requirements, CLI flags, a "write your own provider" walkthrough, and a

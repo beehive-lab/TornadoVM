@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.unittests.fails;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Random;
@@ -79,6 +80,11 @@ public class CodeFail extends TornadoTestBase {
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
         TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph);
         executionPlan.execute();
+
+        // 1000 % 10 iterations: the kernel has nothing to run and the array keeps its values.
+        for (int i = 0; i < a.getSize(); i++) {
+            assertEquals(b.get(i), a.get(i), 0.0f);
+        }
     }
 
     /**

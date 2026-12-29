@@ -19,7 +19,6 @@
 package uk.ac.manchester.tornado.examples.arrays;
 
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -29,7 +28,7 @@ import java.lang.foreign.ValueLayout;
  * Performance benchmark comparing different FloatArray initialization methods:
  * - Regular constructor: new FloatArray(size)
  * - fromSegment method: FloatArray.fromSegment(segment)
- * - fromSegmentShallow method: FloatArray.fromSegmentShallow(segment)
+ * - wrap method: FloatArray.wrap(segment), which shares the segment instead of copying it
  *
  * <p>
  * How to run?
@@ -65,7 +64,7 @@ public class TornadoNativeArrayInit {
     private static void benchmarkFromSegment(int size, int iterations) {
         System.out.println("Benchmarking fromSegment Method...");
 
-        // Pre-create the data segment (data-only, no header)
+        // Pre-create the data segment
         MemorySegment dataSegment = Arena.ofAuto().allocate(ValueLayout.JAVA_FLOAT.byteSize() * size);
         for (int i = 0; i < size; i++) {
             dataSegment.setAtIndex(ValueLayout.JAVA_FLOAT, i, i * 1.5f);
@@ -86,23 +85,18 @@ public class TornadoNativeArrayInit {
         System.out.printf("fromSegment Method: %.3f ms for %d iterations\n", ms, iterations);
     }
 
-    private static void benchmarkFromSegmentShallow(int size, int iterations) {
-        System.out.println("Benchmarking fromSegmentShallow Method...");
+    private static void benchmarkWrap(int size, int iterations) {
+        System.out.println("Benchmarking wrap Method...");
 
-        // Pre-create the segment with proper TornadoNativeArray layout
-        long headerSize = TornadoNativeArray.ARRAY_HEADER;
-        long totalSize = headerSize + (ValueLayout.JAVA_FLOAT.byteSize() * size);
-        MemorySegment segment = Arena.ofAuto().allocate(totalSize);
-
-        // Pre-populate with data
-        long headerOffsetInFloats = headerSize / ValueLayout.JAVA_FLOAT.byteSize();
+        // Pre-create a segment holding the elements: element 0 at byte 0
+        MemorySegment segment = Arena.ofAuto().allocate(ValueLayout.JAVA_FLOAT.byteSize() * size, ValueLayout.JAVA_FLOAT.byteAlignment());
         for (int i = 0; i < size; i++) {
-            segment.setAtIndex(ValueLayout.JAVA_FLOAT, headerOffsetInFloats + i, i * 1.5f);
+            segment.setAtIndex(ValueLayout.JAVA_FLOAT, i, i * 1.5f);
         }
 
         long startTime = System.nanoTime();
         for (int iter = 0; iter < iterations; iter++) {
-            FloatArray array = FloatArray.fromSegmentShallow(segment);
+            FloatArray array = FloatArray.wrap(segment);
             // Touch some data to ensure it's actually used
             float sum = 0;
             for (int i = 0; i < Math.min(10, size); i++) {
@@ -112,7 +106,7 @@ public class TornadoNativeArrayInit {
         long duration = System.nanoTime() - startTime;
 
         double ms = duration / 1_000_000.0;
-        System.out.printf("fromSegmentShallow Method: %.3f ms for %d iterations\n", ms, iterations);
+        System.out.printf("wrap Method: %.3f ms for %d iterations\n", ms, iterations);
     }
 
     private static String formatArraySize(int elements) {
@@ -140,7 +134,6 @@ public class TornadoNativeArrayInit {
         for (int size : sizes) {
             System.out.println("=".repeat(80));
             System.out.printf("Performance Benchmark - Array Size: %,d elements (%s), Iterations: %,d\n", size, formatArraySize(size), iterations);
-            System.out.printf("Header Size: %d bytes\n", TornadoNativeArray.ARRAY_HEADER);
             System.out.println("=".repeat(80));
 
             // Warm up JVM
@@ -163,28 +156,28 @@ public class TornadoNativeArrayInit {
             benchmarkFromSegment(size, iterations);
             times[1] = System.nanoTime() - startTime;
 
-            // Benchmark 3: fromSegmentShallow
+            // Benchmark 3: wrap
             startTime = System.nanoTime();
-            benchmarkFromSegmentShallow(size, iterations);
+            benchmarkWrap(size, iterations);
             times[2] = System.nanoTime() - startTime;
 
             // Calculate speedups
             double regularMs = times[0] / 1_000_000.0;
             double fromSegmentMs = times[1] / 1_000_000.0;
-            double fromSegmentShallowMs = times[2] / 1_000_000.0;
+            double wrapMs = times[2] / 1_000_000.0;
 
-            double speedupVsRegular = regularMs / fromSegmentShallowMs;
-            double speedupVsFromSegment = fromSegmentMs / fromSegmentShallowMs;
+            double speedupVsRegular = regularMs / wrapMs;
+            double speedupVsFromSegment = fromSegmentMs / wrapMs;
 
             System.out.println("\n" + "-".repeat(60));
             System.out.println("PERFORMANCE SUMMARY:");
             System.out.println("-".repeat(60));
             System.out.printf("Regular Constructor:    %.3f ms\n", regularMs);
             System.out.printf("fromSegment Method:     %.3f ms\n", fromSegmentMs);
-            System.out.printf("fromSegmentShallow Method:  %.3f ms\n", fromSegmentShallowMs);
+            System.out.printf("wrap Method:            %.3f ms\n", wrapMs);
             System.out.println("-".repeat(60));
-            System.out.printf("fromSegmentShallow vs Regular:      %.2fx faster\n", speedupVsRegular);
-            System.out.printf("fromSegmentShallow vs fromSegment:  %.2fx faster\n", speedupVsFromSegment);
+            System.out.printf("wrap vs Regular:        %.2fx faster\n", speedupVsRegular);
+            System.out.printf("wrap vs fromSegment:    %.2fx faster\n", speedupVsFromSegment);
             System.out.println("-".repeat(60));
         }
     }

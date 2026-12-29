@@ -24,11 +24,9 @@ package uk.ac.manchester.tornado.drivers;
 import java.util.Arrays;
 import java.util.HashMap;
 
-import uk.ac.manchester.tornado.api.TornadoBackend;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.utils.ColoursTerminal;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 /**
  * Program to query all devices reachable from TornadoVM.
@@ -50,6 +48,7 @@ public class TornadoDeviceQuery {
         colourMapping.put(TornadoVMBackendType.OPENCL, ColoursTerminal.CYAN);
         colourMapping.put(TornadoVMBackendType.CUDA, ColoursTerminal.GREEN);
         colourMapping.put(TornadoVMBackendType.METAL, ColoursTerminal.YELLOW);
+        colourMapping.put(TornadoVMBackendType.HIP, ColoursTerminal.RED);
     }
 
     private static String formatSize(long v) {
@@ -68,14 +67,14 @@ public class TornadoDeviceQuery {
             verboseFlag = args[0];
         }
 
-        StringBuilder deviceInfoBuffer = new StringBuilder().append("\n");
+        var deviceInfoBuffer = new StringBuilder().append("\n");
         final int numDrivers = TornadoRuntimeProvider.getTornadoRuntime().getNumBackends();
         deviceInfoBuffer.append("Number of Tornado drivers: " + numDrivers + "\n");
 
         for (int driverIndex = 0; driverIndex < numDrivers; driverIndex++) {
-            final TornadoBackend driver = TornadoRuntimeProvider.getTornadoRuntime().getBackend(driverIndex);
-            TornadoVMBackendType backendType = TornadoRuntimeProvider.getTornadoRuntime().getBackendType(driverIndex);
-            String colour = colourMapping.getOrDefault(backendType, "");
+            final var driver = TornadoRuntimeProvider.getTornadoRuntime().getBackend(driverIndex);
+            var backendType = TornadoRuntimeProvider.getTornadoRuntime().getBackendType(driverIndex);
+            var colour = colourMapping.getOrDefault(backendType, "");
             final int numDevices = driver.getNumDevices();
             deviceInfoBuffer.append("Driver: " + colour + driver.getName() + ColoursTerminal.RESET + "\n");
             deviceInfoBuffer.append("  Total number of " + driver.getName() + " devices  : " + numDevices + "\n");
@@ -90,9 +89,7 @@ public class TornadoDeviceQuery {
                     deviceInfoBuffer.append("\t\t" + "Global Memory Size: " + formatSize(driver.getDevice(deviceIndex).getMaxGlobalMemory()) + "\n");
                     deviceInfoBuffer.append("\t\t" + "Local Memory Size: " + formatSize(driver.getDevice(deviceIndex).getDeviceLocalMemorySize()) + "\n");
                     deviceInfoBuffer.append("\t\t" + "Workgroup Dimensions: " + driver.getDevice(deviceIndex).getDeviceMaxWorkgroupDimensions().length + "\n");
-                    if (!TornadoOptions.VIRTUAL_DEVICE_ENABLED) {
-                        deviceInfoBuffer.append("\t\t" + "Total Number of Block Threads: " + Arrays.toString(driver.getDevice(deviceIndex).getPhysicalDevice().getDeviceMaxWorkGroupSize()) + "\n");
-                    }
+                    deviceInfoBuffer.append("\t\t" + "Total Number of Block Threads: " + Arrays.toString(driver.getDevice(deviceIndex).getPhysicalDevice().getDeviceMaxWorkGroupSize()) + "\n");
                     deviceInfoBuffer.append("\t\t" + "Max WorkGroup Configuration: " + Arrays.toString(driver.getDevice(deviceIndex).getDeviceMaxWorkgroupDimensions()) + "\n");
                     deviceInfoBuffer.append("\t\t" + "Device OpenCL C version: " + driver.getDevice(deviceIndex).getDeviceOpenCLCVersion() + "\n");
                 }

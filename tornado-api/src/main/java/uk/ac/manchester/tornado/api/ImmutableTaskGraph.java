@@ -50,6 +50,14 @@ public class ImmutableTaskGraph {
         this.taskGraph.execute(executionPackage);
     }
 
+    TornadoTaskGraphInterface executeWithoutWaiting(ExecutorFrame executionPackage) {
+        return this.taskGraph.executeWithoutWaiting(executionPackage);
+    }
+
+    void waitOn() {
+        taskGraph.waitOn();
+    }
+
     void withPreCompilation(ExecutorFrame executionPackage) {
         taskGraph.withPreCompilation(executionPackage);
     }
@@ -174,8 +182,8 @@ public class ImmutableTaskGraph {
         taskGraph.dumpProfiles();
     }
 
-    void resetDevice() {
-        taskGraph.getDevice().clean();
+    void resetDevice(long executionPlanId) {
+        taskGraph.resetDevice(executionPlanId);
     }
 
     void clearProfiles() {
@@ -236,6 +244,10 @@ public class ImmutableTaskGraph {
 
     void withStrictFloatingPoint() {
         taskGraph.withStrictFloatingPoint();
+    }
+
+    void withDynamicShapes() {
+        taskGraph.withDynamicShapes();
     }
 
     void withCompilerFlags(TornadoVMBackendType backendType, String compilerFlags) {

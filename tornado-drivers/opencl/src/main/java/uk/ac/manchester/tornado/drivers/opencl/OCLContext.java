@@ -32,14 +32,18 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoOpenCLPlatformException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLCommandQueueProperties;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
+import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLStatus;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class OCLContext implements OCLContextInterface {
 
@@ -85,10 +89,7 @@ public class OCLContext implements OCLContextInterface {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment status = FFMSupport.allocateInt(arena);
             long queue = OpenCLAPI.clCreateCommandQueue(contextId, deviceId, properties, status);
-            int result = status.get(FFMSupport.C_INT, 0);
-            if (result != OpenCLAPI.CL_SUCCESS) {
-                throw new OCLException("clCreateCommandQueue failed: CL error " + result);
-            }
+            OpenCLStatus.check(status, "clCreateCommandQueue");
             return queue;
         }
     }
@@ -103,7 +104,7 @@ public class OCLContext implements OCLContextInterface {
      * left zeroed here.
      */
     long allocateOffHeapMemory(long size, long alignment) {
-        Arena arena = Arena.ofShared();
+        Arena arena = FFMSupport.sharedArena();
         try {
             MemorySegment segment = arena.allocate(size, alignment);
             long address = segment.address();
@@ -132,8 +133,7 @@ public class OCLContext implements OCLContextInterface {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment status = FFMSupport.allocateInt(arena);
             long buffer = OpenCLAPI.clCreateBuffer(contextId, flags, size, hostPointer, status);
-            // The status is handed back rather than thrown: the caller distinguishes out-of-memory
-            // from other failures itself.
+            OpenCLStatus.check(status, "clCreateBuffer");
             return new OCLBufferResult(buffer, hostPointer, status.get(FFMSupport.C_INT, 0));
         }
     }
@@ -143,12 +143,14 @@ public class OCLContext implements OCLContextInterface {
             MemorySegment info = arena.allocate(Math.max(createInfo.length, 1), 8);
             MemorySegment.copy(createInfo, 0, info, FFMSupport.C_CHAR, 0, createInfo.length);
             MemorySegment status = FFMSupport.allocateInt(arena);
-            return OpenCLAPI.clCreateSubBuffer(buffer, flags, createType, info, status);
+            long subBuffer = OpenCLAPI.clCreateSubBuffer(buffer, flags, createType, info, status);
+            OpenCLStatus.check(status, "clCreateSubBuffer");
+            return subBuffer;
         }
     }
 
     void clReleaseMemObject(long memId) throws OCLException {
-        OpenCLAPI.clReleaseMemObject(memId);
+        OpenCLStatus.check(OpenCLAPI.clReleaseMemObject(memId), "clReleaseMemObject");
     }
 
     long clCreateProgramWithSource(long contextId, byte[] data, long[] lengths) throws OCLException {
@@ -160,7 +162,9 @@ public class OCLContext implements OCLContextInterface {
             strings.set(FFMSupport.C_POINTER, 0, source);
             MemorySegment sizes = FFMSupport.allocateLongArray(arena, lengths);
             MemorySegment status = FFMSupport.allocateInt(arena);
-            return OpenCLAPI.clCreateProgramWithSource(contextId, lengths.length, strings, sizes, status);
+            long program = OpenCLAPI.clCreateProgramWithSource(contextId, lengths.length, strings, sizes, status);
+            OpenCLStatus.check(status, "clCreateProgramWithSource");
+            return program;
         }
     }
 
@@ -179,7 +183,9 @@ public class OCLContext implements OCLContextInterface {
             MemorySegment sizes = FFMSupport.allocateLongArray(arena, lengths);
             MemorySegment binaryStatus = FFMSupport.allocateInt(arena);
             MemorySegment status = FFMSupport.allocateInt(arena);
-            return OpenCLAPI.clCreateProgramWithBinary(contextId, 1, devices, sizes, binaries, binaryStatus, status);
+            long program = OpenCLAPI.clCreateProgramWithBinary(contextId, 1, devices, sizes, binaries, binaryStatus, status);
+            OpenCLStatus.check(status, "clCreateProgramWithBinary");
+            return program;
         }
     }
 
@@ -195,7 +201,9 @@ public class OCLContext implements OCLContextInterface {
             MemorySegment il = arena.allocate(Math.max(spirvBinaryCode.length, 1), 8);
             MemorySegment.copy(spirvBinaryCode, 0, il, FFMSupport.C_CHAR, 0, spirvBinaryCode.length);
             MemorySegment status = FFMSupport.allocateInt(arena);
-            return OpenCLAPI.clCreateProgramWithIL(contextId, il, lengths[0], status);
+            long program = OpenCLAPI.clCreateProgramWithIL(contextId, il, lengths[0], status);
+            OpenCLStatus.check(status, "clCreateProgramWithIL");
+            return program;
         }
     }
 
@@ -212,51 +220,24 @@ public class OCLContext implements OCLContextInterface {
         return contextID;
     }
 
-    private void createCommandQueue(int index, long properties) {
-        OCLTargetDevice device = devices.get(index);
-        try {
-
-            final int platformVersion = Integer.parseInt(platform.getVersion().split(" ")[1].replace(".", "")) * 10;
-            final int deviceVersion = Integer.parseInt(device.getVersion().split(" ")[1].replace(".", "")) * 10;
-
-            logger.info("platform: version=%s (%s) on %s", platformVersion, platform.getVersion(), device.getDeviceName());
-            logger.info("device  : version=%s (%s) on %s", deviceVersion, device.getVersion(), device.getDeviceName());
-
-            clCreateCommandQueue(contextID, device.getDevicePointer(), properties);
-        } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException("[ERROR] OpenCL Command Queue Initialization not valid");
-        }
-    }
-
     public long getProperties() {
         long properties = 0;
-        if (TornadoOptions.ENABLE_OPENCL_PROFILING) {
+        if (OpenCLFlags.PROFILING.get()) {
             properties |= OCLCommandQueueProperties.CL_QUEUE_PROFILING_ENABLE;
         }
 
-        if (TornadoOptions.ENABLE_OOO_EXECUTION) {
+        if (RuntimeFlags.OUT_OF_ORDER_EXECUTION.get()) {
             properties |= OCLCommandQueueProperties.CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE;
         }
         return properties;
     }
 
-    @Override
-    public void createCommandQueue(int index) {
-        long properties = getProperties();
-        createCommandQueue(index, properties);
-    }
-
     public OCLProgram createProgramWithSource(byte[] source, long[] lengths, OCLDeviceContext deviceContext) {
-        OCLProgram program = null;
-
         try {
-            program = new OCLProgram(clCreateProgramWithSource(contextID, source, lengths), deviceContext);
+            return new OCLProgram(clCreateProgramWithSource(contextID, source, lengths), deviceContext);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from source: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public OCLProgram createProgramWithIL(byte[] spirvBinary, long[] lengths, OCLDeviceContext deviceContext) {
@@ -275,36 +256,25 @@ public class OCLContext implements OCLContextInterface {
     }
 
     public OCLProgram createProgramWithBinary(long deviceId, byte[] binary, long[] lengths, OCLDeviceContext deviceContext) {
-        OCLProgram program = null;
-
         try {
-            program = new OCLProgram(clCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
+            return new OCLProgram(clCreateProgramWithBinary(contextID, deviceId, binary, lengths), deviceContext);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from a binary: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public void cleanup() {
-
-        if (TornadoOptions.DUMP_EVENTS) {
-            for (OCLDeviceContext deviceContext : deviceContexts) {
-                deviceContext.dumpEvents();
-            }
-        }
 
         try {
             long t1 = System.nanoTime();
             clReleaseContext(contextID);
             long t2 = System.nanoTime();
 
-            if (TornadoOptions.FULL_DEBUG) {
+            if (DebugFlags.FULL_DEBUG.get()) {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException(e.getMessage());
+            throw new TornadoRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -316,7 +286,6 @@ public class OCLContext implements OCLContextInterface {
     @Override
     public OCLDeviceContext createDeviceContext(int index) {
         logger.debug("creating device context for device: %s", devices.get(index).toString());
-        createCommandQueue(index);
         final OCLDeviceContext deviceContext = new OCLDeviceContext(devices.get(index), this);
         deviceContexts.add(deviceContext);
         return deviceContext;
@@ -331,10 +300,9 @@ public class OCLContext implements OCLContextInterface {
             final OCLBufferResult result = createBuffer(contextID, flags, bytes, hostPointer);
             logger.info("buffer allocated %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(bytes, false), result.getBuffer());
             return result;
-        } catch (OCLException e) {
-            logger.error(e.getMessage());
+        } catch (OCLException | TornadoOutOfMemoryException e) {
+            throw new TornadoOutOfMemoryException("Unable to allocate " + RuntimeUtilities.humanReadableByteCount(bytes, false) + " on the OpenCL device: " + e.getMessage(), e);
         }
-        return null;
     }
 
     public void releaseBuffer(long bufferId) {

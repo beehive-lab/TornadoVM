@@ -97,10 +97,10 @@ public class ContextNode extends AbstractNode {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
 
         sb.append(String.format("[%d]: context device=%d, [ ", id, deviceIndex));
-        for (AbstractNode use : uses) {
+        for (var use : uses) {
             sb.append("").append(use.getId()).append(" ");
         }
         sb.append("]");

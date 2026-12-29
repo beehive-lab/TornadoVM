@@ -865,11 +865,11 @@ public class TestTileOpLevel extends TornadoTestBase {
      *   ul_1  =  (unsigned long long) arg2;
      *   ul_2  =  (unsigned long long) arg3;
      *   auto tview_3 = ct::partition_view{ct::tensor_span{ct::assume_aligned(
-     *       reinterpret_cast<__half *>(ul_0 + 16), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
+     *       reinterpret_cast<__half *>(ul_0), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
      *   auto tview_4 = ct::partition_view{ct::tensor_span{ct::assume_aligned(
-     *       reinterpret_cast<__half *>(ul_1 + 16), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
+     *       reinterpret_cast<__half *>(ul_1), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
      *   auto tview_5 = ct::partition_view{ct::tensor_span{ct::assume_aligned(
-     *       reinterpret_cast<float *>(ul_2 + 16), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
+     *       reinterpret_cast<float *>(ul_2), 16_ic), ct::extents{32, 32}}, ct::shape{32_ic, 32_ic}};
      *   auto tile_6 = tview_3.load(0, 0);
      *   auto tile_7 = tview_4.load(0, 0);
      *   auto tile_8 = ct::matmul(tile_6, tile_7);

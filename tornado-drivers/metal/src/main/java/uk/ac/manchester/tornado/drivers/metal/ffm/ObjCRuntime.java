@@ -22,14 +22,12 @@ package uk.ac.manchester.tornado.drivers.metal.ffm;
 
 import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_INT;
 import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,11 +48,10 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
  * {@code objc_msgSend} is declared variadic in the headers but is not a variadic function: it is a
  * trampoline that must be called through a prototype matching the <em>target method's</em>
  * signature exactly, so the arguments land in the registers the method expects. In C you cast the
- * symbol per call site. Here, the equivalent is a separate downcall handle per signature, which is
- * what {@link #msgSend(FunctionDescriptor)} hands out (cached, since the set of signatures is
- * small and fixed). Reusing a handle whose descriptor does not match the selector being sent is
- * undefined behaviour, not a type error, so each wrapper in {@link MetalAPI} names its descriptor
- * next to the selector it goes with.
+ * symbol per call site. Here, the equivalent is a separate downcall handle per signature: the set of
+ * signatures is small and fixed, and {@link MetalDowncalls} holds one of each. Reusing a handle whose
+ * descriptor does not match the selector being sent is undefined behaviour, not a type error, so
+ * each wrapper in {@link MetalAPI} names its descriptor next to the selector it goes with.
  *
  * <h2>Architecture caveats, for the person finishing this on a Mac</h2>
  *
@@ -63,8 +60,8 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
  * {@code objc_msgSend}, including ones returning a struct or a float. On x86_64 the ABI splits
  * these out: large struct returns use {@code objc_msgSend_stret} and floating-point returns
  * {@code objc_msgSend_fpret}. {@link #IS_APPLE_SILICON} records which host this is;
- * {@link #msgSendStret(FunctionDescriptor)} exists for the x86_64 path and returns the plain
- * handle on arm64, where no split applies.</li>
+ * {@link #MSG_SEND_STRET} exists for the x86_64 path and is the plain send on arm64, where no
+ * split applies.</li>
  * <li><b>No ARC.</b> Objective-C reference counting is compiler-inserted, and there is no compiler
  * here. Anything from a method whose name begins {@code new}, {@code alloc}, {@code copy} or
  * {@code mutableCopy} is owned by the caller and must be {@link #release}d; anything else is
@@ -78,7 +75,7 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 public final class ObjCRuntime {
 
     /** {@code MTLSize}: three {@code NSUInteger} (64-bit) fields, passed and returned by value. */
-    public static final MemoryLayout MTL_SIZE = MemoryLayout.structLayout(C_LONG.withName("width"), C_LONG.withName("height"), C_LONG.withName("depth"));
+    public static final MemoryLayout MTL_SIZE = MetalDowncalls.MTL_SIZE;
 
     /**
      * Whether this is Apple silicon, which decides whether the {@code _stret} and {@code _fpret}
@@ -97,14 +94,18 @@ public final class ObjCRuntime {
 
     private static final SymbolLookup METAL = FFMSupport.loadLibrary("/System/Library/Frameworks/Metal.framework/Metal");
 
-    private static final MethodHandle OBJC_GET_CLASS;
-    private static final MethodHandle SEL_REGISTER_NAME;
-    private static final MethodHandle OBJC_MSG_SEND_SYMBOL_PROBE;
+    private static final MemorySegment OBJC_GET_CLASS;
+    private static final MemorySegment SEL_REGISTER_NAME;
 
-    /** One downcall handle per message-send signature; see the class comment for why. */
-    private static final Map<FunctionDescriptor, MethodHandle> MSG_SEND = new ConcurrentHashMap<>();
+    /** {@code objc_msgSend}, sent through the handle in {@link MetalDowncalls} that has the method's signature. */
+    static final MemorySegment MSG_SEND;
 
-    private static final Map<FunctionDescriptor, MethodHandle> MSG_SEND_STRET = new ConcurrentHashMap<>();
+    /**
+     * What a method returning a struct too large for registers is sent through. On Apple silicon
+     * there is no such variant -- the caller passes the return slot in {@code x8} and the ordinary
+     * send is used -- so this is {@link #MSG_SEND} there.
+     */
+    static final MemorySegment MSG_SEND_STRET;
 
     /** Interned classes and selectors: both are process-wide and never change. */
     private static final Map<String, Long> CLASSES = new ConcurrentHashMap<>();
@@ -115,12 +116,13 @@ public final class ObjCRuntime {
         if (LIBOBJC == null) {
             OBJC_GET_CLASS = null;
             SEL_REGISTER_NAME = null;
-            OBJC_MSG_SEND_SYMBOL_PROBE = null;
+            MSG_SEND = null;
+            MSG_SEND_STRET = null;
         } else {
-            OBJC_GET_CLASS = FFMSupport.downcall(LIBOBJC, FunctionDescriptor.of(C_POINTER, C_POINTER), "objc_getClass");
-            SEL_REGISTER_NAME = FFMSupport.downcall(LIBOBJC, FunctionDescriptor.of(C_POINTER, C_POINTER), "sel_registerName");
-            // Only to confirm the symbol is there; real sends get their own typed handles.
-            OBJC_MSG_SEND_SYMBOL_PROBE = FFMSupport.downcall(LIBOBJC, FunctionDescriptor.ofVoid(C_POINTER, C_POINTER), "objc_msgSend");
+            OBJC_GET_CLASS = FFMSupport.findSymbol(LIBOBJC, "objc_getClass");
+            SEL_REGISTER_NAME = FFMSupport.findSymbol(LIBOBJC, "sel_registerName");
+            MSG_SEND = FFMSupport.findSymbol(LIBOBJC, "objc_msgSend");
+            MSG_SEND_STRET = IS_APPLE_SILICON ? MSG_SEND : FFMSupport.findSymbol(LIBOBJC, "objc_msgSend_stret");
         }
     }
 
@@ -137,7 +139,7 @@ public final class ObjCRuntime {
      * non-Apple host, where every method here would otherwise fail on a null handle.
      */
     public static boolean isAvailable() {
-        return LIBOBJC != null && METAL != null && OBJC_GET_CLASS != null && OBJC_MSG_SEND_SYMBOL_PROBE != null;
+        return LIBOBJC != null && METAL != null && OBJC_GET_CLASS != null && MSG_SEND != null;
     }
 
     /** The Foundation framework lookup, for the few plain C functions that live there. */
@@ -166,8 +168,8 @@ public final class ObjCRuntime {
             return 0;
         }
         return CLASSES.computeIfAbsent(name, key -> {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment result = (MemorySegment) OBJC_GET_CLASS.invokeExact(FFMSupport.allocateCString(arena, key));
+            try (var arena = Arena.ofConfined()) {
+                var result = (MemorySegment) MetalDowncalls.OBJC_GET_CLASS.invokeExact(OBJC_GET_CLASS, FFMSupport.allocateCString(arena, key));
                 return result.address();
             } catch (Throwable t) {
                 throw rethrow(t);
@@ -181,41 +183,13 @@ public final class ObjCRuntime {
             return 0;
         }
         return SELECTORS.computeIfAbsent(name, key -> {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment result = (MemorySegment) SEL_REGISTER_NAME.invokeExact(FFMSupport.allocateCString(arena, key));
+            try (var arena = Arena.ofConfined()) {
+                var result = (MemorySegment) MetalDowncalls.SEL_REGISTER_NAME.invokeExact(SEL_REGISTER_NAME, FFMSupport.allocateCString(arena, key));
                 return result.address();
             } catch (Throwable t) {
                 throw rethrow(t);
             }
         });
-    }
-
-    /**
-     * A handle for sending a message whose target method has the given signature.
-     *
-     * <p>
-     * {@code descriptor} describes the <em>method</em>, not {@code objc_msgSend}: its first two
-     * arguments must be the receiver ({@code id}) and the selector ({@code SEL}), both
-     * {@code JAVA_LONG} here, followed by the method's own arguments.
-     */
-    public static MethodHandle msgSend(FunctionDescriptor descriptor) {
-        return MSG_SEND.computeIfAbsent(descriptor, key -> FFMSupport.downcall(LIBOBJC, key, "objc_msgSend"));
-    }
-
-    /**
-     * The variant for a method returning a struct too large for registers.
-     *
-     * <p>
-     * On Apple silicon there is no such variant -- the caller passes the return slot in {@code x8}
-     * and the ordinary send is used -- so this returns the same handle {@link #msgSend} would. It is
-     * separate so that an x86_64 port has one place to change, and so that call sites record which
-     * sends return a struct.
-     */
-    public static MethodHandle msgSendStret(FunctionDescriptor descriptor) {
-        if (IS_APPLE_SILICON) {
-            return msgSend(descriptor);
-        }
-        return MSG_SEND_STRET.computeIfAbsent(descriptor, key -> FFMSupport.downcall(LIBOBJC, key, "objc_msgSend_stret"));
     }
 
     /** Sends a selector taking no arguments and returning an object or integer. */
@@ -224,7 +198,7 @@ public final class ObjCRuntime {
             return 0;
         }
         try {
-            return (long) Sends.LONG_LONG_LONG.invokeExact(receiver, sel(selector));
+            return (long) MetalDowncalls.LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector));
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -236,7 +210,7 @@ public final class ObjCRuntime {
             return 0;
         }
         try {
-            return (long) Sends.LONG_LONG_LONG_LONG.invokeExact(receiver, sel(selector), argument);
+            return (long) MetalDowncalls.LONG_LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector), argument);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -248,7 +222,7 @@ public final class ObjCRuntime {
             return 0;
         }
         try {
-            return (long) Sends.LONG_LONG_LONG_LONG_LONG.invokeExact(receiver, sel(selector), first, second);
+            return (long) MetalDowncalls.LONG_LONG_LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector), first, second);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -260,7 +234,19 @@ public final class ObjCRuntime {
             return 0;
         }
         try {
-            return (long) Sends.LONG_LONG_LONG_LONG_LONG_LONG.invokeExact(receiver, sel(selector), first, second, third);
+            return (long) MetalDowncalls.LONG_LONG_LONG_LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector), first, second, third);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Sends a selector taking four {@code id}- or integer-sized arguments. */
+    public static long send(long receiver, String selector, long first, long second, long third, long fourth) {
+        if (receiver == 0) {
+            return 0;
+        }
+        try {
+            return (long) MetalDowncalls.LONG_LONG_LONG_LONG_LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector), first, second, third, fourth);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -272,7 +258,7 @@ public final class ObjCRuntime {
             return false;
         }
         try {
-            return (byte) Sends.CHAR_LONG_LONG.invokeExact(receiver, sel(selector)) != 0;
+            return (byte) MetalDowncalls.CHAR_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector)) != 0;
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -284,7 +270,7 @@ public final class ObjCRuntime {
             return;
         }
         try {
-            Sends.VOID_LONG_LONG.invokeExact(receiver, sel(selector));
+            MetalDowncalls.VOID_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector));
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -296,7 +282,7 @@ public final class ObjCRuntime {
             return;
         }
         try {
-            Sends.VOID_LONG_LONG_LONG.invokeExact(receiver, sel(selector), argument);
+            MetalDowncalls.VOID_LONG_LONG_LONG.invokeExact(MSG_SEND, receiver, sel(selector), argument);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -308,10 +294,10 @@ public final class ObjCRuntime {
         if (nsString == 0) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             long allocated = send(nsString, "alloc");
-            MemorySegment utf8 = FFMSupport.allocateCString(arena, value);
-            return (long) Sends.LONG_LONG_LONG_POINTER.invokeExact(allocated, sel("initWithUTF8String:"), utf8);
+            var utf8 = FFMSupport.allocateCString(arena, value);
+            return (long) MetalDowncalls.LONG_LONG_LONG_POINTER.invokeExact(MSG_SEND, allocated, sel("initWithUTF8String:"), utf8);
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -323,7 +309,7 @@ public final class ObjCRuntime {
             return null;
         }
         try {
-            MemorySegment utf8 = (MemorySegment) Sends.POINTER_LONG_LONG.invokeExact(nsString, sel("UTF8String"));
+            var utf8 = (MemorySegment) MetalDowncalls.POINTER_LONG_LONG.invokeExact(MSG_SEND, nsString, sel("UTF8String"));
             return FFMSupport.readCString(utf8);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -367,7 +353,7 @@ public final class ObjCRuntime {
 
     /** Convenience for the common {@code (id, SEL) -> id} shape. */
     public static FunctionDescriptor returningObject(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
@@ -376,7 +362,7 @@ public final class ObjCRuntime {
 
     /** Convenience for the common {@code (id, SEL) -> void} shape. */
     public static FunctionDescriptor returningVoid(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
@@ -385,28 +371,10 @@ public final class ObjCRuntime {
 
     /** Convenience for a selector returning a 32-bit integer. */
     public static FunctionDescriptor returningInt(MemoryLayout... arguments) {
-        MemoryLayout[] all = new MemoryLayout[arguments.length + 2];
+        var all = new MemoryLayout[arguments.length + 2];
         all[0] = C_LONG;
         all[1] = C_LONG;
         System.arraycopy(arguments, 0, all, 2, arguments.length);
         return FunctionDescriptor.of(C_INT, all);
-    }
-
-    /**
-     * The downcall handles of the message sends in this file, one per signature, resolved when one
-     * of them is first used. Looking a handle up by a freshly built {@code FunctionDescriptor} on
-     * every send hashes the descriptor's layouts each time, which dominated the CPU time of
-     * dispatching small kernels.
-     */
-    private static final class Sends {
-        static final MethodHandle CHAR_LONG_LONG = msgSend(FunctionDescriptor.of(FFMSupport.C_CHAR, C_LONG, C_LONG));
-        static final MethodHandle LONG_LONG_LONG = msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG));
-        static final MethodHandle LONG_LONG_LONG_LONG = msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_LONG));
-        static final MethodHandle LONG_LONG_LONG_LONG_LONG = msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_LONG, C_LONG));
-        static final MethodHandle LONG_LONG_LONG_LONG_LONG_LONG = msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG));
-        static final MethodHandle LONG_LONG_LONG_POINTER = msgSend(FunctionDescriptor.of(C_LONG, C_LONG, C_LONG, C_POINTER));
-        static final MethodHandle POINTER_LONG_LONG = msgSend(FunctionDescriptor.of(C_POINTER, C_LONG, C_LONG));
-        static final MethodHandle VOID_LONG_LONG = msgSend(FunctionDescriptor.ofVoid(C_LONG, C_LONG));
-        static final MethodHandle VOID_LONG_LONG_LONG = msgSend(FunctionDescriptor.ofVoid(C_LONG, C_LONG, C_LONG));
     }
 }

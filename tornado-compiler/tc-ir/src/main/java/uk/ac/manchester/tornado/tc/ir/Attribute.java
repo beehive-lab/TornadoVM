@@ -40,11 +40,17 @@ public record Attribute(String name, Immediates values) {
 
     private static final Map<String, Def> DEFS = Map.ofEntries(
             def("parallel", Scope.BLOCK, "a @Parallel loop header; iv is the index of its induction-variable block argument", "iv"),
+            def("unroll", Scope.BLOCK, "a loop header with a constant trip count the target compiler should unroll fully (too large for TC's own unroller)"),
             def("grid", Scope.BLOCK, "a parallel loop lowered to a grid-stride loop over dimension dim", "dim"),
             def("domain", Scope.FUNCTION, "the launch domain of one dimension: offset, step and exclusive upper bound", "dim", "offset", "step", "upper"),
             def("atomic_slot", Scope.FUNCTION, "an AtomicInteger slot of the atomics region and its initial value", "slot", "init"),
             def("atomic_param", Scope.FUNCTION, "an AtomicInteger parameter and the slot it uses", "param", "slot"),
-            def("contract", Scope.INST, "a floating-point op that may be contracted (FMA)"),
+            def("bounds_check", Scope.FUNCTION, "array accesses are bounds-checked; the first of four atomics slots that record a failure", "slot"),
+            def("bounds_site", Scope.FUNCTION, "a bounds-checked access: its number and source location", "id", "at"),
+            def("device_launched", Scope.FUNCTION, "a kernel launched from the device (KernelContext.launch): its parent passes arrays as bytes"),
+            def("noalias", Scope.FUNCTION, "kernel parameters (comma-separated names) whose memory no other parameter overlaps", "params"),
+            // Informative only: the emitters decide contraction per compilation (tornado.enable.fma, strict plans).
+            def("contract", Scope.INST, "a floating-point op that may be contracted (FMA); not read by the emitters"),
             def("nsw", Scope.INST, "integer arithmetic TC generated that cannot overflow (printed as plain signed C)"));
 
     private static Map.Entry<String, Def> def(String name, Scope scope, String description, String... values) {

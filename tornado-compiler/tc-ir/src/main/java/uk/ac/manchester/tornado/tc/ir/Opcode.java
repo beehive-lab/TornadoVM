@@ -18,6 +18,7 @@
 package uk.ac.manchester.tornado.tc.ir;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * What an instruction does. Op kinds are immutable records; the mutable part of an instruction
@@ -130,7 +131,7 @@ public sealed interface Opcode {
         EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE;
 
         public String text() {
-            return name().toLowerCase();
+            return name().toLowerCase(Locale.ROOT);
         }
     }
 
@@ -151,7 +152,7 @@ public sealed interface Opcode {
         OEQ, ONE, OLT, OLE, OGT, OGE, UEQ, UNE, ULT, ULE, UGT, UGE, ORD, UNO;
 
         public String text() {
-            return name().toLowerCase();
+            return name().toLowerCase(Locale.ROOT);
         }
     }
 
@@ -257,6 +258,25 @@ public sealed interface Opcode {
         @Override
         public String mnemonic() {
             return "ptr.offset";
+        }
+
+        @Override
+        public boolean isPure() {
+            return true;
+        }
+    }
+
+    /**
+     * {@code ptr.index T %pointer[%index]}: the address of element {@code index} of an array of
+     * {@code T} at {@code pointer}, that is {@code pointer + sext(index) * sizeof(T)} bytes. The
+     * index is in elements, never negative for a Java array access, and cannot overflow once scaled.
+     * Kept until emission, it prints as {@code a[i]}: the structure an array access has in Java is
+     * not lowered to byte arithmetic and raised back.
+     */
+    record PointerIndex(Type element) implements Opcode {
+        @Override
+        public String mnemonic() {
+            return "ptr.index";
         }
 
         @Override

@@ -22,7 +22,6 @@ package uk.ac.manchester.tornado.drivers.metal;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.drivers.metal.enums.MetalBuildStatus.METAL_BUILD_SUCCESS;
-import static uk.ac.manchester.tornado.runtime.common.Tornado.getProperty;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -36,24 +35,25 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoCompilationException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.ProfilerFlags;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalBuildStatus;
 import uk.ac.manchester.tornado.drivers.metal.exceptions.MetalException;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
+import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class MetalCodeCache {
 
-    private static final String FALSE = "False";
     private static final String METAL_SOURCE_SUFFIX = ".metal";
-    private final boolean METAL_CACHE_ENABLE = Boolean.parseBoolean(getProperty("tornado.metal.codecache.enable", FALSE));
-    private final boolean METAL_DUMP_BINS = Boolean.parseBoolean(getProperty("tornado.metal.codecache.dump", FALSE));
-    private final boolean METAL_DUMP_SOURCE = Boolean.parseBoolean(getProperty("tornado.metal.source.dump", FALSE));
+    private final boolean METAL_CACHE_ENABLE = MetalFlags.CODE_CACHE.get();
+    private final boolean METAL_DUMP_BINS = MetalFlags.CODE_CACHE_DUMP.get();
+    private final boolean METAL_DUMP_SOURCE = MetalFlags.SOURCE_DUMP.get();
     private final boolean PRINT_LOAD_TIME = false;
-    private final String METAL_CACHE_DIR = getProperty("tornado.metal.codecache.dir", "/var/metal-codecache");
-    private final String METAL_SOURCE_DIR = getProperty("tornado.metal.source.dir", "/var/metal-compiler");
-    private final String METAL_LOG_DIR = getProperty("tornado.metal.log.dir", "/var/metal-logs");
+    private final String METAL_CACHE_DIR = MetalFlags.CODE_CACHE_DIR.get();
+    private final String METAL_SOURCE_DIR = MetalFlags.SOURCE_DIR.get();
+    private final String METAL_LOG_DIR = MetalFlags.LOG_DIR.get();
 
     private final ConcurrentHashMap<String, MetalInstalledCode> cache;
     private final MetalDeviceContextInterface deviceContext;
@@ -79,7 +79,7 @@ public class MetalCodeCache {
     }
 
     private Path resolveDirectory(String dir) {
-        final String tornadoRoot = System.getenv("TORNADOVM_HOME");
+        final String tornadoRoot = Tornado.getTornadoHome();
         final String deviceDir = String.format("device-%d-%d", deviceContext.getPlatformContext().getPlatformIndex(), deviceContext.getDevice().getIndex());
         final Path outDir = Paths.get(tornadoRoot + "/" + dir + "/" + deviceDir);
         createOrReuseDirectory(outDir);
@@ -228,13 +228,13 @@ public class MetalCodeCache {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(log.getBytes());
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
         file = new File(outDir + "/" + identifier + METAL_SOURCE_SUFFIX);
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(source);
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
     }
 
@@ -257,7 +257,7 @@ public class MetalCodeCache {
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(source);
             } catch (IOException e) {
-                logger.error("unable to dump source: ", e.getMessage());
+                logger.error("unable to dump source: %s", e.getMessage());
             }
         }
 
@@ -275,6 +275,7 @@ public class MetalCodeCache {
             final String log = program.getBuildLog(deviceContext.getDeviceId());
             System.err.println("\n[ERROR] TornadoVM JIT Compiler - Metal Build Error (status=" + status + "):\n\n" + log + "\n");
             dumpKernelSource(id, entryPoint, log, source);
+            program.cleanup();
             throw new TornadoBailoutRuntimeException("Error during code compilation with the Metal driver (status=" + status + ")");
         }
 
@@ -303,16 +304,12 @@ public class MetalCodeCache {
             entryPoint = entryPoint.split("-")[1];
         }
 
-        long beforeLoad = (TornadoOptions.TIME_IN_NANOSECONDS) ? System.nanoTime() : System.currentTimeMillis();
+        long beforeLoad = (ProfilerFlags.TIME_IN_NANOSECONDS.get()) ? System.nanoTime() : System.currentTimeMillis();
         MetalProgram program = deviceContext.createProgramWithBinary(binary, new long[] { binary.length });
-        long afterLoad = (TornadoOptions.TIME_IN_NANOSECONDS) ? System.nanoTime() : System.currentTimeMillis();
+        long afterLoad = (ProfilerFlags.TIME_IN_NANOSECONDS.get()) ? System.nanoTime() : System.currentTimeMillis();
 
         if (PRINT_LOAD_TIME) {
-            System.out.println("Binary load time: " + (afterLoad - beforeLoad) + (TornadoOptions.TIME_IN_NANOSECONDS ? " ns" : " ms") + "\n");
-        }
-
-        if (program == null) {
-            throw new MetalException("unable to load binary for " + entryPoint);
+            System.out.println("Binary load time: " + (afterLoad - beforeLoad) + (ProfilerFlags.TIME_IN_NANOSECONDS.get() ? " ns" : " ms") + "\n");
         }
 
         program.build("");

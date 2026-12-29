@@ -38,6 +38,12 @@ public class DataObjectState implements ObjectState {
     private record CachedDeviceState(TornadoXPUDevice device, XPUDeviceBufferState state) {
     }
 
+    /**
+     * Whether the object's device buffers are locked (kept for reuse) on every device: the state of
+     * a device that has none yet starts locked, so locking needs no list of the devices.
+     */
+    private volatile boolean lockedOnEveryDevice;
+
     public DataObjectState() {
         deviceStates = new ConcurrentHashMap<>();
     }
@@ -48,21 +54,35 @@ public class DataObjectState implements ObjectState {
             throw new TornadoRuntimeException("[ERROR] Device not compatible: " + device.getClass());
         }
         // Objects are almost always used on the same device twice in a row.
-        final CachedDeviceState cached = cachedDeviceState;
+        final var cached = cachedDeviceState;
         if (cached != null && cached.device() == device) {
             return cached.state();
         }
-        final XPUDeviceBufferState deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> new XPUDeviceBufferState());
+        final var deviceState = deviceStates.computeIfAbsent((TornadoXPUDevice) device, key -> {
+            var state = new XPUDeviceBufferState();
+            state.setLockBuffer(lockedOnEveryDevice);
+            return state;
+        });
         cachedDeviceState = new CachedDeviceState((TornadoXPUDevice) device, deviceState);
         return deviceState;
     }
 
+    /**
+     * Locks the object's buffer on every device, those it has a state for and those it will: the
+     * runtime is then free to reuse the device space between executions.
+     */
+    public void lockOnEveryDevice() {
+        lockedOnEveryDevice = true;
+        deviceStates.values().forEach(state -> state.setLockBuffer(true));
+    }
+
     @Override
     public DataObjectState clone() {
-        DataObjectState dataObjectState = new DataObjectState();
+        var dataObjectState = new DataObjectState();
+        dataObjectState.lockedOnEveryDevice = lockedOnEveryDevice;
         dataObjectState.deviceStates = new ConcurrentHashMap<>();
         deviceStates.keySet().forEach(device -> {
-            XPUDeviceBufferState xpuDeviceBufferState = deviceStates.get(device).createSnapshot();
+            var xpuDeviceBufferState = deviceStates.get(device).createSnapshot();
             dataObjectState.deviceStates.put(device, xpuDeviceBufferState);
         });
         return dataObjectState;
@@ -71,14 +91,15 @@ public class DataObjectState implements ObjectState {
     @Override
     public void clear() {
         deviceStates.clear();
+        lockedOnEveryDevice = false;
         cachedDeviceState = null;
     }
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
 
-        for (TornadoXPUDevice device : deviceStates.keySet()) {
+        for (var device : deviceStates.keySet()) {
             sb.append(device.toString()).append(" ");
         }
         sb.append("]");

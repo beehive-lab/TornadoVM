@@ -23,14 +23,66 @@ package uk.ac.manchester.tornado.runtime.common;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
+import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceViewNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoUnifiedMemoryNotSupported;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 
 /**
  * A Tornado accelerator device extending the {@link TornadoDevice} interface.
  */
 public interface TornadoXPUDevice extends TornadoDevice {
+
+    /**
+     * Checks that this device can consume the storage of {@code object} in place. A backend that
+     * supports unified memory overrides this method with its storage requirements.
+     *
+     * @throws TornadoUnifiedMemoryNotSupported
+     *     naming the first requirement that is not met
+     */
+    default void checkOnUnifiedMemory(Object object) {
+        throw new TornadoUnifiedMemoryNotSupported("consumeFromUnifiedMemory is not supported on " + getDeviceName());
+    }
+
+    @Override
+    default boolean isOnUnifiedMemory(Object object) {
+        try {
+            checkOnUnifiedMemory(object);
+            return true;
+        } catch (TornadoUnifiedMemoryNotSupported e) {
+            return false;
+        }
+    }
+
+    /**
+     * Checks the current binding of a device view before this device uses it. It runs on every
+     * execution, because a view can be rebound between executions. A backend that implements device
+     * views overrides this method.
+     *
+     * @param view
+     *     the device view
+     * @param access
+     *     what the task does to the view
+     * @throws TornadoDeviceViewNotSupported
+     *     if this backend has not implemented device views, or the view is bound for another backend
+     */
+    default void checkDeviceView(TornadoNativeArray view, Access access) {
+        throw new TornadoDeviceViewNotSupported("Device views are not implemented for the " + getTornadoVMBackend() + " backend. Use an ordinary array instead.");
+    }
+
+    /**
+     * Returns once the work this plan launched from the calling thread has finished, on a backend that
+     * promises the owner of a borrowed device buffer that {@code execute()} waits for it. Called on the
+     * interpreter thread at the end of an execution that uses a device view, whether it succeeded or
+     * failed. By default it does nothing: the owner synchronises with the device by itself.
+     *
+     * @param executionPlanId
+     *     the execution plan
+     */
+    default void finishDeviceViewWork(long executionPlanId) {
+    }
 
     /**
      * It returns the preferred scheduling strategy for the Tornado accelerator device.
@@ -50,13 +102,14 @@ public interface TornadoXPUDevice extends TornadoDevice {
     KernelStackFrame createKernelStackFrame(long executionId, int numArgs, Access access);
 
     /**
-     * It creates or reuses an atomic buffer for the specified integer array.
+     * It creates the atomics buffer of one kernel launch. The device memory behind it belongs to the execution plan that
+     * writes the buffer.
      *
      * @param arr
-     *     The integer array for which to create or reuse an atomic buffer.
-     * @return The created or reused {@link XPUBuffer}.
+     *     The initial values of the atomic integers.
+     * @return The created {@link XPUBuffer}.
      */
-    XPUBuffer createOrReuseAtomicsBuffer(int[] arr, Access access);
+    XPUBuffer createAtomicsBuffer(int[] arr, Access access);
 
     /**
      * It installs the Tornado code for the specified schedulable task.
@@ -170,15 +223,6 @@ public interface TornadoXPUDevice extends TornadoDevice {
     void enableThreadSharing();
 
     /**
-     * It sets the atomic region for the Tornado accelerator device using the
-     * specified {@link XPUBuffer}.
-     *
-     * @param bufferAtomics
-     *     The {@link XPUBuffer} representing the atomic region.
-     */
-    void setAtomicRegion(XPUBuffer bufferAtomics);
-
-    /**
      * Whether a task's kernel writes its loop index into an output buffer (batched execution).
      * 
      * @param task
@@ -283,6 +327,20 @@ public interface TornadoXPUDevice extends TornadoDevice {
     }
 
     /**
+     * Replay a previously captured execution graph, optionally without waiting for it. A device
+     * that cannot launch without waiting waits, as {@link #launchExecutionGraph(long, long)} does.
+     *
+     * @param executionPlanId the execution plan that owns the device stream
+     * @param executionGraphHandle the handle returned by {@link #endExecutionGraphCaptureAndInstantiate}
+     * @param waitForCompletion whether to wait for the graph before returning. A graph that copies to
+     *     the host is always waited for. Otherwise the next {@link #sync} waits for it.
+     * @return an event ID for the graph launch, or -1
+     */
+    default int launchExecutionGraph(long executionPlanId, long executionGraphHandle, boolean waitForCompletion) {
+        return launchExecutionGraph(executionPlanId, executionGraphHandle);
+    }
+
+    /**
      * Destroy a previously instantiated execution graph and free its resources.
      *
      * @param executionGraphHandle the handle to destroy
@@ -300,6 +358,71 @@ public interface TornadoXPUDevice extends TornadoDevice {
      */
     default void abortExecutionGraphCapture(long executionPlanId) {
         // no-op by default
+    }
+
+    /**
+     * Marks the end of the work the calling thread has enqueued so far for the execution plan, and
+     * returns a fence that another execution plan can wait on with {@link #waitFence}. Used to order
+     * the work of two plans that share device buffers ({@code consumeFromDevice(producer, ...)}).
+     *
+     * <p>
+     * The default waits on the host for the plan's work and returns {@code null}, which every
+     * other fence method treats as already complete.
+     * </p>
+     *
+     * @param executionPlanId
+     *     the execution plan whose work the fence marks
+     * @return an opaque fence, or {@code null} when the work has already completed
+     */
+    default Object recordFence(long executionPlanId) {
+        sync(executionPlanId);
+        return null;
+    }
+
+    /**
+     * Makes the work the calling thread enqueues next for the execution plan start only after the
+     * fence has completed. Backends wait on the device where they can, so the host does not block.
+     *
+     * @param executionPlanId
+     *     the execution plan that has to wait
+     * @param fence
+     *     a fence returned by {@link #recordFence}, possibly for another execution plan
+     */
+    default void waitFence(long executionPlanId, Object fence) {
+        // the default fence is complete when it is recorded
+    }
+
+    /**
+     * Blocks the calling thread until the fence has completed.
+     *
+     * @param fence
+     *     a fence returned by {@link #recordFence}
+     */
+    default void awaitFence(Object fence) {
+        // the default fence is complete when it is recorded
+    }
+
+    /**
+     * Whether the fence has completed, without blocking. A backend that cannot ask answers true only
+     * for the {@code null} fence (already complete when it was recorded), so a caller that would
+     * otherwise reuse a resource the fence guards takes another one instead.
+     *
+     * @param fence
+     *     a fence returned by {@link #recordFence}
+     */
+    default boolean isFenceComplete(Object fence) {
+        return fence == null;
+    }
+
+    /**
+     * Releases the backend resources of a fence that nothing will wait on any more. Waits already
+     * enqueued with {@link #waitFence} are not affected.
+     *
+     * @param fence
+     *     a fence returned by {@link #recordFence}
+     */
+    default void releaseFence(Object fence) {
+        // the default fence holds no resources
     }
 
 }

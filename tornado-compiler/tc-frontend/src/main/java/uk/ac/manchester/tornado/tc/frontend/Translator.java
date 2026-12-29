@@ -97,6 +97,8 @@ final class Translator {
     private static final String PARALLEL = "Luk/ac/manchester/tornado/api/annotations/Parallel;";
 
     private final Frontend.BytecodeSource source;
+    /** The callees translated so far, by TC name, shared by one kernel's translation; empty while in progress or refused. */
+    private final Map<String, Optional<Translated>> known;
     private final ClassFile classFile;
     private final ClassFile.Method method;
     private final ClassFile.Code code;
@@ -112,12 +114,18 @@ final class Translator {
 
     // SSA construction (Braun et al.), over the bytecode CFG.
     private final SsaVariables ssa;
-    private final Map<Block, Integer> entryDepth = new IdentityHashMap<>();
-    private final Map<Block, List<Type>> entryStackTypes = new IdentityHashMap<>();
+    private VectorObjects.Returned returned = VectorObjects.Returned.NEW;
+    /** Which vector values are the same Java object. */
+    private final VectorObjects vectors;
+    /** The operand stack a block starts with, as the first translated predecessor left it. */
+    private final Map<Block, List<Value>> entryStack = new IdentityHashMap<>();
 
     private final Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees = new java.util.LinkedHashMap<>();
     private IrBuilder builder;
     private Deque<Value> stack;
+    /** The index of the instruction being translated. */
+    private int position;
+    private final LocalLiveness locals;
     /**
      * Compile-time operands, as frontend-only intrinsics that the consuming call reads and that are
      * removed before the function leaves the frontend: a string constant (a Debug.printf format), the
@@ -127,13 +135,13 @@ final class Translator {
     /** Vector parameters of a kernel (hidden SSA variable → parameter): setters on them reach the host. */
     private final Map<VectorParam, BlockArg> vectorParams = new java.util.LinkedHashMap<>();
 
-    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind) {
-        this(source, classFile, method, kind, null);
-    }
+    /** A read-only table of constants ({@link #constantTable}). */
+    static final String TABLE = "tc.table";
 
     /** {@code name} overrides the function name (an inherited method is called by its subclass name). */
-    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, String name) {
+    private Translator(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, String name, Map<String, Optional<Translated>> known) {
         this.source = source;
+        this.known = known;
         this.classFile = classFile;
         this.method = method;
         this.code = method.code().orElseThrow(() -> new IllegalArgumentException(method.name() + " has no code"));
@@ -145,23 +153,56 @@ final class Translator {
         }
         var returnDescriptor = method.descriptor().substring(method.descriptor().indexOf(')') + 1);
         var functionName = name != null ? name : kind == Function.Kind.KERNEL ? simpleClass + "." + method.name() : calleeName(classFile.name(), method.name(), method.descriptor());
-        this.function = new Function(functionName, kind, kind == Function.Kind.KERNEL ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor));
+        this.function = new Function(functionName, kind, kind == Function.Kind.KERNEL && boxType(returnDescriptor).isEmpty() ? Bindings.type(returnDescriptor) : typeOf(returnDescriptor));
+        this.vectors = new VectorObjects(function);
+        this.locals = new LocalLiveness(insns);
         this.ssa = new SsaVariables(function, preds, (key, block) -> error("TC-E1006", "read of " + SsaVariables.describe(key) + " before it is assigned", insns.get(startIndex.getOrDefault(block, 0)).bci()));
     }
 
-    /** The function and the static methods it calls (by TC function name), for transitive translation. */
-    record Translated(Function function, Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees) {
+    /**
+     * The function, the static methods it calls (by TC function name), for transitive translation, and the
+     * vector parameters it may return.
+     */
+    record Translated(Function function, Map<String, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef> callees, VectorObjects.Returned returned) {
     }
 
-    static Translated translate(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind) {
-        var translator = new Translator(source, classFile, method, kind);
-        return new Translated(translator.run(), translator.callees);
+    static Translated translate(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, Function.Kind kind, Map<String, Optional<Translated>> known) {
+        var translator = new Translator(source, classFile, method, kind, null, known);
+        return new Translated(translator.run(), translator.callees, translator.returned);
     }
 
     /** A device function translated under the name its callers use. */
-    static Translated translateDevice(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, String name) {
-        var translator = new Translator(source, classFile, method, Function.Kind.DEVICE, name);
-        return new Translated(translator.run(), translator.callees);
+    static Translated translateDevice(Frontend.BytecodeSource source, ClassFile classFile, ClassFile.Method method, String name, Map<String, Optional<Translated>> known) {
+        var translated = known.get(name);
+        if (translated == null || translated.isEmpty()) {
+            var translator = new Translator(source, classFile, method, Function.Kind.DEVICE, name, known);
+            translated = Optional.of(new Translated(translator.run(), translator.callees, translator.returned));
+            known.put(name, translated);
+        }
+        return translated.get();
+    }
+
+    /**
+     * Which of its vector arguments {@code callee} may return: the caller's vector itself, as Java passes
+     * and returns references. Nothing for a callee that cannot be translated: its error is reported when
+     * the module's callees are.
+     */
+    private VectorObjects.Returned returnedBy(String callee, uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, Type returnType, List<Value> args) {
+        if (!(returnType instanceof Type.VectorType) || args.stream().noneMatch(a -> a.type().equals(returnType))) {
+            return VectorObjects.Returned.NEW;
+        }
+        if (!known.containsKey(callee)) {
+            known.put(callee, Optional.empty()); // a recursive call ends here; it is refused later (TC-E1009)
+            var target = Frontend.findMethod(source, ref.owner(), ref.name(), ref.descriptor());
+            if (target.isPresent()) {
+                try {
+                    translateDevice(source, target.get().getKey(), target.get().getValue(), callee, known);
+                } catch (FrontendError e) {
+                    return VectorObjects.Returned.NEW;
+                }
+            }
+        }
+        return known.get(callee).map(Translated::returned).orElse(VectorObjects.Returned.NEW);
     }
 
     /**
@@ -195,6 +236,23 @@ final class Translator {
             // Enum values are ordinals inside the kernel; a kernel's own parameters come from the host.
             var type = function.kind() == Function.Kind.KERNEL ? Bindings.type(descriptor) : typeOf(descriptor);
             var name = code.localAt(slot, 0).map(ClassFile.LocalVariable::name).orElse("arg" + slot);
+            var box = boxType(descriptor);
+            if (box.isPresent()) {
+                Value value;
+                if (function.kind() == Function.Kind.KERNEL) {
+                    // The device function's own parameter: its validity and value arrive as two
+                    // parameters (the emitted function takes one cuda::std::optional for both).
+                    var valid = entry.addArg(box.get().element(), name + "_valid");
+                    var present = entry.addArg(box.get().element(), name);
+                    value = makeBox(box.get(), valid, present);
+                    value.setDerivedName(name);
+                } else {
+                    value = entry.addArg(box.get(), name); // a helper's: a value like any other, never written back
+                }
+                ssa.write(localKey(slot, 'A'), entry, value);
+                slot++;
+                continue;
+            }
             // A kernel's byte, boolean, char and short parameters arrive at their own width (the runtime sets
             // 1- and 2-byte kernel arguments, and OpenCL checks the size); the body sees Java's int.
             var narrow = function.kind() == Function.Kind.KERNEL ? narrowParameter(descriptor) : null;
@@ -231,6 +289,12 @@ final class Translator {
             translateBlock(block);
         }
         removeUnreachable();
+        if (function.kind() == Function.Kind.DEVICE) {
+            returned = vectors.returned();
+        }
+        vectors.resolve().ifPresent(alias -> {
+            throw error("TC-E1018", alias.message(), alias.bci());
+        });
         ssa.removeTrivialArguments();
         removeWriteOnlyObjects();
         removeCompileTimeOperands();
@@ -373,15 +437,19 @@ final class Translator {
         }
         builder = new IrBuilder(block);
         stack = new ArrayDeque<>();
-        int depth = entryDepth.getOrDefault(block, 0);
-        var types = entryStackTypes.getOrDefault(block, List.of());
-        for (int i = 0; i < depth; i++) {
-            stack.addLast(ssa.read(new StackSlot(i), block, types.get(i), ""));
+        var incoming = entryStack.getOrDefault(block, List.of());
+        for (int i = 0; i < incoming.size(); i++) {
+            var value = incoming.get(i);
+            // An object whose constructor has not run yet (new C(c ? a : b)) comes from the same `new` on
+            // every path (JVMS 4.10.1.2), so it is not merged: all its copies stay the one placeholder
+            // that the constructor replaces.
+            stack.addLast(isUninitialised(value) ? value : ssa.read(new StackSlot(i), block, value.type(), ""));
         }
         int last = lastIndex(block);
         for (int i = startIndex.get(block); i <= last; i++) {
             var insn = insns.get(i);
             builder.at(new Loc(sourceFile, code.lineAt(insn.bci()), insn.bci()));
+            position = i;
             i = translate(block, insn, i);
         }
         if (block.terminator().isEmpty()) {
@@ -397,14 +465,12 @@ final class Translator {
     /** Records the operand stack flowing into {@code successors} as SSA variables. */
     private void leaveTo(Block block, List<Block> successors) {
         int i = 0;
-        var types = new ArrayList<Type>();
         for (var value : stack) {
             ssa.write(new StackSlot(i++), block, value);
-            types.add(value.type());
         }
+        var values = List.copyOf(stack);
         for (var s : successors) {
-            entryDepth.putIfAbsent(s, stack.size());
-            entryStackTypes.putIfAbsent(s, types);
+            entryStack.putIfAbsent(s, values);
         }
     }
 
@@ -475,7 +541,19 @@ final class Translator {
         switch (op) {
             case NOP -> {
             }
-            case ACONST_NULL -> push(nullVector(i).orElseThrow(() -> error("TC-E1002", "null references are not supported in kernels", insn.bci())));
+            case ACONST_NULL -> {
+                if (Frontend.deviceFunctionModes().nullAware()) {
+                    var vector = nullVector(i);
+                    if (vector.isPresent()) {
+                        push(vector.get());
+                    } else {
+                        var box = nullBoxType(i).orElseThrow(() -> error("TC-E3505", "the type of this null cannot be told: compile the class with -g", insn.bci()));
+                        push(makeBox(box, laneConstant(box.element(), 0), laneConstant(box.element(), 0)));
+                    }
+                } else {
+                    push(nullVector(i).orElseThrow(() -> error("TC-E1002", "null references are not supported in kernels", insn.bci())));
+                }
+            }
             case BIPUSH, SIPUSH -> push(b.constInt(Type.I32, insn.index()));
             case LDC, LDC_W, LDC2_W -> push(switch (classFile.constants().loadable(insn.index())) {
                 case Integer v -> b.constInt(Type.I32, v);
@@ -520,6 +598,75 @@ final class Translator {
                     push(v1);
                 }
             }
+            // The remaining dup forms (JVMS 6.5), by the categories of the values under the top: javac
+            // emits them for chained assignments such as y[0] = r = a - b on longs and doubles.
+            case DUP_X2 -> {
+                var v1 = pop();
+                var v2 = pop();
+                if (category(v2) == 2) {
+                    push(v1);
+                    push(v2);
+                    push(v1);
+                } else {
+                    var v3 = pop();
+                    push(v1);
+                    push(v3);
+                    push(v2);
+                    push(v1);
+                }
+            }
+            case DUP2_X1 -> {
+                var v1 = pop();
+                if (category(v1) == 2) {
+                    var v2 = pop();
+                    push(v1);
+                    push(v2);
+                    push(v1);
+                } else {
+                    var v2 = pop();
+                    var v3 = pop();
+                    push(v2);
+                    push(v1);
+                    push(v3);
+                    push(v2);
+                    push(v1);
+                }
+            }
+            case DUP2_X2 -> {
+                var v1 = pop();
+                if (category(v1) == 2) {
+                    var v2 = pop();
+                    if (category(v2) == 2) {
+                        push(v1);
+                        push(v2);
+                        push(v1);
+                    } else {
+                        var v3 = pop();
+                        push(v1);
+                        push(v3);
+                        push(v2);
+                        push(v1);
+                    }
+                } else {
+                    var v2 = pop();
+                    var v3 = pop();
+                    if (category(v3) == 2) {
+                        push(v2);
+                        push(v1);
+                        push(v3);
+                        push(v2);
+                        push(v1);
+                    } else {
+                        var v4 = pop();
+                        push(v2);
+                        push(v1);
+                        push(v4);
+                        push(v3);
+                        push(v2);
+                        push(v1);
+                    }
+                }
+            }
             case SWAP -> {
                 var v1 = pop();
                 var v2 = pop();
@@ -548,7 +695,26 @@ final class Translator {
                 }
                 conditionalBranch(block, b.icmp(op == IF_ACMPEQ ? IntPredicate.EQ : IntPredicate.NE, lhs, rhs), insn);
             }
-            case IFNULL, IFNONNULL -> throw error("TC-E1002", "reference comparisons are not supported in kernels", insn.bci());
+            case IFNULL, IFNONNULL -> {
+                if (stack.isEmpty() || !isBox(stack.peek().type())) {
+                    throw error("TC-E1002", "reference comparisons are not supported in kernels", insn.bci());
+                }
+                var isNull = isNull(pop());
+                conditionalBranch(block, op == IFNULL ? isNull : b.icmp(IntPredicate.EQ, isNull, b.constInt(Type.I1, 0)), insn);
+            }
+            case ATHROW -> {
+                var thrown = pop();
+                var errorCode = exceptionCodes.get(thrown);
+                if (errorCode == null) {
+                    throw error("TC-E3506", "throwing is not supported in kernels", insn.bci());
+                }
+                failIf(b.constInt(Type.I1, 1), errorCode);
+                if (function.returnType() instanceof Type.VoidType) {
+                    b.ret();
+                } else {
+                    b.ret(zeroOf(function.returnType()));
+                }
+            }
             case GOTO, GOTO_W -> {
                 var target = blockAt.get(insn.targets()[0]);
                 leaveTo(block, List.of(target));
@@ -569,14 +735,7 @@ final class Translator {
                 b.switchOn(selector, keys, cases, deflt);
             }
             case RETURN -> {
-                vectorParams.forEach((key, param) -> {
-                    var current = ssa.read(key, block, param.type(), param.name());
-                    if (current != param) {
-                        // Kernel: write the new value back. Device function: a marker checked once the
-                        // trivial block arguments are gone (the value may still collapse to the parameter).
-                        b.intrinsic(function.kind() == Function.Kind.KERNEL ? "tornado.vector.store_param" : PARAM_UNCHANGED, Type.VOID, List.of(param, current));
-                    }
-                });
+                vectorParamsAtReturn(block);
                 b.ret();
             }
             case GETFIELD, GETSTATIC -> {
@@ -627,6 +786,13 @@ final class Translator {
                         break;
                     }
                 }
+                if (op == GETSTATIC && ref.descriptor().length() == 2 && ref.descriptor().charAt(0) == '[' && Bindings.field(ref.owner(), ref.name()).isEmpty()) {
+                    var table = source.staticFinalArray(ref.owner(), ref.name());
+                    if (table.isPresent()) {
+                        push(constantTable(table.get()));
+                        break;
+                    }
+                }
                 var binding = Bindings.field(ref.owner(), ref.name()).orElseThrow(() -> error("TC-E1003", "field " + ref.owner().replace('/', '.') + "." + ref.name() + " is not supported in kernels yet", insn.bci()));
                 if (binding instanceof Intrinsic(var name, var type, var immediates)) {
                     push(b.intrinsic(name, immediates, type, List.of()));
@@ -647,12 +813,17 @@ final class Translator {
             case PUTSTATIC -> throw error("TC-E1003", "static field writes are not supported in kernels", insn.bci());
             case INVOKEVIRTUAL, INVOKESTATIC, INVOKEINTERFACE, INVOKESPECIAL -> invoke(insn);
             case ANEWARRAY -> {
-                // Only the Object[] of a varargs call (KernelContext.launch arguments) exists in a kernel.
+                // The Object[] of a varargs call (KernelContext.launch arguments), and private HalfFloat[]
+                // arrays (half values, as in a local HalfFloat[]): no other array of references exists in a kernel.
                 var length = pop();
-                if (!classFile.constants().className(insn.index()).equals("java/lang/Object") || !(length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n))) {
+                var elementClass = classFile.constants().className(insn.index());
+                if (elementClass.equals(Bindings.HALF_FLOAT)) {
+                    push(localArray(AddressSpace.PRIVATE, Type.F16, length));
+                } else if (elementClass.equals("java/lang/Object") && length instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var n)) {
+                    push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
+                } else {
                     throw error("TC-E1002", "arrays of references are not supported in kernels", insn.bci());
                 }
-                push(b.intrinsic(VARARGS, Immediates.of("length", n), ApiTypes.OBJECT_ARRAY, List.of()));
             }
             case NEWARRAY -> {
                 var length = pop();
@@ -670,6 +841,8 @@ final class Translator {
                 var array = pop();
                 if (array instanceof Inst inst && inst.opcode() instanceof Opcode.Alloca(var space, var element, var count)) {
                     push(b.constInt(Type.I32, count));
+                } else if (array instanceof Inst inst && inst.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(TABLE)) {
+                    push(b.constInt(Type.I32, inst.immediates().requireInt("count")));
                 } else if (array instanceof Inst inst && LocalArrays.isPending(inst)) {
                     push(inst.operand(0));
                 } else if (array.type() instanceof Type.PointerType) {
@@ -720,30 +893,51 @@ final class Translator {
                     convert(op, insn.bci());
                 } else if (op == NEW && classFile.constants().className(insn.index()).equals(Bindings.HALF_FLOAT)) {
                     // Placeholder until the constructor call gives the value (see Bindings.ValueInit).
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), Type.F16));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), Type.F16));
                 } else if (op == NEW && Bindings.collection(classFile.constants().className(insn.index())).isPresent()) {
                     // A vector collection made in the kernel: a private array, once its constructor runs.
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), Bindings.type("L" + classFile.constants().className(insn.index()) + ";")));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), Bindings.type("L" + classFile.constants().className(insn.index()) + ";")));
                 } else if (op == NEW && classFile.constants().className(insn.index()).equals(Bindings.ATOMIC_INTEGER)) {
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), ApiTypes.ATOMIC_INTEGER));
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), ApiTypes.ATOMIC_INTEGER));
                 } else if (op == NEW && Bindings.type("L" + classFile.constants().className(insn.index()) + ";") instanceof Type.VectorType vec) {
-                    push(new Inst(new Opcode.Intrinsic("tc.uninitialised"), vec)); // a vector value, made by its constructor
+                    push(new Inst(new Opcode.Intrinsic(UNINITIALISED), vec)); // a vector value, made by its constructor
                 } else if (op == NEW && classFile.constants().className(insn.index()).startsWith(WRITE_ONLY_PACKAGE)) {
                     // An API matrix made in the kernel: only its constructor and setters may use it
                     // (see writeOnly), so it is never observed and is dropped with them.
                     push(b.intrinsic(WRITE_ONLY, new Type.ObjectType(classFile.constants().className(insn.index())), List.of()));
+                } else if (op == NEW && classFile.constants().className(insn.index()).equals(ARITHMETIC_EXCEPTION)) {
+                    if (!Frontend.deviceFunctionModes().errors()) {
+                        throw error("TC-E3506", "an ArithmeticException (overflow, division by zero) is not supported in kernels; a device function can report it with --errors", insn.bci());
+                    }
+                    // Only thrown: athrow turns it into the device function's error code (see exceptionCodes).
+                    var exception = new Inst(new Opcode.Intrinsic(UNINITIALISED), new Type.ObjectType(ARITHMETIC_EXCEPTION));
+                    exceptionCodes.put(exception, ERRC_OVERFLOW);
+                    push(exception);
                 } else if (op == NEW) {
                     throw error("TC-E1011", "allocating an object (" + classFile.constants().className(insn.index()).replace('/', '.') + ") is not supported in kernels", insn.bci());
                 } else if (op >= IRETURN && op <= DRETURN || op == ARETURN && !stack.isEmpty()) {
                     // A device method may return any value it has (arrays, objects, f16, vectors, enum
                     // ordinals): it is inlined. Kernels return void; the verifier checks the type.
-                    b.ret(pop());
+                    var result = pop();
+                    vectorParamsAtReturn(block);
+                    b.ret(result);
                 } else {
                     throw error("TC-E1002", "bytecode '" + Bytecode.name(op) + "' is not supported in kernels", insn.bci());
                 }
             }
         }
         return i;
+    }
+
+    private void vectorParamsAtReturn(Block block) {
+        vectorParams.forEach((key, param) -> {
+            var current = ssa.read(key, block, param.type(), param.name());
+            if (current != param) {
+                // Kernel: write the new value back. Device function: a marker checked once the
+                // trivial block arguments are gone (the value may still collapse to the parameter).
+                builder.intrinsic(function.kind() == Function.Kind.KERNEL ? "tornado.vector.store_param" : PARAM_UNCHANGED, Type.VOID, List.of(param, current));
+            }
+        });
     }
 
     private void conditionalBranch(Block block, Value condition, Insn insn) {
@@ -835,31 +1029,58 @@ final class Translator {
         }
     }
 
+    /** Placeholder for an object between its {@code new} and its constructor call. */
+    private static final String UNINITIALISED = "tc.uninitialised";
+
+    private static boolean isUninitialised(Value value) {
+        return value instanceof Inst i && i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(UNINITIALISED);
+    }
+
     /**
      * Value semantics for vector objects: after {@code v.setX(s)} (or a constructor), every local
      * slot and stack entry that held the old value holds the new one.
      */
     private void rebind(Value old, Value replacement) {
+        if (!isUninitialised(old)) {
+            vectors.changed(old, replacement);
+        }
         var rebuilt = new ArrayDeque<Value>();
         for (var v : stack) {
-            rebuilt.addLast(v == old ? replacement : v);
+            rebuilt.addLast(afterSetter(v, old, replacement));
         }
         stack = rebuilt;
-        if (old instanceof Inst i && i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tc.uninitialised")) {
+        if (isUninitialised(old)) {
             return; // a fresh object is only on the stack
         }
-        var current = builder.block();
         for (var key : vectorParams.keySet()) {
-            if (ssa.read(key, current, old.type(), "") == old) {
-                ssa.write(key, current, replacement);
-            }
+            rebindVariable(key, old, replacement);
         }
-        for (int slot = 0; slot < code.maxLocals(); slot++) {
-            var key = localKey(slot, 'A');
-            if (ssa.definedSomewhere(key) && ssa.read(key, current, old.type(), "") == old) {
-                ssa.write(key, current, replacement);
-            }
+        // Only locals read later: the others may be unassigned here, or hold something else.
+        var live = locals.referencesLiveAfter(position);
+        for (int slot = live.nextSetBit(0); slot >= 0; slot = live.nextSetBit(slot + 1)) {
+            rebindVariable(localKey(slot, 'A'), old, replacement);
         }
+    }
+
+    private void rebindVariable(SsaVariables.Var key, Value old, Value replacement) {
+        var current = builder.block();
+        var held = ssa.read(key, current, ApiTypes.UNRESOLVED, ""); // it may be an array or an object
+        var value = afterSetter(held, old, replacement);
+        if (value != held) {
+            ssa.write(key, current, value);
+        }
+    }
+
+    /**
+     * What a variable holding {@code held} holds after a setter made {@code replacement} of {@code old}:
+     * the new value if it is the same object, a marker resolved after translation if that is not known yet
+     * (another reference to the object may have come through a merge), else {@code held} itself.
+     */
+    private Value afterSetter(Value held, Value old, Value replacement) {
+        if (held == old || throughTrivialMerges(held) == throughTrivialMerges(old)) {
+            return replacement;
+        }
+        return isUninitialised(old) || isUninitialised(held) || !vectors.mayNeedMarker(held, old) ? held : vectors.marker(builder, held, old, replacement);
     }
 
     private Value narrow(Value v, Type element) {
@@ -1007,13 +1228,14 @@ final class Translator {
     /**
      * Java passes a vector object by reference: a helper's {@code v.setX(..)} changes the caller's
      * vector. TC's vectors are values, so a device function that changes a vector parameter is
-     * refused (TC-E1012) rather than compiled with the change lost.
+     * refused (TC-E1012) rather than compiled with the change lost, unless it always returns that
+     * parameter: the caller then takes the returned value as its vector's.
      */
     private void checkVectorParamsUnchanged() {
         for (var block : function.blocks()) {
             for (var inst : List.copyOf(block.insts())) {
                 if (inst.opcode() instanceof Opcode.Intrinsic(var name) && name.equals(PARAM_UNCHANGED)) {
-                    if (inst.operand(1) != inst.operand(0)) {
+                    if (inst.operand(1) != inst.operand(0) && !returned.always().contains(function.entry().args().indexOf(inst.operand(0)))) {
                         throw error("TC-E1012", "this method changes its vector argument " + inst.operand(0).name()
                                 + " (Java passes vectors by reference); return the changed vector instead", inst.loc().bci());
                     }
@@ -1025,10 +1247,170 @@ final class Translator {
 
     /** The descriptor's type, with enum classes as their ordinal ({@code i32}). */
     private Type typeOf(String descriptor) {
+        var box = boxType(descriptor);
+        if (box.isPresent()) {
+            return box.get();
+        }
         if (descriptor.startsWith("L") && source.enumInfo(descriptor.substring(1, descriptor.length() - 1)).isPresent()) {
             return Type.I32;
         }
         return Bindings.type(descriptor);
+    }
+
+    // ---------------------------------------------------------------- null-aware device functions
+
+    /** The boxed classes a null-aware device function takes, returns and computes with, by their lane type. */
+    private static final Map<String, Type> BOXES = Map.of("java/lang/Integer", Type.I32, "java/lang/Long", Type.I64, "java/lang/Short", Type.I16, "java/lang/Byte", Type.I8,
+            "java/lang/Character", Type.I16, "java/lang/Boolean", Type.I8, "java/lang/Float", Type.F32, "java/lang/Double", Type.F64);
+    /** Error codes of a device function's result, as cudf::errc (cudf/errc.hpp) numbers them; 3 is past its last. */
+    static final int ERRC_OVERFLOW = 1, ERRC_DIVISION_BY_ZERO = 2, ERRC_NULL_POINTER = 3;
+    private static final String FAIL = "tc.udf.fail";
+    private static final String ARITHMETIC_EXCEPTION = "java/lang/ArithmeticException";
+    /** The error code of each {@code new ArithmeticException(message)} on the stack, by the message. */
+    private final Map<Value, Integer> exceptionCodes = new IdentityHashMap<>();
+
+    /**
+     * A boxed class's value in a null-aware device function (see {@link Frontend.DeviceFunctionModes}):
+     * two lanes of its primitive type, lane 0 the validity (1, or 0 for null) and lane 1 the value.
+     */
+    private static Optional<Type.VectorType> boxType(String descriptor) {
+        if (!Frontend.deviceFunctionModes().nullAware() || !descriptor.startsWith("L") || !descriptor.endsWith(";")) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(BOXES.get(descriptor.substring(1, descriptor.length() - 1))).map(lane -> new Type.VectorType(lane, 2));
+    }
+
+    private static boolean isBox(Type type) {
+        return Frontend.deviceFunctionModes().nullAware() && type instanceof Type.VectorType(var lane, var length) && length == 2 && BOXES.containsValue(lane);
+    }
+
+    private Value lane(Value box, int lane) {
+        var element = ((Type.VectorType) box.type()).element();
+        return builder.intrinsic("tornado.vector.lane", Immediates.of("lane", lane), element, List.of(box));
+    }
+
+    private Value laneConstant(Type lane, long v) {
+        return lane.isFloat() ? builder.constFloat(lane, v) : builder.constInt(lane, v);
+    }
+
+    /** {@code null}, or a present value, of a box type. */
+    private Value makeBox(Type.VectorType box, Value valid, Value value) {
+        return builder.intrinsic("tornado.vector.make", box, List.of(valid, value));
+    }
+
+    /** Whether a box is null: its validity lane is zero. */
+    private Value isNull(Value box) {
+        var element = ((Type.VectorType) box.type()).element();
+        var valid = lane(box, 0);
+        return element.isFloat() ? builder.fcmp(FloatPredicate.OEQ, valid, laneConstant(element, 0)) : builder.icmp(IntPredicate.EQ, valid, laneConstant(element, 0));
+    }
+
+    /** Fails the row with {@code code} when {@code condition} holds (see {@link Frontend.DeviceFunctionModes}). */
+    private void failIf(Value condition, int code) {
+        builder.intrinsic(FAIL, Immediates.of("code", code), Type.VOID, List.of(condition));
+    }
+
+    /**
+     * The type of the {@code null} at instruction {@code index}: bytecode does not say, so it is read
+     * from where it goes -- returned, stored to a local the class file describes (javac -g), or
+     * returned after a jump -- else from the method's descriptor when that has a single box type.
+     */
+    private Optional<Type.VectorType> nullBoxType(int index) {
+        var returnDescriptor = method.descriptor().substring(method.descriptor().indexOf(')') + 1);
+        for (int k = index + 1, hops = 0; k < insns.size() && hops < 4; hops++) {
+            var next = insns.get(k);
+            int op = next.opcode();
+            if (op == ARETURN) {
+                return boxType(returnDescriptor);
+            }
+            int slot = op == ASTORE ? next.index() : op >= ASTORE_0 && op <= ASTORE_3 ? op - ASTORE_0 : -1;
+            if (slot >= 0) {
+                var local = code.localAt(slot, k + 1 < insns.size() ? insns.get(k + 1).bci() : next.bci());
+                if (local.isPresent()) {
+                    return boxType(local.get().descriptor());
+                }
+                break;
+            }
+            if ((op == GOTO || op == GOTO_W) && indexOfBci.containsKey(next.targets()[0])) {
+                k = indexOfBci.get(next.targets()[0]);
+                continue;
+            }
+            break;
+        }
+        var kinds = new java.util.LinkedHashSet<Type.VectorType>();
+        parameterDescriptors(method.descriptor()).forEach(d -> boxType(d).ifPresent(kinds::add));
+        boxType(returnDescriptor).ifPresent(kinds::add);
+        return kinds.size() == 1 ? Optional.of(kinds.iterator().next()) : Optional.empty();
+    }
+
+    /**
+     * A call on a boxed class in a null-aware device function: {@code valueOf} boxes, the
+     * {@code xxxValue()} getters unbox (failing the row on null, as Java throws a
+     * NullPointerException), and anything else that takes or returns a box is refused.
+     * Returns false for a call that has nothing to do with boxes.
+     */
+    private boolean boxCall(uk.ac.manchester.tornado.tc.frontend.classfile.ConstantPool.MemberRef ref, List<Value> args, int opcode, int bci) {
+        var owner = ref.owner();
+        boolean ownerIsBox = BOXES.containsKey(owner) || owner.equals("java/lang/Number");
+        boolean mentionsBox = BOXES.keySet().stream().anyMatch(b -> ref.descriptor().contains("L" + b + ";"));
+        if (!ownerIsBox && !mentionsBox) {
+            return false;
+        }
+        var returnDescriptor = ref.descriptor().substring(ref.descriptor().indexOf(')') + 1);
+        if (opcode == INVOKESTATIC && ref.name().equals("valueOf") && args.size() == 1 && !args.get(0).type().equals(ApiTypes.STRING) && boxType(returnDescriptor).isPresent()) {
+            var box = boxType(returnDescriptor).get();
+            var value = args.get(0);
+            var lane = box.element();
+            if (!value.type().equals(lane)) {
+                value = builder.convert(ConvertOp.TRUNC, value, lane); // byte, short, char, boolean: an int on the JVM stack
+            }
+            push(makeBox(box, laneConstant(lane, 1), value));
+            return true;
+        }
+        if (opcode != INVOKESTATIC && ref.name().endsWith("Value") && ref.descriptor().startsWith("()") && args.size() == 1 && isBox(args.get(0).type())) {
+            var box = args.get(0);
+            failIf(isNull(box), ERRC_NULL_POINTER);
+            var lane = ((Type.VectorType) box.type()).element();
+            Value value = lane(box, 1);
+            // On the JVM stack: an int for the narrow lanes (char and boolean unsigned).
+            char from = lane.equals(Type.I64) ? 'J' : lane.equals(Type.F32) ? 'F' : lane.equals(Type.F64) ? 'D' : 'I';
+            if (lane.equals(Type.I8) || lane.equals(Type.I16)) {
+                boolean unsigned = owner.equals("java/lang/Character") || owner.equals("java/lang/Boolean");
+                value = builder.convert(unsigned ? ConvertOp.ZEXT : ConvertOp.SEXT, value, Type.I32);
+            }
+            push(value);
+            char to = returnDescriptor.charAt(0);
+            char wide = "BSCZ".indexOf(to) >= 0 ? 'I' : to;
+            if (from != wide) {
+                convert(conversion(from, wide), bci);
+            }
+            if ("BSC".indexOf(to) >= 0) {
+                convert(conversion('I', to), bci); // byteValue() and the like: idempotent on a lane that is already that width
+            }
+            return true;
+        }
+        throw error("TC-E3505", "call to " + owner.replace('/', '.') + "." + ref.name() + ref.descriptor()
+                + ": boxed values are used through valueOf, the xxxValue() getters and comparisons with null", bci);
+    }
+
+    /** The opcode of the JVM conversion {@code from}2{@code to} ({@code i2l}, {@code d2i}, {@code i2b}, ...). */
+    private static int conversion(char from, char to) {
+        var names = List.of("i2l", "i2f", "i2d", "l2i", "l2f", "l2d", "f2i", "f2l", "f2d", "d2i", "d2l", "d2f", "i2b", "i2c", "i2s");
+        // Descriptor letters to the mnemonics' (J is long: l2d).
+        var name = (from == 'J' ? 'l' : Character.toLowerCase(from)) + "2" + (to == 'J' ? 'l' : Character.toLowerCase(to));
+        int k = names.indexOf(name);
+        if (k < 0) {
+            throw new IllegalArgumentException("no conversion " + name);
+        }
+        return I2L + k;
+    }
+
+    /** The zero of a type, for the return after a failure (never stored: the function has ended). */
+    private Value zeroOf(Type type) {
+        return switch (type) {
+            case Type.VectorType vec -> builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), laneConstant(vec.element(), 0)));
+            default -> laneConstant(type, 0);
+        };
     }
 
     /** A primitive field of an enum value (an ordinal): the constants' values, selected by ordinal. */
@@ -1085,15 +1467,13 @@ final class Translator {
         return Optional.empty();
     }
 
-    /** Local (shared or private) arrays are pointers without a header: element i is at i * size. */
+    /** Local (shared or private) arrays are pointers: element i is {@code ptr.index T %p[%i]}. */
     private Value pointerLoad(Value pointer, Value index, Type element) {
         return builder.load(elementPointer(pointer, index, element), element);
     }
 
     private Value elementPointer(Value pointer, Value index, Type element) {
-        var wide = builder.convert(ConvertOp.SEXT, index, Type.I64);
-        var offset = builder.binary(BinaryOp.MUL, wide, builder.constInt(Type.I64, sizeOf(element)));
-        return builder.pointerOffset(pointer, offset);
+        return builder.pointerIndex(pointer, index, element);
     }
 
     private void arithmetic(int op) {
@@ -1108,6 +1488,10 @@ final class Translator {
             case 3 -> isFloat ? BinaryOp.FDIV : BinaryOp.DIV;
             default -> isFloat ? BinaryOp.FREM : BinaryOp.REM;
         };
+        if ((binary == BinaryOp.DIV || binary == BinaryOp.REM) && Frontend.deviceFunctionModes().errors()) {
+            // Java throws ArithmeticException("/ by zero"): the device function fails the row.
+            failIf(builder.icmp(IntPredicate.EQ, rhs, builder.constInt(rhs.type(), 0)), ERRC_DIVISION_BY_ZERO);
+        }
         push(builder.binary(binary, lhs, rhs));
     }
 
@@ -1211,13 +1595,26 @@ final class Translator {
 
     private void invoke(Insn insn) {
         var ref = classFile.constants().member(insn.index());
-        var binding = Bindings.method(ref.owner(), ref.name(), ref.descriptor());
+        // Java-exact math: the StrictMath-specified functions are inlined (to FdLibm), not bound.
+        var binding = source.javaMath() && Bindings.javaExact(ref.owner(), ref.name(), ref.descriptor()) ? Optional.<Bindings.Binding>empty()
+                : Bindings.method(ref.owner(), ref.name(), ref.descriptor());
         int argCount = parameterDescriptors(ref.descriptor()).size() + (insn.opcode() == INVOKESTATIC ? 0 : 1);
         var args = new ArrayList<Value>();
         for (int k = 0; k < argCount; k++) {
             args.add(0, pop());
         }
         var returnType = typeOf(ref.descriptor().substring(ref.descriptor().indexOf(')') + 1));
+        if (ref.owner().equals(ARITHMETIC_EXCEPTION) && ref.name().equals("<init>") && !args.isEmpty() && exceptionCodes.containsKey(args.get(0))) {
+            // new ArithmeticException(message): the message says which error code it is ("/ by zero").
+            if (args.size() > 1 && args.get(1) instanceof Inst m && m.opcode() instanceof Opcode.Intrinsic(var n) && n.equals(STRING)
+                    && m.immediates().requireString("value").contains("by zero")) {
+                exceptionCodes.put(args.get(0), ERRC_DIVISION_BY_ZERO);
+            }
+            return;
+        }
+        if (Frontend.deviceFunctionModes().nullAware() && boxCall(ref, args, insn.opcode(), insn.bci())) {
+            return;
+        }
         var enumOwner = source.enumInfo(ref.owner());
         if (enumOwner.isPresent() && ref.name().equals("ordinal") && ref.descriptor().equals("()I")) {
             push(args.get(0));
@@ -1251,9 +1648,15 @@ final class Translator {
                     || binding.filter(Bindings.InlineJava.class::isInstance).isPresent()) {
                 var callee = calleeName(ref.owner(), ref.name(), ref.descriptor());
                 callees.put(callee, ref);
+                var fromCallee = returnedBy(callee, ref, returnType, args);
                 var call = builder.call(callee, returnType, args);
                 if (call.producesValue()) {
                     push(call);
+                }
+                if (!fromCallee.always().isEmpty()) {
+                    rebind(args.get(fromCallee.always().get(0)), call); // v = f(v): f's changes are the vector's
+                } else if (!fromCallee.sometimes().isEmpty()) {
+                    vectors.mayReturn(call, fromCallee);
                 }
                 return;
             }
@@ -1262,6 +1665,8 @@ final class Translator {
         switch (binding.get()) {
             case Intrinsic(var name, var type, var immediates) -> {
                 var operands = insn.opcode() == INVOKESTATIC ? args : args.subList(1, args.size());
+                checkMmaShape(name, operands, insn.bci());
+                checkSwizzledRowLength(name, operands, insn.bci());
                 var result = builder.intrinsic(name, immediates, type, operands);
                 if (result.producesValue()) {
                     push(result);
@@ -1358,7 +1763,7 @@ final class Translator {
                 var vector = args.get(0);
                 var vec = (Type.VectorType) vector.type();
                 switch (op) {
-                    case "set" -> rebind(vector, args.get(1));
+                    case "set" -> rebind(vector, vectors.copy(builder, args.get(1))); // its own object from here on
                     case "fill" -> rebind(vector, builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), narrow(args.get(1), vec.element()))));
                     default -> push(builder.constInt(Type.I32, vec.length()));
                 }
@@ -1402,6 +1807,32 @@ final class Translator {
             return builder.alloca(space, element, (int) v);
         }
         return builder.intrinsic(LocalArrays.PENDING, LocalArrays.pendingImmediates(space, element), new Type.PointerType(space), List.of(length));
+    }
+
+    /**
+     * A constant table ({@link ConstantTables}): a pointer to constant memory holding its values
+     * ({@code tc.table}), which the dialects declare once as a read-only array. Reads go through it as
+     * through any array.
+     */
+    private Value constantTable(ConstantTables.Table table) {
+        var element = switch (table.newarrayType()) {
+            case 4, 8 -> Type.I8;
+            case 5, 9 -> Type.I16;
+            case 6 -> Type.F32;
+            case 7 -> Type.F64;
+            case 10 -> Type.I32;
+            default -> Type.I64;
+        };
+        var bits = new StringBuilder();
+        for (var v : table.values()) {
+            if (!bits.isEmpty()) {
+                bits.append(',');
+            }
+            // Raw bits for floating point, so -0.0, NaN payloads and every last digit survive the text.
+            bits.append(v instanceof Double d ? Double.doubleToRawLongBits(d) : v instanceof Float f ? Float.floatToRawIntBits(f) : v.longValue());
+        }
+        return builder.intrinsic(TABLE, Immediates.of("elem", element.text(), "count", (long) table.values().size(), "values", bits.toString()),
+                new Type.PointerType(AddressSpace.CONSTANT), List.of());
     }
 
     // ---------------------------------------------------------------- helpers
@@ -1467,18 +1898,6 @@ final class Translator {
         };
     }
 
-    private static int sizeOf(Type type) {
-        if (type instanceof Type.VectorType(var element, var length)) {
-            return sizeOf(element) * length;
-        }
-        return switch (type.text()) {
-            case "i8" -> 1;
-            case "i16", "f16", "bf16" -> 2;
-            case "i64", "f64" -> 8;
-            default -> 4;
-        };
-    }
-
     static List<String> parameterDescriptors(String descriptor) {
         var result = new ArrayList<String>();
         int i = 1;
@@ -1494,6 +1913,42 @@ final class Translator {
             result.add(descriptor.substring(start, i));
         }
         return result;
+    }
+
+    /** The one {@code MMAShape} each fixed-shape MMA intrinsic computes, by intrinsic name. */
+    private static final java.util.Map<String, String> MMA_SHAPES = java.util.Map.of("tornado.mma.m16n8k8_tf32", "M16N8K8");
+
+    /**
+     * Refuses an MMA call whose {@code MMAShape} argument (an enum constant, so its ordinal here) is not
+     * the shape the intrinsic computes: the shape operand is otherwise ignored, so a wrong one would run
+     * the other shape without a word.
+     */
+    private void checkMmaShape(String name, List<Value> operands, int bci) {
+        var expected = MMA_SHAPES.get(name);
+        if (expected == null || !(operands.get(operands.size() - 1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var ordinal))) {
+            return;
+        }
+        var shapes = source.enumInfo(Bindings.MMA_SHAPE);
+        if (shapes.isPresent() && ordinal != shapes.get().constants().indexOf(expected)) {
+            throw error("TC-E1016", "this MMA computes MMAShape." + expected + "; the call passes MMAShape." + shapes.get().constants().get((int) ordinal), bci);
+        }
+    }
+
+    /** Smallest {@code tileN} of {@code mmaLoadBPairSwizzled}: rows of 128 bytes, so the XOR stays in the row. */
+    private static final int MIN_SWIZZLED_TILE_N = 64;
+
+    /**
+     * Refuses a constant {@code tileN} of {@code mmaLoadBPairSwizzled} that is not a power of two of at
+     * least 64: the device code takes the row of an offset as a shift by log2 of the row length, so
+     * another length would read the wrong chunks without a word.
+     */
+    private void checkSwizzledRowLength(String name, List<Value> operands, int bci) {
+        if (!name.equals("tornado.mma.load_b.pair.swizzled") || !(operands.get(1) instanceof Inst c && c.opcode() instanceof Opcode.ConstInt(var tileN))) {
+            return;
+        }
+        if (tileN < MIN_SWIZZLED_TILE_N || Long.bitCount(tileN) != 1) {
+            throw error("TC-E1017", "mmaLoadBPairSwizzled needs tileN to be a power of two of at least " + MIN_SWIZZLED_TILE_N + "; the call passes " + tileN, bci);
+        }
     }
 
     private FrontendError error(String code, String message, int bci) {

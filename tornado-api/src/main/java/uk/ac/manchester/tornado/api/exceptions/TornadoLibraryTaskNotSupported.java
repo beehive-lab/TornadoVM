@@ -27,10 +27,14 @@ package uk.ac.manchester.tornado.api.exceptions;
  * reaches the caller intact, so the unit-test harness can report Unsupported instead of
  * Failed.</p>
  */
-public class TornadoLibraryTaskNotSupported extends RuntimeException {
+public class TornadoLibraryTaskNotSupported extends RuntimeException implements TornadoError {
 
     public TornadoLibraryTaskNotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.LIBRARY_TASK_NOT_SUPPORTED.code();
+    }
 }

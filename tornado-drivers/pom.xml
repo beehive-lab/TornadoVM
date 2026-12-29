@@ -49,9 +49,16 @@
             </activation>
             <modules>
                 <module>cuda</module>
-                <module>cudnn-jni</module>
-                <module>cudf-jni</module>
-                <module>cutlass-jni</module>
+            </modules>
+        </profile>
+
+        <profile>
+            <id>hip-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <modules>
+                <module>hip</module>
             </modules>
         </profile>
     </profiles>

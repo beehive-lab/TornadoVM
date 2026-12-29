@@ -36,6 +36,9 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoOpenCLPlatformException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDACommandQueueProperties;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
@@ -44,7 +47,6 @@ import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAPinnedMemoryRegistry;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class CUDAContext implements CUDAContextInterface {
 
@@ -104,7 +106,7 @@ public class CUDAContext implements CUDAContextInterface {
             try {
                 contextIDs[deviceIndex] = CUDAPlatform.retainPrimaryContext(devices.get(deviceIndex).getDevicePointer());
             } catch (CUDAException e) {
-                throw new TornadoBailoutRuntimeException(e.getMessage());
+                throw new TornadoBailoutRuntimeException(e.getMessage(), e);
             }
         }
         return contextIDs[deviceIndex];
@@ -198,7 +200,7 @@ public class CUDAContext implements CUDAContextInterface {
      * is read and written from whichever thread the runtime later stages a transfer on.
      */
     public long allocateOffHeapMemory(long size, long alignment) {
-        Arena arena = Arena.ofShared();
+        Arena arena = FFMSupport.sharedArena();
         try {
             MemorySegment segment = arena.allocate(size, alignment);
             long address = segment.address();
@@ -464,11 +466,11 @@ public class CUDAContext implements CUDAContextInterface {
 
     public long getProperties() {
         long properties = 0;
-        if (TornadoOptions.ENABLE_OPENCL_PROFILING) {
+        if (OpenCLFlags.PROFILING.get()) {
             properties |= CUDACommandQueueProperties.CL_QUEUE_PROFILING_ENABLE;
         }
 
-        if (TornadoOptions.ENABLE_OOO_EXECUTION) {
+        if (RuntimeFlags.OUT_OF_ORDER_EXECUTION.get()) {
             properties |= CUDACommandQueueProperties.CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE;
         }
         return properties;
@@ -481,15 +483,11 @@ public class CUDAContext implements CUDAContextInterface {
     }
 
     public CUDAProgram createProgramWithSource(byte[] source, long[] lengths, CUDADeviceContext deviceContext) {
-        CUDAProgram program = null;
-
         try {
-            program = new CUDAProgram(clCreateProgramWithSource(getContextId(deviceContext.getDeviceIndex()), source, lengths), deviceContext);
+            return new CUDAProgram(clCreateProgramWithSource(getContextId(deviceContext.getDeviceIndex()), source, lengths), deviceContext);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from source: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public CUDAProgram createProgramWithIL(byte[] spirvBinary, long[] lengths, CUDADeviceContext deviceContext) {
@@ -508,15 +506,11 @@ public class CUDAContext implements CUDAContextInterface {
     }
 
     public CUDAProgram createProgramWithBinary(long deviceId, byte[] binary, long[] lengths, CUDADeviceContext deviceContext) {
-        CUDAProgram program = null;
-
         try {
-            program = new CUDAProgram(clCreateProgramWithBinary(getContextId(deviceContext.getDeviceIndex()), deviceId, binary, lengths), deviceContext);
+            return new CUDAProgram(clCreateProgramWithBinary(getContextId(deviceContext.getDeviceIndex()), deviceId, binary, lengths), deviceContext);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot create a program from a binary: " + e.getMessage(), e);
         }
-
-        return program;
     }
 
     public void cleanup() {
@@ -539,12 +533,6 @@ public class CUDAContext implements CUDAContextInterface {
             pinnedFrames.clear();
         }
 
-        if (TornadoOptions.DUMP_EVENTS) {
-            for (CUDADeviceContext deviceContext : deviceContexts) {
-                deviceContext.dumpEvents();
-            }
-        }
-
         try {
             long t1 = System.nanoTime();
             synchronized (this) {
@@ -557,12 +545,11 @@ public class CUDAContext implements CUDAContextInterface {
             }
             long t2 = System.nanoTime();
 
-            if (TornadoOptions.FULL_DEBUG) {
+            if (DebugFlags.FULL_DEBUG.get()) {
                 System.out.printf("cleanup: %-10s..........%.9f s%n", "context", (t2 - t1) * 1e-9);
             }
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
-            throw new TornadoRuntimeException(e.getMessage());
+            throw new TornadoRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -599,9 +586,8 @@ public class CUDAContext implements CUDAContextInterface {
             logger.info("buffer allocated %s @ 0x%x", RuntimeUtilities.humanReadableByteCount(bytes, false), result.getBuffer());
             return result;
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoOutOfMemoryException("Unable to allocate " + RuntimeUtilities.humanReadableByteCount(bytes, false) + " on the CUDA device: " + e.getMessage(), e);
         }
-        return null;
     }
 
     public void releaseBuffer(int deviceIndex, long bufferId) {

@@ -1,6 +1,6 @@
 all: build
 
-# Variable passed for the build process. List of backend/s to use { opencl, cuda, metal }. The default one is `opencl`.
+# Variable passed for the build process. List of backend/s to use { opencl, cuda, metal, hip }. The default one is `opencl`.
 # make BACKEND=<comma_separated_backend_list>
 BACKEND ?= opencl
 
@@ -10,7 +10,7 @@ BACKEND ?= opencl
 COMMA := ,
 EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
-SUPPORTED_BACKENDS := opencl cuda metal
+SUPPORTED_BACKENDS := opencl cuda metal hip
 BACKEND_LIST := $(strip $(subst $(COMMA),$(SPACE),$(BACKEND)))
 UNSUPPORTED_BACKENDS := $(filter-out $(SUPPORTED_BACKENDS),$(BACKEND_LIST))
 
@@ -24,7 +24,7 @@ ifneq ($(UNSUPPORTED_BACKENDS),)
 $(error [ERROR] Unsupported backends specified in BACKEND: $(subst $(SPACE),$(COMMA)$(SPACE),$(UNSUPPORTED_BACKENDS)). Supported backends: $(subst $(SPACE),$(COMMA)$(SPACE),$(SUPPORTED_BACKENDS)))
 endif
 
-# JDK profile used by the `sdk` and `test-nogpu` targets
+# JDK profile used by the `build` (plain `make`), `metal`, `cuda`, `sdk` and `test-nogpu` targets
 # { jdk21, jdk22plus }, derived from JAVA_HOME rather than hardcoded.
 #
 # It has to be derived: bin/compile checks that JAVA_HOME matches the requested profile, so a fixed
@@ -33,7 +33,7 @@ endif
 # two independent goals, and the second one does not inherit the first one's profile.
 #
 # Override explicitly with:  make sdk JDK=<jdk21|jdk22plus> BACKEND=<backends>
-# or use the sdk-jdkNN targets below, which pin the profile and ignore this variable.
+# or use the jdk21/jdk22plus and sdk-jdkNN targets below, which pin the profile and ignore this variable.
 JDK ?= $(shell v=$$("$${JAVA_HOME:-/nonexistent}/bin/java" -version 2>&1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p' | head -1); \
                if [ "$$v" = "21" ] || [ -z "$$v" ]; then echo jdk21; else echo jdk22plus; fi)
 
@@ -41,7 +41,10 @@ JDK ?= $(shell v=$$("$${JAVA_HOME:-/nonexistent}/bin/java" -version 2>&1 | sed -
 # from 22 up. Map the legacy names onto it so `JDK=jdk25` and CI callers keep working.
 JDK_PROFILE = $(if $(filter jdk21,$(JDK)),$(JDK),jdk22plus)
 
-build jdk21:
+build:
+	bin/compile --jdk $(JDK_PROFILE) --backend $(BACKEND)
+
+jdk21:
 	bin/compile --jdk jdk21 --backend $(BACKEND)
 
 rebuild-deps-jdk21:
@@ -63,10 +66,13 @@ mvn-single-threaded-jdk22plus:
 
 
 metal:
-	bin/compile --jdk jdk21 --backend metal,opencl
+	bin/compile --jdk $(JDK_PROFILE) --backend metal,opencl
 
 cuda:
-	bin/compile --jdk jdk21 --backend cuda
+	bin/compile --jdk $(JDK_PROFILE) --backend cuda
+
+hip:
+	bin/compile --jdk $(JDK_PROFILE) --backend hip
 
 sdk:
 	bin/compile --jdk $(JDK_PROFILE) --sdk --backend $(BACKEND)
@@ -81,19 +87,20 @@ checkstyle:
 	./mvnw checkstyle:check
 
 # The unit tests that need no GPU: TC's (the compiler's lit file tests and API tests; every build
-# runs them too) and tornado-api/tornado-runtime's. The JDK profiles skip surefire elsewhere, so force
-# it on here. `clean` + `-am` rebuilds the modules in one reactor so stale class files from another
-# JDK profile (jdk21 compiles at 21, jdk22plus at 22) never reach the test classpath; the target is
-# safe to run right after a different profile's build. Override the profile with JDK=jdk22plus
-# (JDK is declared once, near BACKEND, at the top of this file). `test-reflection` is the old name.
+# runs them too) and those of tornado-api, tornado-runtime and drivers-common. The JDK profiles skip
+# surefire elsewhere, so force it on here. `clean` + `-am` rebuilds the modules in one reactor so
+# stale class files from another JDK profile (jdk21 compiles at 21, jdk22plus at 22) never reach the
+# test classpath; the target is safe to run right after a different profile's build. Override the
+# profile with JDK=jdk22plus (JDK is declared once, near BACKEND, at the top of this file).
+# `test-reflection` is the old name.
 TC_MODULES = tornado-compiler/tc-check,tornado-compiler/tc-ir,tornado-compiler/tc-frontend,tornado-compiler/tc-opt,tornado-compiler/tc-lower,tornado-compiler/tc-codegen,tornado-compiler/tc-tornado,tornado-compiler/tc-runtime,tornado-compiler/tc-debug
 test-nogpu:
-	./mvnw -P$(JDK_PROFILE) -pl tornado-api,tornado-runtime,$(TC_MODULES) -am clean test -DskipTests=false
+	./mvnw -P$(JDK_PROFILE) -pl tornado-api,tornado-runtime,tornado-drivers/drivers-common,$(TC_MODULES) -am clean test -DskipTests=false
 
 test-reflection: test-nogpu
 
 clean:
-	./mvnw -Popencl-backend,cuda-backend,metal-backend clean
+	./mvnw -Popencl-backend,cuda-backend,metal-backend,hip-backend clean
 
 example:
 	tornado --printKernel --debug -m tornado.examples/uk.ac.manchester.tornado.examples.VectorAddInt --params="8192"
@@ -126,15 +133,25 @@ fast-tests-uncompressed:
 	tornado-test -V --uncompressed -J"-Dtornado.device.memory=1MB" uk.ac.manchester.tornado.unittests.fails.HeapFail#test03
 	test-native.sh
 
+# Needs GRAALVM_HOME (GraalVM for JDK 25+) and a jdk22plus SDK
+test-native-image:
+	test-native-image.sh
+
 test-slam:
 	tornado-test -V --fast uk.ac.manchester.tornado.unittests.slam.GraphicsTests
 
 docs:
 	sphinx-build -M html docs/source/ docs/build
 
+# Regenerate the JVM flag tables of docs/source/flags.rst from the flag declarations in tornado-api
+# (uk.ac.manchester.tornado.api.options). The tornado-api unit tests fail when the page is out of date.
+flags-doc:
+	./mvnw -q -P$(JDK_PROFILE) -pl tornado-api compile
+	"$${JAVA_HOME}/bin/java" --enable-preview -cp tornado-api/target/classes uk.ac.manchester.tornado.api.options.OptionsDocTool --rst-update docs/source/flags.rst
+
 # Generate IntelliJ IDEA project files (developer-only)
 # Prerequisites: build TornadoVM first and source setvars.sh
 intellijinit:
 	bin/tornadovm-intellij-init
 
-.PHONY: docs intellijinit
+.PHONY: docs flags-doc intellijinit

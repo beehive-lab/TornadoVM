@@ -7,6 +7,276 @@ This file summarizes the new features and major changes for each *TornadoVM* ver
 
 CHANGELOG
 
+TornadoVM 8.3.1
+---------------
+20/12/26
+
+Improvements
+~~~~~~~~~~~~
+
+- `#1446 <https://github.com/beehive-lab/TornadoVM/pull/1446>`_: [cuTile] MathDx Tile: cuSolverDx, cuBLASDx and cuFFTDx inside TileContext kernels, plus launch hints (CUDA 13.5)
+
+Bug Fixes
+~~~~~~~~~~~~
+
+- `#1448 <https://github.com/beehive-lab/TornadoVM/pull/1448>`_: Skip build output in the repository-scanning tests (CI NoSuchFileException race)
+
+Other Changes
+~~~~~~~~~~~~
+
+- `#1476 <https://github.com/beehive-lab/TornadoVM/pull/1476>`_: Fix the Windows release build failing in JvmEquivalenceTest
+- `#1474 <https://github.com/beehive-lab/TornadoVM/pull/1474>`_: [HIP] Turn off loop strength reduction when compiling kernels
+- `#1471 <https://github.com/beehive-lab/TornadoVM/pull/1471>`_: [ci] Remove the TornadoVM-Ray-Tracer regression step from the GPU CI
+- `#1469 <https://github.com/beehive-lab/TornadoVM/pull/1469>`_: tornado-selftest: compile the IR checks with their array lengths
+- `#1472 <https://github.com/beehive-lab/TornadoVM/pull/1472>`_: unittests: order the global-memory reductions with a global-memory barrier
+- `#1468 <https://github.com/beehive-lab/TornadoVM/pull/1468>`_: TC: test NaN before OpenCL's float-to-int conversion too
+- `#1464 <https://github.com/beehive-lab/TornadoVM/pull/1464>`_: TC: audit cleanups (stale Javadoc, unused error code, contract attribute, dynamic-shapes tests)
+- `#1466 <https://github.com/beehive-lab/TornadoVM/pull/1466>`_: TC: Java's array bounds checks in kernels (-Dtornado.tc.bounds.check=true)
+- `#1467 <https://github.com/beehive-lab/TornadoVM/pull/1467>`_: OpenCL: classify a device that reports several types by its most specific bit
+- `#1454 <https://github.com/beehive-lab/TornadoVM/pull/1454>`_: TC: check that each pass keeps what the function computes (TC-E9004)
+- `#1459 <https://github.com/beehive-lab/TornadoVM/pull/1459>`_: TC: compare test kernels with the JVM through the IR interpreter
+- `#1453 <https://github.com/beehive-lab/TornadoVM/pull/1453>`_: TC: TC-SSA semantics and a reference IR interpreter
+- `#1461 <https://github.com/beehive-lab/TornadoVM/pull/1461>`_: TC: Metal compare-and-swap retries a spurious weak failure
+- `#1450 <https://github.com/beehive-lab/TornadoVM/pull/1450>`_: [metal] Emit precise::tanh for f32 tanh so it saturates under fast math
+- `#1465 <https://github.com/beehive-lab/TornadoVM/pull/1465>`_: Restore matrix fragment caps on CUDA and HIP and the deferred CUDA graph wait
+- `#1463 <https://github.com/beehive-lab/TornadoVM/pull/1463>`_: TC: a kernel that calls StrictMath compiles with strict floating point
+- `#1457 <https://github.com/beehive-lab/TornadoVM/pull/1457>`_: TC: keep NaN constant payloads in IR text
+- `#1456 <https://github.com/beehive-lab/TornadoVM/pull/1456>`_: TC: wrap i8 and i16 induction variables when counting full-unroll trips
+- `#1462 <https://github.com/beehive-lab/TornadoVM/pull/1462>`_: TC: spell OpenCL NaN tests on the bits
+- `#1458 <https://github.com/beehive-lab/TornadoVM/pull/1458>`_: Quantization DP4A kernels: reach every barrier from every thread
+- `#1452 <https://github.com/beehive-lab/TornadoVM/pull/1452>`_: TC: report barriers and warp operations only some threads reach (TC-W4020)
+- `#1455 <https://github.com/beehive-lab/TornadoVM/pull/1455>`_: tornado-test: --device selects the unit tests' device
+- `#1449 <https://github.com/beehive-lab/TornadoVM/pull/1449>`_: Validate host buffers for cuVS all-neighbors
+- `#1314 <https://github.com/beehive-lab/TornadoVM/pull/1314>`_: [runtime] One typed options API for every tornado.* flag; remove dead and unused flags
+- `#1438 <https://github.com/beehive-lab/TornadoVM/pull/1438>`_: [tc] Index arrays as a[i] and declare typed kernel parameters
+- `#1441 <https://github.com/beehive-lab/TornadoVM/pull/1441>`_: [build] Take mslcheck out of the Maven build
+- `#1443 <https://github.com/beehive-lab/TornadoVM/pull/1443>`_: [fix] Keep the caller's directory off the generated argfile's module path
+- `#1442 <https://github.com/beehive-lab/TornadoVM/pull/1442>`_: [api] Wrap read-only segments, and refuse to copy into them from the device
+- `#1440 <https://github.com/beehive-lab/TornadoVM/pull/1440>`_: [cleanup] Remove the deprecated code feature extraction
+- `#1318 <https://github.com/beehive-lab/TornadoVM/pull/1318>`_: Keep the test and example modules off the SDK runtime module path
+- `#1439 <https://github.com/beehive-lab/TornadoVM/pull/1439>`_: Remove the virtual device as obsolete due to TC's headless compilation
+- `#1372 <https://github.com/beehive-lab/TornadoVM/pull/1372>`_: [runtime] --printBytecodes: a table of the bytecodes, the old lines kept as a style
+- `#1427 <https://github.com/beehive-lab/TornadoVM/pull/1427>`_: Remove the native-array header
+- `#1417 <https://github.com/beehive-lab/TornadoVM/pull/1417>`_: [TC] Tiles: gather/scatter, tile-scalar operators, run-time fill values, permute
+- `#1418 <https://github.com/beehive-lab/TornadoVM/pull/1418>`_: [TC][OpenCL] Align only the local arrays a 16-byte load reads (NVIDIA OpenCL rejects aligned local short arrays)
+- `#1421 <https://github.com/beehive-lab/TornadoVM/pull/1421>`_: Order and transfer objects written on one device and read on another in a multi-device plan
+- `#1435 <https://github.com/beehive-lab/TornadoVM/pull/1435>`_: Update the PR template: HIP, JDK SDKs, checkstyle and Leyden/native-image checks
+- `#1422 <https://github.com/beehive-lab/TornadoVM/pull/1422>`_: [TC] Portable matrix fragments: keep A in FP16 until the multiply (168 -> 40 registers on NVIDIA OpenCL)
+- `#1391 <https://github.com/beehive-lab/TornadoVM/pull/1391>`_: Keep a plan runnable after an out-of-memory allocation (fixes #1389; root cause of #1373's crash)
+- `#1434 <https://github.com/beehive-lab/TornadoVM/pull/1434>`_: [cudf] readParquetColumns takes its row-group range from a holder
+- `#1429 <https://github.com/beehive-lab/TornadoVM/pull/1429>`_: Fix Metal crash when one execution plan closes while another launches
+- `#1433 <https://github.com/beehive-lab/TornadoVM/pull/1433>`_: [hip] Wait for graphs that copy from the host under async graph launch
+- `#1432 <https://github.com/beehive-lab/TornadoVM/pull/1432>`_: Fix JVM crash when re-executing a plan after device out-of-memory
+- `#1431 <https://github.com/beehive-lab/TornadoVM/pull/1431>`_: [portable] Use FFMSupport.sharedArena() in the Parquet reader, and reject direct Arena.ofShared() in checkstyle
+- `#1420 <https://github.com/beehive-lab/TornadoVM/pull/1420>`_: [Metal] Map memory that several task graphs consume with one buffer
+- `#1414 <https://github.com/beehive-lab/TornadoVM/pull/1414>`_: Update the README's LangChain4j and Quarkus docs links to the jitllm pages
+
+
+TornadoVM 8.3.1
+---------------
+20/12/26
+
+Improvements
+~~~~~~~~~~~~
+
+- `#1446 <https://github.com/beehive-lab/TornadoVM/pull/1446>`_: [cuTile] MathDx Tile: cuSolverDx, cuBLASDx and cuFFTDx inside TileContext kernels, plus launch hints (CUDA 13.5)
+
+Bug Fixes
+~~~~~~~~~~~~
+
+- `#1448 <https://github.com/beehive-lab/TornadoVM/pull/1448>`_: Skip build output in the repository-scanning tests (CI NoSuchFileException race)
+
+Other Changes
+~~~~~~~~~~~~
+
+- `#1474 <https://github.com/beehive-lab/TornadoVM/pull/1474>`_: [HIP] Turn off loop strength reduction when compiling kernels
+- `#1471 <https://github.com/beehive-lab/TornadoVM/pull/1471>`_: [ci] Remove the TornadoVM-Ray-Tracer regression step from the GPU CI
+- `#1469 <https://github.com/beehive-lab/TornadoVM/pull/1469>`_: tornado-selftest: compile the IR checks with their array lengths
+- `#1472 <https://github.com/beehive-lab/TornadoVM/pull/1472>`_: unittests: order the global-memory reductions with a global-memory barrier
+- `#1468 <https://github.com/beehive-lab/TornadoVM/pull/1468>`_: TC: test NaN before OpenCL's float-to-int conversion too
+- `#1464 <https://github.com/beehive-lab/TornadoVM/pull/1464>`_: TC: audit cleanups (stale Javadoc, unused error code, contract attribute, dynamic-shapes tests)
+- `#1466 <https://github.com/beehive-lab/TornadoVM/pull/1466>`_: TC: Java's array bounds checks in kernels (-Dtornado.tc.bounds.check=true)
+- `#1467 <https://github.com/beehive-lab/TornadoVM/pull/1467>`_: OpenCL: classify a device that reports several types by its most specific bit
+- `#1454 <https://github.com/beehive-lab/TornadoVM/pull/1454>`_: TC: check that each pass keeps what the function computes (TC-E9004)
+- `#1459 <https://github.com/beehive-lab/TornadoVM/pull/1459>`_: TC: compare test kernels with the JVM through the IR interpreter
+- `#1453 <https://github.com/beehive-lab/TornadoVM/pull/1453>`_: TC: TC-SSA semantics and a reference IR interpreter
+- `#1461 <https://github.com/beehive-lab/TornadoVM/pull/1461>`_: TC: Metal compare-and-swap retries a spurious weak failure
+- `#1450 <https://github.com/beehive-lab/TornadoVM/pull/1450>`_: [metal] Emit precise::tanh for f32 tanh so it saturates under fast math
+- `#1465 <https://github.com/beehive-lab/TornadoVM/pull/1465>`_: Restore matrix fragment caps on CUDA and HIP and the deferred CUDA graph wait
+- `#1463 <https://github.com/beehive-lab/TornadoVM/pull/1463>`_: TC: a kernel that calls StrictMath compiles with strict floating point
+- `#1457 <https://github.com/beehive-lab/TornadoVM/pull/1457>`_: TC: keep NaN constant payloads in IR text
+- `#1456 <https://github.com/beehive-lab/TornadoVM/pull/1456>`_: TC: wrap i8 and i16 induction variables when counting full-unroll trips
+- `#1462 <https://github.com/beehive-lab/TornadoVM/pull/1462>`_: TC: spell OpenCL NaN tests on the bits
+- `#1458 <https://github.com/beehive-lab/TornadoVM/pull/1458>`_: Quantization DP4A kernels: reach every barrier from every thread
+- `#1452 <https://github.com/beehive-lab/TornadoVM/pull/1452>`_: TC: report barriers and warp operations only some threads reach (TC-W4020)
+- `#1455 <https://github.com/beehive-lab/TornadoVM/pull/1455>`_: tornado-test: --device selects the unit tests' device
+- `#1449 <https://github.com/beehive-lab/TornadoVM/pull/1449>`_: Validate host buffers for cuVS all-neighbors
+- `#1314 <https://github.com/beehive-lab/TornadoVM/pull/1314>`_: [runtime] One typed options API for every tornado.* flag; remove dead and unused flags
+- `#1438 <https://github.com/beehive-lab/TornadoVM/pull/1438>`_: [tc] Index arrays as a[i] and declare typed kernel parameters
+- `#1441 <https://github.com/beehive-lab/TornadoVM/pull/1441>`_: [build] Take mslcheck out of the Maven build
+- `#1443 <https://github.com/beehive-lab/TornadoVM/pull/1443>`_: [fix] Keep the caller's directory off the generated argfile's module path
+- `#1442 <https://github.com/beehive-lab/TornadoVM/pull/1442>`_: [api] Wrap read-only segments, and refuse to copy into them from the device
+- `#1440 <https://github.com/beehive-lab/TornadoVM/pull/1440>`_: [cleanup] Remove the deprecated code feature extraction
+- `#1318 <https://github.com/beehive-lab/TornadoVM/pull/1318>`_: Keep the test and example modules off the SDK runtime module path
+- `#1439 <https://github.com/beehive-lab/TornadoVM/pull/1439>`_: Remove the virtual device as obsolete due to TC's headless compilation
+- `#1372 <https://github.com/beehive-lab/TornadoVM/pull/1372>`_: [runtime] --printBytecodes: a table of the bytecodes, the old lines kept as a style
+- `#1427 <https://github.com/beehive-lab/TornadoVM/pull/1427>`_: Remove the native-array header
+- `#1417 <https://github.com/beehive-lab/TornadoVM/pull/1417>`_: [TC] Tiles: gather/scatter, tile-scalar operators, run-time fill values, permute
+- `#1418 <https://github.com/beehive-lab/TornadoVM/pull/1418>`_: [TC][OpenCL] Align only the local arrays a 16-byte load reads (NVIDIA OpenCL rejects aligned local short arrays)
+- `#1421 <https://github.com/beehive-lab/TornadoVM/pull/1421>`_: Order and transfer objects written on one device and read on another in a multi-device plan
+- `#1435 <https://github.com/beehive-lab/TornadoVM/pull/1435>`_: Update the PR template: HIP, JDK SDKs, checkstyle and Leyden/native-image checks
+- `#1422 <https://github.com/beehive-lab/TornadoVM/pull/1422>`_: [TC] Portable matrix fragments: keep A in FP16 until the multiply (168 -> 40 registers on NVIDIA OpenCL)
+- `#1391 <https://github.com/beehive-lab/TornadoVM/pull/1391>`_: Keep a plan runnable after an out-of-memory allocation (fixes #1389; root cause of #1373's crash)
+- `#1434 <https://github.com/beehive-lab/TornadoVM/pull/1434>`_: [cudf] readParquetColumns takes its row-group range from a holder
+- `#1429 <https://github.com/beehive-lab/TornadoVM/pull/1429>`_: Fix Metal crash when one execution plan closes while another launches
+- `#1433 <https://github.com/beehive-lab/TornadoVM/pull/1433>`_: [hip] Wait for graphs that copy from the host under async graph launch
+- `#1432 <https://github.com/beehive-lab/TornadoVM/pull/1432>`_: Fix JVM crash when re-executing a plan after device out-of-memory
+- `#1431 <https://github.com/beehive-lab/TornadoVM/pull/1431>`_: [portable] Use FFMSupport.sharedArena() in the Parquet reader, and reject direct Arena.ofShared() in checkstyle
+- `#1420 <https://github.com/beehive-lab/TornadoVM/pull/1420>`_: [Metal] Map memory that several task graphs consume with one buffer
+- `#1414 <https://github.com/beehive-lab/TornadoVM/pull/1414>`_: Update the README's LangChain4j and Quarkus docs links to the jitllm pages
+
+
+Unreleased
+----------
+
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+- `#1427 <https://github.com/beehive-lab/TornadoVM/pull/1427>`_: Native arrays are stored without a header, on the host and on the device: element 0 is at offset 0.
+  ``fromSegmentShallow`` is replaced by ``wrap``; ``ARRAY_HEADER``, ``getSegmentWithHeader``, ``getNumBytesOfSegmentWithHeader`` and ``getNumBytesWithHeader`` are removed; ``TornadoMemorySegment`` loses its ``numElements`` and ``baseIndex`` arguments;
+  ``-Dtornado.panama.objectHeader`` is ignored, and ``-Dtornado.cuda.payloadAlignment`` and ``-Dtornado.hip.payloadAlignment`` are removed.
+  Prebuilt kernels receive a pointer to element 0, and kernels emitted by ``tc emit`` can take hidden trailing array-length parameters.
+  See "Migrating from the array header" in :doc:`offheap-types`.
+- `#1440 <https://github.com/beehive-lab/TornadoVM/pull/1440>`_: Remove the deprecated code feature extraction: ``-Dtornado.feature.extraction`` and ``-Dtornado.features.dump.dir`` are ignored, and ``TcKernels.compile`` no longer takes a device context.
+
+TornadoVM 8.3.0
+---------------
+10/12/26
+
+Bug Fixes
+~~~~~~~~~~~~
+
+- `#1411 <https://github.com/beehive-lab/TornadoVM/pull/1411>`_: Upload shared EVERY_EXECUTION inputs to every device of a multi-device plan on each run
+
+Other Changes
+~~~~~~~~~~~~
+
+- `#1401 <https://github.com/beehive-lab/TornadoVM/pull/1401>`_: [hip] Align buffer payloads to 256 bytes by default
+- `#1400 <https://github.com/beehive-lab/TornadoVM/pull/1400>`_: [cublas] gemmEx FP16->FP32 into a column block of a wider output
+- `#1398 <https://github.com/beehive-lab/TornadoVM/pull/1398>`_: [KernelContext] Matrix fragments: portable FP16 tile multiply, on tensor cores and WMMA
+- `#1399 <https://github.com/beehive-lab/TornadoVM/pull/1399>`_: [KernelContext] schedulingBarrier: keep the device scheduler from moving loads across a point
+- `#1384 <https://github.com/beehive-lab/TornadoVM/pull/1384>`_: [KernelContext] Float and 16-bit cp.async, loadLocalFloat4 and FloatArray.setFloat4
+- `#1385 <https://github.com/beehive-lab/TornadoVM/pull/1385>`_: [cuda] TF32 tensor-core MMA in KernelContext
+- `#1386 <https://github.com/beehive-lab/TornadoVM/pull/1386>`_: [cuda] XOR-swizzled and paired MMA fragment loads
+- `#1321 <https://github.com/beehive-lab/TornadoVM/pull/1321>`_: [cuda] Wait once per CUDA-graph plan instead of after every task-graph
+- `#1396 <https://github.com/beehive-lab/TornadoVM/pull/1396>`_: [runtime] Skip redundant grid task name checks in withGraph
+- `#1397 <https://github.com/beehive-lab/TornadoVM/pull/1397>`_: [runtime] Reuse EmptyProfiler and skip task-name registration when profiling is off
+- `#1341 <https://github.com/beehive-lab/TornadoVM/pull/1341>`_: [tc] Divide by a power of two as a multiply, so strict OpenCL plans are not fused
+- `#1404 <https://github.com/beehive-lab/TornadoVM/pull/1404>`_: Rebuild the TornadoVM AI connector after each release
+- `#1394 <https://github.com/beehive-lab/TornadoVM/pull/1394>`_: Add a strict FP32 switch for cuDNN convolutions
+- `#1382 <https://github.com/beehive-lab/TornadoVM/pull/1382>`_: [cuda] Place local arrays above 48 KB in dynamic shared memory
+- `#1383 <https://github.com/beehive-lab/TornadoVM/pull/1383>`_: [cuda] Align array payloads to 128 bytes by default
+- `#1390 <https://github.com/beehive-lab/TornadoVM/pull/1390>`_: [build] Publish the HIP driver (tornado-drivers-hip) to Maven Central
+- `#1388 <https://github.com/beehive-lab/TornadoVM/pull/1388>`_: [runtime] Find the SDK's native libraries without java.library.path
+- `#1387 <https://github.com/beehive-lab/TornadoVM/pull/1387>`_: [build] Drop the default implementation properties and java.naming from the launcher
+- `#1381 <https://github.com/beehive-lab/TornadoVM/pull/1381>`_: [runtime] A graph with a reduction accepts untransferred intermediate arrays
+- `#1380 <https://github.com/beehive-lab/TornadoVM/pull/1380>`_: [TC] Allow private HalfFloat[] arrays in kernels
+- `#1378 <https://github.com/beehive-lab/TornadoVM/pull/1378>`_: [runtime] Copy-back leaves unchanged final fields alone (JDK 26 final-field mutation)
+- `#1377 <https://github.com/beehive-lab/TornadoVM/pull/1377>`_: [build] Drop --add-opens java.base/java.lang from the launcher flags
+- `#1376 <https://github.com/beehive-lab/TornadoVM/pull/1376>`_: [TC] CUDA: #pragma unroll on constant-trip loops too large for TC's unroller
+- `#1379 <https://github.com/beehive-lab/TornadoVM/pull/1379>`_: [TC] CUDA: let a half product and sum contract into __hfma unless the plan is strict
+- `#1375 <https://github.com/beehive-lab/TornadoVM/pull/1375>`_: Include the HIP backend in tornado-native-image
+- `#1374 <https://github.com/beehive-lab/TornadoVM/pull/1374>`_: [CUDA] Fix JVM SIGSEGV when a plan is freed while it executes on another thread (#1373)
+- `#1369 <https://github.com/beehive-lab/TornadoVM/pull/1369>`_: [runtime] Modernise TornadoVMInterpreter: decoded sealed instructions, clearer errors, four fixes
+- `#1371 <https://github.com/beehive-lab/TornadoVM/pull/1371>`_: [CI] Build and test each SDK in one job, without artifact hand-over
+- `#1367 <https://github.com/beehive-lab/TornadoVM/pull/1367>`_: [runtime] An SDK built for several vendors starts on a host with one
+- `#1365 <https://github.com/beehive-lab/TornadoVM/pull/1365>`_: [portable] Parquet column reads decoded on the device, and read-prefetch hints
+- `#1368 <https://github.com/beehive-lab/TornadoVM/pull/1368>`_: [libs] Native cuDF and cuVS claim only the AMD GPUs hipDF and hipVS have code for
+- `#1364 <https://github.com/beehive-lab/TornadoVM/pull/1364>`_: [portable] The cuDF Parquet library tasks on the host with parquet-java
+- `#1363 <https://github.com/beehive-lab/TornadoVM/pull/1363>`_: [portable] KernelContext library tasks for cuDF and cuVS, and a capability query
+- `#1360 <https://github.com/beehive-lab/TornadoVM/pull/1360>`_: [runtime] Library providers may serve some functions of a library
+- `#1359 <https://github.com/beehive-lab/TornadoVM/pull/1359>`_: [ROCm] Fused NHWC convolution on MIOpen with a libtornado-ck epilogue
+- `#1370 <https://github.com/beehive-lab/TornadoVM/pull/1370>`_: [CI] Run the HIP legs for pull requests from forks
+- `#1366 <https://github.com/beehive-lab/TornadoVM/pull/1366>`_: [test] Split TestCuDnn into CUDA-only TestCuDnn and HIP-only TestMIOpen
+- `#1362 <https://github.com/beehive-lab/TornadoVM/pull/1362>`_: [CI] Run the HIP backend's regression tests on the amd-builder runner
+- `#1358 <https://github.com/beehive-lab/TornadoVM/pull/1358>`_: [ROCm] Device views on the HIP backend
+- `#1357 <https://github.com/beehive-lab/TornadoVM/pull/1357>`_: Move third-party notices into LICENSE and add a NOTICE file
+- `#1354 <https://github.com/beehive-lab/TornadoVM/pull/1354>`_: Build and publish Linux HIP SDKs from an amd-builder runner
+- `#1353 <https://github.com/beehive-lab/TornadoVM/pull/1353>`_: [TC] Run CudfTransformTest only with TC_CUDF_TEST=1
+- `#1355 <https://github.com/beehive-lab/TornadoVM/pull/1355>`_: Pass only version and push_images to the docker-tornadovm dispatch
+
+
+TornadoVM 8.2.0
+---------------
+24/11/26
+
+Compatibility
+~~~~~~~~~~~~
+
+- `#1348 <https://github.com/beehive-lab/TornadoVM/pull/1348>`_: [build] Cache the CUTLASS checkout outside target/ and retry stalled fetches
+
+Other Changes
+~~~~~~~~~~~~
+
+- `#1334 <https://github.com/beehive-lab/TornadoVM/pull/1334>`_: [API][TC] KernelContext.simdShuffle: read a value from any lane of the warp
+- `#1325 <https://github.com/beehive-lab/TornadoVM/pull/1325>`_: [metal] Extend foreign device views API to Metal
+- `#1350 <https://github.com/beehive-lab/TornadoVM/pull/1350>`_: Add channels-last cuDNN convolutions with a fused bias, residual and ReLU epilogue
+- `#1349 <https://github.com/beehive-lab/TornadoVM/pull/1349>`_: [cublas] FP32 and TF32 cuBLASLt products with bias, GELU and ReLU epilogues
+- `#1347 <https://github.com/beehive-lab/TornadoVM/pull/1347>`_: [tc] Run on Eclipse OpenJ9 / IBM Semeru: translate FdLibm for natively declared StrictMath functions
+- `#1343 <https://github.com/beehive-lab/TornadoVM/pull/1343>`_: Use automatic arenas instead of shared arenas in a native image
+- `#1345 <https://github.com/beehive-lab/TornadoVM/pull/1345>`_: [TC] Let a device function read a constant table, and probe CUDA once in the math test
+- `#1344 <https://github.com/beehive-lab/TornadoVM/pull/1344>`_: [build] Publish the aggregator POMs with ${revision} resolved
+- `#1342 <https://github.com/beehive-lab/TornadoVM/pull/1342>`_: Copy between Java arrays and native arrays in one bulk copy
+- `#1336 <https://github.com/beehive-lab/TornadoVM/pull/1336>`_: [TC] Java-exact math (tc emit --java-math): StrictMath's functions bit-identical on the device
+- `#1335 <https://github.com/beehive-lab/TornadoVM/pull/1335>`_: [TC] Device functions: null-aware rows and error codes for cudf::transform (tc emit --null-aware --errors)
+- `#1333 <https://github.com/beehive-lab/TornadoVM/pull/1333>`_: [TC] Device-function output: compile a scalar Java method as a cudf::transform CUDA UDF (tc emit --device-fn)
+- `#1332 <https://github.com/beehive-lab/TornadoVM/pull/1332>`_: [TC] tc emit --strict-fp, and CUDA source that stays strict under any compiler
+- `#1331 <https://github.com/beehive-lab/TornadoVM/pull/1331>`_: [cuDF] Leave a host's RMM resource alone, drop the per-call sync, lock the regex cache
+- `#1330 <https://github.com/beehive-lab/TornadoVM/pull/1330>`_: [docs] List the HIP backend and its flags
+- `#1326 <https://github.com/beehive-lab/TornadoVM/pull/1326>`_: Let a task graph consume device buffers persisted by another execution plan
+- `#1327 <https://github.com/beehive-lab/TornadoVM/pull/1327>`_: [ROCm] Add a HIP backend for AMD GPUs
+- `#1329 <https://github.com/beehive-lab/TornadoVM/pull/1329>`_: [cuDF] Read and write INT8/INT16 Parquet columns; read files of differing writers together
+- `#1328 <https://github.com/beehive-lab/TornadoVM/pull/1328>`_: [API][TC] KernelContext.mmaFragmentA/B: tensor-core fragments from registers (CUDA)
+
+
+TornadoVM 8.1.0
+---------------
+06/11/26
+
+Improvements
+~~~~~~~~~~~~
+
+- `#1319 <https://github.com/beehive-lab/TornadoVM/pull/1319>`_: [cuda] Bind a kernel argument to device memory another library owns 
+
+Compatibility
+~~~~~~~~~~~~
+
+- `#1293 <https://github.com/beehive-lab/TornadoVM/pull/1293>`_: [release] glibc-compatible CUDA shims, build-platform-sdks.py, and a complete Maven Central deploy
+
+Bug Fixes
+~~~~~~~~~~~~
+
+- `#1308 <https://github.com/beehive-lab/TornadoVM/pull/1308>`_: [runtime] Copies back on demand: from the task's device, and a partial range only once
+- `#1303 <https://github.com/beehive-lab/TornadoVM/pull/1303>`_: [TC][OpenCL] Unroll loops that store into private memory at a variable address (NVIDIA 'unsupported operation')
+- `#1305 <https://github.com/beehive-lab/TornadoVM/pull/1305>`_: [CUDA] Keep pinned host memory allocated until it is unregistered (cuMemcpyHtoDAsync INVALID_VALUE after dropped plans)
+
+Other Changes
+~~~~~~~~~~~~
+
+- `#1323 <https://github.com/beehive-lab/TornadoVM/pull/1323>`_: Fill native arrays in bulk in init()
+- `#1315 <https://github.com/beehive-lab/TornadoVM/pull/1315>`_: [API] TaskGraph.consumeFromUnifiedMemory: consume host arrays in place on unified-memory devices
+- `#1322 <https://github.com/beehive-lab/TornadoVM/pull/1322>`_: [build] Wait for the OpenCL and Metal drivers on Maven Central before dispatching downstream
+- `#1320 <https://github.com/beehive-lab/TornadoVM/pull/1320>`_: [build] Publish OpenCL and Metal drivers to Maven Central; run without an SDK
+- `#1316 <https://github.com/beehive-lab/TornadoVM/pull/1316>`_: tc emit: every kernel of a file, CUDA target options, object parameters and compiler-style diagnostics
+- `#1313 <https://github.com/beehive-lab/TornadoVM/pull/1313>`_: Pick the make build profile from JAVA_HOME so plain make works on JDK 22+
+- `#1311 <https://github.com/beehive-lab/TornadoVM/pull/1311>`_: [API] TornadoExecutionPlan.initializeDeviceAsync: initialise the device while the program sets up
+- `#1310 <https://github.com/beehive-lab/TornadoVM/pull/1310>`_: [Runtime] Create each backend the first time it is needed
+- `#1299 <https://github.com/beehive-lab/TornadoVM/pull/1299>`_: Share TC kernels across array sizes with an opt-in dynamic shapes plan option
+- `#1307 <https://github.com/beehive-lab/TornadoVM/pull/1307>`_: [build] Group library-task modules and their native shims under tornado-native-libs/
+- `#1306 <https://github.com/beehive-lab/TornadoVM/pull/1306>`_: [TC][CUDA Tile] Masked loads and stores when the tile shape does not divide the tensor (partial tiles read past the edge)
+- `#1294 <https://github.com/beehive-lab/TornadoVM/pull/1294>`_: CI: dispatch the TornadoVM version bump to tornadovm-benchmark-suite
+
+
 TornadoVM 8.0.0
 ---------------
 26/10/26

@@ -34,6 +34,16 @@ public class XPUDeviceBufferState implements DeviceBufferState {
     private boolean lockBuffer;
     private long partialSize;
     private boolean reuseBuffer = false;
+    private boolean unifiedMemory;
+
+    @Override
+    public boolean isUnifiedMemory() {
+        return unifiedMemory;
+    }
+
+    public void setUnifiedMemory(boolean unifiedMemory) {
+        this.unifiedMemory = unifiedMemory;
+    }
 
     @Override
     public void setXPUBuffer(XPUBuffer value) {
@@ -81,7 +91,7 @@ public class XPUDeviceBufferState implements DeviceBufferState {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         if (hasObjectBuffer()) {
             sb.append(String.format(" buffer=0x%x, size=%s ", xpuBuffer.toBuffer(), humanReadableByteCount(xpuBuffer.size(), true)));
         } else {
@@ -117,8 +127,9 @@ public class XPUDeviceBufferState implements DeviceBufferState {
     }
 
     public XPUDeviceBufferState createSnapshot() {
-        XPUDeviceBufferState xpuDeviceBufferState = new XPUDeviceBufferState();
+        var xpuDeviceBufferState = new XPUDeviceBufferState();
         xpuDeviceBufferState.setLockBuffer(this.isLockedBuffer());
+        xpuDeviceBufferState.setUnifiedMemory(this.isUnifiedMemory());
         return xpuDeviceBufferState;
     }
 

@@ -187,7 +187,7 @@ public final class Byte4 implements TornadoVectorsInterface<ByteBuffer> {
      * @return {@link Byte4}
      */
     public Byte4 duplicate() {
-        Byte4 vector = new Byte4();
+        var vector = new Byte4();
         vector.set(this);
         return vector;
     }

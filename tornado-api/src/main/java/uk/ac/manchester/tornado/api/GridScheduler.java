@@ -89,8 +89,8 @@ public class GridScheduler {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
-        for (String taskName : gridTaskMap.keySet()) {
+        var sb = new StringBuilder();
+        for (var taskName : gridTaskMap.keySet()) {
             sb.append(taskName) //
                     .append("::GlobalWorkGroup=") //
                     .append(Arrays.toString(gridTaskMap.get(taskName).getGlobalWork())) //

@@ -19,8 +19,12 @@ package uk.ac.manchester.tornado.api.utils;
 
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 public final class TornadoAPIUtils {
 
@@ -28,25 +32,35 @@ public final class TornadoAPIUtils {
     public static final int ONE_MEGABYTE = 1024 * 1024;
     public static final int ONE_KILOBYTE = 1024;
 
+    private static final Map<Class<?>, Class<?>> UNBOXED = unboxedClasses();
+
     private TornadoAPIUtils() {
     }
 
-    public static long parseSize(String size) {
-        if (size.endsWith("B")) {
-            int index = size.indexOf("B");
-            final String prefixes = "KMGTPE";
-            if (prefixes.contains(size.substring(index - 1, index))) {
-                final int prefix = prefixes.indexOf(size.charAt(index - 1));
-                final long base = 1024;
-                final long unit = (long) Math.pow(base, prefix + 1);
-                return Long.parseLong(size.substring(0, index - 1)) * unit;
+    private static Map<Class<?>, Class<?>> unboxedClasses() {
+        Map<Class<?>, Class<?>> classes = new HashMap<>();
+        for (Class<?> primitive : List.of(boolean.class, byte.class, char.class, short.class, int.class, long.class, float.class, double.class)) {
+            classes.put(MethodType.methodType(primitive).wrap().returnType(), primitive);
+        }
+        return classes;
+    }
 
-            } else {
-                return Long.parseLong(size.substring(0, index - 1));
-            }
-        } else {
+    /**
+     * The number of bytes in a text such as {@code "512"}, {@code "512B"} or {@code "64MB"}. The units are powers of 1024.
+     *
+     * @throws NumberFormatException
+     *     if there is no whole number before the unit
+     */
+    public static long parseSize(String size) {
+        if (!size.endsWith("B")) {
             return Long.parseLong(size);
         }
+        final String number = size.substring(0, size.length() - 1);
+        final int prefix = number.isEmpty() ? -1 : "KMGTPE".indexOf(number.charAt(number.length() - 1));
+        if (prefix < 0) {
+            return Long.parseLong(number);
+        }
+        return Long.parseLong(number.substring(0, number.length() - 1)) << (10 * (prefix + 1));
     }
 
     /**
@@ -87,33 +101,25 @@ public final class TornadoAPIUtils {
     }
 
     public static String formatBytes(final long bytes) {
-        String out = "";
-
         if (bytes >= ONE_GIGABYTE) {
-            out = String.format("%.2f GB", ((double) bytes / (double) ONE_GIGABYTE));
+            return String.format("%.2f GB", (double) bytes / ONE_GIGABYTE);
         } else if (bytes >= ONE_MEGABYTE) {
-            out = String.format("%.2f MB", ((double) bytes / (double) ONE_MEGABYTE));
+            return String.format("%.2f MB", (double) bytes / ONE_MEGABYTE);
         } else if (bytes >= ONE_KILOBYTE) {
-            out = String.format("%.2f KB", ((double) bytes / (double) ONE_KILOBYTE));
-        } else {
-            out = String.format("%d B", bytes);
+            return String.format("%.2f KB", (double) bytes / ONE_KILOBYTE);
         }
-        return out;
+        return bytes + " B";
     }
 
     public static String formatBytesPerSecond(final double bytes) {
-        String out = "";
-
         if (bytes >= ONE_GIGABYTE) {
-            out = String.format("%.2f GB/s", (bytes / ONE_GIGABYTE));
+            return String.format("%.2f GB/s", bytes / ONE_GIGABYTE);
         } else if (bytes >= ONE_MEGABYTE) {
-            out = String.format("%.2f MB/s", (bytes / ONE_MEGABYTE));
+            return String.format("%.2f MB/s", bytes / ONE_MEGABYTE);
         } else if (bytes >= ONE_KILOBYTE) {
-            out = String.format("%.2f KB/s", (bytes / ONE_KILOBYTE));
-        } else {
-            out = String.format("%f B/s", bytes);
+            return String.format("%.2f KB/s", bytes / ONE_KILOBYTE);
         }
-        return out;
+        return String.format("%f B/s", bytes);
     }
 
     /**
@@ -125,27 +131,7 @@ public final class TornadoAPIUtils {
      * @return boolean
      */
     public static boolean isBoxedPrimitive(final Object obj) {
-        boolean isBox = false;
-        if (obj instanceof Boolean) {
-            isBox = true;
-        } else if (obj instanceof Byte) {
-            isBox = true;
-        } else if (obj instanceof Character) {
-            isBox = true;
-        } else if (obj instanceof Short) {
-            isBox = true;
-        } else if (obj instanceof HalfFloat) {
-            isBox = true;
-        } else if (obj instanceof Integer) {
-            isBox = true;
-        } else if (obj instanceof Long) {
-            isBox = true;
-        } else if (obj instanceof Float) {
-            isBox = true;
-        } else if (obj instanceof Double) {
-            isBox = true;
-        }
-        return isBox;
+        return obj instanceof HalfFloat || obj != null && isBoxedPrimitiveClass(obj.getClass());
     }
 
     /**
@@ -157,29 +143,7 @@ public final class TornadoAPIUtils {
      * @return boolean
      */
     public static boolean isBoxedPrimitiveClass(final Class<?> clazz) {
-        boolean isBox = false;
-
-        if (clazz == Boolean.class) {
-            isBox = true;
-        } else if (clazz == Byte.class) {
-            isBox = true;
-        } else if (clazz == Character.class) {
-            isBox = true;
-        } else if (clazz == Short.class) {
-            isBox = true;
-        } else if (clazz == HalfFloat.class) {
-            isBox = true;
-        } else if (clazz == Integer.class) {
-            isBox = true;
-        } else if (clazz == Long.class) {
-            isBox = true;
-        } else if (clazz == Float.class) {
-            isBox = true;
-        } else if (clazz == Double.class) {
-            isBox = true;
-        }
-
-        return isBox;
+        return clazz == HalfFloat.class || UNBOXED.containsKey(clazz);
     }
 
     /**
@@ -191,26 +155,7 @@ public final class TornadoAPIUtils {
      * @return {@link Class<?>}
      */
     public static Class<?> toUnboxedPrimitiveClass(final Class<?> clazz) {
-        Class<?> result = null;
-        if (clazz == Boolean.class) {
-            result = boolean.class;
-        } else if (clazz == Byte.class) {
-            result = byte.class;
-        } else if (clazz == Character.class) {
-            result = char.class;
-        } else if (clazz == Short.class) {
-            result = short.class;
-        } else if (clazz == Integer.class) {
-            result = int.class;
-        } else if (clazz == Long.class) {
-            result = long.class;
-        } else if (clazz == Float.class) {
-            result = float.class;
-        } else if (clazz == Double.class) {
-            result = double.class;
-        }
-
-        return result != null ? result : clazz;
+        return UNBOXED.getOrDefault(clazz, clazz);
     }
 
     /**
@@ -280,14 +225,10 @@ public final class TornadoAPIUtils {
     }
 
     public static String formatArray(Object object) {
-        String result;
         if (object.getClass().isArray()) {
-            int len = Array.getLength(object);
-            result = String.format("%s[%d]", object.getClass().getComponentType().getName(), len);
-        } else {
-            result = object.toString();
+            return String.format("%s[%d]", object.getClass().getComponentType().getName(), Array.getLength(object));
         }
-        return result;
+        return object.toString();
     }
 
     public static boolean isPrimitive(Class<?> type) {

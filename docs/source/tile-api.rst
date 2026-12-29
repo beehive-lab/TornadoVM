@@ -412,7 +412,8 @@ and ``getElementOffset``/``getRowStride`` for a strided view;
 Rank support at a glance
 ========================
 
-Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithmetic stays rank 2.
+Rank coverage is deliberately uneven: ranks 3 and 4 exist for *addressing* (a batch or head dimension, or a
+3-D complex volume ``(d0, d1, d2, 2)`` for the MathDx FFTs), and arithmetic stays rank 2.
 
 .. list-table::
    :widths: 50 50
@@ -420,11 +421,11 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
 
    * - Ranks
      - Operations
-   * - 1, 2, 3
-     - ``view`` (except fp8), ``partition``, ``load``, ``loadMasked``, ``store``,
-       ``storeMasked``, ``reshape``
+   * - 1, 2, 3, 4
+     - ``view`` (except fp8 and ``ByteArray``), ``partition``, ``load``, ``loadMasked``, ``store``,
+       ``storeMasked``, ``reshape``, ``extract``, ``concat``
    * - 1, 2
-     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, ``extract``, fp8 ``view``
+     - ``zeros``, ``full``, ``iota``, ``atomicAdd``, ``broadcast``, fp8 ``view``
    * - 2 only
      - ``mma``, ``sum``, ``max``, ``min``, ``prod``, ``transpose``
    * - any
@@ -434,9 +435,12 @@ Rank coverage is deliberately uneven: rank 3 exists for *addressing*, and arithm
 Launch hints
 ************
 
-``-Dtornado.cuda.tile.hints=occupancy=2,num_cta_in_cga=1`` puts a
-``[[ using cutile : hint(0, ...) ]]`` attribute on every generated tile kernel. The keys are
-CUDA Tile's own; ``hint(0, ...)`` applies to all architectures.
+A kernel asks for hints with ``tc.hintWorkerWarps(n)`` (``num_worker_warps_per_cta``) and
+``tc.hintOccupancy(n)`` (``occupancy``), with constant arguments, anywhere in the kernel. In addition,
+``-Dtornado.cuda.tile.hints=occupancy=2,num_cta_in_cga=1`` applies hints to every generated tile kernel, for keys
+the kernel does not set itself. Both become one ``[[using cutile : hint(0, ...)]]`` attribute on the
+kernel (``extern "C" [[using cutile : hint(0, num_worker_warps_per_cta = 8)]] __tile_global__ ...``).
+The keys are CUDA Tile's own; ``hint(0, ...)`` applies to all architectures.
 
 The hint reaches the tile compiler and changes its resource decisions. Measured on sm_89 for the
 FP16 GEMM of ``demos/22`` at ``n = 1024``:
@@ -476,34 +480,14 @@ kernels compile identically (see the next section).
 K-loop unrolling
 ****************
 
-After task specialisation the k-loop of a tile GEMM has a constant trip count, so it can be either
-kept as a loop or fully unrolled into straight-line ``load/load/mma`` steps. Which form is faster
-depends on the architecture and the tile shape. Measured with FP16 GEMMs at ``n = 1024`` to
-``4096``:
-
-.. list-table::
-   :header-rows: 1
-
-   * - GPU
-     - 128x128x64 tiles
-     - Smaller tiles (32x32x32, 64x64x64, 128x128x32)
-   * - A10 (sm_86), RTX 4090 (sm_89)
-     - straight-line 1.5x to 2.4x faster
-     - rolled 1.7x to 6.5x faster
-   * - RTX 5070 Ti (sm_120)
-     - rolled 2.4x to 5.1x faster
-     - rolled 2.5x to 15x faster; some straight-line builds exceed the 120 s compile timeout
-
-By default the CUDA backend unrolls the k-loop only for 128x128x64 tiles on compute capability
-8.x, and keeps it rolled everywhere else. ``-Dtornado.cuda.tile.unrollKLoop`` overrides that
-choice:
-
-* ``auto`` (default): the per-architecture choice above.
-* ``true``: unroll every tile k-loop that fits the unroll budget.
-* ``false``: keep every tile k-loop rolled.
-
-The property is read when a task is compiled, so it can be set for one compilation only, the
-same way as ``tornado.cuda.tile.hints``.
+Tile kernels compiled by TornadoVM's TC compiler keep every loop that loads or
+multiplies tiles rolled by default, on every architecture and for every tile shape: not only
+GEMM k-loops, but any loop whose body contains a ``load`` or an ``mma``. Element loops (scalar
+``get``/``set`` over a constant count) still unroll. A rolled 64-step k-loop of a 1024 GEMM with
+64x64x16 tiles ran in 191 µs where the unrolled one took 386 µs (RTX 4090), and the unrolled form
+took nvcc about 7 s to compile. ``-Dtornado.cuda.tile.unroll.k.loop=true`` unrolls these loops
+again; straight-line k-loops can be faster for 128x128x64 tiles on compute capability 8.x. The
+flag is read at each compilation.
 
 Rank
 ****
@@ -628,16 +612,57 @@ any extra synchronisation:
 The intermediates never leave the device. ``withCUDAGraph()`` captures the whole pipeline into one
 CUDA graph, tile task included, and ``withIntraPlanConcurrency()`` works as usual.
 
+Gather, scatter and scalar operands
+***********************************
+
+A partition load reads whole tiles at block coordinates. ``gather`` and ``scatter`` instead
+address single elements: each takes one ``S32`` index tile per view axis, and the index tiles
+(and a mask) broadcast against each other. They lower to CUDA Tile's pointer-tile
+``ct::load``/``ct::load_masked``/``ct::store``/``ct::store_masked`` over
+``base + rows * pitch + columns``, for plain and strided views. The element offset
+``rows * pitch + columns`` is computed in 32-bit ``int``, so a gather or scatter can address at
+most 2^31 - 1 elements past the view's start; a larger array (a big embedding table, say) needs
+several views, each starting at an offset within that range.
+
+.. code-block:: java
+
+   // out[i] = in[n - 1 - i]
+   TensorView iv = tc.view(in, n);
+   TensorView ov = tc.view(out, n);
+   Tile i = tc.add(tc.iota(DType.S32, 64), tc.bidX() * 64);      // tile + scalar
+   tc.scatter(ov, i, tc.gather(iv, tc.add(tc.mul(i, -1.0), n - 1)));
+
+   // A rank-2 block transposed through indices: (m, 1) rows and (1, n) columns broadcast to m x n,
+   // and swapping them in the scatter writes the transpose.
+   Tile rows = tc.reshape(tc.add(tc.iota(DType.S32, 32), tc.bidX() * 32), 32, 1);
+   Tile cols = tc.reshape(tc.add(tc.iota(DType.S32, 32), tc.bidY() * 32), 1, 32);
+   tc.scatter(outView, cols, rows, tc.gather(inView, rows, cols));
+
+   // Ragged tail: masked lanes read the padding and are not written.
+   Tile inside = tc.lessThan(i, n);
+   tc.scatterMasked(ov, i, tc.mul(tc.gatherMasked(iv, i, inside, -1.0), 2.0), inside);
+
+* Nothing is bounds-checked on the device for the unmasked forms; the JVM fallback throws.
+* A scatter writes only the elements its indices name, so the array is copied to the device as
+  well as back.
+* ``add``, ``sub``, ``mul``, ``div``, ``maximum`` and ``minimum`` take a scalar second operand,
+  converted to the tile's element type (``tc.maximum(x, 0.0)`` is ReLU on any float tile).
+* ``full`` accepts a run-time fill value (a kernel argument or a value derived from the block
+  index), not only a constant.
+* ``permute(tile, axes...)`` reorders the axes of a rank-2 or rank-3 tile (``ct::permute``).
+
+``TestTileGatherScatter`` covers each form against a host reference.
+
 Known limitations
 *****************
 
 Measured against the ``__tile_builtin__`` set of CUDA 13.3 (84 operations, excluding the
-``assume_*`` hints and the tag-enumerator helpers), this API covers **71 of them**. The
-remaining 13 are: the ten ``_masked`` atomic variants whose unmasked forms exist;
-``atomic_compare_exchange`` in both forms; and ``permute``, which needs a ``dimension_map``
-argument and only becomes meaningful above rank 2. Note that CUDA Tile's Python DSL is a
-larger surface again - it adds autotuning, device-side printing, static metaprogramming,
-gather/scatter and block-scaled matmul, none of which appear among the C++ builtins - so
+``assume_*`` hints and the tag-enumerator helpers), this API covers **72 of them**. The
+remaining 12 are: the ten ``_masked`` atomic variants whose unmasked forms exist; and
+``atomic_compare_exchange`` in both forms. ``permute`` and the pointer-tile ``load``/``store``
+(gather and scatter, see *Gather, scatter and scalar operands*) are covered. Note that CUDA Tile's Python DSL is a
+larger surface again - it adds autotuning, device-side printing, static metaprogramming
+and block-scaled matmul, none of which appear among the C++ builtins - so
 coverage against C++ is the narrower claim of the two.
 
 The table above is the covered surface. What CUDA Tile has and this API does not, in rough
@@ -678,13 +703,8 @@ order of how much it costs:
      - the eight unmasked read-modify-write atomics exist, as do the view's ``atomic_load`` and
        ``atomic_store``; the ``_masked`` forms and the compare-and-exchange do not, nor does a
        choice of memory order and scope (relaxed and device are hardcoded).
-   * - ``permute``
-     - on a rank-2 tile the only non-identity permutation is ``transpose``, which exists, so
-       this would add surface without capability. ``reshape``, ``broadcast`` and ``extract`` are
-       implemented.
-
-   * - ``view_padding`` modes other than zero, and a masked load with an explicit pad value
-     - ``loadMasked`` zero-pads. A softmax over a ragged tail therefore needs a comparison and
+   * - ``view_padding`` modes other than zero on partition loads
+     - ``loadMasked`` zero-pads (``gatherMasked`` takes an explicit padding value). A softmax over a ragged tail therefore needs a comparison and
        a ``select`` to keep the padding out of the denominator, as
        ``TestTileMasking#raggedKeyTail`` shows.
    * - rounding and NaN-propagation modes
@@ -695,12 +715,8 @@ Beyond the operation set:
 * Batch processing (``withBatch``) is rejected for tile tasks.
 * Tile intrinsics are not yet handled in ``TornadoCUDAIntrinsicsReplacements``, so a
   reflectively resolved tile kernel fails with an explanation instead of miscompiling.
-* An ``@Reduce`` task cannot share a ``TaskGraph`` with a tile task: the reduction rewrite
-  renames the graph, so a ``GridScheduler`` keyed on the original task id stops matching and
-  the tile task silently runs as one block. Use ``tc.sum`` inside the tile instead.
 * TMA does not appear in the generated SASS on Ada (sm_89) because TMA is a Hopper unit; the
   alignment hint only pays off on sm_90 and newer.
-* Launch hints can be set but are not derived. See *Launch hints* above.
 
 Examples
 ********
@@ -773,6 +789,169 @@ Verifying and profiling
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileMatmul
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileAttention
     tornado-test -V uk.ac.manchester.tornado.unittests.tile.TestTileMasking
+
+MathDx Tile: library routines inside a tile kernel
+==================================================
+
+CUDA 13.5 lets a tile kernel call SIMT code from a library: ``tileiras`` selects a cuSolverDx,
+cuBLASDx or cuFFTDx implementation for the tile's shape, precision and CTA size and inlines it into the kernel,
+so a factorization can follow a tile ``matmul`` with no kernel boundary and no round trip through
+global memory. NVIDIA exposes this as **MathDx Tile** (``cusolverdx::tiles``, ``cublasdx::tiles``
+and ``cufftdx::tiles`` in C++, ``nvmath.tile`` in Python). ``TileContext.solver()``,
+``TileContext.blas()`` and ``TileContext.fft()`` are the Java surface over the same routines:
+
+.. code-block:: java
+
+    // The fused half of NVIDIA's reg_least_squares sample: (A^T A + lambda I) x = A^T b, one block per problem.
+    static void rls(TileContext tc, FloatArray a, FloatArray b, FloatArray x) {
+        int p = tc.bidX();
+        Tile at = tc.transpose(tc.reshape(tc.partition(tc.view(a, BATCH, 16, 8), 1, 16, 8).load(p, 0, 0), 16, 8));
+        Tile rhs = tc.reshape(tc.partition(tc.view(b, BATCH, 16, 1), 1, 16, 1).load(p, 0, 0), 16, 1);
+        Tile normal = tc.add(tc.matmul(at, tc.transpose(at)), lambdaIdentity(tc));
+        TileResults solved = tc.solver().choleskySolve(normal, tc.matmul(at, rhs), FillMode.LOWER);
+        tc.partition(tc.view(x, BATCH, 8, 1), 1, 8, 1).store(tc.reshape(solved.get(0), 1, 8, 1), p, 0, 0);
+    }
+
+``choleskySolve`` compiles to ``cusolverdx::tiles::cholesky_solve(normal, ..., cusolverdx::tiles::lower)``
+in the generated kernel (``--printKernel`` shows it).
+
+.. list-table::
+   :widths: 35 65
+   :header-rows: 1
+
+   * - Java
+     - Results
+   * - ``solver().choleskyFactor(a, fill)``
+     - ``(factor, info)``
+   * - ``solver().choleskySolve(a, b, fill)``
+     - ``(x, info)``
+   * - ``solver().choleskySolveUsingFactor(l, b, fill)``
+     - ``x``
+   * - ``solver().luFactor(a, pivot)``
+     - ``(lu, pivots, info)`` with ``PivotMode.PARTIAL`` (1-based pivots, as LAPACK); ``(lu, info)`` with ``NONE``
+   * - ``solver().luSolve(a, b, pivot)``
+     - ``(x, info)``
+   * - ``solver().luSolveUsingFactor(lu, [pivots,] b)``
+     - ``x``
+   * - ``solver().qrFactor(a)``, ``qrGenerateQ(qr, tau)``, ``qrMultiplyByQ(qr, tau, c, side, trans)``
+     - ``(qr, tau)``, thin ``q``, the product
+   * - ``solver().leastSquaresSolve(a, b, trans)``
+     - ``(factors, tau, x)``
+   * - ``solver().eigHermitian(a, fill, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``; ``w`` ascending
+   * - ``solver().lqFactor(a)``, ``lqGenerateQ(lq, tau)``, ``lqMultiplyByQ(lq, tau, c, side, trans)``
+     - ``(lq, tau)``, ``q`` with orthonormal rows, the product
+   * - ``solver().modifiedLuFactor(a)``
+     - ``(lu, s)`` with ``A - diag(S) = L U`` (Householder reconstruction)
+   * - ``solver().tridiagonalSolve(dl, d, du, b)``
+     - ``(x, info)``; ``dl[i] = A[i+1][i]`` and ``du[i] = A[i][i+1]``, padded to ``N`` as in LAPACK
+   * - ``solver().eigHermitianTridiagonal(d, e, vectors)``
+     - ``(w, info)`` or ``(w, v, info)``
+   * - ``solver().generalizedEigHermitian(a, b, type, fill, vectors)``, ``generalizedToStandardEigHermitian(a, factor, type, fill)``
+     - ``(w, [v,] info)`` for ``A x = w B x`` (type 1), ``A B x = w x`` (2), ``B A x = w x`` (3); the reduced matrix
+   * - ``solver().svd(a, u, vt)``, ``solver().svdBidiagonal(d, e, u, vt)``
+     - ``(s, info)`` or ``(u, s, vt, info)``; ``SvdVectors.NONE``, ``THIN`` or ``ALL``
+   * - ``blas().triangularSolve(a, b, fill, diag, side, trans)``
+     - ``x``
+   * - ``blas().tril(a)``, ``blas().triu(a)``
+     - the triangle
+   * - ``fft().fft(x, axis)``, ``fft().ifft(x, axis)``
+     - complex ``(..., 2)`` in, same shape out
+   * - ``fft().rfft(x, axis, FftLayout.FULL)``
+     - real ``(d0, ...)`` in, full complex spectrum ``(d0, ..., 2)`` out
+   * - ``fft().irfft(x, axis, FftLayout.FULL)``
+     - complex spectrum in, real out (reads bins ``0 .. N/2``, as cuFFT)
+   * - ``fft().complexMul(a, b)``
+     - elementwise complex product of two complex tiles
+
+**FFTs.** There is no complex element type: a complex tile has a trailing axis of extent 2 holding
+(real, imaginary), and ``tc.extract(t, d0, d1, 1, 0, 0, 0)`` / ``(..., 0, 0, 1)`` take its real and
+imaginary planes. A transform runs along one of one to three complex axes and over every line along
+the others, so ``fft(x, 1)`` on ``(B, N, 2)`` is ``B`` length-``N`` FFTs. Transforms are unnormalised.
+The axis (like every mode argument) must be a compile-time constant: a loop over the axes is rejected
+with ``TC-E3401``, so write the calls out, as ``fft(fft(fft(x, 0), 1), 2)`` for a 3-D transform of a
+rank-4 ``(d0, d1, d2, 2)`` tile. A volume too large for one tile is transformed in stages, as
+``fft_convolution_3d_split`` does (``TestTileMathDxFft#testConvolution3DSplit``): plane ``k`` of a
+``(N, N, N, 2)`` volume is block ``(0, 0, k, 0)`` of a rank-4 partition with ``(N, N, 1, 2)`` tiles, so the
+partition provides the strided access, and the stages pass the volume through device buffers.
+The CTA size matters: tileiras picks an implementation for the worker-warp count, and large transforms
+need more warps. On sm_89 a 16384-point ``rfft`` fails to compile ("failed to compile Tile IR
+program") with the default or 4 warps and compiles with ``tc.hintWorkerWarps(8)``. For small batched
+transforms, NVIDIA's ``cufftdx::tiles::suggested_tile_config`` gives the rows per block and warps
+(``TileFftConvolution1D`` uses its sm_89 choice: 16 rows, one warp).
+
+A routine with several results returns ``TileResults``; ``get(i)`` (constant ``i``) reads one, and the
+routine runs once however many are read. ``info`` is an S32 tile, scalar or one value per problem (0
+on success). Rules shared by every routine: F32 or F64 operands, **power-of-two tile extents** (the
+tensor a tile is loaded from may have any size), and an optional leading batch extent
+``(Batch, M, N)`` that solves ``Batch`` problems in one call. Shapes are checked when the kernel is
+compiled (``TC-E3402``). On the JVM the routines run plain-Java reference implementations.
+
+**Chains.** A MathDx tile task is an ordinary task: it shares the stream and device buffers with
+KernelContext kernels and native library tasks, so a whole pipeline is one ``TaskGraph`` with no host
+round trip. ``TestTileMathDxChains`` has three:
+
+* Gaussian-process regression: KernelContext builds batched RBF kernel matrices, a tile kernel
+  ``choleskySolve`` s each system, cuBLAS ``SgemmStridedBatched`` forms the predictive means, and a
+  KernelContext kernel de-standardises them.
+* Levenberg-Marquardt fitting of 256 nonlinear models, iterated: KernelContext computes residuals and
+  Jacobians, cuBLAS forms ``J^T J`` and ``J^T r`` for every problem, a tile kernel solves the damped
+  normal equations, and KernelContext updates the parameters, which stay on the device between
+  ``execute()`` calls.
+* Spectral features: cuFFT transforms the filters, KernelContext windows the signals, a tile kernel
+  convolves them with cuFFTDx (``rfft``, ``complexMul`` with the cuFFT spectra, ``irfft``), cuBLAS
+  projects onto a feature basis, and KernelContext applies a ReLU.
+
+**Examples** (ports of NVIDIA's MathDx Tile samples, RTX 4090, kernel time with nsys):
+
+.. list-table::
+   :widths: 40 20 20 20
+   :header-rows: 1
+
+   * - Example
+     - NVIDIA C++ sample
+     - TornadoVM
+     - Notes
+   * - ``TileRegLeastSquares`` (normal equations)
+     - 97.2 us
+     - 92.9 us
+     - 10000 x (100 x 8)
+   * - ``TileRegLeastSquares`` (Householder)
+     - 89.0 us
+     - 80.6 us
+     - ``leastSquaresSolve``
+   * - ``TileBlockedPotrf``
+     - 27.25 ms
+     - 26.40 ms
+     - 400 x (512 x 512) F64, 32 x 32 tiles
+   * - ``TileFftConvolution1D``
+     - 0.218 ms
+     - 0.218 ms
+     - 1M rows of N = 16
+
+The TornadoVM kernels are faster where the views are aligned: TornadoVM emits
+``ct::assume_aligned(..., 16)`` on tensor views, and the sample kernels without it run at the same speed.
+
+**Requirements.** MathDx Tile 0.5.0 needs **CUDA 13.5 exactly** (the ``nvcc``, ``tileiras`` and
+NVRTC wheels: ``pip install --user "cuda-toolkit[nvcc,nvrtc]==13.5.*" nvidia-cuda-tileiras==13.5.*``)
+and the MathDx Tile package from https://developer.nvidia.com/mathdx-tile-downloads, unpacked and
+named with ``-Dtornado.cuda.mathdx.home=<dir>``. The runtime reads which
+libraries a kernel calls from its source and adds ``--enable-tile --tile-preview=simt``, the header
+directory and ``-Xtileiras=-l=<lib>.tilelib`` for each. Without them a MathDx kernel fails with
+``TornadoDeviceTileNotSupported`` saying what is missing; other tile kernels are unaffected.
+
+.. code-block:: bash
+
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolver
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxSolverMore
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxBlas
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxFft
+    tornado-test -V --jvm="-Dtornado.cuda.mathdx.home=$HOME/tools/mathdx-tile-0.5.0" \
+        uk.ac.manchester.tornado.unittests.tile.TestTileMathDxChains
 
 Profiling
 =========

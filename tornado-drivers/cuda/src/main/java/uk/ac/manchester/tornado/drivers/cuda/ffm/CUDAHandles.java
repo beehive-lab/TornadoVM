@@ -212,6 +212,9 @@ public final class CUDAHandles {
          */
         public final List<byte[]> arguments = new ArrayList<>();
 
+        /** Dynamic shared memory every launch of the function requests (see {@code CUDAKernel.setDynamicSharedMemory}). */
+        public int dynamicSharedMemoryBytes;
+
         public Kernel(long function, long module, String name) {
             this.function = function;
             this.module = module;

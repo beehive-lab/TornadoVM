@@ -22,14 +22,15 @@ package uk.ac.manchester.tornado.runtime.graph;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.BitSet;
-import java.util.List;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
-import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.nodes.AbstractNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.AllocateMultipleBuffersNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.AllocateNode;
@@ -46,13 +47,12 @@ import uk.ac.manchester.tornado.runtime.graph.nodes.PersistedObjectNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.StreamInNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.TaskNode;
 import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
-import uk.ac.manchester.tornado.runtime.tasks.LocalObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.TornadoGraphBitcodes;
 
 public class TornadoGraphBuilder {
 
     private static void createStreamInNode(ContextNode context, TornadoGraph graph, ObjectNode arg, AbstractNode[] args, int argIndex, AllocateMultipleBuffersNode persistNode) {
-        final StreamInNode streamInNode = new StreamInNode(context);
+        final var streamInNode = new StreamInNode(context);
         streamInNode.setValue(arg);
         graph.add(streamInNode);
         context.addUse(streamInNode);
@@ -61,7 +61,7 @@ public class TornadoGraphBuilder {
     }
 
     private static void createAllocateNode(ContextNode context, TornadoGraph graph, AbstractNode arg, AbstractNode[] args, int argIndex, AllocateMultipleBuffersNode persistNode) {
-        final AllocateNode allocateNode = new AllocateNode(context);
+        final var allocateNode = new AllocateNode(context);
         allocateNode.setValue((ObjectNode) arg);
         graph.add(allocateNode);
         context.addUse(allocateNode);
@@ -70,7 +70,7 @@ public class TornadoGraphBuilder {
     }
 
     private static void createOnDeviceNode(ContextNode context, TornadoGraph graph, AbstractNode arg, AbstractNode[] args, int argIndex, AllocateMultipleBuffersNode persistNode) {
-        final OnDeviceObjectNode onDeviceObjectNode = new OnDeviceObjectNode(context);
+        final var onDeviceObjectNode = new OnDeviceObjectNode(context);
         onDeviceObjectNode.setValue((ObjectNode) arg);
         graph.add(onDeviceObjectNode);
         context.addUse(onDeviceObjectNode);
@@ -79,12 +79,34 @@ public class TornadoGraphBuilder {
     }
 
     private static void createCopyInNode(ContextNode context, TornadoGraph graph, AbstractNode arg, AbstractNode[] args, int argIndex, AllocateMultipleBuffersNode persistNode) {
-        final CopyInNode copyInNode = new CopyInNode(context);
+        final var copyInNode = new CopyInNode(context);
         copyInNode.setValue((ObjectNode) arg);
         graph.add(copyInNode);
         context.addUse(copyInNode);
         args[argIndex] = copyInNode;
         persistNode.addValue((ObjectNode) arg);
+    }
+
+    /**
+     * A task reads an object that a task on another device wrote last. The current value exists
+     * only on the writer's device: copy it to the host after the writing task, then upload it to
+     * the reader's device on every execution. The graph records that the reader's device has to
+     * wait for the writer's device, so that the upload reads the copied-out value.
+     */
+    private static void createCrossDeviceTransfer(ContextNode readerContext, TornadoGraph graph, DependentReadNode lastWrite, AbstractNode[] args, int argIndex,
+            AllocateMultipleBuffersNode persistNode, Map<DependentReadNode, Set<Integer>> uploadedTo) {
+        final var writerContext = lastWrite.getContext();
+        if (!uploadedTo.containsKey(lastWrite)) {
+            final var copyOutNode = new CopyOutNode(writerContext);
+            copyOutNode.setValue(lastWrite);
+            graph.add(copyOutNode);
+            writerContext.addUse(copyOutNode);
+            uploadedTo.put(lastWrite, new HashSet<>());
+        }
+        if (uploadedTo.get(lastWrite).add(readerContext.getDeviceIndex())) {
+            createStreamInNode(readerContext, graph, lastWrite.getValue(), args, argIndex, persistNode);
+        }
+        graph.addDeviceDependency(writerContext.getDeviceIndex(), readerContext.getDeviceIndex());
     }
 
     private static boolean shouldPerformSharedObjectCopy(AbstractNode arg, ContextNode contextNode) {
@@ -104,7 +126,7 @@ public class TornadoGraphBuilder {
      * @return The constructed {@link TornadoGraph}.
      */
     public static TornadoGraph buildGraph(TornadoExecutionContext executionContext, ByteBuffer buffer) {
-        TornadoGraph graph = new TornadoGraph();
+        var graph = new TornadoGraph();
         Access[] accesses = null;
         SchedulableTask task;
         AbstractNode[] args = null;
@@ -114,26 +136,29 @@ public class TornadoGraphBuilder {
         int argIndex = 0;
         int taskIndex = 0;
 
-        final List<Object> constants = executionContext.getConstants();
-        final List<Object> objects = executionContext.getObjects();
+        final var constants = executionContext.getConstants();
+        final var objects = executionContext.getObjects();
 
 
-        final ConstantNode[] constantNodes = new ConstantNode[constants.size()];
+        final var constantNodes = new ConstantNode[constants.size()];
         for (int i = 0; i < constants.size(); i++) {
             constantNodes[i] = new ConstantNode(i);
             graph.add(constantNodes[i]);
         }
 
-        final AbstractNode[] objectNodes = new AbstractNode[objects.size()];
+        final var objectNodes = new AbstractNode[objects.size()];
         for (int i = 0; i < objects.size(); i++) {
             objectNodes[i] = new ObjectNode(i);
             graph.add(objectNodes[i]);
         }
 
-        final List<LocalObjectState> states = executionContext.getObjectStates();
+        final var states = executionContext.getObjectStates();
 
         // The node each object was bound to for its first appearance in the current task's argument list.
-        final AbstractNode[] argNodeInTask = new AbstractNode[objects.size()];
+        final var argNodeInTask = new AbstractNode[objects.size()];
+
+        // Objects written on one device and read on another: the devices each one was uploaded to.
+        final Map<DependentReadNode, Set<Integer>> crossDeviceUploads = new HashMap<>();
 
         boolean shouldExit = false;
         while (!shouldExit && buffer.hasRemaining()) {
@@ -148,6 +173,10 @@ public class TornadoGraphBuilder {
             } else if (op == TornadoGraphBitcodes.LOAD_REF.index()) {
                 final int variableIndex = buffer.getInt();
 
+                if (states.get(variableIndex).isUnifiedMemory() && Objects.requireNonNull(accesses)[argIndex] != Access.READ_ONLY) {
+                    throw new TornadoRuntimeException("consumeFromUnifiedMemory only supports read-only task arguments");
+                }
+
                 // An object this task has already written, passed again to the same task (aliased
                 // arguments): bind it to the node of its first appearance. Its latest access node is
                 // the task's own write, so using that would make the task depend on itself.
@@ -157,12 +186,14 @@ public class TornadoGraphBuilder {
                     continue;
                 }
 
-                final AbstractNode arg = objectNodes[variableIndex];
+                final var arg = objectNodes[variableIndex];
                 if (!(arg instanceof ContextOpNode)) {
-                    final ObjectNode objectNode = (ObjectNode) arg;
-                    final LocalObjectState state = states.get(objectNode.getIndex());
+                    final var objectNode = (ObjectNode) arg;
+                    final var state = states.get(objectNode.getIndex());
 
-                    if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
+                    if (state.isUnifiedMemory()) {
+                        createAllocateNode(context, graph, arg, args, argIndex, persist);
+                    } else if (Objects.requireNonNull(accesses)[argIndex] == Access.WRITE_ONLY) {
                         createAllocateNode(context, graph, arg, args, argIndex, persist);
                     }  else if (state.isOnDevice()) {
                         createOnDeviceNode(context, graph, arg, args, argIndex, persist);
@@ -180,7 +211,17 @@ public class TornadoGraphBuilder {
                     }
                 } else {
                     if (shouldPerformSharedObjectCopy(arg, context)) {
-                        createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        // The object is already bound on another device: transfer it to this device
+                        // as well. If a task on that device wrote it, the value has to come from that
+                        // device. An EVERY_EXECUTION input must be uploaded on every run, so it gets
+                        // a stream-in, not a run-once copy-in.
+                        if (arg instanceof DependentReadNode lastWrite) {
+                            createCrossDeviceTransfer(context, graph, lastWrite, args, argIndex, persist, crossDeviceUploads);
+                        } else if (states.get(variableIndex).isStreamIn() && arg.getInputs().get(0) instanceof ObjectNode objectNode) {
+                            createStreamInNode(context, graph, objectNode, args, argIndex, persist);
+                        } else {
+                            createCopyInNode(context, graph, arg.getInputs().get(0), args, argIndex, persist);
+                        }
                     }
                     args[argIndex] = arg;
                 }
@@ -188,7 +229,7 @@ public class TornadoGraphBuilder {
                 final AbstractNode nextAccessNode;
                 assert accesses != null;
                 if (accesses[argIndex] == Access.WRITE_ONLY || accesses[argIndex] == Access.READ_WRITE) {
-                    final DependentReadNode depRead = new DependentReadNode(context);
+                    final var depRead = new DependentReadNode(context);
                     final ObjectNode value;
                     if (objectNodes[variableIndex] instanceof ObjectNode objectNode) {
                         value = objectNode;
@@ -251,7 +292,7 @@ public class TornadoGraphBuilder {
                  * array.
                  *
                  */
-                TornadoXPUDevice deviceForTask = executionContext.getDeviceForTask(taskIndex);
+                var deviceForTask = executionContext.getDeviceForTask(taskIndex);
                 context = graph.addUnique(new ContextNode(executionContext.getDevices().indexOf(deviceForTask), deviceForTask));
 
 
@@ -272,16 +313,17 @@ public class TornadoGraphBuilder {
 
         for (int i = 0; i < states.size(); i++) {
             if (states.get(i).isStreamOut()) {
-                if (objectNodes[i] instanceof DependentReadNode dependentRead) {
-                    final DependentReadNode readNode = dependentRead;
+                // Skip a write that is already copied out for a task on another device.
+                if (objectNodes[i] instanceof DependentReadNode dependentRead && !crossDeviceUploads.containsKey(dependentRead)) {
+                    final var readNode = dependentRead;
                     context = readNode.getContext();
-                    final CopyOutNode copyOutNode = new CopyOutNode(context);
+                    final var copyOutNode = new CopyOutNode(context);
                     copyOutNode.setValue(readNode);
                     graph.add(copyOutNode);
                     context.addUse(copyOutNode);
                 }
             } else if (states.get(i).isStreamIn() && objectNodes[i] instanceof ObjectNode objectNode) {
-                final StreamInNode streamInNode = new StreamInNode(context);
+                final var streamInNode = new StreamInNode(context);
                 streamInNode.setValue(objectNode);
                 graph.add(streamInNode);
                 assert context != null;
@@ -292,30 +334,30 @@ public class TornadoGraphBuilder {
         }
 
         // Add deallocate nodes to the graph for each copy-in/allocate/stream-in
-        final BitSet asyncNodes = graph.filter(ContextOpNode.class::isInstance);
+        final var asyncNodes = graph.filter(ContextOpNode.class::isInstance);
         int dependencyIndex = asyncNodes.previousSetBit(asyncNodes.length() - 1);
-        ContextOpNode dependencyNode = (ContextOpNode) graph.getNode(dependencyIndex);
+        var dependencyNode = (ContextOpNode) graph.getNode(dependencyIndex);
         for (int i = asyncNodes.nextSetBit(0); i != -1 && i < asyncNodes.length(); i = asyncNodes.nextSetBit(i + 1)) {
-            ContextOpNode node = (ContextOpNode) graph.getNode(i);
+            var node = (ContextOpNode) graph.getNode(i);
             if (node instanceof CopyInNode || node instanceof AllocateNode || node instanceof StreamInNode || node instanceof OnDeviceObjectNode) {
 
-                ObjectNode objectNode = getObjectNodeFromNode(node);
+                var objectNode = getObjectNodeFromNode(node);
 
-                ContextNode contextNode = node.getContext();
+                var contextNode = node.getContext();
 
-                Object targetObject = objects.get(objectNode.getIndex());
+                var targetObject = objects.get(objectNode.getIndex());
 
                 // Check if the target object is marked as persistent in the execution context.
                 boolean isPersistedObject = executionContext.getPersistedObjects().contains(targetObject);
 
                 // If the object is NOT persistent, proceed with de-allocation. Prevents dealloc for Under_Demand objects
                 if (isPersistedObject) {
-                    PersistedObjectNode persistNode = new PersistedObjectNode(contextNode);
+                    var persistNode = new PersistedObjectNode(contextNode);
                     persistNode.setValue(objectNode);
                     graph.add(persistNode);
                     contextNode.addUse(persistNode);
                 } else {
-                    DeallocateNode deallocateNode = new DeallocateNode(contextNode);
+                    var deallocateNode = new DeallocateNode(contextNode);
                     deallocateNode.setValue(objectNode);
                     deallocateNode.setDependent(dependencyNode);
                     graph.add(deallocateNode);

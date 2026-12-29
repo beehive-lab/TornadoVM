@@ -22,8 +22,8 @@ public enum TornadoVMBackendType {
     OPENCL("OpenCL"), //
     METAL("Metal"), //
     CUDA("CUDA"), //
-    JAVA("Java"), //
-    VIRTUAL("Virtual");
+    HIP("HIP"), //
+    JAVA("Java");
 
     final String backendName;
 

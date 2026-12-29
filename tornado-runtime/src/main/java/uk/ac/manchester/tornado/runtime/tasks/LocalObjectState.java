@@ -22,7 +22,6 @@ package uk.ac.manchester.tornado.runtime.tasks;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
-import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 
 /**
  * Data structure to keep the state for each parameter used by the TornadoVM runtime.
@@ -53,6 +52,8 @@ public class LocalObjectState {
     private boolean underDemand;
 
     private boolean onDevice;
+
+    private boolean unifiedMemory;
 
     /**
      * For each variable, we need to keep track of all devices in which there is a shadow
@@ -96,6 +97,14 @@ public class LocalObjectState {
         return onDevice;
     }
 
+    public boolean isUnifiedMemory() {
+        return unifiedMemory;
+    }
+
+    public void setUnifiedMemory(boolean unifiedMemory) {
+        this.unifiedMemory = unifiedMemory;
+    }
+
     public void setStreamIn(boolean streamIn) {
         this.streamIn = streamIn;
     }
@@ -121,7 +130,7 @@ public class LocalObjectState {
     }
 
     public Event sync(long executionPlanId, Object object, TornadoDevice device) {
-        XPUDeviceBufferState deviceState = dataObjectState.getDeviceBufferState(device);
+        var deviceState = dataObjectState.getDeviceBufferState(device);
         if (deviceState.isLockedBuffer()) {
             int eventId = device.streamOutBlocking(executionPlanId, object, 0, deviceState, null);
             return device.resolveEvent(executionPlanId, eventId);
@@ -131,13 +140,14 @@ public class LocalObjectState {
 
     @Override
     public LocalObjectState clone() {
-        LocalObjectState newLocalObjectState = new LocalObjectState(this.object);
+        var newLocalObjectState = new LocalObjectState(this.object);
         newLocalObjectState.streamIn = this.streamIn;
         newLocalObjectState.streamOut = this.streamOut;
         newLocalObjectState.forceStreamIn = this.forceStreamIn;
         newLocalObjectState.underDemand = this.underDemand;
         newLocalObjectState.dataObjectState = dataObjectState.clone();
         newLocalObjectState.onDevice = this.onDevice;
+        newLocalObjectState.unifiedMemory = this.unifiedMemory;
         return newLocalObjectState;
     }
 

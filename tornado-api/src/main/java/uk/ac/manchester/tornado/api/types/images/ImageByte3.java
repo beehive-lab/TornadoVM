@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.images;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.utils.ByteOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -61,7 +62,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y * elementSize;
+        numElements = ElementCount.of(X, Y, elementSize);
     }
 
     /**
@@ -73,7 +74,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
      *     number of columns
      */
     public ImageByte3(int width, int height) {
-        this(width, height, new ByteArray(width * height * elementSize));
+        this(width, height, new ByteArray(ElementCount.of(width, height, elementSize)));
     }
 
     public ImageByte3(byte[][] matrix) {
@@ -102,7 +103,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     private Byte3 loadFromArray(final ByteArray array, int index) {
-        final Byte3 result = new Byte3();
+        final var result = new Byte3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -133,7 +134,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public ImageByte3 duplicate() {
-        final ImageByte3 image = new ImageByte3(X, Y);
+        final var image = new ImageByte3(X, Y);
         image.set(this);
         return image;
     }
@@ -145,7 +146,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
                 str.append(get(j, i).toString(fmt)).append("\n");
@@ -155,7 +156,7 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     public String toString() {
-        String result = String.format("ImageByte3 <%d x %d>", X, Y);
+        var result = String.format("ImageByte3 <%d x %d>", X, Y);
         if (X <= 8 && Y <= 8) {
             result += "\n" + toString(ByteOps.FMT_3);
         }
@@ -187,17 +188,8 @@ public final class ImageByte3 implements TornadoImagesInterface<ByteBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }
