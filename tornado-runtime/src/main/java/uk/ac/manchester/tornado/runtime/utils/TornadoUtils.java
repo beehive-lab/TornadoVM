@@ -51,7 +51,7 @@ public class TornadoUtils {
     }
 
     public static boolean hasAnnotatedField(Object wrapper, Class<? extends Annotation> annotation) {
-        for (Field field : wrapper.getClass().getDeclaredFields()) {
+        for (var field : wrapper.getClass().getDeclaredFields()) {
             if (field.isAnnotationPresent(annotation)) {
                 return true;
             }
@@ -61,7 +61,7 @@ public class TornadoUtils {
 
     public static Object getAnnotatedObjectFromField(Object wrapper, Class<? extends Annotation> annotation) {
         Field storageField = null;
-        for (Field field : wrapper.getClass().getDeclaredFields()) {
+        for (var field : wrapper.getClass().getDeclaredFields()) {
             if (field.isAnnotationPresent(annotation)) {
                 storageField = field;
             }

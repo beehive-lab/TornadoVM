@@ -24,7 +24,6 @@ package uk.ac.manchester.tornado.drivers.hip;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.drivers.hip.enums.HIPBuildStatus.CL_BUILD_SUCCESS;
-import static uk.ac.manchester.tornado.runtime.common.Tornado.getProperty;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -41,8 +40,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
+import uk.ac.manchester.tornado.api.options.HipFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPBuildStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
+import uk.ac.manchester.tornado.drivers.hip.ffm.HIPCompiler;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
@@ -50,25 +52,23 @@ import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class HIPCodeCache {
 
-    private static final String FALSE = "False";
-    private static final String TRUE = "True";
     private static final String CODE_OBJECT_SUFFIX = ".hsaco";
     private static final int SPIRV_MAGIC_NUMBER = 119734787;
     private static final String OPENCL_SOURCE_SUFFIX = ".cl";
-    private final boolean OPENCL_CACHE_ENABLE = Boolean.parseBoolean(getProperty("tornado.opencl.codecache.enable", FALSE));
-    private final boolean OPENCL_DUMP_BINS = Boolean.parseBoolean(getProperty("tornado.opencl.codecache.dump", FALSE));
-    private final boolean OPENCL_DUMP_SOURCE = Boolean.parseBoolean(getProperty("tornado.opencl.source.dump", FALSE));
-    private final String OPENCL_CACHE_DIR = getProperty("tornado.opencl.codecache.dir", "/var/opencl-codecache");
-    private final String OPENCL_SOURCE_DIR = getProperty("tornado.opencl.source.dir", "/var/opencl-compiler");
-    private final String OPENCL_LOG_DIR = getProperty("tornado.opencl.log.dir", "/var/opencl-logs");
+    private final boolean OPENCL_CACHE_ENABLE = OpenCLFlags.CODE_CACHE.get();
+    private final boolean OPENCL_DUMP_BINS = OpenCLFlags.CODE_CACHE_DUMP.get();
+    private final boolean OPENCL_DUMP_SOURCE = OpenCLFlags.SOURCE_DUMP.get();
+    private final String OPENCL_CACHE_DIR = OpenCLFlags.CODE_CACHE_DIR.get();
+    private final String OPENCL_SOURCE_DIR = OpenCLFlags.SOURCE_DIR.get();
+    private final String OPENCL_LOG_DIR = OpenCLFlags.LOG_DIR.get();
 
     /**
      * Persist compiled module images and reload them on the next run, so that a kernel is only handed to
      * hipRTC once per (source, device, flags, toolkit). Without it every process pays full hipRTC
      * compilation again, which dominates start-up for applications with many kernels.
      */
-    private final boolean HIP_CODE_CACHE_ENABLE = Boolean.parseBoolean(getProperty("tornado.hip.codecache.enable", TRUE));
-    private final String HIP_CODE_CACHE_DIR = getProperty("tornado.hip.codecache.dir", "/var/hip-codecache");
+    private final boolean HIP_CODE_CACHE_ENABLE = HipFlags.CODE_CACHE.get();
+    private final String HIP_CODE_CACHE_DIR = HipFlags.CODE_CACHE_DIR.get();
 
     private final ConcurrentHashMap<String, HIPInstalledCode> cache;
     private final HIPDeviceContextInterface deviceContext;
@@ -111,8 +111,8 @@ public class HIPCodeCache {
 
     /**
      * Identity of everything that can change the compiled image: the kernel source, the device, its
-     * driver, and the compiler flags. A code object is architecture-specific, so a cache hit on a
-     * different GPU or after a ROCm upgrade must be impossible.
+     * driver, and the compiler options, defaults included. A code object is architecture-specific, so
+     * a cache hit on a different GPU or after a ROCm upgrade must be impossible.
      */
     private String moduleCacheKey(byte[] source, String compilerFlags) {
         try {
@@ -125,7 +125,7 @@ public class HIPCodeCache {
                     .append(device.getDriverVersion()).append('|') //
                     .append(device.getArchitecture()).append('|') //
                     .append(HIPProgram.getHiprtcVersion()).append('|') //
-                    .append(compilerFlags == null ? "" : compilerFlags);
+                    .append(String.join(" ", HIPCompiler.compileOptions(compilerFlags)));
             digest.update(identity.toString().getBytes(StandardCharsets.UTF_8));
             final byte[] hash = digest.digest();
             final StringBuilder hex = new StringBuilder(32);
@@ -207,13 +207,13 @@ public class HIPCodeCache {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(log.getBytes());
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
         file = new File(outDir + "/" + identifier + OPENCL_SOURCE_SUFFIX);
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(source);
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
 
     }
@@ -268,7 +268,7 @@ public class HIPCodeCache {
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(source);
             } catch (IOException e) {
-                logger.error("unable to dump source: ", e.getMessage());
+                logger.error("unable to dump source: %s", e.getMessage());
             }
         }
 
@@ -285,6 +285,7 @@ public class HIPCodeCache {
             final String log = program.getBuildLog(deviceContext.getDeviceId());
             System.err.println("\n[ERROR] TornadoVM JIT Compiler - HIPDriver Build Error Log:\n\n" + log + "\n");
             dumpKernelSource(id, entryPoint, log, source);
+            program.cleanup();
             throw new TornadoBailoutRuntimeException("Error during code compilation with the HIPDriver driver:\n" + log);
         }
 

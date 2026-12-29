@@ -34,16 +34,15 @@ import uk.ac.manchester.tornado.tc.ir.Value;
  * key.
  *
  * <ul>
- * <li>{@link Fact.Length}: {@code array.length} of that parameter becomes a constant. Required for
- * correctness, not just speed: on the device, the header of an array that is not copied in is not
- * initialised.</li>
+ * <li>{@link Fact.Length}: {@code array.length} of that parameter becomes a constant. A length that
+ * does not fold reaches the kernel as a hidden argument ({@link AbiLowering}), which costs a parameter
+ * and keeps the launch domain from being a constant.</li>
  * <li>{@link Fact.Scalar}: uses of a primitive parameter become the constant; the parameter stays in
  * the signature, as on the Graal path.</li>
- * <li>{@link Fact.DeviceView}: the parameter is a {@code deviceView} bound to foreign device memory,
- * so it has no header and {@link AbiLowering} addresses it from the pointer itself. Its length folds
- * like {@link Fact.Length} only when the view asked for that; otherwise the kernel may not read it at
- * all, and the length stays out of the fact so that rebinding the view to a different number of rows
- * reuses the same compiled kernel.</li>
+ * <li>{@link Fact.DeviceView}: the parameter is a {@code deviceView} bound to foreign device memory.
+ * Its length folds like {@link Fact.Length} only when the view asked for that; otherwise it stays out
+ * of the fact, so that rebinding the view to a different number of rows reuses the same compiled
+ * kernel, and a kernel that reads it gets it as a hidden argument.</li>
  * </ul>
  */
 public final class ValueSpecialisation {
@@ -57,9 +56,9 @@ public final class ValueSpecialisation {
         }
 
         /**
-         * A headerless {@code deviceView} parameter. {@code elements} is the logical length to fold
-         * {@code getSize()} to, or -1 when the kernel must not read the length -- which is the default,
-         * because a view rebound per batch would otherwise key a new compilation per row count.
+         * A {@code deviceView} parameter. {@code elements} is the logical length to fold {@code getSize()}
+         * to, or -1 to leave it to the launch -- which is the default, because a view rebound per batch
+         * would otherwise key a new compilation per row count.
          */
         record DeviceView(long elements) implements Fact {
         }
@@ -78,6 +77,15 @@ public final class ValueSpecialisation {
          * their bounds may be values only the device knows (array contents). Given after the argument facts.
          */
         record WorkerGrid() implements Fact {
+        }
+
+        /**
+         * Not an argument: the array arguments at these positions occupy memory no other argument of
+         * the task overlaps, so a kernel may declare them non-aliasing ({@code __restrict__}). Given
+         * after the argument facts; part of the kernel's key, so a task passing one array twice gets
+         * its own kernel.
+         */
+        record NoAlias(java.util.List<Integer> parameters) implements Fact {
         }
 
         /** A {@code @Reduce} array: the runtime gives the kernel one partial-result slot per work-group (see {@link ReductionLowering}). */
@@ -109,7 +117,6 @@ public final class ValueSpecialisation {
                 case Byte b -> new Scalar(b.intValue());
                 case Character c -> new Scalar((int) c.charValue());
                 case Boolean b -> new Scalar(b ? 1 : 0);
-                // Java arrays: like native arrays, the device copy of the header is not initialised.
                 case Object o when o.getClass().isArray() -> new Length(java.lang.reflect.Array.getLength(o));
                 default -> new Unknown();
             };
@@ -127,8 +134,8 @@ public final class ValueSpecialisation {
 
     /**
      * The length of an array chosen at run time ({@code x = c ? a : b}, a loop-carried array) folds
-     * when every array that can reach it has the same known length: the device header of an array the
-     * kernel only writes is not initialised, so a length read there would be garbage.
+     * when every array that can reach it has the same known length; otherwise it travels with the array
+     * as a hidden length ({@link AbiLowering}).
      */
     private static int foldMergedLengths(Function function, List<Fact> facts) {
         var lengths = new java.util.IdentityHashMap<Value, Long>();
@@ -265,15 +272,22 @@ public final class ValueSpecialisation {
         return folded;
     }
 
-    /** The parameter positions that are headerless device views, for {@link AbiLowering}. */
-    public static java.util.Set<Integer> headerlessParameters(List<Fact> facts) {
-        var headerless = new java.util.HashSet<Integer>();
+    /**
+     * The array lengths the facts give, by parameter position: what {@link AbiLowering} uses for a
+     * length that specialisation could not fold (an {@code int} length beyond {@link Integer#MAX_VALUE},
+     * or an array merged with others of different lengths).
+     */
+    public static java.util.Map<Integer, Long> knownLengths(List<Fact> facts) {
+        var known = new java.util.HashMap<Integer, Long>();
         for (int i = 0; i < facts.size(); i++) {
-            if (facts.get(i) instanceof Fact.DeviceView) {
-                headerless.add(i);
+            switch (facts.get(i)) {
+                case Fact.Length(var elements) -> known.put(i, elements);
+                case Fact.DeviceView(var elements) when elements >= 0 -> known.put(i, elements);
+                default -> {
+                }
             }
         }
-        return headerless;
+        return known;
     }
 
     /** All facts unknown: no specialisation. */

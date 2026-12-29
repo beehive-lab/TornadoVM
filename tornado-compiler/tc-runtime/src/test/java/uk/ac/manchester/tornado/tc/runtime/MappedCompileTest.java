@@ -47,7 +47,7 @@ class MappedCompileTest {
             List.of(new MappedTypes.Array(4, 4, 1, List.of("length"))), 0);
 
     enum Target {
-        CUDA(TargetCaps.CUDA_SM89, "float *x_data"), OPENCL(TargetCaps.OPENCL_GENERIC, "__global float *x_data");
+        CUDA(TargetCaps.CUDA_SM89, "float *x,"), OPENCL(TargetCaps.OPENCL_GENERIC, "__global float *x,");
 
         final TargetCaps caps;
         final String pointer;
@@ -67,7 +67,7 @@ class MappedCompileTest {
         assertTrue(c.succeeded(), c.diagnostics().toString());
         var text = c.source();
         assertTrue(text.contains(target.pointer), text);
-        assertTrue(text.contains("x_data[(long"), text);
-        assertFalse(text.contains("unsigned char *x_data") || text.contains("uchar *x_data"), "the buffer is not indexed in bytes:\n" + text);
+        assertTrue(text.contains("x[(long"), text);
+        assertFalse(text.contains("unsigned char *x,") || text.contains("uchar *x,"), "the buffer is not indexed in bytes:\n" + text);
     }
 }

@@ -26,14 +26,15 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 
 /**
@@ -57,7 +58,7 @@ import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 final class ParquetPrefetcher {
 
     /** Prepared or running reads held at once. */
-    static final int MAX_READY = Integer.getInteger("tornado.parquet.prefetch", 4);
+    static final int MAX_READY = LibraryFlags.PARQUET_PREFETCH.get();
 
     /** Hints not yet consumed or dropped are forgotten past this many (a query that stopped early). */
     private static final int MAX_ENTRIES = 256;
@@ -85,11 +86,11 @@ final class ParquetPrefetcher {
 
     /**
      * Whether a prepared read is also uploaded ahead, into a device buffer of the prefetcher's, on
-     * its own stream ({@code -Dtornado.parquet.prefetchUpload=false}: the read uploads it). Read at
+     * its own stream ({@code -Dtornado.parquet.prefetch.upload=false}: the read uploads it). Read at
      * every hint.
      */
     static boolean uploadAhead() {
-        return !"false".equalsIgnoreCase(System.getProperty("tornado.parquet.prefetchUpload", "true"));
+        return LibraryFlags.PARQUET_PREFETCH_UPLOAD.get();
     }
 
     /** A copy stream for each prefetch thread. */
@@ -111,7 +112,7 @@ final class ParquetPrefetcher {
     /** A prepared read nobody took within this long (a query that changed or stopped) is freed. */
     private static final long STALE_NANOS = 5_000_000_000L;
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(Math.max(1, MAX_READY), r -> {
-        Thread t = new Thread(r, "tornado-parquet-prefetch");
+        var t = new Thread(r, "tornado-parquet-prefetch");
         t.setDaemon(true);
         return t;
     });
@@ -138,9 +139,9 @@ final class ParquetPrefetcher {
         if (MAX_READY <= 0 || path == null || columns == null || kinds == null || kinds.length < columns.length) {
             return;
         }
-        int[] cols = columns.clone();
-        int[] ks = kinds.clone();
-        String key = key(path, rowGroupStart, rowGroupCount, cols, ks, rows, nullable);
+        var cols = columns.clone();
+        var ks = kinds.clone();
+        var key = key(path, rowGroupStart, rowGroupCount, cols, ks, rows, nullable);
         synchronized (ParquetPrefetcher.class) {
             if (ENTRIES.containsKey(key)) {
                 return;
@@ -149,7 +150,7 @@ final class ParquetPrefetcher {
             if (ENTRIES.size() >= MAX_ENTRIES) {
                 dropOldestPending();
             }
-            Entry[] self = new Entry[1];
+            var self = new Entry[1];
             boolean upload = uploadAhead();
             self[0] = new Entry(key, () -> {
                 GpuParquetReader.Prepared prepared = null;
@@ -158,7 +159,7 @@ final class ParquetPrefetcher {
                         // registering pinned memory and uploading need the device's context (CUDA)
                         nativeDevice.makeNativeContextCurrent();
                     }
-                    GpuParquetReader.Prepared host = GpuParquetReader.prefetch(path, rowGroupStart, rowGroupCount, cols, ks, rows, nullable, ParquetPrefetcher::acquire,
+                    var host = GpuParquetReader.prefetch(path, rowGroupStart, rowGroupCount, cols, ks, rows, nullable, ParquetPrefetcher::acquire,
                             ParquetPrefetcher::giveBack, () -> {
                             });
                     if (host != null) {
@@ -170,7 +171,7 @@ final class ParquetPrefetcher {
                                 host.release().run();
                             }
                         } else {
-                            Runnable hostRelease = host.release();
+                            var hostRelease = host.release();
                             prepared = host.withRelease(() -> {
                                 hostRelease.run();
                                 slotFreed();
@@ -219,7 +220,7 @@ final class ParquetPrefetcher {
                 return null;
             }
         }
-        GpuParquetReader.Prepared prepared = entry.future.join();
+        var prepared = entry.future.join();
         if (prepared == null) {
             return null;
         }
@@ -240,8 +241,8 @@ final class ParquetPrefetcher {
 
     /** Size, modification time and file key of each file of a read; a missing file is its own state. */
     static String version(String path) {
-        StringBuilder version = new StringBuilder();
-        for (String file : HostColumns.paths(path)) {
+        var version = new StringBuilder();
+        for (var file : HostColumns.paths(path)) {
             try {
                 BasicFileAttributes attributes = Files.readAttributes(Path.of(file), BasicFileAttributes.class);
                 version.append(attributes.size()).append('@').append(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS)).append('#').append(attributes.fileKey()).append(';');
@@ -262,8 +263,8 @@ final class ParquetPrefetcher {
             return;
         }
         synchronized (DEVICE_POOL) {
-            for (ArrayDeque<Long> free : DEVICE_POOL.values()) {
-                for (Long buffer : free) {
+            for (var free : DEVICE_POOL.values()) {
+                for (var buffer : free) {
                     c.free(buffer);
                 }
             }
@@ -271,7 +272,7 @@ final class ParquetPrefetcher {
             deviceIdle = 0;
         }
         synchronized (POOL) {
-            for (MemorySegment segment : POOL) {
+            for (var segment : POOL) {
                 freeSegment(c, segment);
             }
             POOL.clear();
@@ -284,7 +285,7 @@ final class ParquetPrefetcher {
             c.unregister(segment);
         } finally {
             BY_ADDRESS.remove(segment.address());
-            Arena arena = ARENAS.remove(segment.address());
+            var arena = ARENAS.remove(segment.address());
             if (arena != null) {
                 arena.close();
             }
@@ -292,7 +293,7 @@ final class ParquetPrefetcher {
     }
 
     private static void dropOldestPending() {
-        Entry oldest = PENDING.pollFirst();
+        var oldest = PENDING.pollFirst();
         if (oldest != null) {
             ENTRIES.remove(oldest.key);
         }
@@ -301,7 +302,7 @@ final class ParquetPrefetcher {
     /** Starts pending hints while there is room. Holds the class lock. */
     private static void schedule() {
         while (active < MAX_READY && !PENDING.isEmpty()) {
-            Entry next = PENDING.pollFirst();
+            var next = PENDING.pollFirst();
             next.future = new CompletableFuture<>();
             active++;
             WORKERS.execute(next.job);
@@ -311,11 +312,11 @@ final class ParquetPrefetcher {
     /** Frees prepared reads nobody took in time. Holds the class lock. */
     private static void sweepStale() {
         long now = System.nanoTime();
-        for (Iterator<Entry> it = ENTRIES.values().iterator(); it.hasNext();) {
-            Entry e = it.next();
+        for (var it = ENTRIES.values().iterator(); it.hasNext();) {
+            var e = it.next();
             if (e.future != null && e.future.isDone() && e.doneAt != 0 && now - e.doneAt > STALE_NANOS) {
                 it.remove();
-                GpuParquetReader.Prepared prepared = e.future.getNow(null);
+                var prepared = e.future.getNow(null);
                 if (prepared != null) {
                     // runs slotFreed, which takes this lock again (reentrant)
                     prepared.release().run();
@@ -332,7 +333,7 @@ final class ParquetPrefetcher {
     /** Uploads a prepared read's pages into a pooled device buffer, on this thread's copy stream, and waits. */
     private static GpuParquetReader.Prepared upload(GpuParquetReader.Prepared host) {
         ((TornadoNativeStreamSupport) device).makeNativeContextCurrent();
-        long[] stream = STREAM.get();
+        var stream = STREAM.get();
         if (stream == null) {
             stream = new long[] { copy.createStream() };
             STREAM.set(stream);
@@ -340,7 +341,7 @@ final class ParquetPrefetcher {
         long cap = Long.highestOneBit(Math.max(host.dataBytes(), 1L << 20) - 1) << 1;
         long ptr;
         synchronized (DEVICE_POOL) {
-            ArrayDeque<Long> free = DEVICE_POOL.get(cap);
+            var free = DEVICE_POOL.get(cap);
             ptr = free == null || free.isEmpty() ? 0 : free.pollFirst();
             if (ptr != 0) {
                 deviceIdle--;
@@ -352,7 +353,7 @@ final class ParquetPrefetcher {
         copy.toDevice(stream[0], ptr, host.data(), host.dataBytes());
         copy.synchronize(stream[0]);
         long buffer = ptr;
-        DeviceCopy owner = copy;
+        var owner = copy;
         return host.onDevice(buffer, cap, () -> {
             boolean keep;
             synchronized (DEVICE_POOL) {
@@ -372,8 +373,8 @@ final class ParquetPrefetcher {
     /** Pinned host memory of at least {@code bytes}, from the pool or newly registered. */
     private static MemorySegment acquire(long bytes) {
         synchronized (POOL) {
-            for (Iterator<MemorySegment> it = POOL.iterator(); it.hasNext();) {
-                MemorySegment segment = it.next();
+            for (var it = POOL.iterator(); it.hasNext();) {
+                var segment = it.next();
                 if (segment.byteSize() >= bytes) {
                     it.remove();
                     return segment.asSlice(0, bytes);
@@ -381,8 +382,8 @@ final class ParquetPrefetcher {
             }
         }
         long size = Long.highestOneBit(Math.max(bytes, 1L << 20) - 1) << 1;
-        Arena arena = Arena.ofShared();
-        MemorySegment segment = arena.allocate(size, 4096);
+        var arena = FFMSupport.sharedArena();
+        var segment = arena.allocate(size, 4096);
         try {
             copy.register(segment);
         } catch (RuntimeException | Error e) {
@@ -400,7 +401,7 @@ final class ParquetPrefetcher {
     private static void giveBack(MemorySegment slice) {
         if (slice != null) {
             synchronized (POOL) {
-                MemorySegment whole = BY_ADDRESS.get(slice.address());
+                var whole = BY_ADDRESS.get(slice.address());
                 if (whole != null) {
                     if (POOL.size() < IDLE_HOST) {
                         POOL.add(whole);

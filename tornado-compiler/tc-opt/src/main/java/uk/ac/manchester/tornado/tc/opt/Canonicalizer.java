@@ -132,6 +132,7 @@ public final class Canonicalizer implements Pass {
                 yield folded;
             }
             case Opcode.PointerOffset p -> Constants.number(ops.get(1)).filter(c -> c.longValue() == 0).map(c -> ops.get(0));
+            case Opcode.PointerIndex p -> Constants.number(ops.get(1)).filter(c -> c.longValue() == 0).map(c -> ops.get(0));
             case Opcode.Intrinsic(var name) when name.equals(INSERT) && type instanceof Type.VectorType vec -> wholeVector(inst, vec);
             case Opcode.Intrinsic(var name) when name.equals(LANE) -> laneOf(inst, ops.get(0), inst.immediates().requireInt("lane"));
             // A lane by an index that became a constant (an unrolled Float8.add) is an ordinary lane access.

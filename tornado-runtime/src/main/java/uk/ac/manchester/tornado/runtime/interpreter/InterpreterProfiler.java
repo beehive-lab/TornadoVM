@@ -26,7 +26,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -62,13 +62,13 @@ final class InterpreterProfiler {
 
     /** Whether device work is timed: the profiler is on and no capture is open. */
     boolean isProfiling() {
-        return TornadoOptions.isProfilerEnabled() && !executionGraphs.isCapturing();
+        return ProfilerActivation.isEnabled() && !executionGraphs.isCapturing();
     }
 
     /** Resolves a device event and waits for it, so that its timestamps can be read. */
     Event awaitEvent(int eventId) {
         final long planId = context.getExecutionPlanId();
-        final Event event = device.resolveEvent(planId, eventId);
+        final var event = device.resolveEvent(planId, eventId);
         event.waitForEvents(planId);
         return event;
     }
@@ -83,7 +83,7 @@ final class InterpreterProfiler {
             return;
         }
         for (int transferEvent : transferEvents) {
-            final Event event = awaitEvent(transferEvent);
+            final var event = awaitEvent(transferEvent);
             addToTimer(ProfilerType.COPY_IN_TIME, event.getElapsedTime());
             profiler.addValueToMetric(ProfilerType.TOTAL_COPY_IN_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
             addToTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, event.getDriverDispatchTime());
@@ -103,7 +103,7 @@ final class InterpreterProfiler {
         }
         profiler.addValueToMetric(ProfilerType.TOTAL_COPY_OUT_SIZE_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().size());
         if (readEvent != EventLists.NO_EVENT) {
-            final Event event = awaitEvent(readEvent);
+            final var event = awaitEvent(readEvent);
             addToTimer(ProfilerType.COPY_OUT_TIME, event.getElapsedTime());
             addToTimer(ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME, event.getDriverDispatchTime());
         }
@@ -123,8 +123,8 @@ final class InterpreterProfiler {
      * not wait on anything.
      */
     void accountAllocations(XPUDeviceBufferState[] objectStates, long allocationSize) {
-        if (TornadoOptions.isProfilerEnabled() && allocationSize > 0) {
-            for (XPUDeviceBufferState objectState : objectStates) {
+        if (ProfilerActivation.isEnabled() && allocationSize > 0) {
+            for (var objectState : objectStates) {
                 profiler.addValueToMetric(ProfilerType.ALLOCATION_BYTES, TimeProfiler.NO_TASK_NAME, objectState.getXPUBuffer().getAllocatedSize());
             }
         }

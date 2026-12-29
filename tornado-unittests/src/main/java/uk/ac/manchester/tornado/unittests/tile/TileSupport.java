@@ -24,6 +24,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceTileNotSupported;
+import uk.ac.manchester.tornado.api.tile.FillMode;
 import uk.ac.manchester.tornado.api.tile.PartitionView;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
@@ -74,6 +75,56 @@ final class TileSupport {
         }
         if (!supported) {
             throw new TornadoVMCUDANotSupported(reason);
+        }
+    }
+
+    private static Boolean mathDxSupported;
+
+    private static String mathDxReason;
+
+    static void probeMathDxKernel(TileContext tc, FloatArray a, FloatArray b) {
+        PartitionView av = tc.partition(tc.view(a, 4, 4), 4, 4);
+        PartitionView bv = tc.partition(tc.view(b, 4, 4), 4, 4);
+        bv.store(tc.solver().choleskySolveUsingFactor(av.load(0, 0), bv.load(0, 0), FillMode.LOWER), 0, 0);
+    }
+
+    /**
+     * Like {@link #requireTileSupport}, for kernels that call MathDx Tile routines: these also need
+     * CUDA 13.5 and the MathDx Tile package, and report UNSUPPORTED without them.
+     */
+    static synchronized void requireMathDxSupport() {
+        requireTileSupport();
+        if (mathDxSupported == null) {
+            FloatArray a = new FloatArray(16);
+            FloatArray b = new FloatArray(16);
+            for (int i = 0; i < 4; i++) {
+                a.set(i * 4 + i, 1.0f);
+                b.set(i * 4 + i, 1.0f);
+            }
+            WorkerGrid1D worker = new WorkerGrid1D(1);
+            worker.setLocalWork(1, 1, 1);
+            TaskGraph graph = new TaskGraph("mathDxProbe") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                    .task("probe", TileSupport::probeMathDxKernel, new TileContext(), a, b) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, b);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+                plan.withGridScheduler(new GridScheduler("mathDxProbe.probe", worker)).execute();
+                mathDxSupported = Boolean.TRUE;
+            } catch (Exception e) {
+                // Only a missing toolchain or package is UNSUPPORTED; anything else is a bug to report.
+                Throwable cause = e;
+                while (cause != null && !(cause instanceof TornadoDeviceTileNotSupported)) {
+                    cause = cause.getCause();
+                }
+                if (cause == null) {
+                    throw new IllegalStateException("MathDx Tile probe kernel failed", e);
+                }
+                mathDxSupported = Boolean.FALSE;
+                mathDxReason = cause.getMessage();
+            }
+        }
+        if (!mathDxSupported) {
+            throw new TornadoVMCUDANotSupported(mathDxReason);
         }
     }
 

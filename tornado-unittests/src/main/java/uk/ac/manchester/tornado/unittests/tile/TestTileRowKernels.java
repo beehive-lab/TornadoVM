@@ -98,9 +98,9 @@ public class TestTileRowKernels extends TornadoTestBase {
      *   ul_0  =  (unsigned long long) arg1;
      *   ul_1  =  (unsigned long long) arg2;
      *   auto tview_2 = ct::partition_view{ct::tensor_span{ct::assume_aligned(
-     *       reinterpret_cast<float *>(ul_0 + 16), 16_ic), ct::extents{256, 256}}, ct::shape{1_ic, 2048_ic}};
+     *       reinterpret_cast<float *>(ul_0), 16_ic), ct::extents{256, 256}}, ct::shape{1_ic, 2048_ic}};
      *   auto tview_3 = ct::partition_view{ct::tensor_span{ct::assume_aligned(
-     *       reinterpret_cast<float *>(ul_1 + 16), 16_ic), ct::extents{256, 256}}, ct::shape{1_ic, 2048_ic}};
+     *       reinterpret_cast<float *>(ul_1), 16_ic), ct::extents{256, 256}}, ct::shape{1_ic, 2048_ic}};
      *   i_4 = ct::bid().x;
      *   auto tile_5 = tview_2.load_masked(i_4, 0);
      *   auto tile_6 = ct::reduce_max(tile_5, 1_ic);
@@ -118,9 +118,8 @@ public class TestTileRowKernels extends TornadoTestBase {
      * {@code ct::sum} with the axis as an {@code _ic} compile-time literal, and their
      * {@code [1, 1]} results are then used directly in {@code tile_5 - tile_6} and
      * {@code tile_8 / tile_9} - CUDA Tile broadcasts a reduced dimension back in an operator, so
-     * {@code sub} and {@code div} need no explicit broadcast. The {@code 16} added to each
-     * buffer base is the header offset, and {@code assume_aligned} on it is what lets the tile
-     * compiler consider TMA. And there is no inline PTX and no {@code mma.sync} anywhere: the
+     * {@code sub} and {@code div} need no explicit broadcast. The {@code assume_aligned} on each
+     * buffer base is what lets the tile compiler consider TMA. And there is no inline PTX and no {@code mma.sync} anywhere: the
      * tile compiler owns the hardware mapping, which is the whole point of the path.
      * </p>
      */

@@ -50,6 +50,16 @@ import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
  */
 public final class FullLoopUnroll implements Pass {
 
+    private static volatile java.util.function.BooleanSupplier unrollTileLoops = () -> false;
+
+    /**
+     * Where {@code tornado.cuda.tile.unroll.k.loop} is read from: {@code true} unrolls the loops that load or
+     * multiply tiles too. The runtime installs its flag; without it, those loops stay rolled.
+     */
+    public static void unrollTileLoopsFrom(java.util.function.BooleanSupplier flag) {
+        unrollTileLoops = java.util.Objects.requireNonNull(flag);
+    }
+
     static final int MAX_TRIPS = 64;
     static final int MAX_INSTS = 1024;
     static final int MAX_TRIPS_PRIVATE = 64;
@@ -108,7 +118,7 @@ public final class FullLoopUnroll implements Pass {
         }
         for (var b : List.of(header, body)) {
             for (var inst : b.insts()) {
-                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call || loadsOrMultipliesFragments(inst)) {
+                if (inst.opcode() instanceof Opcode.Alloca || inst.opcode() instanceof Opcode.Call || loadsOrMultipliesFragments(inst) || loadsOrMultipliesTiles(inst)) {
                     return Optional.empty();
                 }
             }
@@ -132,15 +142,21 @@ public final class FullLoopUnroll implements Pass {
         boolean privateArray = touchesPrivateArray(header) || touchesPrivateArray(body);
         int maxTrips = privateArray ? MAX_TRIPS_PRIVATE : MAX_TRIPS;
         // (64 either way today; kept separate so the two budgets can be tuned independently.)
-        // The induction variable wraps at its own width, as in Java (an int i += 1500000000 turns negative).
-        boolean narrow = counted.iv().type().equals(uk.ac.manchester.tornado.tc.ir.Type.I32);
+        // The induction variable wraps at its own width, as in Java (an int i += 1500000000 turns negative;
+        // so do i8 and i16 ones, which narrowing can produce).
+        int width = counted.iv().type() instanceof uk.ac.manchester.tornado.tc.ir.Type.IntType(var bits) && bits >= 8 ? bits : 64;
         int trips = 0;
-        for (long i = init; holds(predicate, i, bound) == (stay == 0); i = narrow ? (int) (i + step) : i + step) {
+        for (long i = init; holds(predicate, i, bound) == (stay == 0); i = wrap(i + step, width)) {
             if (++trips > maxTrips) {
                 return Optional.empty();
             }
         }
         return Optional.of(new Candidate(header, body, headerExit, latch, stay, counted, trips, privateArray));
+    }
+
+    /** {@code v} truncated to {@code bits} and sign-extended. */
+    static long wrap(long v, int bits) {
+        return bits >= 64 ? v : (v << (64 - bits)) >> (64 - bits);
     }
 
     private static boolean tryUnroll(Function function, LoopForest.Loop loop) {
@@ -213,6 +229,19 @@ public final class FullLoopUnroll implements Pass {
         return inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.fragment.load") || name.equals("tornado.fragment.mma"));
     }
 
+    /**
+     * A CUDA Tile load or multiply ({@code tile.load*}, {@code tile.mma}, {@code tile.binary.matmul}). Every loop
+     * that loads or multiplies tiles (a GEMM k-loop, but also e.g. a loop over row blocks) is left rolled for the
+     * tile compiler, which pipelines it; unrolled, a 64-step loop became 64 straight-line mma (a 1024 GEMM with
+     * 64 x 64 x 16 tiles ran 1.8x slower and took nvcc 7 s on sm_89). The documented
+     * {@code -Dtornado.cuda.tile.unroll.k.loop=true} unrolls them, which tile-api.rst measures faster for large
+     * tiles (128 x 128 x 64) on sm_86/89. The flag is read at each compilation.
+     */
+    private static boolean loadsOrMultipliesTiles(uk.ac.manchester.tornado.tc.ir.Inst inst) {
+        return !unrollTileLoops.getAsBoolean() && inst.opcode() instanceof Opcode.Intrinsic(var name)
+                && (name.startsWith("tile.load") || name.equals("tile.mma") || name.equals("tile.binary.matmul"));
+    }
+
     /** Whether {@code block} loads from or stores to a private array (an address derived from a private alloca). */
     private static boolean touchesPrivateArray(Block block) {
         for (var inst : block.insts()) {
@@ -227,7 +256,7 @@ public final class FullLoopUnroll implements Pass {
                 if (a.opcode() instanceof Opcode.Alloca(var space, var element, var count) && space == uk.ac.manchester.tornado.tc.ir.AddressSpace.PRIVATE) {
                     return true;
                 }
-                if (!(a.opcode() instanceof Opcode.PointerOffset)) {
+                if (!(a.opcode() instanceof Opcode.PointerOffset || a.opcode() instanceof Opcode.PointerIndex)) {
                     break;
                 }
                 address = a.operand(0);

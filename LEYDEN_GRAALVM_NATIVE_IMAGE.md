@@ -110,7 +110,7 @@ The argfile has 4 flag lines and is the same on every JDK the SDK supports. For 
 
 ```
 -server
---module-path .:$TORNADOVM_HOME/share/java/tornado
+--module-path $TORNADOVM_HOME/share/java/tornado
 --enable-native-access=tornado.runtime
 --add-modules jdk.unsupported,java.management,java.logging,jdk.jfr,jdk.management,tornado.runtime,tornado.drivers.common,tornado.drivers.opencl,tornado.drivers.cuda,tornado.cublas,...
 ```
@@ -125,14 +125,17 @@ things on the default module path get in the way:
   cache refuses non-empty directories on them. `.` also makes the JVM treat any jar in the current
   directory as a module. If you run from a directory holding your application jar, that fails with
   `FindException: Unable to derive module descriptor`.
-- **The SDK's test and example modules.** `share/java/tornado` also holds `tornado-unittests` and
-  `tornado-examples`. `tornado.unittests` provides a `TornadoLibraryProvider`, so service binding
-  resolves it in every application, and with it the incubator module `jdk.incubator.vector` (the
-  `WARNING: Using incubator modules` line). With an incubator module in the boot layer, the JDK does
-  not store the module graph in an AOT cache: saxpy then starts in 558 ms from its cache instead
-  of 455 ms (JDK 25, CUDA).
+- **The SDK's test and example modules, in SDKs up to 8.3.0.** These SDKs keep
+  `tornado-unittests` and `tornado-examples` in `share/java/tornado`. `tornado.unittests` provides
+  a `TornadoLibraryProvider`, so service binding resolves it in every application, and with it the
+  incubator module `jdk.incubator.vector` (the `WARNING: Using incubator modules` line). With an
+  incubator module in the boot layer, the JDK does not store the module graph in an AOT cache:
+  saxpy then starts in 558 ms from its cache instead of 455 ms (JDK 25, CUDA). Later SDKs keep
+  both in `share/java/tornado-misc`, which `tornado` adds to the module path only for commands
+  that name them (`-m tornado.examples/...`, `-m tornado.unittests/...`, `tornado-test`).
 
-Point the argfile at a directory that holds every SDK module except those two:
+On an SDK up to 8.3.0, point the argfile at a directory that holds every SDK module except those
+two:
 
 ```bash
 mkdir -p ~/.tornado-app-modules
@@ -279,13 +282,23 @@ $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-
 $GRAALVM_HOME/bin/java -agentlib:native-image-agent=config-merge-dir=app.native-config $JVM \
     -Djava.library.path=$TORNADOVM_HOME/lib -Dtornado.backend=1 -cp app.jar com.example.Main
 
-# 2. build
+# 2. build; HANDLES only with GraalVM 25.2 or newer, and only the drivers in the SDK (see the notes)
+D=uk.ac.manchester.tornado.drivers
+HANDLES="--initialize-at-build-time=uk.ac.manchester.tornado.runtime.ffm.DowncallHandles"
+HANDLES="$HANDLES,$D.opencl.ffm.OpenCLAPI\$Handles"         # Metal: $D.metal.ffm.MetalDowncalls
+HANDLES="$HANDLES,$D.cuda.ffm.CUDADriverAPI\$Handles,$D.cuda.ffm.NVRTCAPI\$Handles,$D.cuda.ffm.NVTXAPI\$Handles"
 $GRAALVM_HOME/bin/native-image --no-fallback -H:+UnlockExperimentalVMOptions \
     -H:+ForeignAPISupport -H:ConfigurationFileDirectories=app.native-config \
-    $JVM -cp app.jar -o app com.example.Main
+    $HANDLES $JVM -cp app.jar -o app com.example.Main
 ```
 
 **Notes:**
+- **Use GraalVM 25.2 or newer.** `tornado-native-image` then builds the call handles of the OpenCL,
+  CUDA and Metal drivers into the image (`HANDLES` above), and a driver call costs nanoseconds.
+  GraalVM 25.0 cannot: with `HANDLES` its build fails with `unexpected input could not be handled:
+  linkToNative`. Without them the image works, but every driver call costs microseconds.
+- **Smoke test.** `test-native-image.sh` (`make test-native-image`) builds a small image, checks that
+  the call handles are in it and runs it on every installed backend.
 - **Extra modules.** If the application uses one of the library modules (`tornado.cublas`,
   `tornado.cufft`, ...), add it with `TORNADOVM_EXTRA_MODULES=tornado.cublas tornado-native-image ...`.
 - **The device libraries** (`libcuda`, `libnvrtc`, the OpenCL ICD, Metal) are loaded at run time,

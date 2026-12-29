@@ -9,16 +9,15 @@
 ; CHECK-NEXT:    %[[JS:[0-9]+]] = mul %j, %[[SEVEN]] : i64
 ; CHECK-NEXT:    %[[ONE:[0-9]+]] = const 1 : i64
 ; CHECK-NEXT:    %[[E:[0-9]+]] = add %[[JS]], %[[ONE]] : i64
-; CHECK:         %[[SZ:[0-9]+]] = const 4 : i64
-; CHECK-NEXT:    %[[SC:[0-9]+]] = mul %[[E]], %[[SZ]] : i64
-; CHECK:         load %{{[0-9]+}} : f32
-; CHECK:         store %{{[0-9]+}}, %x
+; CHECK-NEXT:    %[[P:[0-9]+]] = ptr.index f32 %b[%[[E]]] : ptr<global>
+; CHECK-NEXT:    %x = load %[[P]] : f32
+; CHECK:         %[[Q:[0-9]+]] = ptr.index f32 %b[%{{[0-9]+}}] : ptr<global>
+; CHECK-NEXT:    store %[[Q]], %x
 ; CHECK-LABEL: device @mixed(
-; CHECK:         %[[B:[0-9]+]] = const 1 : i64
-; CHECK-NEXT:    %{{[0-9]+}} = mul %o, %[[B]] : i64
+; CHECK:         ptr.index i8 %b[%o] : ptr<global>
+; CHECK:         ptr.index i8 %b[%js] : ptr<global>
 ; CHECK-LABEL: device @odd(
-; CHECK:         %[[B2:[0-9]+]] = const 1 : i64
-; CHECK-NEXT:    %{{[0-9]+}} = mul %o2, %[[B2]] : i64
+; CHECK:         ptr.index i8 %b[%o2] : ptr<global>
 device @uniform(%b: array<i8>, %j: i64) -> void {
 ^entry:
   %s = const 28 : i64

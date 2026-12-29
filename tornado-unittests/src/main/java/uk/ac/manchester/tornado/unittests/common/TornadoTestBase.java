@@ -45,12 +45,7 @@ public abstract class TornadoTestBase {
             }
         }
 
-        /*
-         * Virtual Device execution assumes an environment with a single device.
-         * Therefore, there is no need to change the device even if a different device
-         * is set through the 'tornado.unittests.device' property
-         */
-        if (!wasDeviceInspected && !getVirtualDeviceEnabled()) {
+        if (!wasDeviceInspected) {
             Tuple2<Integer, Integer> pairDriverDevice = getDriverAndDeviceIndex();
             int driverIndex = pairDriverDevice.f0();
             if (driverIndex != 0) {
@@ -67,10 +62,6 @@ public abstract class TornadoTestBase {
         }
     }
 
-    private boolean getVirtualDeviceEnabled() {
-        return Boolean.parseBoolean(System.getProperty("tornado.virtual.device", "False"));
-    }
-
     protected Tuple2<Integer, Integer> getDriverAndDeviceIndex() {
         String driverAndDevice = System.getProperty("tornado.unittests.device", "0:0");
         String[] propertyValues = driverAndDevice.split(":");
@@ -84,14 +75,6 @@ public abstract class TornadoTestBase {
     public void assertNotBackend(TornadoVMBackendType backend, String customBackendAssertionMessage) {
         TornadoDevice defaultDevice = getTornadoRuntime().getDefaultDevice();
         TornadoVMBackendType deviceBackend = defaultDevice.getTornadoVMBackend();
-        // In virtual-device mode the device reports VIRTUAL regardless of the
-        // backend that actually generates the code. Resolve it to the underlying
-        // backend so guards such as assertNotBackend(CUDA) still take effect (the
-        // pre-compiled reference kernels used by the virtual-device tests are
-        // OpenCL-only).
-        if (deviceBackend == TornadoVMBackendType.VIRTUAL) {
-            deviceBackend = getTornadoRuntime().getBackend(defaultDevice.getBackendIndex()).getBackendType();
-        }
         if (deviceBackend == backend) {
             switch (backend) {
                 case OPENCL -> throw new TornadoVMOpenCLNotSupported(customBackendAssertionMessage != null ? customBackendAssertionMessage : "Test not supported for the OpenCL backend");

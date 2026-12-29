@@ -20,6 +20,8 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
+import java.util.Locale;
+
 /**
  * Named bundle of hipRTC options, selected with {@code -Dtornado.hip.compile.profile=<name>}: the HIP
  * counterpart of {@link CudaCompileProfile}. Flags set explicitly through
@@ -57,7 +59,7 @@ public enum HipCompileProfile {
         if (value == null || value.isBlank()) {
             return DEFAULT;
         }
-        return switch (value.trim().toLowerCase()) {
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "default", "none" -> DEFAULT;
             case "fast" -> FAST;
             case "debug", "lineinfo" -> DEBUG;

@@ -15,7 +15,7 @@ On NVIDIA hardware it goes further: beyond generating CUDA, TornadoVM now calls 
 [![Docs](https://img.shields.io/badge/docs-readthedocs-blue)](https://tornadovm.readthedocs.io/en/latest/)
 [![Slack](https://img.shields.io/badge/chat-Slack-4A154B?logo=slack)](https://join.slack.com/t/tornadovmcommunity/shared_invite/zt-3ai2wyqva-bKz~cQRFlaJ~ZnPrbkwIEw)
 
-**Latest release:** TornadoVM 8.3.0 (JDK 21 - JDK 27) — native **NVIDIA library integration** (cuBLAS / cuFFT / cuDNN) and Tensor Core intrinsics, plus a native **Apple Metal backend** for Apple Silicon. [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
+**Latest release:** TornadoVM 8.3.1 (JDK 21 - JDK 27) — native **NVIDIA library integration** (cuBLAS / cuFFT / cuDNN) and Tensor Core intrinsics, plus a native **Apple Metal backend** for Apple Silicon. [Changelog](https://tornadovm.readthedocs.io/en/latest/CHANGELOG.html) · [Website](https://www.tornadovm.org) · [Documentation](https://tornadovm.readthedocs.io/en/latest/)
 
 
 ---
@@ -168,7 +168,7 @@ try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
 }
 ```
 
-Library bindings are discovered via Java `ServiceLoader`, bind the calls through `java.lang.foreign` (a JNI module only if the library genuinely needs compiled C/C++), and any native library joins the graph with no core runtime changes. All library modules (cuBLAS, cuFFT, cuDNN, cuSPARSE, cuRAND, cuDF, CUTLASS, cuVS, NCCL, CLBlast, Apple MLX) live in [`tornado-native-libs/`](tornado-native-libs/README.md), with the [hybrid API guide](tornado-native-libs/HYBRID_API_GUIDE.md). TornadoVM is a member of the **NVIDIA Inception Program** and has presented this work at **NVIDIA GTC**. [Hybrid API guide →](https://tornadovm.readthedocs.io/en/latest/)
+Library bindings are discovered via Java `ServiceLoader`, bind the calls through `java.lang.foreign` (a JNI module only if the library genuinely needs compiled C/C++), and any native library joins the graph with no core runtime changes. All library modules (cuBLAS, cuFFT, cuDNN, cuSPARSE, cuRAND, cuDF, CUTLASS, cuVS, NCCL, CLBlast, Apple MLX, Apple Core ML) live in [`tornado-native-libs/`](tornado-native-libs/README.md), with the [hybrid API guide](tornado-native-libs/HYBRID_API_GUIDE.md). TornadoVM is a member of the **NVIDIA Inception Program** and has presented this work at **NVIDIA GTC**. [Hybrid API guide →](https://tornadovm.readthedocs.io/en/latest/)
 
 
 ---
@@ -223,10 +223,10 @@ Pick a backend-specific build if you prefer a smaller install. Candidate version
 
 | Backend | SDKMAN! version | Targets |
 |---|---|---|
-| OpenCL *(default)* | `8.3.0-opencl` | NVIDIA / AMD / Intel GPUs, multi-core CPUs, FPGAs |
-| CUDA | `8.3.0-cuda` | **NVIDIA GPUs (CUDA) — codegen, Tensor Cores, cuBLAS/cuFFT/cuDNN/cuDF library tasks** |
-| Metal 🆕 | `8.3.0-metal` | Apple Silicon GPUs (M1–M4), natively via MSL |
-| HIP | `8.3.0-hip` | AMD GPUs on Linux x64 (ROCm 7) |
+| OpenCL *(default)* | `8.3.1-opencl` | NVIDIA / AMD / Intel GPUs, multi-core CPUs, FPGAs |
+| CUDA | `8.3.1-cuda` | **NVIDIA GPUs (CUDA) — codegen, Tensor Cores, cuBLAS/cuFFT/cuDNN/cuDF library tasks** |
+| Metal 🆕 | `8.3.1-metal` | Apple Silicon GPUs (M1–M4), natively via MSL |
+| HIP | `8.3.1-hip` | AMD GPUs on Linux x64 (ROCm 7) |
 
 Binaries are also on the [official website](https://www.tornadovm.org/downloads). For [Docker](https://github.com/beehive-lab/docker-tornado#docker-for-tornadovm) and [AWS (CPUs/GPUs)](https://tornadovm.readthedocs.io/en/latest/cloud.html) see the linked guides.
 
@@ -238,15 +238,17 @@ tornado --devices
 
 ### Run your first program
 
+The first `tornado` command after the installation, such as the one above, creates `tornado-argfile`: the JVM flags with the paths of this SDK. `tornado --generate-argfile` creates it again.
+
 ```bash
 # Unix (Linux/macOS)
 java @$TORNADOVM_HOME/tornado-argfile \
-  -cp $TORNADOVM_HOME/share/java/tornado/tornado-examples-8.3.0.jar \
+  -cp $TORNADOVM_HOME/share/java/tornado-misc/tornado-examples-8.3.1.jar \
   uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 
 # Windows 10+
 java @%TORNADOVM_HOME%\tornado-argfile ^
-  -cp %TORNADOVM_HOME%\share\java\tornado\tornado-examples-8.3.0.jar ^
+  -cp %TORNADOVM_HOME%\share\java\tornado-misc\tornado-examples-8.3.1.jar ^
   uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
 ```
 
@@ -263,18 +265,18 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-api</artifactId>
-    <version>8.3.0-jdk21</version>
+    <version>8.3.1-jdk21</version>
   </dependency>
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-runtime</artifactId>
-    <version>8.3.0-jdk21</version>
+    <version>8.3.1-jdk21</version>
   </dependency>
   <!-- One or more backends: tornado-drivers-opencl, tornado-drivers-metal, tornado-drivers-cuda, tornado-drivers-hip -->
   <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-drivers-opencl</artifactId>
-    <version>8.3.0-jdk21</version>
+    <version>8.3.1-jdk21</version>
   </dependency>
 </dependencies>
 ```
@@ -282,7 +284,7 @@ Maven Central coordinates are per-JDK — pin the `-jdk21` / `-jdk22plus` versio
 **No SDK needed.** Every backend binds its native library (OpenCL, Metal, CUDA driver, ROCm HIP runtime) through `java.lang.foreign`, so these jars are a complete runtime on the plain classpath. `tornado-drivers-opencl` and `tornado-drivers-metal` are on Maven Central from the release after 8.0.0; `tornado-drivers-hip` from the release after 8.2.0 (it needs ROCm installed, but not the TornadoVM SDK). The JVM flags:
 
 - `--enable-native-access=ALL-UNNAMED`: silences the restricted-method warning.
-- `--enable-preview`: `-jdk21` artifacts only.
+- `--enable-preview`: `-jdk21` artifacts only, for `javac` too.
 - `-Dtornado.enabled.backends=opencl|metal|cuda|hip`: picks a backend when several are on the classpath.
 
 Settings and code-cache dumps go to `$TORNADOVM_HOME` if set, otherwise `~/.tornadovm` (override with `-Dtornado.home=...`).
@@ -291,8 +293,8 @@ The same with [JBang](https://www.jbang.dev):
 
 ```java
 //JAVA 25
-//DEPS io.github.beehive-lab:tornado-runtime:8.3.0-jdk22plus
-//DEPS io.github.beehive-lab:tornado-drivers-opencl:8.3.0-jdk22plus
+//DEPS io.github.beehive-lab:tornado-runtime:8.3.1-jdk22plus
+//DEPS io.github.beehive-lab:tornado-drivers-opencl:8.3.1-jdk22plus
 //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
 ```
 

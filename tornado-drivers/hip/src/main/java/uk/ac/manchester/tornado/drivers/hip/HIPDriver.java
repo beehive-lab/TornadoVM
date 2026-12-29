@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.hip;
 
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.VIRTUAL_DEVICE_ENABLED;
-
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteOrder;
@@ -35,9 +33,6 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.hip.runtime.HIPTornadoDevice;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualDeviceDescriptor;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualJSONParser;
-import uk.ac.manchester.tornado.drivers.hip.virtual.VirtualHIPPlatform;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
@@ -45,12 +40,6 @@ import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class HIPDriver {
-
-    /**
-     * HIP exposes a single (driver) platform, addressed by this fixed handle: the OpenCL clone
-     * enumerates one platform and then asks it for its devices.
-     */
-    public static final long HIP_PLATFORM_HANDLE = 0x1L;
 
     private static boolean initialised = false;
 
@@ -64,57 +53,43 @@ public class HIPDriver {
     public static final int HIP_SUCCESS = 0;
 
     static {
-        if (VIRTUAL_DEVICE_ENABLED) {
-            initializeVirtualPlatform();
-        } else {
-            // Initialize physical platform. The backend talks to libamdhip64 and hipRTC directly through
-            // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
-            // present is the HIP runtime itself.
-            if (!HIPDriverAPI.isAvailable()) {
-                throw new TornadoRuntimeException("[ERROR] HIP runtime library (amdhip64) not found");
-            }
-
-            try {
-                initialise();
-            } catch (final TornadoRuntimeException e) {
-                throw new TornadoRuntimeException("[ERROR] Initialization of the HIPDriver platform is not correct");
-            }
-
-            // add a shutdown hook to free-up all HIPDriver resources on VM exit
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                Thread.currentThread().setName("HIPDriver-Cleanup-Thread");
-                HIPDriver.cleanup();
-            }));
+        // The backend talks to libamdhip64 and hipRTC directly through
+        // java.lang.foreign, so there is no TornadoVM native library to load here; what has to be
+        // present is the HIP runtime itself.
+        if (!HIPDriverAPI.isAvailable()) {
+            throw new TornadoRuntimeException("[ERROR] HIP runtime library (amdhip64) not found");
         }
+
+        try {
+            initialise();
+        } catch (final TornadoRuntimeException e) {
+            throw new TornadoRuntimeException("[ERROR] Initialization of the HIPDriver platform is not correct");
+        }
+
+        // add a shutdown hook to free-up all HIPDriver resources on VM exit
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread.currentThread().setName("HIPDriver-Cleanup-Thread");
+            HIPDriver.cleanup();
+        }));
+
     }
 
-    /**
-     * Initialises the HIP runtime API. The OpenCL clone calls this to install an error callback;
-     * HIP has no such callback, so this is where {@code hipInit} runs instead.
-     */
-    static boolean registerCallback() {
+    private static boolean initialiseDriverAPI() {
         return HIPDriverAPI.isAvailable() && HIPDriverAPI.hipInit(0) == HIPDriverAPI.HIP_SUCCESS;
     }
 
-    static int clGetPlatformCount() {
-        if (!registerCallback()) {
-            return 0;
+    /** The driver has no notion of a platform: all its devices together form one. */
+    private static boolean hasDevices() {
+        if (!initialiseDriverAPI()) {
+            return false;
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = FFMSupport.allocateInt(arena);
             if (HIPDriverAPI.hipGetDeviceCount(count) != HIPDriverAPI.HIP_SUCCESS) {
-                return 0;
+                return false;
             }
-            return count.get(FFMSupport.C_INT, 0) > 0 ? 1 : 0;
+            return count.get(FFMSupport.C_INT, 0) > 0;
         }
-    }
-
-    static int clGetPlatformIDs(long[] platformIds) {
-        if (platformIds.length == 0) {
-            return 0;
-        }
-        platformIds[0] = HIP_PLATFORM_HANDLE;
-        return 1;
     }
 
     public static void cleanup() {
@@ -131,29 +106,12 @@ public class HIPDriver {
         return platforms.size();
     }
 
-    private static void initializeVirtualPlatform() {
-        if (!initialised) {
-            VirtualDeviceDescriptor info = VirtualJSONParser.getDeviceDescriptor();
-
-            VirtualHIPPlatform platform = new VirtualHIPPlatform(info);
-            platforms.add(platform);
-
-            initialised = true;
-        }
-    }
-
     public static void initialise() {
         if (!initialised) {
             try {
-                int numPlatforms = clGetPlatformCount();
-                long[] platformPointers = new long[numPlatforms];
-                clGetPlatformIDs(platformPointers);
-
-                for (int i = 0; i < platformPointers.length; i++) {
-                    HIPPlatform platform = new HIPPlatform(i, platformPointers[i]);
-                    platforms.add(platform);
+                if (hasDevices()) {
+                    platforms.add(new HIPPlatform(0));
                 }
-
                 initialised = true;
             } catch (final Exception e) {
                 throw new TornadoRuntimeException("[ERROR] Problem with HIPDriver bindings");

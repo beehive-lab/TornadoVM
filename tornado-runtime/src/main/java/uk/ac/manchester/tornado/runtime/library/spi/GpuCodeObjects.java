@@ -19,6 +19,9 @@
  */
 package uk.ac.manchester.tornado.runtime.library.spi;
 
+import uk.ac.manchester.tornado.api.options.Option;
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -67,14 +70,14 @@ public final class GpuCodeObjects {
      * {@code libcudf.so}) has code for the AMD GPU architecture {@code architecture} (for example
      * {@code gfx1201} or {@code gfx942:sramecc+:xnack-}). True when either is unknown.
      *
-     * @param name
-     *     short name for the override property {@code tornado.lib.<name>.gpuTargets}
+     * @param override
+     *     the option that names the library's architectures instead, such as {@code tornado.lib.cudf.gpu.targets}
      */
-    public static boolean runsOn(String name, String libraryFileName, String architecture) {
-        if (architecture == null || architecture.isBlank() || !Boolean.parseBoolean(System.getProperty("tornado.lib.gpuTargetCheck", "true"))) {
+    public static boolean runsOn(Option<String> override, String libraryFileName, String architecture) {
+        if (architecture == null || architecture.isBlank() || !LibraryFlags.GPU_TARGET_CHECK.get()) {
             return true;
         }
-        Set<String> targets = targets(name, libraryFileName);
+        var targets = targets(override, libraryFileName);
         return targets.isEmpty() || covers(targets, architecture);
     }
 
@@ -82,14 +85,14 @@ public final class GpuCodeObjects {
      * The AMD GPU architectures of the loaded library {@code libraryFileName}, from the override
      * property or the library file; empty when unknown.
      */
-    public static Set<String> targets(String name, String libraryFileName) {
-        String override = System.getProperty("tornado.lib." + name + ".gpuTargets");
-        if (override != null && !override.isBlank()) {
+    public static Set<String> targets(Option<String> override, String libraryFileName) {
+        var stated = override.find().orElse("");
+        if (!stated.isBlank()) {
             Set<String> targets = new LinkedHashSet<>();
-            Arrays.stream(override.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(targets::add);
+            Arrays.stream(stated.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(targets::add);
             return Collections.unmodifiableSet(targets);
         }
-        Path path = loadedLibrary(libraryFileName);
+        var path = loadedLibrary(libraryFileName);
         return path == null ? Set.of() : TARGETS.computeIfAbsent(path, GpuCodeObjects::readTargets);
     }
 
@@ -99,9 +102,9 @@ public final class GpuCodeObjects {
      * Target features ({@code :xnack-}) are ignored.
      */
     public static boolean covers(Set<String> targets, String architecture) {
-        String processor = processor(architecture);
-        for (String target : targets) {
-            String t = processor(target);
+        var processor = processor(architecture);
+        for (var target : targets) {
+            var t = processor(target);
             if (t.equals(processor) || (t.endsWith("-generic") && genericFamily(t, processor))) {
                 return true;
             }
@@ -110,7 +113,7 @@ public final class GpuCodeObjects {
     }
 
     private static String processor(String architecture) {
-        String a = architecture.trim().toLowerCase(Locale.ROOT);
+        var a = architecture.trim().toLowerCase(Locale.ROOT);
         int colon = a.indexOf(':');
         return colon < 0 ? a : a.substring(0, colon);
     }
@@ -130,7 +133,7 @@ public final class GpuCodeObjects {
 
     /** The path of the loaded library with this file name, from {@code /proc/self/maps}; null if none. */
     private static Path loadedLibrary(String libraryFileName) {
-        Path maps = Path.of("/proc/self/maps");
+        var maps = Path.of("/proc/self/maps");
         if (!Files.isReadable(maps)) {
             return null;
         }
@@ -151,14 +154,14 @@ public final class GpuCodeObjects {
 
     /** The AMD architectures of the first offload bundle in {@code .hip_fatbin}; empty if unreadable. */
     static Set<String> readTargets(Path library) {
-        try (FileChannel file = FileChannel.open(library, StandardOpenOption.READ)) {
+        try (var file = FileChannel.open(library, StandardOpenOption.READ)) {
             long section = fatbinOffset(file);
             if (section < 0) {
                 return Set.of();
             }
             // Most headers fit in 4 KB; a build for many processor/feature combinations may not.
             for (int length : new int[] { 4096, MAX_HEADER }) {
-                Set<String> targets = parseHeader(read(file, section, length));
+                var targets = parseHeader(read(file, section, length));
                 if (targets != null) {
                     return targets;
                 }
@@ -177,7 +180,7 @@ public final class GpuCodeObjects {
      * it is not an uncompressed bundle, null when an entry runs past the bytes read (read more).
      */
     static Set<String> parseHeader(ByteBuffer header) {
-        byte[] magic = new byte[BUNDLE_MAGIC.length()];
+        var magic = new byte[BUNDLE_MAGIC.length()];
         if (header.limit() < 32) {
             return Set.of();
         }
@@ -200,10 +203,10 @@ public final class GpuCodeObjects {
             if (at + idLength > header.limit()) {
                 return null;
             }
-            byte[] id = new byte[(int) idLength];
+            var id = new byte[(int) idLength];
             header.get((int) at, id);
             at += idLength;
-            String entry = new String(id, StandardCharsets.US_ASCII);
+            var entry = new String(id, StandardCharsets.US_ASCII);
             int amdgcn = entry.indexOf(AMDGCN_PREFIX);
             if (amdgcn >= 0) {
                 targets.add(entry.substring(amdgcn + AMDGCN_PREFIX.length()));
@@ -214,7 +217,7 @@ public final class GpuCodeObjects {
 
     /** File offset of the {@code .hip_fatbin} section of a 64-bit little-endian ELF file; -1 if none. */
     private static long fatbinOffset(FileChannel file) throws IOException {
-        ByteBuffer elf = read(file, 0, 64);
+        var elf = read(file, 0, 64);
         if (elf.limit() < 64 || elf.getInt(0) != 0x464c457f || elf.get(4) != 2 || elf.get(5) != 1) {
             return -1;
         }
@@ -225,10 +228,10 @@ public final class GpuCodeObjects {
         if (entrySize < 64 || count == 0 || namesIndex >= count) {
             return -1;
         }
-        ByteBuffer sections = read(file, sectionTable, entrySize * count);
+        var sections = read(file, sectionTable, entrySize * count);
         long namesOffset = sections.getLong(namesIndex * entrySize + 0x18);
         long namesSize = sections.getLong(namesIndex * entrySize + 0x20);
-        ByteBuffer names = read(file, namesOffset, (int) Math.min(namesSize, 1 << 20));
+        var names = read(file, namesOffset, (int) Math.min(namesSize, 1 << 20));
         for (int i = 0; i < count; i++) {
             int base = i * entrySize;
             if (".hip_fatbin".equals(name(names, sections.getInt(base)))) {
@@ -246,13 +249,13 @@ public final class GpuCodeObjects {
         while (end < names.limit() && names.get(end) != 0) {
             end++;
         }
-        byte[] bytes = new byte[end - offset];
+        var bytes = new byte[end - offset];
         names.get(offset, bytes);
         return new String(bytes, StandardCharsets.US_ASCII);
     }
 
     private static ByteBuffer read(FileChannel file, long position, int length) throws IOException {
-        ByteBuffer buffer = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+        var buffer = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
         while (buffer.hasRemaining() && file.read(buffer, position + buffer.position()) > 0) {
             // keep reading until full or end of file
         }

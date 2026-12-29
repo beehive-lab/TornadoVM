@@ -20,11 +20,11 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl.scheduler;
 
+import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.drivers.opencl.OCLTargetDevice;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 
 public class OCLScheduler {
 
@@ -63,7 +63,7 @@ public class OCLScheduler {
     }
 
     private static OCLKernelScheduler getInstanceGPUScheduler(final OCLDeviceContext context) {
-        OCLTargetDevice device = context.getDevice();
+        var device = context.getDevice();
         if (device.getDeviceVendor().contains(SUPPORTED_VENDORS.AMD.getName())) {
             return new OCLAMDScheduler(context);
         } else if (device.getDeviceVendor().contains(SUPPORTED_VENDORS.NVIDIA.getName())) {
@@ -86,7 +86,7 @@ public class OCLScheduler {
                 }
             }
             case CL_DEVICE_TYPE_CPU -> {
-                return TornadoOptions.USE_BLOCK_SCHEDULER ? new OCLCPUScheduler(context) : getInstanceGPUScheduler(context);
+                return TaskFlags.BLOCK_SCHEDULER.get() ? new OCLCPUScheduler(context) : getInstanceGPUScheduler(context);
             }
             default -> new TornadoLogger().fatal("No scheduler available for device: %s", context);
         }
@@ -95,7 +95,7 @@ public class OCLScheduler {
 
     public static OCLKernelScheduler create(final OCLDeviceContext context) {
         if (context.getDevice().getDeviceType() != null) {
-            OCLDeviceType type = context.getDevice().getDeviceType();
+            var type = context.getDevice().getDeviceType();
             return instanceScheduler(type, context);
         }
         return null;

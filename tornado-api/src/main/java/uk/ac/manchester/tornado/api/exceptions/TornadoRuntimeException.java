@@ -19,7 +19,7 @@ package uk.ac.manchester.tornado.api.exceptions;
 
 import java.io.Serial;
 
-public class TornadoRuntimeException extends RuntimeException {
+public class TornadoRuntimeException extends RuntimeException implements TornadoError {
 
     @Serial
     private static final long serialVersionUID = -7515308573010965892L;
@@ -32,4 +32,12 @@ public class TornadoRuntimeException extends RuntimeException {
         super(e);
     }
 
+    public TornadoRuntimeException(final String msg, final Throwable cause) {
+        super(msg, cause);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.RUNTIME_ERROR.code();
+    }
 }

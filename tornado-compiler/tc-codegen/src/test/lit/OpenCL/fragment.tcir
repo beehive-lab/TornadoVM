@@ -11,7 +11,7 @@
 ; CHECK-LABEL: #ifndef TC_FRAGMENT
 ; CHECK-NEXT:  #define TC_FRAGMENT 1
 ; CHECK-NEXT:  typedef struct { float v[8]; } tc_frag_acc;
-; CHECK-NEXT:  typedef struct { float v[128]; } tc_frag_a;
+; CHECK-NEXT:  typedef struct { unsigned short v[128]; } tc_frag_a;
 ; CHECK-NEXT:  typedef struct { float v[16]; } tc_frag_b;
 ; CHECK-NEXT:  static inline float tc_frag_h2f(unsigned int h) {
 ; CHECK-NEXT:    unsigned int s = (h & 0x8000u) << 16, e = (h >> 10) & 0x1fu, m = h & 0x3ffu, bits;
@@ -45,7 +45,7 @@
 ; CHECK-NEXT:    for (int e = 0; e < 8; e++) {
 ; CHECK-NEXT:      float s = c.v[e];
 ; CHECK-NEXT:      for (int k = 0; k < 16; k++) {
-; CHECK-NEXT:        s += a.v[e * 16 + k] * b.v[k];
+; CHECK-NEXT:        s += tc_frag_h2f(a.v[e * 16 + k]) * b.v[k];
 ; CHECK-NEXT:      }
 ; CHECK-NEXT:      d.v[e] = s;
 ; CHECK-NEXT:    }
@@ -66,7 +66,7 @@
 ; CHECK-NEXT:    int r = row0 + 8 * ((lane & 31) >> 4);
 ; CHECK-NEXT:    for (int e = 0; e < 8; e++) {
 ; CHECK-NEXT:      for (int k = 0; k < 16; k++) {
-; CHECK-NEXT:        f.v[e * 16 + k] = tc_frag_h2f(p[(r + e) * ld + k0 + k]);
+; CHECK-NEXT:        f.v[e * 16 + k] = p[(r + e) * ld + k0 + k];
 ; CHECK-NEXT:      }
 ; CHECK-NEXT:    }
 ; CHECK-NEXT:    return f;
@@ -98,7 +98,7 @@
 ; CHECK-NEXT:    int r = row0 + 8 * ((lane & 31) >> 4);
 ; CHECK-NEXT:    for (int e = 0; e < 8; e++) {
 ; CHECK-NEXT:      for (int k = 0; k < 16; k++) {
-; CHECK-NEXT:        f.v[e * 16 + k] = tc_frag_h2f(p[(r + e) * ld + k0 + k]);
+; CHECK-NEXT:        f.v[e * 16 + k] = p[(r + e) * ld + k0 + k];
 ; CHECK-NEXT:      }
 ; CHECK-NEXT:    }
 ; CHECK-NEXT:    return f;

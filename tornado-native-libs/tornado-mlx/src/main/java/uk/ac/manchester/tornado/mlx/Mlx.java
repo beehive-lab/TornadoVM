@@ -61,7 +61,7 @@ public final class Mlx {
 
     /** All arguments are READ_ONLY except the output at {@code outputIndex}, which is WRITE_ONLY. */
     private static Access[] readOnlyExcept(int numArgs, int outputIndex) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         accesses[outputIndex] = Access.WRITE_ONLY;
         return accesses;
@@ -78,7 +78,7 @@ public final class Mlx {
 
     /** A task of this library whose arguments are all read-only except those in {@code outputs}. */
     static LibraryTaskDescriptor task(String function, int[] outputs, Object... parameters) {
-        Access[] accesses = readOnlyExcept(parameters.length, outputs[0]);
+        var accesses = readOnlyExcept(parameters.length, outputs[0]);
         for (int output : outputs) {
             accesses[output] = Access.WRITE_ONLY;
         }

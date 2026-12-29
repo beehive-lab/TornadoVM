@@ -190,7 +190,7 @@ public class TornadoMath {
     }
 
     public static Float8 cos(Float8 f) {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int i = 0; i < f.size(); i++) {
             result.set(i, TornadoMath.cos(f.get(i)));
         }
@@ -198,7 +198,7 @@ public class TornadoMath {
     }
 
     public static Float16 cos(Float16 f) {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < f.size(); i++) {
             result.set(i, TornadoMath.cos(f.get(i)));
         }
@@ -214,7 +214,7 @@ public class TornadoMath {
     }
 
     public static Float8 sin(Float8 f) {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int i = 0; i < f.size(); i++) {
             result.set(i, TornadoMath.sin(f.get(i)));
         }
@@ -222,7 +222,7 @@ public class TornadoMath {
     }
 
     public static Float16 sin(Float16 f) {
-        Float16 result = new Float16();
+        var result = new Float16();
         for (int i = 0; i < f.size(); i++) {
             result.set(i, TornadoMath.sin(f.get(i)));
         }
@@ -358,7 +358,7 @@ public class TornadoMath {
     }
 
     public static String bitDiff(float[] a, float[] b) {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         for (int i = 0; i < a.length; i++) {
             sb.append(toBinaryString(floatToIntBits(a[i]) ^ floatToIntBits(b[i])));
             sb.append(" ");

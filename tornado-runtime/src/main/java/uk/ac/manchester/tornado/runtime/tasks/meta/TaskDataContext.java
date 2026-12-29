@@ -33,15 +33,14 @@ import java.util.Map;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.TornadoEvents;
+import uk.ac.manchester.tornado.api.options.TaskFlags;
+import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.runtime.EventSet;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.domain.DomainTree;
 
 public class TaskDataContext extends AbstractRTContext {
 
-    public static final String LOCAL_WORKGROUP_SUFFIX = ".local.workgroup.size";
-    public static final String GLOBAL_WORKGROUP_SUFFIX = ".global.workgroup.size";
     protected final Map<TornadoXPUDevice, BitSet> profiles;
     private final byte[] constantData;
     private final ScheduleContext scheduleMetaData;
@@ -82,7 +81,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     private static String formatWorkDimensionArray(final long[] array, final String defaults) {
-        final StringBuilder sb = new StringBuilder();
+        final var sb = new StringBuilder();
         if (array == null || array.length == 0) {
             sb.append("[").append(defaults).append("]");
         } else {
@@ -91,30 +90,20 @@ public class TaskDataContext extends AbstractRTContext {
         return sb.toString();
     }
 
-    private static String getProperty(String key) {
-        return System.getProperty(key);
-    }
-
     private void inspectLocalWork() {
-        localWorkDefined = getProperty(getId() + LOCAL_WORKGROUP_SUFFIX) != null;
-        if (localWorkDefined) {
-            final String[] values = getProperty(getId() + LOCAL_WORKGROUP_SUFFIX).split(",");
-            localWork = new long[values.length];
-            for (int i = 0; i < values.length; i++) {
-                localWork[i] = Long.parseLong(values[i]);
-            }
-        }
+        var configured = TaskFlags.LOCAL_WORK_SIZE.lookup(getId());
+        localWorkDefined = configured.isPresent();
+        configured.ifPresent(values -> localWork = parseWorkSizes(values));
     }
 
     private void inspectGlobalWork() {
-        globalWorkDefined = getProperty(getId() + GLOBAL_WORKGROUP_SUFFIX) != null;
-        if (globalWorkDefined) {
-            final String[] values = getProperty(getId() + GLOBAL_WORKGROUP_SUFFIX).split(",");
-            globalWork = new long[values.length];
-            for (int i = 0; i < values.length; i++) {
-                globalWork[i] = Long.parseLong(values[i]);
-            }
-        }
+        var configured = TaskFlags.GLOBAL_WORK_SIZE.lookup(getId());
+        globalWorkDefined = configured.isPresent();
+        configured.ifPresent(values -> globalWork = parseWorkSizes(values));
+    }
+
+    private static long[] parseWorkSizes(String commaSeparated) {
+        return Arrays.stream(commaSeparated.split(",")).mapToLong(Long::parseLong).toArray();
     }
 
     public boolean isLocalWorkDefined() {
@@ -173,12 +162,9 @@ public class TaskDataContext extends AbstractRTContext {
     public void setDomain(final DomainTree value) {
 
         domain = value;
-        Coarseness coarseness = new Coarseness(domain.getDepth());
+        var coarseness = new Coarseness(domain.getDepth());
 
-        final String config = getProperty(getId() + ".coarseness");
-        if (config != null && !config.isEmpty()) {
-            coarseness.applyConfig(config);
-        }
+        TaskFlags.COARSENESS.lookup(getId()).filter(config -> !config.isEmpty()).ifPresent(coarseness::applyConfig);
 
         final int dims = domain.getDepth();
         globalOffset = new long[dims];
@@ -243,30 +229,9 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     @Override
-    public int getMetalThreadsPerThreadgroupX() {
-        return isMetalThreadgroupSizeDefined()
-                ? super.getMetalThreadsPerThreadgroupX()
-                : scheduleMetaData.getMetalThreadsPerThreadgroupX();
-    }
-
-    @Override
-    public int getMetalThreadsPerThreadgroupY() {
-        return isMetalThreadgroupSizeDefined()
-                ? super.getMetalThreadsPerThreadgroupY()
-                : scheduleMetaData.getMetalThreadsPerThreadgroupY();
-    }
-
-    @Override
-    public int getMetalThreadsPerThreadgroupZ() {
-        return isMetalThreadgroupSizeDefined()
-                ? super.getMetalThreadsPerThreadgroupZ()
-                : scheduleMetaData.getMetalThreadsPerThreadgroupZ();
-    }
-
-    @Override
     public List<TornadoEvents> getProfiles(long executionPlanId) {
         final List<TornadoEvents> result = new ArrayList<>(profiles.keySet().size());
-        for (TornadoXPUDevice device : profiles.keySet()) {
+        for (var device : profiles.keySet()) {
             result.add(new EventSet(device, profiles.get(device), executionPlanId));
         }
         return result;
@@ -286,7 +251,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     private long[] calculateNumberOfWorkgroupsFromDomain(DomainTree domain) {
-        long[] numOfWorkgroups = new long[domain.getDepth()];
+        var numOfWorkgroups = new long[domain.getDepth()];
         if (globalWork != null && localWork != null) {
             for (int i = 0; i < numOfWorkgroups.length; i++) {
                 numOfWorkgroups[i] = globalWork[i] / localWork[i];
@@ -296,7 +261,7 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     public void printThreadDims() {
-        StringBuilder deviceDebug = new StringBuilder();
+        var deviceDebug = new StringBuilder();
         deviceDebug.append("Task info: " + getId() + "\n");
         deviceDebug.append("\tBackend           : " + getXPUDevice().getTornadoVMBackend().name() + "\n");
         deviceDebug.append("\tDevice            : " + getXPUDevice().getDescription() + "\n");
@@ -330,6 +295,6 @@ public class TaskDataContext extends AbstractRTContext {
     }
 
     public boolean applyPartialLoopUnroll() {
-        return TornadoOptions.isPartialUnrollEnabled();
+        return TcFlags.PARTIAL_UNROLL.get();
     }
 }

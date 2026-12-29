@@ -92,7 +92,7 @@ public class OCLNvidiaPowerMetricHandler implements PowerMetric {
             clNvmlInit();
             clNvmlDeviceGetHandleByIndex(this.deviceContext.getDevice().getIndex(), this.oclDevice);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            logger.warn("No power readings for this device: %s", e.getMessage());
         }
     }
 
@@ -104,7 +104,8 @@ public class OCLNvidiaPowerMetricHandler implements PowerMetric {
         try {
             clNvmlDeviceGetPowerUsage(this.oclDevice, powerUsage);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            // Asked for once per kernel: the failed initialisation has already been reported.
+            logger.debug(e.getMessage());
         }
     }
 }

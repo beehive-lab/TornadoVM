@@ -59,7 +59,7 @@ public final class CudfPrefetch {
      * {@code kinds} the {@code CudfType} codes. Returns whether a provider took it.
      */
     public static boolean parquet(String path, int rowGroupStart, int rowGroupCount, int[] columns, int[] kinds, long rows, boolean nullable) {
-        Handler h = handler;
+        var h = handler;
         if (h == null) {
             return false;
         }

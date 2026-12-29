@@ -42,6 +42,13 @@ public final class RegressionKernels {
         }
     }
 
+    // StrictMath called directly: its FdLibm body must round each multiply and add separately
+    public static void strictMathSin(FloatArray in, FloatArray out) {
+        for (@Parallel int i = 0; i < in.getSize(); i++) {
+            out.set(i, (float) StrictMath.sin(in.get(i)));
+        }
+    }
+
     // A reduction into out[1], not out[0]
     public static void reduceAtOne(FloatArray in, @Reduce FloatArray out) {
         for (@Parallel int i = 0; i < in.getSize(); i++) {

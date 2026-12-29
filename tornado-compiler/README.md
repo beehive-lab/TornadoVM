@@ -99,8 +99,9 @@ CHECK block; review the diff by hand. The layout and directives are described in
 The emitted source of the CUDA, OpenCL and Metal file tests is also compiled by the device's own
 compiler when it is installed: `nvcc` (PTX), `utils/clbuild` (the OpenCL driver), `utils/metalc`
 (Apple's Metal compiler, on a Mac: `clang -fobjc-arc -O2 -o metalc metalc.m -framework Metal
--framework Foundation`) and `utils/mslcheck` (MSL against a mock `metal_stdlib`, anywhere). A `RUN:`
-line whose tool is missing is skipped.
+-framework Foundation`). A `RUN:` line whose tool is missing is skipped. `utils/mslcheck` (MSL against
+a mock `metal_stdlib`, anywhere) is not run by the Maven build: set `TC_MSLCHECK=1` to type-check the
+Metal tests with it (needs a `clang++` that supports `_Float16` on the host).
 
 The GPU suites (`tornado-test`) cover TC through the runtime. For a quick check of one machine,
 `tornado-selftest` ([below](#checking-tc-on-a-machine-tornado-selftest)) runs a small set of kernels
@@ -179,7 +180,7 @@ the target:
 `Math.fma` is unaffected on every target: it is an exact fused operation in Java too, and is still
 printed as `fma`.
 
-`--java-math` (at run time `-Dtornado.tc.javaMath=true`) makes the double functions `StrictMath`
+`--java-math` (at run time `-Dtornado.tc.java.math=true`) makes the double functions `StrictMath`
 specifies (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log10`, `pow`,
 `cbrt`, `sinh`, `cosh` and `tanh`) bit-identical to `StrictMath`, whether called through `Math`,
 `StrictMath` or `TornadoMath`. They are compiled from the JDK's own FdLibm code instead of being
@@ -212,8 +213,7 @@ tc emit --device-fn --cp udfs.jar com.example.Udfs collatz
 ```
 
 - The C types are as narrow as the Java ones (`byte` is `signed char`, `char` is `unsigned short`),
-  so `out` matches the output column's element type. There are no array headers and no launch
-  parameters.
+  so `out` matches the output column's element type. There are no launch parameters.
 - A `byte[]` parameter is one row of a strings column: cudf passes it as a `cudf::string_view`, and
   the method sees the row's UTF-8 bytes, `s[i]` read from `data()` and `s.length` as
   `size_bytes()`. This is how string hashes such as Murmur3 with a seed (standard tail) or FNV-1a
@@ -302,16 +302,20 @@ plug in as a `Backend` service.
 |---|---|
 | `tornado.tc.verbose=true` | one line per compiled kernel, with its time |
 | `tornado.tc.stats=true` | at exit: kernels compiled and refused, by diagnostic code |
-| `tornado.tc.dump=all\|<stage>,...` | write the IR after each stage to `tornado.tc.dumpDir` (default `tc-dumps/`) |
+| `tornado.tc.dump=all\|<stage>,...` | write the IR after each stage to `tornado.tc.dump.dir` (default `tc-dumps/`) |
 | `tornado.tc.only=<Class.method>` | restrict dumps and reports to one kernel |
 | `tornado.tc.report=html` | a self-contained HTML report per kernel: bytecode, every stage, the source |
 | `tornado.tc.verify=each` | verify the IR after every pass and stage instead of once at the end (the default); names the pass that broke it |
-| `tornado.tc.javaMath=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
+| `tornado.tc.divergence=warn\|error\|off` | a barrier or warp operation that only some threads reach (a thread-dependent branch around it): `warn` (default) prints `TC-W4020`, `error` refuses the kernel with `TC-E4020` |
+| `tornado.tc.java.math=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
 | `tornado.tc.memoize=false` | compile every task, even when an earlier one had the same method and facts |
-| `tornado.tc.varyingScalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
+| `tornado.tc.varying.scalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
 | `--printKernel` (launcher flag) | print the generated source |
 
 ## Further reading
+
+In this repository: [docs/tc-ssa-semantics.md](docs/tc-ssa-semantics.md), what each TC-SSA instruction computes (the
+reference the IR interpreter, `tc-ir --run`, implements).
 
 In [mikepapadim/tornado-compiler-spec](https://github.com/mikepapadim/tornado-compiler-spec):
 

@@ -148,6 +148,14 @@
             <property name="format" value="new (Hashtable|Vector|Stack|StringBuffer)[^\w]"/>
             <property name="message" value="Don't use old synchronized collection classes"/>
         </module>
+        <module name="RegexpSinglelineJava">
+            <!-- A shared arena cannot be closed in a GraalVM native image that has the Vector API
+                 (GR-65162): FFMSupport.sharedArena() gives an arena that works in both -->
+            <property name="id" value="SharedArena"/>
+            <property name="format" value="\bArena\.ofShared\("/>
+            <property name="message" value="Use FFMSupport.sharedArena() instead of Arena.ofShared(): closing a shared arena fails in a native image with the Vector API"/>
+            <property name="ignoreComments" value="true"/>
+        </module>
         <module name="SuppressionCommentFilter">
             <property name="offCommentFormat" value="Checkstyle: stop constant name check"/>
             <property name="onCommentFormat" value="Checkstyle: resume constant name check"/>
@@ -202,6 +210,11 @@
             <property name="offCommentFormat" value="CheckStyle: start generated"/>
             <property name="onCommentFormat" value="CheckStyle: stop generated"/>
             <property name="checkFormat" value=".*Name|.*LineLength|.*Header"/>
+        </module>
+        <module name="SuppressionCommentFilter">
+            <property name="offCommentFormat" value="Checkstyle: allow shared arena"/>
+            <property name="onCommentFormat" value="Checkstyle: end shared arena"/>
+            <property name="idFormat" value="SharedArena"/>
         </module>
         <module name="SuppressionCommentFilter">
             <property name="offCommentFormat" value="Checkstyle: stop"/>

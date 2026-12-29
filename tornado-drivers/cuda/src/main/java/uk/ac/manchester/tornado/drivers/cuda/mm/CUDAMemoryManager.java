@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.drivers.cuda.mm;
 
 import static uk.ac.manchester.tornado.drivers.cuda.mm.CUDAKernelStackFrame.RESERVED_SLOTS;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEVICE_AVAILABLE_MEMORY;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,19 +28,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
+import uk.ac.manchester.tornado.drivers.common.mm.PlanAtomicsRegions;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAContext;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDAMemFlags;
 
-public class CUDAMemoryManager implements TornadoMemoryProvider {
+public class CUDAMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
 
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final CUDADeviceContext deviceContext;
     private Map<Long, CUDAKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
-    private long NON_EXISTING_ADDRESS = -1;
-    private long atomicsRegionPointer = -1;
+    private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
     public CUDAMemoryManager(final CUDADeviceContext deviceContext) {
         this.deviceContext = deviceContext;
@@ -49,7 +51,7 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
 
     @Override
     public long getHeapSize() {
-        return DEVICE_AVAILABLE_MEMORY;
+        return RuntimeFlags.DEVICE_MEMORY.get();
     }
 
     public CUDAKernelStackFrame createKernelStackFrame(long executionPlanId, final int numberOfArguments) {
@@ -66,10 +68,11 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
         if (stackFrame != null) {
             stackFrame.invalidate();
         }
+        atomicsRegions.release(executionPlanId);
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
-        return new CUDAAtomicsBuffer(array, deviceContext, access);
+        return new AtomicsBuffer(array, deviceContext, this, access);
     }
 
     /**
@@ -77,7 +80,7 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
      */
     public void allocateDeviceMemoryRegions() {
         this.constantMemoryPointer = createBuffer(4, CUDAMemFlags.CL_MEM_READ_ONLY | CUDAMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
-        allocateAtomicRegion();
+        atomicsRegions.allocateUnusedRegion();
     }
 
     public CUDAContext.CUDABufferResult createBuffer(long size, long flags) {
@@ -92,21 +95,18 @@ public class CUDAMemoryManager implements TornadoMemoryProvider {
         return constantMemoryPointer;
     }
 
-    long toAtomicAddress() {
-        return atomicsRegionPointer;
+    @Override
+    public long toAtomicAddress(long executionPlanId) {
+        return atomicsRegions.toAtomicAddress(executionPlanId);
     }
 
-    void allocateAtomicRegion() {
-        if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
-            this.atomicsRegionPointer = createBuffer(atomicRegionSize(), CUDAMemFlags.CL_MEM_READ_WRITE | CUDAMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
-        }
+    @Override
+    public long acquireAtomicRegion(long executionPlanId) {
+        return atomicsRegions.acquireAtomicRegion(executionPlanId);
     }
 
-    void deallocateAtomicRegion() {
-        if (this.atomicsRegionPointer != NON_EXISTING_ADDRESS) {
-            releaseBuffer(this.atomicsRegionPointer);
-            this.atomicsRegionPointer = NON_EXISTING_ADDRESS;
-        }
+    private long allocateAtomicRegion() {
+        return createBuffer(atomicRegionSize(), CUDAMemFlags.CL_MEM_READ_WRITE | CUDAMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
     }
 
     public static long atomicRegionSize() {

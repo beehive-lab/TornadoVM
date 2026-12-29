@@ -13,6 +13,13 @@
     <version>${revision}</version>
     <name>tornado-api</name>
     <url>https://tornadovm.org</url>
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
     <licenses>
         <license>
             <name>Apache License, Version 2.0</name>
@@ -30,13 +37,6 @@
         <!-- The pure-JVM unit tests (mapped types) run in every build: they need no device. -->
         <skipTests>false</skipTests>
     </properties>
-    <dependencies>
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
     <scm>
         <connection>scm:git:https://github.com/beehive-lab/tornadovm.git</connection>
         <developerConnection>scm:git:https://github.com/beehive-lab/tornadovm.git</developerConnection>

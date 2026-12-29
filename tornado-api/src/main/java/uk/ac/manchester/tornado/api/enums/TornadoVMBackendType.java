@@ -23,8 +23,7 @@ public enum TornadoVMBackendType {
     METAL("Metal"), //
     CUDA("CUDA"), //
     HIP("HIP"), //
-    JAVA("Java"), //
-    VIRTUAL("Virtual");
+    JAVA("Java");
 
     final String backendName;
 

@@ -21,10 +21,14 @@ package uk.ac.manchester.tornado.api.exceptions;
  * The device, driver or CUDA toolkit cannot run a kernel that launches kernels from device code
  * (CUDA Dynamic Parallelism, {@code KernelContext.launch}).
  */
-public class TornadoDeviceDynamicParallelismNotSupported extends RuntimeException {
+public class TornadoDeviceDynamicParallelismNotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceDynamicParallelismNotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.DYNAMIC_PARALLELISM_NOT_SUPPORTED.code();
+    }
 }

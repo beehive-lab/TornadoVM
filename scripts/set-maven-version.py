@@ -63,6 +63,7 @@ Usage
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -143,6 +144,19 @@ def set_root_revisions(default_rev, jdk21_rev, jdk22plus_rev):
     print(f"  pom.xml: <revision> = {default_rev} / {jdk21_rev} / {jdk22plus_rev}")
 
 
+def set_output_timestamp():
+    """The time stamp of the entries in the jars (reproducible builds): the time of the version change."""
+    root = REPO_ROOT / "pom.xml"
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text, count = re.subn(
+        r"(<project\.build\.outputTimestamp>)[^<]*(<)", rf"\g<1>{now}\g<2>", root.read_text()
+    )
+    if count != 1:
+        sys.exit(f"pom.xml: expected 1 project.build.outputTimestamp, found {count}")
+    root.write_text(text)
+    print(f"  pom.xml: project.build.outputTimestamp = {now}")
+
+
 def main():
     if len(sys.argv) != 3 or sys.argv[1] not in ("dev", "release"):
         sys.exit(__doc__)
@@ -167,6 +181,7 @@ def main():
         print(f"release mode: {version}")
         update_poms(version)
         set_root_revisions(version, version, version)
+    set_output_timestamp()
 
     print("Done.")
 

@@ -169,8 +169,8 @@ final class CuBlasLtNativeLib {
         if (LT_CREATE == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) LT_CREATE.invokeExact(handle) != CUBLAS_STATUS_SUCCESS) {
                 return 0;
             }
@@ -201,9 +201,9 @@ final class CuBlasLtNativeLib {
             return 0;
         }
         // Shared, because a plan outlives this call and is replayed until the Java side drops it.
-        Arena arena = FFMSupport.sharedArena();
+        var arena = FFMSupport.sharedArena();
         try {
-            MemorySegment out = FFMSupport.allocatePointer(arena);
+            var out = FFMSupport.allocatePointer(arena);
             if ((int) MATMUL_DESC_CREATE.invokeExact(out, computeType, scaleType) != CUBLAS_STATUS_SUCCESS) {
                 arena.close();
                 return 0;
@@ -223,15 +223,15 @@ final class CuBlasLtNativeLib {
             long bLayout = createLayout(arena, bType, bRows, bCols, ldb);
             long cLayout = createLayout(arena, cType, m, n, ldc);
 
-            MemorySegment heuristic = arena.allocate(HEURISTIC_RESULT_BYTES, 8);
+            var heuristic = arena.allocate(HEURISTIC_RESULT_BYTES, 8);
             heuristic.fill((byte) 0);
-            MemorySegment returned = FFMSupport.allocateInt(arena);
+            var returned = FFMSupport.allocateInt(arena);
             int status;
             long preference = 0;
-            MemorySegment preferenceOut = FFMSupport.allocatePointer(arena);
+            var preferenceOut = FFMSupport.allocatePointer(arena);
             if ((int) PREFERENCE_CREATE.invokeExact(preferenceOut) == CUBLAS_STATUS_SUCCESS) {
                 preference = preferenceOut.get(C_POINTER, 0).address();
-                MemorySegment maxWorkspace = arena.allocate(Long.BYTES, Long.BYTES);
+                var maxWorkspace = arena.allocate(Long.BYTES, Long.BYTES);
                 maxWorkspace.set(C_LONG, 0, workspaceBytes);
                 int ignored = (int) PREFERENCE_SET_ATTRIBUTE.invokeExact(preference, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, maxWorkspace, (long) Long.BYTES);
             }
@@ -255,7 +255,7 @@ final class CuBlasLtNativeLib {
 
             // The algorithm sits at offset zero of the heuristic result and is only ever handed
             // back to cuBLASLt by pointer, so it is kept as the opaque blob it is.
-            MemorySegment algo = heuristic.asSlice(0, MATMUL_ALGO_BYTES);
+            var algo = heuristic.asSlice(0, MATMUL_ALGO_BYTES);
             long planHandle = NEXT_PLAN.getAndIncrement();
             PLANS.put(planHandle, new Plan(matmulDesc, aLayout, bLayout, cLayout, algo, arena));
             return planHandle;
@@ -266,13 +266,13 @@ final class CuBlasLtNativeLib {
     }
 
     private static void setDescriptorInt(Arena arena, long descriptor, int attribute, int value) throws Throwable {
-        MemorySegment slot = arena.allocate(Integer.BYTES, Integer.BYTES);
+        var slot = arena.allocate(Integer.BYTES, Integer.BYTES);
         slot.set(C_INT, 0, value);
         int ignored = (int) MATMUL_DESC_SET_ATTRIBUTE.invokeExact(descriptor, attribute, slot, (long) Integer.BYTES);
     }
 
     private static long createLayout(Arena arena, int type, int rows, int cols, int ld) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         if ((int) MATRIX_LAYOUT_CREATE.invokeExact(out, type, (long) rows, (long) cols, (long) ld) != CUBLAS_STATUS_SUCCESS) {
             return 0;
         }
@@ -295,7 +295,7 @@ final class CuBlasLtNativeLib {
     }
 
     static void ltDestroyPlan(long planPtr) {
-        Plan plan = PLANS.remove(planPtr);
+        var plan = PLANS.remove(planPtr);
         if (plan == null) {
             return;
         }
@@ -309,18 +309,18 @@ final class CuBlasLtNativeLib {
      * call, the bias buffer being stable per task.
      */
     static int ltExecutePlan(long handle, long planPtr, long streamPtr, float alpha, long dA, long dB, float beta, long dC, long biasPtr, long workspacePtr, long workspaceBytes) {
-        Plan plan = PLANS.get(planPtr);
+        var plan = PLANS.get(planPtr);
         if (plan == null || MATMUL == null) {
             return CUBLAS_STATUS_NOT_SUPPORTED;
         }
-        MemorySegment scalars = SCALARS.forBytes(2L * Float.BYTES);
+        var scalars = SCALARS.forBytes(2L * Float.BYTES);
         scalars.set(FFMSupport.C_FLOAT, 0, alpha);
         scalars.set(FFMSupport.C_FLOAT, Float.BYTES, beta);
-        MemorySegment alphaSlot = scalars.asSlice(0, Float.BYTES);
-        MemorySegment betaSlot = scalars.asSlice(Float.BYTES, Float.BYTES);
-        try (Arena arena = Arena.ofConfined()) {
+        var alphaSlot = scalars.asSlice(0, Float.BYTES);
+        var betaSlot = scalars.asSlice(Float.BYTES, Float.BYTES);
+        try (var arena = Arena.ofConfined()) {
             if (biasPtr != 0) {
-                MemorySegment bias = arena.allocate(Long.BYTES, Long.BYTES);
+                var bias = arena.allocate(Long.BYTES, Long.BYTES);
                 bias.set(C_LONG, 0, biasPtr);
                 int status = (int) MATMUL_DESC_SET_ATTRIBUTE.invokeExact(plan.matmulDesc, CUBLASLT_MATMUL_DESC_BIAS_POINTER, bias, (long) Long.BYTES);
                 if (status != CUBLAS_STATUS_SUCCESS) {

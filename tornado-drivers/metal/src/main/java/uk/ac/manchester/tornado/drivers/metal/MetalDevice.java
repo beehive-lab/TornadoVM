@@ -24,9 +24,9 @@ import static uk.ac.manchester.tornado.drivers.metal.Metal.METAL_TRUE;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableByteCount;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableFreq;
 
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalDeviceType;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalLocalMemType;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
@@ -36,14 +36,12 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 public class MetalDevice implements MetalTargetDevice {
 
     private static final int INIT_VALUE = -1;
-    private static final int MAX_BUFFER_SIZE = 8192;
     private static final boolean DEVICE_SUPPORTS_FP16 = true;
     private static final boolean DEVICE_SUPPORTS_INT64_ATOMICS = false;
 
     private final long devicePtr;
     private final int index;
 
-    private final ByteBuffer buffer;
     private String name;
     private int deviceEndianLittle;
     private String openCLVersion;
@@ -74,8 +72,6 @@ public class MetalDevice implements MetalTargetDevice {
     public MetalDevice(int index, long devicePointer) {
         this.index = index;
         this.devicePtr = devicePointer;
-        this.buffer = ByteBuffer.allocate(MAX_BUFFER_SIZE);
-        this.buffer.order(Metal.BYTE_ORDER);
         initialValues();
          obtainDeviceProperties();
     }
@@ -267,7 +263,7 @@ public class MetalDevice implements MetalTargetDevice {
                 return globalMemorySize;
             }
         } catch (UnsatisfiedLinkError e) {
-            throw new RuntimeException("link error on native");
+            throw new TornadoRuntimeException("link error on native");
             // native library not available, fall through to fallback
         }
 

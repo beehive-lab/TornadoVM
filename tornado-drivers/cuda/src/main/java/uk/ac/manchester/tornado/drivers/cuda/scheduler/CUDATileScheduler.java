@@ -21,7 +21,6 @@
 
 package uk.ac.manchester.tornado.drivers.cuda.scheduler;
 
-import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.drivers.cuda.CUDAKernel;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
@@ -64,8 +63,8 @@ public class CUDATileScheduler extends CUDAKernelScheduler {
     @Override
     public int submit(long executionPlanId, final CUDAKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
         if (meta.isWorkerGridAvailable()) {
-            WorkerGrid grid = meta.getWorkerGrid(meta.getId());
-            long[] local = grid.getLocalWork();
+            var grid = meta.getWorkerGrid(meta.getId());
+            var local = grid.getLocalWork();
             if (local == null || local[0] != 1 || local[1] != 1 || local[2] != 1) {
                 grid.setLocalWork(1, 1, 1);
             }
@@ -75,7 +74,7 @@ public class CUDATileScheduler extends CUDAKernelScheduler {
 
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
         for (int i = 0; i < meta.getDims(); i++) {
             // One logical thread per tile block; the domain cardinality already counts blocks.
             globalWork[i] = (batchThreads <= 0) ? (long) meta.getDomain().get(i).cardinality() : batchThreads;
@@ -84,7 +83,7 @@ public class CUDATileScheduler extends CUDAKernelScheduler {
 
     @Override
     public void calculateLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.initLocalWork();
+        final var localWork = meta.initLocalWork();
         for (int i = 0; i < localWork.length; i++) {
             localWork[i] = 1;
         }

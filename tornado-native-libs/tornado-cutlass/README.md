@@ -40,8 +40,9 @@ used across the LLaMA/Qwen LLM families.
 
 ### Alignment / shape constraint
 
-TornadoVM native arrays place data after a 24-byte header, so device pointers
-are only guaranteed **8-byte aligned**. The FP16 tensor-core kernels therefore
+A TornadoVM device pointer can start at an offset into its buffer (an array
+field of an object, for one), so device pointers are only guaranteed **8-byte
+aligned**. The FP16 tensor-core kernels therefore
 load 4-half (8-byte) vectors (`kAlignment = 4`) and require **`k` and `n` to be
 multiples of 4** — the factory rejects other shapes with a clear message. The
 FP32 SIMT kernel (alignment 1) has no such constraint.

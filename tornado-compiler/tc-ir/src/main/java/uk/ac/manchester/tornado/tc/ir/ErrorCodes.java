@@ -60,6 +60,8 @@ public final class ErrorCodes {
             Map.entry("TC-E1016", new Entry(Category.INVALID_KERNEL, "pass the MMAShape the MMA method computes (MMAShape.M16N8K8 for mmaTF32)")),
             Map.entry("TC-E1019", new Entry(Category.UNSUPPORTED, "use a mapped view only as the receiver of its accessors (b.x(), u.body(i).x()); do not store, return, pass or merge views")),
             Map.entry("TC-E1017", new Entry(Category.INVALID_KERNEL, "give mmaLoadBPairSwizzled a tileN that is a power of two of at least 64 (rows of at least 128 bytes)")),
+            Map.entry("TC-E1018", new Entry(Category.UNSUPPORTED, "a vector is changed through a variable that refers to one of several vectors (w = c ? a : b; w.setX(..)), and another "
+                    + "one is read afterwards; give the variable its own copy (w.set(a)) or change a and b directly")),
             Map.entry("TC-E1012", new Entry(Category.UNSUPPORTED, "a helper method that changes a vector argument (setX, set) is not compiled by TC yet; return the changed vector")),
             Map.entry("TC-E1010", new Entry(Category.INVALID_KERNEL, "vector lanes and tensor-core accumulator elements are registers: index them with a constant")),
             // IR text and verifier: broken invariants inside TC.
@@ -85,13 +87,11 @@ public final class ErrorCodes {
             Map.entry("TC-E3101", new Entry(Category.UNSUPPORTED, "this object argument cannot be described to TC (its class is not the declared one, or it overrides methods)")),
             Map.entry("TC-E3102", new Entry(Category.UNSUPPORTED, "this field of an object argument cannot be accessed on the device yet")),
             Map.entry("TC-E3103", new Entry(Category.BAILOUT, "the bounds of @Parallel loops must be known when the task is compiled: constants, task arguments or array sizes")),
-            Map.entry("TC-E3104", new Entry(Category.UNSUPPORTED, "getSize() on a device view the kernel does not know the length of: pass the length as a parameter instead")),
-            Map.entry("TC-E3105", new Entry(Category.UNSUPPORTED, "an array that is a headerless device view on one path and a normal array on another cannot be addressed both ways")),
+            Map.entry("TC-E3104", new Entry(Category.UNSUPPORTED, "getSize() in a device function on an array whose length it is not given: pass the length as a parameter instead")),
             Map.entry("TC-E3201", new Entry(Category.BAILOUT, "a @Parallel loop must count i = start; i < end; i += step with a step that does not change in the loop")),
             Map.entry("TC-E3202", new Entry(Category.BAILOUT, "at most three @Parallel loops can be nested (x, y, z)")),
             Map.entry("TC-E3204", new Entry(Category.BAILOUT, "a @Reduce reduction must be out[k] = out[k] op value (op: + * min max), one per @Parallel loop, on every iteration")),
             Map.entry("TC-E3205", new Entry(Category.INVALID_KERNEL, "an AtomicInteger must be created in the kernel with a constant initial value, or passed as an argument")),
-            Map.entry("TC-E3206", new Entry(Category.UNSUPPORTED, "batched execution (withBatch) is not compiled by TC yet")),
             Map.entry("TC-E3207", new Entry(Category.UNSUPPORTED, "atomic counters in a kernel launched from the device (KernelContext.launch) are not compiled by TC yet")),
             Map.entry("TC-E3208", new Entry(Category.UNSUPPORTED, "give the overloads launched from the device different names: each becomes one entry point named after its method")),
             Map.entry("TC-E3209", new Entry(Category.UNSUPPORTED, "the launch domain is wider than the runtime's int domains; split the work into several launches")),
@@ -118,13 +118,19 @@ public final class ErrorCodes {
             Map.entry("TC-E4017", new Entry(Category.UNSUPPORTED, "tensor cores (mma.sync) and cp.async need an Ampere (sm_80) or newer GPU; use the scalar path on this device")),
             Map.entry("TC-E4018", new Entry(Category.UNSUPPORTED, "FP8 MMA needs an Ada (sm_89) or newer GPU and CUDA 12.4+; use F16 or BF16 MMA on this device")),
             Map.entry("TC-E4019", new Entry(Category.UNSUPPORTED, "synchronise the threads with KernelContext.localBarrier() instead of waiting on a local-memory flag")),
+            Map.entry("TC-E4020", new Entry(Category.INVALID_KERNEL, "every thread of a work-group must reach a barrier, and every lane of a warp a warp operation: "
+                    + "move it out of the thread-dependent branch (-Dtornado.tc.divergence=warn reports it without refusing the kernel)")),
+            // Warnings: the kernel compiles; the runtime prints them.
+            Map.entry("TC-W4020", new Entry(Category.INVALID_KERNEL, "every thread of a work-group must reach a barrier, and every lane of a warp a warp operation: "
+                    + "move it out of the thread-dependent branch, or ignore this if the condition is the same for all of them")),
             // Code generation.
             Map.entry("TC-E4001", new Entry(Category.UNSUPPORTED, "this type or operation has no CUDA spelling in TC yet")),
             Map.entry("TC-E4002", new Entry(Category.UNSUPPORTED, "this intrinsic has no CUDA spelling in TC yet")),
             // Internal.
             Map.entry("TC-E9001", new Entry(Category.INTERNAL, "a pass produced invalid IR")),
             Map.entry("TC-E9002", new Entry(Category.INTERNAL, "")),
-            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")));
+            Map.entry("TC-E9003", new Entry(Category.INTERNAL, "")),
+            Map.entry("TC-E9004", new Entry(Category.INTERNAL, "a pass changed what the kernel computes (found by interpreting it before and after)")));
 
     private ErrorCodes() {
     }

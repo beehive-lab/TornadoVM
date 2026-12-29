@@ -34,17 +34,14 @@ device @scores(%x: i16) -> i16 {
   %c = icmp.slt %i, %n : i1
   cond_br %c, ^body, ^exit
 ^body:
-  %two = const 2 : i64
-  %wide = sext %i : i64
-  %off = mul %wide, %two : i64
-  %slot = ptr.offset %t, %off : ptr<private>
+  %slot = ptr.index i16 %t[%i] : ptr<private>
   store %slot, %x
   %one = const 1 : i32
   %i1 = add %i, %one : i32
   br ^head(%i1)
 ^exit:
-  %six = const 6 : i64
-  %third = ptr.offset %t, %six : ptr<private>
+  %three = const 3 : i32
+  %third = ptr.index i16 %t[%three] : ptr<private>
   %v = load %third : i16
   ret %v
 }
