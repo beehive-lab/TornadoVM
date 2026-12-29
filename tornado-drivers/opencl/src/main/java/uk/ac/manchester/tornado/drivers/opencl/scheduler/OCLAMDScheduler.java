@@ -38,15 +38,15 @@ public class OCLAMDScheduler extends OCLKernelScheduler {
     }
 
     @Override
-    public int launch(long executionPlanId, OCLKernel kernel, TaskDataContext meta, int[] waitEvents, long batchThreads) {
+    public int launch(long executionPlanId, OCLKernel kernel, TaskDataContext meta, int[] waitEvents, long batchThreads, boolean withEvent) {
         if (meta.isWorkerGridAvailable()) {
             var grid = meta.getWorkerGrid(meta.getId());
             var global = grid.getGlobalWork();
             var offset = grid.getGlobalOffset();
             var local = grid.getLocalWork();
-            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents);
+            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents, withEvent);
         } else {
-            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, meta.getDims(), meta.getGlobalOffset(), meta.getGlobalWork(), null, waitEvents);
+            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, meta.getDims(), meta.getGlobalOffset(), meta.getGlobalWork(), null, waitEvents, withEvent);
         }
     }
 

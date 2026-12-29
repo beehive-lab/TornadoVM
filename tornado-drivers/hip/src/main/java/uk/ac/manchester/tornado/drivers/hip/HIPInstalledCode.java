@@ -180,7 +180,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
         int[] waitEvents = writeFrame(executionPlanId, frame, meta, events);
 
         if (meta == null) {
-            return enqueue(executionPlanId, oneThread, oneThread, waitEvents);
+            return enqueue(executionPlanId, oneThread, oneThread, waitEvents, true);
         }
         if (meta.isParallel() || meta.isWorkerGridAvailable()) {
             return scheduler.submit(executionPlanId, kernel, meta, waitEvents, batchThreads);
@@ -189,8 +189,8 @@ public class HIPInstalledCode implements TornadoInstalledCode {
             printDeviceInfo(meta);
         }
         return meta.getGlobalWork() == null //
-                ? enqueue(executionPlanId, oneThread, oneThread, waitEvents)
-                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents);
+                ? enqueue(executionPlanId, oneThread, oneThread, waitEvents, true)
+                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents, true);
     }
 
     /**
@@ -225,7 +225,7 @@ public class HIPInstalledCode implements TornadoInstalledCode {
         }
 
         if (meta == null) {
-            enqueue(executionPlanId, oneThread, oneThread, null);
+            enqueue(executionPlanId, oneThread, oneThread, null, ProfilerActivation.isEnabled());
         } else if (meta.isParallel() || meta.isWorkerGridAvailable()) {
             scheduler.submit(executionPlanId, kernel, meta, batchThreads);
         } else {
@@ -238,21 +238,22 @@ public class HIPInstalledCode implements TornadoInstalledCode {
         if (meta.isThreadInfoEnabled()) {
             meta.printThreadDims();
         }
+        boolean profiled = ProfilerActivation.isEnabled();
         long[] global = meta.getGlobalWork();
         int kernelEvent = global == null || global.length == 0 //
-                ? enqueue(executionPlanId, oneThread, oneThread, null)
-                : enqueue(executionPlanId, global, meta.getLocalWork(), null);
+                ? enqueue(executionPlanId, oneThread, oneThread, null, profiled)
+                : enqueue(executionPlanId, global, meta.getLocalWork(), null, profiled);
         // Waiting on an event recorded during a graph capture is illegal and invalidates the capture.
-        if (ProfilerActivation.isEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
+        if (profiled && !deviceContext.isStreamCapturing(executionPlanId)) {
             KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, kernelEvent));
         }
     }
 
-    private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents) {
+    private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents, boolean withEvent) {
         if (usesFragments) {
             uk.ac.manchester.tornado.drivers.common.tc.TcKernels.checkFragmentWorkGroup(name, local);
         }
-        return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
+        return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents, withEvent);
     }
 
     private void setKernelArgs(long executionPlanId, HIPKernelStackFrame frame, TaskDataContext meta) {

@@ -129,6 +129,38 @@ public class TestProfiler extends TornadoTestBase {
         }
     }
 
+    /** A launch without the profiler has no event to time; the launches of the same plan that are profiled need one. */
+    @Test
+    public void testProfilerSwitchedBetweenExecutions() throws TornadoExecutionPlanException {
+        int numElements = 4096;
+        IntArray a = new IntArray(numElements);
+        IntArray b = new IntArray(numElements);
+        IntArray c = new IntArray(numElements);
+        a.init(1);
+        b.init(2);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                .task("t0", TestHello::add, a, b, c) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            for (int i = 0; i < 6; i++) {
+                a.init(i);
+                c.init(0);
+                boolean profiled = i % 2 == 1;
+                TornadoExecutionResult result = (profiled ? plan.withProfiler(ProfilerMode.SILENT) : plan.withoutProfiler()).execute();
+                assertEquals(i + 2, c.get(numElements - 1));
+                if (profiled) {
+                    assertTrue(result.getProfilerResult().getDeviceKernelTime() > 0);
+                } else {
+                    assertEquals(0, result.getProfilerResult().getDeviceKernelTime());
+                }
+            }
+            plan.withoutProfiler();
+        }
+    }
+
     @Test
     public void testProfilerDisabled() throws TornadoExecutionPlanException {
         int numElements = 16;

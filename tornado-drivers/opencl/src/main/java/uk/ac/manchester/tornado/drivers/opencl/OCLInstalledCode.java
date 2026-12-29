@@ -156,7 +156,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         final int[] waitEvents = writeFrame(executionPlanId, frame, meta, events);
 
         if (meta == null) {
-            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents);
+            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents, true);
         }
         if (meta.isParallel() || meta.isWorkerGridAvailable()) {
             return scheduler.submit(executionPlanId, kernel, meta, waitEvents, batchThreads);
@@ -165,8 +165,8 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             printDeviceInfo(meta);
         }
         return meta.getGlobalWork() == null //
-                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents)
-                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents);
+                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents, true)
+                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents, true);
     }
 
     /**
@@ -195,7 +195,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         }
 
         if (meta == null) {
-            enqueue(executionPlanId, oneWorkItem, oneWorkItem, null);
+            enqueue(executionPlanId, oneWorkItem, oneWorkItem, null, ProfilerActivation.isEnabled());
         } else if (meta.isParallel() || meta.isWorkerGridAvailable()) {
             scheduler.submit(executionPlanId, kernel, meta, batchThreads);
         } else {
@@ -208,17 +208,18 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         if (meta.isThreadInfoEnabled()) {
             meta.printThreadDims();
         }
+        boolean profiled = ProfilerActivation.isEnabled();
         long[] global = meta.getGlobalWork();
         int kernelEvent = global == null || global.length == 0 //
-                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, null)
-                : enqueue(executionPlanId, global, meta.getLocalWork(), null);
-        if (ProfilerActivation.isEnabled()) {
+                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, null, profiled)
+                : enqueue(executionPlanId, global, meta.getLocalWork(), null, profiled);
+        if (profiled) {
             KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, kernelEvent));
         }
     }
 
-    private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents) {
-        return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
+    private int enqueue(long executionPlanId, long[] global, long[] local, int[] waitEvents, boolean withEvent) {
+        return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents, withEvent);
     }
 
     private void setKernelArgs(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta) {

@@ -45,12 +45,17 @@ public abstract class OCLKernelScheduler {
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
 
+    /** Launches a kernel that no other operation waits for. Only the profiler needs its event. */
     public int submit(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, long batchThreads) {
-        return submit(executionPlanId, kernel, meta, null, batchThreads);
+        return submit(executionPlanId, kernel, meta, null, batchThreads, ProfilerActivation.isEnabled());
+    }
+
+    public int submit(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+        return submit(executionPlanId, kernel, meta, waitEvents, batchThreads, true);
     }
 
     private void updateProfiler(long executionPlanId, final int taskEvent, final TaskDataContext meta) {
-        if (ProfilerActivation.isEnabled()) {
+        if (taskEvent != -1 && ProfilerActivation.isEnabled()) {
             // Metrics captured before blocking
             meta.getProfiler().setTaskPowerUsage(ProfilerType.POWER_USAGE_mW, meta.getId(), deviceContext.getPowerUsage());
 
@@ -58,17 +63,17 @@ public abstract class OCLKernelScheduler {
         }
     }
 
-    public int launch(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+    public int launch(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads, boolean withEvent) {
         if (meta.isWorkerGridAvailable()) {
             WorkerGrid grid = meta.getWorkerGrid(meta.getId());
             long[] global = grid.getGlobalWork();
             long[] offset = grid.getGlobalOffset();
             long[] local = grid.getLocalWork();
-            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents);
+            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents, withEvent);
         } else {
             return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, meta.getDims(), meta.getGlobalOffset(), meta.getGlobalWork(), (meta.shouldUseOpenCLDriverScheduling()
                     ? null
-                    : meta.getLocalWork()), waitEvents);
+                    : meta.getLocalWork()), waitEvents, withEvent);
         }
     }
 
@@ -91,7 +96,7 @@ public abstract class OCLKernelScheduler {
         }
     }
 
-    public int submit(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+    private int submit(long executionPlanId, final OCLKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads, boolean withEvent) {
         if (!meta.isWorkerGridAvailable()) {
             if (!meta.isGlobalWorkDefined()) {
                 calculateGlobalWork(meta, batchThreads);
@@ -107,7 +112,7 @@ public abstract class OCLKernelScheduler {
         if (meta.isThreadInfoEnabled()) {
             meta.printThreadDims();
         }
-        final int taskEvent = launch(executionPlanId, kernel, meta, waitEvents, batchThreads);
+        final int taskEvent = launch(executionPlanId, kernel, meta, waitEvents, batchThreads, withEvent);
         updateProfiler(executionPlanId, taskEvent, meta);
         return taskEvent;
     }

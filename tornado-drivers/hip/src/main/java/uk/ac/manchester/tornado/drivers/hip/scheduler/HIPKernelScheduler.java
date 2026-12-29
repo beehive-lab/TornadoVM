@@ -47,14 +47,19 @@ public abstract class HIPKernelScheduler {
 
     public abstract void checkAndAdaptLocalWork(final TaskDataContext meta);
 
+    /** Launches a kernel that no other operation waits for. Only the profiler needs its event. */
     public int submit(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, long batchThreads) {
-        return submit(executionPlanId, kernel, meta, null, batchThreads);
+        return submit(executionPlanId, kernel, meta, null, batchThreads, ProfilerActivation.isEnabled());
+    }
+
+    public int submit(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+        return submit(executionPlanId, kernel, meta, waitEvents, batchThreads, true);
     }
 
     private void updateProfiler(long executionPlanId, final int taskEvent, final TaskDataContext meta) {
         // Skipped while capturing into a HIP graph: waiting on (or querying) an event that was
         // recorded into a capturing stream is illegal and invalidates the capture.
-        if (ProfilerActivation.isEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
+        if (taskEvent != -1 && ProfilerActivation.isEnabled() && !deviceContext.isStreamCapturing(executionPlanId)) {
             // Metrics captured before blocking
             meta.getProfiler().setTaskPowerUsage(ProfilerType.POWER_USAGE_mW, meta.getId(), deviceContext.getPowerUsage());
 
@@ -62,17 +67,17 @@ public abstract class HIPKernelScheduler {
         }
     }
 
-    public int launch(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+    public int launch(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads, boolean withEvent) {
         if (meta.isWorkerGridAvailable()) {
             WorkerGrid grid = meta.getWorkerGrid(meta.getId());
             long[] global = grid.getGlobalWork();
             long[] offset = grid.getGlobalOffset();
             long[] local = grid.getLocalWork();
-            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents);
+            return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents, withEvent);
         } else {
             return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, meta.getDims(), meta.getGlobalOffset(), meta.getGlobalWork(), (meta.shouldUseOpenCLDriverScheduling()
                     ? null
-                    : meta.getLocalWork()), waitEvents);
+                    : meta.getLocalWork()), waitEvents, withEvent);
         }
     }
 
@@ -95,7 +100,7 @@ public abstract class HIPKernelScheduler {
         }
     }
 
-    public int submit(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads) {
+    private int submit(long executionPlanId, final HIPKernel kernel, final TaskDataContext meta, final int[] waitEvents, long batchThreads, boolean withEvent) {
         if (!meta.isWorkerGridAvailable()) {
             if (!meta.isGlobalWorkDefined()) {
                 calculateGlobalWork(meta, batchThreads);
@@ -122,7 +127,7 @@ public abstract class HIPKernelScheduler {
         if (meta.isThreadInfoEnabled()) {
             meta.printThreadDims();
         }
-        final int taskEvent = launch(executionPlanId, kernel, meta, waitEvents, batchThreads);
+        final int taskEvent = launch(executionPlanId, kernel, meta, waitEvents, batchThreads, withEvent);
         updateProfiler(executionPlanId, taskEvent, meta);
         return taskEvent;
     }

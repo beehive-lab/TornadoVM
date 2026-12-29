@@ -137,18 +137,20 @@ public class OCLCommandQueue extends CommandQueue {
      *     Local work group size
      * @param events
      *     wait list, laid out as {@code [count, e0, e1, ...]}
-     * @return Returns an event's ID
+     * @param withEvent
+     *     whether to create an event for the launch
+     * @return Returns an event's ID, or 0 without one
      * @throws OCLException
      *     OpenCL Exception
      */
-    static long clEnqueueNDRangeKernel(long queueId, long kernelId, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] events) throws OCLException {
+    static long clEnqueueNDRangeKernel(long queueId, long kernelId, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] events, boolean withEvent) throws OCLException {
         try (Arena arena = Arena.ofConfined()) {
             int[] count = new int[1];
             MemorySegment waitList = waitList(arena, events, count);
-            MemorySegment event = FFMSupport.allocatePointer(arena);
+            MemorySegment event = withEvent ? FFMSupport.allocatePointer(arena) : MemorySegment.NULL;
             OpenCLStatus.check(OpenCLAPI.clEnqueueNDRangeKernel(queueId, kernelId, dim, workSize(arena, globalWorkOffset, dim), workSize(arena, globalWorkSize, dim), workSize(arena, localWorkSize, dim), count[0],
                     waitList, event), "clEnqueueNDRangeKernel");
-            return event.get(FFMSupport.C_POINTER, 0).address();
+            return withEvent ? event.get(FFMSupport.C_POINTER, 0).address() : 0;
         }
     }
 
@@ -374,9 +376,9 @@ public class OCLCommandQueue extends CommandQueue {
         return String.format("Queue: context=0x%x, device=0x%x", getContextId(), getDeviceId());
     }
 
-    public long enqueueNDRangeKernel(OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] waitEvents) {
+    public long enqueueNDRangeKernel(OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] waitEvents, boolean withEvent) {
         try {
-            return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents);
+            return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents, withEvent);
         } catch (OCLException e) {
             throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
