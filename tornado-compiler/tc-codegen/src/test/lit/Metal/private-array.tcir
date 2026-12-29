@@ -24,10 +24,7 @@
 device @sum(%k: i32) -> i32 {
 ^entry:
   %acc = alloca.private i32[8] : ptr<private>
-  %four = const 4 : i64
-  %wide = sext %k : i64
-  %off = mul %wide, %four : i64
-  %slot = ptr.offset %acc, %off : ptr<private>
+  %slot = ptr.index i32 %acc[%k] : ptr<private>
   %v = load %slot : i32
   ret %v
 }

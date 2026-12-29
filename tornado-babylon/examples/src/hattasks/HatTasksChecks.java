@@ -391,13 +391,17 @@ public class HatTasksChecks {
         });
 
         check("a buffer outside TornadoVM's arenas", () -> {
-            var foreign = F32Array.create(optkl.util.carriers.ArenaAndLookupCarrier.of(MethodHandles.lookup(), java.lang.foreign.Arena.ofAuto()), 16);
-            try {
-                hat.of(foreign);
-                throw new AssertionError("no error");
-            } catch (IllegalArgumentException expected) {
-                expect(expected.getMessage().contains("not allocated by an Accelerator on TornadoHatBackend"), "message: " + expected.getMessage());
+            // Any native memory is wrapped in place: it needs no header, so it can come from any arena.
+            var foreign = F32Array.create(optkl.util.carriers.ArenaAndLookupCarrier.of(MethodHandles.lookup(), java.lang.foreign.Arena.ofAuto()), n);
+            var graph = new TaskGraph("foreign").transferToDevice(DataTransferMode.EVERY_EXECUTION, hat.of(foreign));
+            hat.task(graph, "addOne", HatTasksChecks::addOne, foreign);
+            graph.transferToHost(DataTransferMode.EVERY_EXECUTION, hat.of(foreign));
+            try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+                plan.withDevice(device).withGridScheduler(new GridScheduler("foreign.addOne", new WorkerGrid1D(n))).execute();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
+            expect(foreign.array(5) == 1f && foreign.array(n - 1) == 1f, "data[5] = " + foreign.array(5));
         });
 
         check("a buffer of another TornadoVM Accelerator", () -> {

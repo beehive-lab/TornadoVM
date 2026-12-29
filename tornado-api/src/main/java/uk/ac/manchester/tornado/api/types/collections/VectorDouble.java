@@ -159,7 +159,7 @@ public final class VectorDouble implements TornadoCollectionInterface<DoubleBuff
      * @return vector with elements updated
      */
     public VectorDouble subVector(int start, int length) {
-        final VectorDouble v = new VectorDouble(length);
+        final var v = new VectorDouble(length);
         for (int i = 0; i < length; i++) {
             v.storage.set(i, storage.get(i + start));
         }
@@ -172,7 +172,7 @@ public final class VectorDouble implements TornadoCollectionInterface<DoubleBuff
      *
      */
     public VectorDouble duplicate() {
-        DoubleArray cp = new DoubleArray(storage.getSize());
+        var cp = new DoubleArray(storage.getSize());
         for (int i = 0; i < cp.getSize(); i++) {
             cp.set(i, storage.get(i));
         }
@@ -199,7 +199,7 @@ public final class VectorDouble implements TornadoCollectionInterface<DoubleBuff
      * @return String
      */
     public String toString(String fmt) {
-        StringBuilder sb = new StringBuilder("[");
+        var sb = new StringBuilder("[");
         sb.append("[ ");
         for (int i = 0; i < numElements; i++) {
             sb.append(String.format(fmt, get(i)) + " ");
@@ -209,7 +209,7 @@ public final class VectorDouble implements TornadoCollectionInterface<DoubleBuff
     }
 
     public String toString() {
-        String str = String.format("VectorDouble <%d>", numElements);
+        var str = String.format("VectorDouble <%d>", numElements);
         if (numElements < 32) {
             str += toString(DoubleOps.FMT);
         }
@@ -246,18 +246,8 @@ public final class VectorDouble implements TornadoCollectionInterface<DoubleBuff
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

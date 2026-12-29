@@ -19,12 +19,17 @@ package uk.ac.manchester.tornado.api.exceptions;
 
 import java.io.Serial;
 
-public class TornadoMemoryException extends RuntimeException {
+public class TornadoMemoryException extends RuntimeException implements TornadoError {
 
     @Serial
     private static final long serialVersionUID = 1609608023741117577L;
 
     public TornadoMemoryException(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.MEMORY_ERROR.code();
     }
 }

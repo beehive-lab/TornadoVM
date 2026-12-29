@@ -17,9 +17,14 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoNoOpenCLPlatformException extends RuntimeException {
+public class TornadoNoOpenCLPlatformException extends RuntimeException implements TornadoError {
 
     public TornadoNoOpenCLPlatformException(final String msg) {
         super(msg);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.NO_OPENCL_PLATFORM.code();
     }
 }

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Type.TileType;
@@ -36,7 +37,7 @@ import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
  * {@code __host__ __device__} and not callable from a {@code __tile_global__} function, so FP8 only
  * ever converts through {@code ct::element_cast} on tiles.
  */
-final class TileSpellings {
+public final class TileSpellings {
 
     static final String PRELUDE = """
             #include "cuda_tile.h"
@@ -85,7 +86,7 @@ final class TileSpellings {
         return "ct::tile<" + cpp(t.dtype()) + ", " + shapeType(t.shape()) + ">";
     }
 
-    private static String shapeType(List<Integer> shape) {
+    static String shapeType(List<Integer> shape) {
         return "ct::shape<" + shape.stream().map(String::valueOf).collect(Collectors.joining(", ")) + ">";
     }
 
@@ -110,7 +111,7 @@ final class TileSpellings {
     }
 
     /** A constant operand (an axis, a fill value): TileTyping guarantees it; anything else is an error, never 0. */
-    private static long intConstant(Value v) {
+    static long intConstant(Value v) {
         return Constants.integer(v).orElseThrow(() -> new CEmitter.EmitException("TC-E3401", "a tile axis must be a compile-time constant"));
     }
 
@@ -135,7 +136,25 @@ final class TileSpellings {
         return declaration.endsWith(name) ? declaration.substring(0, declaration.length() - name.length()) + "__restrict__ " + name : declaration;
     }
 
-    private static final String RANGE_LOOPS = System.getProperty("tornado.cuda.tile.rangeLoops", "auto");
+    private static volatile java.util.function.Supplier<String> rangeLoops = () -> "auto";
+
+    private static volatile java.util.function.Supplier<String> globalHints = () -> "";
+
+    /**
+     * Where {@code tornado.cuda.tile.hints} ({@code key=value,...} for every tile kernel) is read from. The
+     * runtime installs its flag; without it there are none.
+     */
+    public static void hintsFrom(java.util.function.Supplier<String> flag) {
+        globalHints = java.util.Objects.requireNonNull(flag);
+    }
+
+    /**
+     * Where {@code tornado.cuda.tile.range.loops} ({@code auto}, {@code always} or {@code never}) is read from.
+     * The runtime installs its flag; without it, {@code auto} is used.
+     */
+    public static void rangeLoopsFrom(java.util.function.Supplier<String> flag) {
+        rangeLoops = java.util.Objects.requireNonNull(flag);
+    }
 
     /**
      * Whether a counted tile loop is emitted as a {@code ct::irange} loop. {@code auto} (the default): when it
@@ -145,7 +164,7 @@ final class TileSpellings {
      * while loop. {@code always} / {@code never} override.
      */
     static boolean rangeLoop(boolean narrowMultiply) {
-        return switch (RANGE_LOOPS) {
+        return switch (rangeLoops.get()) {
             case "always" -> true;
             case "never" -> false;
             default -> narrowMultiply;
@@ -194,7 +213,9 @@ final class TileSpellings {
     /**
      * A tile of element pointers for a gather or scatter: {@code base + offset + (rows * pitch + columns)}
      * over the broadcast {@code shape}. The appended operands start at {@code tail}: the array, then for
-     * a strided view its element offset and row stride, for a plain rank-2 view its column extent.
+     * a strided view its element offset and row stride, for a plain rank-2 view its column extent. The
+     * element offset is 32-bit {@code int} arithmetic: views of more than 2^31 - 1 elements are not
+     * addressable this way (documented in tile-api.rst).
      */
     private static String elementPointers(Inst inst, List<String> ops, String dtype, int rank, int tail, List<Integer> shape) {
         boolean strided = inst.immediates().integer("strided").orElse(0L) == 1;
@@ -213,6 +234,11 @@ final class TileSpellings {
         return base + " + " + linear;
     }
 
+    /** {@code tile} broadcast to {@code shape}: a mask narrower than the pointer tile (an extent of 1) is widened, as the masked pointer forms do not broadcast. */
+    private static String broadcastTo(String tile, List<Integer> shape) {
+        return "ct::broadcast(" + tile + ", " + shapeType(shape) + "{})";
+    }
+
     /** A {@code ct::full} fill value in the tile's element type (it is part of the source, so it must fold). */
     private static String literal(String dtype, double value) {
         return switch (dtype) {
@@ -226,9 +252,47 @@ final class TileSpellings {
         return String.join(", ", texts);
     }
 
+    /**
+     * The kernel's CUDA Tile hint attribute, {@code [[using cutile : hint(0, k = v, ...)]]}, or "" for none:
+     * the kernel's own {@code tile.hint} calls ({@code TileContext.hintWorkerWarps}, {@code hintOccupancy}),
+     * then {@code -Dtornado.cuda.tile.hints=k=v,...} for keys the kernel does not set. Hint keys are not
+     * validated by the tile compiler, so only the API's keys come from kernels.
+     */
+    static String kernelHints(Function f) {
+        var hints = new java.util.LinkedHashMap<String, String>();
+        f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint")) {
+                var key = i.immediates().requireString("key");
+                long value = Constants.integer(i.operand(0))
+                        .orElseThrow(() -> new CEmitter.EmitException("TC-E3401", "the value of a tile hint (" + key + ") must be a compile-time constant"));
+                var previous = hints.put(key, Long.toString(value));
+                if (previous != null && !previous.equals(Long.toString(value))) {
+                    throw new CEmitter.EmitException("TC-E3402", "conflicting values for tile hint " + key + ": " + previous + " and " + value);
+                }
+            }
+        });
+        var property = globalHints.get().strip();
+        if (!property.isEmpty()) {
+            for (var entry : property.split(",")) {
+                var kv = entry.split("=", 2);
+                if (kv.length == 2 && !kv[0].isBlank()) {
+                    hints.putIfAbsent(kv[0].strip(), kv[1].strip());
+                }
+            }
+        }
+        if (hints.isEmpty()) {
+            return "";
+        }
+        return "[[using cutile : hint(0, " + hints.entrySet().stream().map(e -> e.getKey() + " = " + e.getValue()).collect(Collectors.joining(", ")) + ")]]";
+    }
+
     /** The C++ expression of tile intrinsic {@code name}; {@code ops} are the operand texts. */
     static String expression(String name, Inst inst, List<String> ops) {
         var values = inst.operands();
+        var mathDx = MathDxSpellings.expression(name, inst, ops);
+        if (mathDx.isPresent()) {
+            return mathDx.get();
+        }
         var type = inst.type() instanceof TileType t ? t : null;
         // A view's element type is an immediate, or else a DType operand after the array.
         int first = inst.immediates().has("elem") ? 1 : 2;
@@ -299,7 +363,7 @@ final class TileSpellings {
                 var pointers = elementPointers(inst, ops, type.dtype(), rank, rank + 1 + (name.endsWith("masked") ? 2 : 0), type.shape());
                 if (name.endsWith("masked")) {
                     var padding = "ct::full<" + tileType(type) + ">((" + cpp(type.dtype()) + ") (" + ops.get(rank + 2) + "))";
-                    return "ct::load_masked(" + pointers + ", " + ops.get(rank + 1) + ", " + padding + ")";
+                    return "ct::load_masked(" + pointers + ", " + broadcastTo(ops.get(rank + 1), type.shape()) + ", " + padding + ")";
                 }
                 return "ct::load(" + pointers + ")";
             }
@@ -311,7 +375,7 @@ final class TileSpellings {
                 var pointers = elementPointers(inst, ops, viewType.dtype(), rank, rank + 2 + (name.endsWith("masked") ? 1 : 0), valuesType.shape());
                 var stored = valuesType.dtype().equals(viewType.dtype()) ? ops.get(1 + rank) : "ct::element_cast<" + cpp(viewType.dtype()) + ">(" + ops.get(1 + rank) + ")";
                 if (name.endsWith("masked")) {
-                    return "ct::store_masked(" + pointers + ", " + stored + ", " + ops.get(rank + 2) + ")";
+                    return "ct::store_masked(" + pointers + ", " + stored + ", " + broadcastTo(ops.get(rank + 2), valuesType.shape()) + ")";
                 }
                 return "ct::store(" + pointers + ", " + stored + ")";
             }

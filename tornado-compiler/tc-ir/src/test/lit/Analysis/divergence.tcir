@@ -1,0 +1,243 @@
+; Convergent operations only some threads reach (TC-W4020): barriers need a condition that is the same
+; for the whole work-group, warp operations one that is the same for the lanes of a warp.
+; RUN: tc-ir --divergence %s | FileCheck %s
+
+; A barrier under localIdx < 16: threads 16 and up never arrive.
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local is reached only by the threads that take one side of a branch whose condition can differ between the threads of a work-group (branch at K.java:10)
+; CHECK-NEXT: @thread_if
+; CHECK-NEXT: at K.java:11
+kernel @thread_if() -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %sixteen = const 16 : i32
+  %low = icmp.slt %lid, %sixteen : i1         loc("K.java":10)
+  cond_br %low, ^sync, ^done
+^sync:
+  tornado.barrier.local()                     loc("K.java":11)
+  br ^done
+^done:
+  ret
+}
+
+; The group index is the same for every thread of the work-group: no finding.
+kernel @group_if() -> void {
+^entry:
+  %grp = tornado.group_id<dim = 0>() : i32
+  %zero = const 0 : i32
+  %first = icmp.eq %grp, %zero : i1
+  cond_br %first, ^sync, ^done
+^sync:
+  tornado.barrier.local()
+  br ^done
+^done:
+  ret
+}
+
+; The barrier after the join of a thread-dependent branch is reached by every thread: no finding.
+kernel @after_join(%out: array<i32>) -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %zero = const 0 : i32
+  %first = icmp.eq %lid, %zero : i1
+  cond_br %first, ^write, ^join
+^write:
+  array.store %out[%zero], %lid
+  br ^join
+^join:
+  tornado.barrier.global()
+  ret
+}
+
+; A loop whose trip count is localIdx: the barrier in its body runs a different number of times per thread.
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local {{.*}}(branch at K.java:30)
+; CHECK-NEXT: @thread_loop
+kernel @thread_loop() -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %zero = const 0 : i32
+  %one = const 1 : i32
+  br ^head(%zero)
+^head(%i: i32):
+  %more = icmp.slt %i, %lid : i1              loc("K.java":30)
+  cond_br %more, ^body, ^done
+^body:
+  tornado.barrier.local()                     loc("K.java":31)
+  %next = add %i, %one : i32
+  br ^head(%next)
+^done:
+  ret
+}
+
+; Constants merged at the join of a thread-dependent branch differ between threads (sync dependence).
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local {{.*}}(branch at K.java:42)
+; CHECK-NEXT: @join_argument
+kernel @join_argument() -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %zero = const 0 : i32
+  %one = const 1 : i32
+  %odd = icmp.ne %lid, %zero : i1
+  cond_br %odd, ^a, ^b
+^a:
+  br ^join(%one)
+^b:
+  br ^join(%zero)
+^join(%x: i32):
+  %set = icmp.eq %x, %one : i1                loc("K.java":42)
+  cond_br %set, ^sync, ^done
+^sync:
+  tornado.barrier.local()                     loc("K.java":43)
+  br ^done
+^done:
+  ret
+}
+
+; The loop counter after a loop with a thread-dependent exit differs between threads.
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local {{.*}}(branch at K.java:52)
+; CHECK-NEXT: @loop_exit_value
+kernel @loop_exit_value() -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %zero = const 0 : i32
+  %one = const 1 : i32
+  %eight = const 8 : i32
+  br ^head(%zero)
+^head(%i: i32):
+  %more = icmp.slt %i, %lid : i1
+  cond_br %more, ^body, ^after
+^body:
+  %next = add %i, %one : i32
+  br ^head(%next)
+^after:
+  %big = icmp.sgt %i, %eight : i1             loc("K.java":52)
+  cond_br %big, ^sync, ^done
+^sync:
+  tornado.barrier.local()
+  br ^done
+^done:
+  ret
+}
+
+; localIdx >> 5 is the warp index: the same for the lanes of a warp, so a warp sum under it is fine,
+; but a barrier under it is not (different warps take different sides).
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local {{.*}}(branch at K.java:62)
+; CHECK-NEXT: @warp_index
+; CHECK-NEXT: at K.java:66
+kernel @warp_index(%in: array<f32>, %out: array<f32>) -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %five = const 5 : i32
+  %warp = shr %lid, %five : i32
+  %zero = const 0 : i32
+  %first = icmp.eq %warp, %zero : i1          loc("K.java":62)
+  cond_br %first, ^reduce, ^done
+^reduce:
+  %v = array.load %in[%lid] : f32
+  %s = tornado.simd.sum(%v) : f32             loc("K.java":65)
+  tornado.barrier.local()                     loc("K.java":66)
+  array.store %out[%warp], %s
+  br ^done
+^done:
+  ret
+}
+
+; localIdx & 1 differs between the lanes of a warp: a warp sum under it reads lanes that did not run it.
+; CHECK: warning TC-W4020: warp-collective operation tornado.simd.sum is reached only by the threads that take one side of a branch whose condition can differ between the lanes of a warp (branch at K.java:72)
+; CHECK-NEXT: @lane_if
+kernel @lane_if(%in: array<f32>, %out: array<f32>) -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %one = const 1 : i32
+  %zero = const 0 : i32
+  %bit = and %lid, %one : i32
+  %odd = icmp.ne %bit, %zero : i1             loc("K.java":72)
+  cond_br %odd, ^reduce, ^done
+^reduce:
+  %v = array.load %in[%lid] : f32
+  %s = tornado.simd.sum(%v) : f32
+  array.store %out[%lid], %s
+  br ^done
+^done:
+  ret
+}
+
+; A grid-stride loop (divergent exit) that leaves a constant in its header, used by the tree
+; reduction after it (ReductionLowering's shape): the constant is the same whenever a thread leaves,
+; so the tree's trip count stays uniform. No finding.
+kernel @invariant_in_loop(%n: i32) -> void {
+^entry:
+  %gid = tornado.thread_id.global<dim = 0>() : i32
+  br ^grid(%gid)
+^grid(%i: i32):
+  %one = const 1 : i32
+  %more = icmp.slt %i, %n : i1
+  cond_br %more, ^step, ^tree(%n)
+^step:
+  %next = add %i, %one : i32
+  br ^grid(%next)
+^tree(%active: i32):
+  %go = icmp.sgt %active, %one : i1
+  cond_br %go, ^level, ^done
+^level:
+  tornado.barrier.local()
+  %half = shr %active, %one : i32
+  br ^tree(%half)
+^done:
+  ret
+}
+
+; localIdx < 32 selects warp 0 whole: a warp sum there is fine. localIdx < 16 splits a warp.
+; CHECK: warning TC-W4020: warp-collective operation tornado.simd.sum {{.*}}(branch at K.java:92)
+; CHECK-NEXT: @warp_bounds
+kernel @warp_bounds(%in: array<f32>, %out: array<f32>) -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %thirty2 = const 32 : i32
+  %first = icmp.slt %lid, %thirty2 : i1      loc("K.java":90)
+  cond_br %first, ^warp, ^half
+^warp:
+  %v = array.load %in[%lid] : f32
+  %s = tornado.simd.sum(%v) : f32
+  array.store %out[%lid], %s
+  br ^half
+^half:
+  %sixteen = const 16 : i32
+  %low = icmp.slt %lid, %sixteen : i1        loc("K.java":92)
+  cond_br %low, ^part, ^done
+^part:
+  %w = array.load %in[%lid] : f32
+  %t = tornado.simd.sum(%w) : f32
+  array.store %out[%lid], %t
+  br ^done
+^done:
+  ret
+}
+
+; A switch on the group index is uniform: no finding.
+kernel @group_switch() -> void {
+^entry:
+  %grp = tornado.group_id<dim = 0>() : i32
+  %w = sext %grp : i64
+  switch %w [0: ^sync, 1: ^sync] default ^done
+^sync:
+  tornado.barrier.local()
+  br ^done
+^done:
+  ret
+}
+
+; A switch on the thread index is not.
+; CHECK: warning TC-W4020: work-group barrier tornado.barrier.local
+; CHECK-NEXT: @thread_switch
+; CHECK-NOT: warning
+kernel @thread_switch() -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %w = sext %lid : i64
+  switch %w [0: ^sync] default ^done
+^sync:
+  tornado.barrier.local()
+  br ^done
+^done:
+  ret
+}

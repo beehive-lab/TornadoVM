@@ -36,7 +36,8 @@ import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
  * The device layout of an object parameter from its class alone, for {@code tc emit}, which has the
  * kernel's classes but no argument values. The rule is the runtime's {@code FieldLayout}: a 16-byte
  * header, then each class's instance fields after its superclass's, largest first (ties by name),
- * each aligned to its size; a reference takes 4 bytes. A referenced object is described by its
+ * each aligned to its size (at most 8); a reference takes 4 bytes, and a reference to an array
+ * {@link ObjectLayout#ARRAY_FIELD_BYTES} (the reference, then the array's length). A referenced object is described by its
  * declared class. Native arrays are laid out without their superclasses' fields.
  *
  * <p>
@@ -259,7 +260,8 @@ final class TypeLayouts {
                 .toList();
         for (var field : declared) {
             int size = sizeOf(field);
-            position = (position + size - 1) / size * size;
+            int alignment = Math.min(size, Long.BYTES);
+            position = (position + alignment - 1) / alignment * alignment;
             offsets.put(field, position);
             position += size;
         }
@@ -269,7 +271,7 @@ final class TypeLayouts {
     static int sizeOf(Field field) {
         var type = field.getType();
         if (!type.isPrimitive()) {
-            return REFERENCE_BYTES;
+            return type.isArray() || isNativeArray(type) ? ObjectLayout.ARRAY_FIELD_BYTES : REFERENCE_BYTES;
         }
         return switch (type.getName()) {
             case "boolean", "byte" -> 1;

@@ -17,9 +17,13 @@
  */
 package uk.ac.manchester.tornado.cudf.provider;
 
+import java.util.Arrays;
+
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.cudf.Cudf;
+import uk.ac.manchester.tornado.cudf.ParquetReadArgs;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.library.spi.GpuCodeObjects;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
@@ -67,7 +71,7 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
      * another provider. Always true for RAPIDS libcudf and when the architecture is unknown.
      */
     public static boolean runsOnArchitecture(String architecture) {
-        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn("cudf", "libcudf.so", architecture);
+        return !CudfNativeLib.isHipdf() || GpuCodeObjects.runsOn(LibraryFlags.CUDF_GPU_TARGETS, "libcudf.so", architecture);
     }
 
     /** Whether the shim is the hipDF build, whose tasks run on HIP devices rather than CUDA ones. */
@@ -81,11 +85,17 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
         // TornadoNativeStreamSupport
         TornadoVMBackendType backend = CudfNativeLib.isHipdf() ? TornadoVMBackendType.HIP : TornadoVMBackendType.CUDA;
         // -Dtornado.lib.tier=portable hands the library to the portable tiers on every device
-        if ("portable".equalsIgnoreCase(System.getProperty("tornado.lib.tier", ""))) {
+        if ("portable".equals(LibraryFlags.TIER.get())) {
             return false;
         }
         return device.getTornadoVMBackend() == backend && device instanceof TornadoNativeStreamSupport stream && CudfNativeLib.isAvailable()
                 && runsOnArchitecture(stream.getNativeArchitecture());
+    }
+
+    /** The options {@link #canHandle} reads, all dynamic. */
+    @Override
+    public Object selectionState() {
+        return Arrays.asList(LibraryFlags.TIER.get(), LibraryFlags.GPU_TARGET_CHECK.get(), LibraryFlags.CUDF_GPU_TARGETS.find());
     }
 
     @Override
@@ -115,13 +125,14 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
             }
             case "containsRe" -> CudfNativeLib.containsRe(stream, (Long) invocation.getArg(0), invocation.getDevicePointer(1), invocation.getDevicePointer(2),
                     (Long) invocation.getArg(3), pathOf(invocation.getArg(4)), invocation.getDevicePointer(5));
-            case "readParquetColumns" -> CudfNativeLib.readParquetColumns(stream, pathOf(invocation.getArg(0)), (Integer) invocation.getArg(1), (Integer) invocation.getArg(2),
+            case "readParquetColumns" -> CudfNativeLib.readParquetColumns(stream, pathOf(invocation.getArg(0)), ParquetReadArgs.rowGroupStart(invocation.getArg(1)),
+                    ParquetReadArgs.rowGroupCount(invocation.getArg(1), invocation.getArg(2)),
                     (int[]) invocation.getArg(3), (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], (Long) invocation.getArg(6), invocation.getDevicePointer(7),
                     invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), (Boolean) invocation.getArg(11));
             case "containedIn" -> {
                 // The sizes travel in a host holder for the reason the path does: they are read
                 // when the task runs, so one plan can probe a different set for every file.
-                int[] sizes = (int[]) invocation.getArg(0);
+                var sizes = (int[]) invocation.getArg(0);
                 yield CudfNativeLib.contains(stream, (Integer) invocation.getArg(4), invocation.getDevicePointer(2), sizes[1], invocation.getDevicePointer(1), sizes[0],
                         invocation.getDevicePointer(3));
             }
@@ -130,7 +141,7 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
                     invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), invocation.getDevicePointer(11), (Integer) invocation.getArg(12),
                     (Integer) invocation.getArg(13));
             case "writeParquetColumnsWithStrings" -> {
-                long[] settings = (long[]) invocation.getArg(16);
+                var settings = (long[]) invocation.getArg(16);
                 yield CudfNativeLib.writeParquetColumnsWithStrings(stream, pathOf(invocation.getArg(0)), pathOf(invocation.getArg(1)), (int[]) invocation.getArg(2),
                         (int[]) invocation.getArg(3), (int[]) invocation.getArg(4), ((long[]) invocation.getArg(5))[0], invocation.getDevicePointer(6), (Long) invocation.getArg(7),
                         invocation.getDevicePointer(8), invocation.getDevicePointer(9), invocation.getDevicePointer(10), invocation.getDevicePointer(11), (int) settings[0],
@@ -143,12 +154,12 @@ public final class CudfLibraryProvider implements TornadoLibraryProvider {
                     ((long[]) invocation.getArg(2))[0], (Long) invocation.getArg(3), invocation.getDevicePointer(4), invocation.getDevicePointer(5), (Long) invocation.getArg(6),
                     invocation.getDevicePointer(7), (Integer) invocation.getArg(8));
             case "groupAggregateLongs" -> {
-                int[] size = (int[]) invocation.getArg(0);
+                var size = (int[]) invocation.getArg(0);
                 yield CudfNativeLib.groupAggregateLongs(stream, size[0], size[1], size[2], (Integer) invocation.getArg(1), invocation.getDevicePointer(2),
                         invocation.getDevicePointer(3), (Integer) invocation.getArg(4), invocation.getDevicePointer(5), invocation.getDevicePointer(6), invocation.getDevicePointer(7));
             }
             case "sortedOrderLongs" -> {
-                int[] size = (int[]) invocation.getArg(0);
+                var size = (int[]) invocation.getArg(0);
                 yield CudfNativeLib.sortedOrderLongs(stream, invocation.getDevicePointer(1), size[0], size[1], (Integer) invocation.getArg(2), invocation.getDevicePointer(3));
             }
             case "sortedOrder" -> CudfNativeLib.sortedOrder(stream, invocation.getDevicePointer(1), (Integer) invocation.getArg(0), invocation.getDevicePointer(2));

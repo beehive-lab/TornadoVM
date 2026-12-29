@@ -82,10 +82,10 @@ public final class NcclCommunicator implements AutoCloseable {
         if (devices == null || devices.length == 0) {
             throw new TornadoRuntimeException("[ERROR] An NCCL communicator needs at least one device");
         }
-        NcclNativeLib lib = bindings(devices);
+        var lib = bindings(devices);
         lib.load();
-        int[] ordinals = distinctOrdinals(devices);
-        int[] ranks = new int[devices.length];
+        var ordinals = distinctOrdinals(devices);
+        var ranks = new int[devices.length];
         Arrays.setAll(ranks, i -> i);
         return register(new NcclCommunicator(lib, ordinals, lib.commInitAll(ordinals), ranks, devices.length));
     }
@@ -107,11 +107,11 @@ public final class NcclCommunicator implements AutoCloseable {
         if (worldSize < 1 || firstRank < 0 || firstRank + devices.length > worldSize) {
             throw new TornadoRuntimeException("[ERROR] Ranks " + firstRank + " to " + (firstRank + devices.length - 1) + " do not fit a communicator of " + worldSize + " ranks");
         }
-        NcclNativeLib lib = bindings(devices);
+        var lib = bindings(devices);
         lib.load();
-        int[] ordinals = distinctOrdinals(devices);
-        int[] ranks = new int[devices.length];
-        long[] comms = new long[devices.length];
+        var ordinals = distinctOrdinals(devices);
+        var ranks = new int[devices.length];
+        var comms = new long[devices.length];
         if (devices.length == 1) {
             ranks[0] = firstRank;
             // ncclCommInitRank works on the CUDA device current on the calling thread.
@@ -139,8 +139,8 @@ public final class NcclCommunicator implements AutoCloseable {
 
     /** The library of the devices' backend (NCCL, or RCCL for HIP devices), which must be the same for all of them. */
     static NcclNativeLib bindings(TornadoDevice[] devices) {
-        NcclNativeLib lib = NcclNativeLib.forBackend(devices[0].getTornadoVMBackend());
-        for (TornadoDevice device : devices) {
+        var lib = NcclNativeLib.forBackend(devices[0].getTornadoVMBackend());
+        for (var device : devices) {
             if (NcclNativeLib.forBackend(device.getTornadoVMBackend()) != lib) {
                 throw new TornadoRuntimeException("[ERROR] NCCL ranks must all be on devices of one backend: " + devices[0] + " and " + device + " are not");
             }
@@ -150,7 +150,7 @@ public final class NcclCommunicator implements AutoCloseable {
 
     /** The CUDA ordinals of the devices, which must all be different. */
     private static int[] distinctOrdinals(TornadoDevice[] devices) {
-        int[] ordinals = new int[devices.length];
+        var ordinals = new int[devices.length];
         for (int i = 0; i < devices.length; i++) {
             ordinals[i] = cudaOrdinal(devices[i]);
             for (int j = 0; j < i; j++) {
@@ -191,7 +191,7 @@ public final class NcclCommunicator implements AutoCloseable {
 
     /** Looks up a live communicator by its {@link #handle()}. */
     public static NcclCommunicator fromHandle(long handle) {
-        NcclCommunicator communicator = COMMUNICATORS.get(handle);
+        var communicator = COMMUNICATORS.get(handle);
         if (communicator == null) {
             throw new TornadoRuntimeException("[ERROR] No open NCCL communicator with handle " + handle);
         }
@@ -215,7 +215,7 @@ public final class NcclCommunicator implements AutoCloseable {
         if (closed) {
             throw new TornadoRuntimeException("[ERROR] NCCL communicator " + handle + " is closed");
         }
-        Set<NcclCommunicator> uses = USED_ON_THIS_THREAD.get();
+        var uses = USED_ON_THIS_THREAD.get();
         if (uses != null) {
             uses.add(this);
         }
@@ -267,7 +267,7 @@ public final class NcclCommunicator implements AutoCloseable {
             }
             aborted = true;
         }
-        Thread aborter = new Thread(() -> {
+        var aborter = new Thread(() -> {
             for (long comm : comms) {
                 try {
                     lib.commAbort(comm);

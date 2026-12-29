@@ -21,7 +21,6 @@
 package uk.ac.manchester.tornado.drivers.metal.mm;
 
 import static uk.ac.manchester.tornado.drivers.metal.mm.MetalKernelStackFrame.RESERVED_SLOTS;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEVICE_AVAILABLE_MEMORY;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,19 +28,21 @@ import java.util.concurrent.ConcurrentHashMap;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
+import uk.ac.manchester.tornado.drivers.common.mm.PlanAtomicsRegions;
 import uk.ac.manchester.tornado.drivers.metal.MetalContext;
 import uk.ac.manchester.tornado.drivers.metal.MetalDeviceContext;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalMemFlags;
 
-public class MetalMemoryManager implements TornadoMemoryProvider {
+public class MetalMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
 
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final MetalDeviceContext deviceContext;
     private Map<Long, MetalKernelStackFrame> metalKernelStackFrame = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
-    private long NON_EXISTING_ADDRESS = -1;
-    private long atomicsRegionPointer = -1;
+    private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
     public MetalMemoryManager(final MetalDeviceContext deviceContext) {
         this.deviceContext = deviceContext;
@@ -49,7 +50,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider {
 
     @Override
     public long getHeapSize() {
-        return DEVICE_AVAILABLE_MEMORY;
+        return RuntimeFlags.DEVICE_MEMORY.get();
     }
 
     public MetalKernelStackFrame createKernelStackFrame(long executionPlanId, final int numberOfArguments) {
@@ -66,6 +67,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider {
         if (stackFrame != null) {
             stackFrame.invalidate();
         }
+        atomicsRegions.release(executionPlanId);
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
@@ -77,7 +79,7 @@ public class MetalMemoryManager implements TornadoMemoryProvider {
      */
     public void allocateDeviceMemoryRegions() {
         this.constantMemoryPointer = createBuffer(4, MetalMemFlags.METAL_MEM_READ_ONLY | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR).getBuffer();
-        allocateAtomicRegion();
+        atomicsRegions.allocateUnusedRegion();
     }
 
     public MetalContext.MetalBufferResult createBuffer(long size, long flags) {
@@ -92,21 +94,18 @@ public class MetalMemoryManager implements TornadoMemoryProvider {
         return constantMemoryPointer;
     }
 
-    long toAtomicAddress() {
-        return atomicsRegionPointer;
+    @Override
+    public long toAtomicAddress(long executionPlanId) {
+        return atomicsRegions.toAtomicAddress(executionPlanId);
     }
 
-    void allocateAtomicRegion() {
-        if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
-            this.atomicsRegionPointer = deviceContext.getPlatformContext().createBuffer(MetalMemFlags.METAL_MEM_READ_WRITE | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
-        }
+    @Override
+    public long acquireAtomicRegion(long executionPlanId) {
+        return atomicsRegions.acquireAtomicRegion(executionPlanId);
     }
 
-    void deallocateAtomicRegion() {
-        if (this.atomicsRegionPointer != NON_EXISTING_ADDRESS) {
-            deviceContext.getPlatformContext().releaseBuffer(this.atomicsRegionPointer);
-            this.atomicsRegionPointer = NON_EXISTING_ADDRESS;
-        }
+    private long allocateAtomicRegion() {
+        return deviceContext.getPlatformContext().createBuffer(MetalMemFlags.METAL_MEM_READ_WRITE | MetalMemFlags.METAL_MEM_ALLOC_HOST_PTR, atomicRegionSize()).getBuffer();
     }
 
     public static long atomicRegionSize() {

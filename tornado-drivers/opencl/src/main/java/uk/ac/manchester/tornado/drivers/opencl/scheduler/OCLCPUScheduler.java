@@ -31,9 +31,9 @@ public class OCLCPUScheduler extends OCLKernelScheduler {
 
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        long[] maxItems = deviceContext.getDevice().getDeviceMaxWorkItemSizes();
+        var maxItems = deviceContext.getDevice().getDeviceMaxWorkItemSizes();
 
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
         for (int i = 0; i < meta.getDims(); i++) {
             globalWork[i] = i == 0 ? (long) (deviceContext.getDevice().getDeviceMaxComputeUnits()) : 1;
         }

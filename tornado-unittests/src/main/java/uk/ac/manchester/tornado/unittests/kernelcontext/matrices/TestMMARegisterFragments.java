@@ -33,8 +33,10 @@ import uk.ac.manchester.tornado.api.enums.MMAShape;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
+import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -43,7 +45,9 @@ import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
  * {@link KernelContext#mmaFragmentB(int, int)}: each lane packs the half pairs the documented
  * layout gives it, and the products are checked against a CPU GEMM and against the fragments
  * {@link KernelContext#mmaLoadA(HalfFloatArray, int, int, int)} and
- * {@link KernelContext#mmaLoadB(HalfFloatArray, int, int, int)} load.
+ * {@link KernelContext#mmaLoadB(HalfFloatArray, int, int, int)} load. The m16n8k32 int8 forms,
+ * {@link KernelContext#mmaFragmentAInt8(int, int, int, int)} and
+ * {@link KernelContext#mmaFragmentBInt8(int, int)}, are checked for exact products.
  *
  * <p>
  * How to run?
@@ -125,6 +129,55 @@ public class TestMMARegisterFragments extends TornadoTestBase {
         ctx.mmaStore(accRight, c, tileRow, tileCol + 8, dimN);
     }
 
+    /** Four bytes along k as one register, the lowest k in bits 0-7. */
+    private static int pack4(ByteArray array, int index, int stride) {
+        return (array.get(index) & 0xFF) //
+                | ((array.get(index + stride) & 0xFF) << 8) //
+                | ((array.get(index + 2 * stride) & 0xFF) << 16) //
+                | ((array.get(index + 3 * stride) & 0xFF) << 24);
+    }
+
+    /**
+     * {@link #gemmRegisters} for int8 operands and m16n8k32. Lane {@code L} packs, for A, row
+     * {@code L / 4 + 8 * (i % 2)}, columns {@code (L % 4) * 4 + 16 * (i / 2)} and the next three into
+     * register {@code i}; for B, column {@code L / 4}, k {@code (L % 4) * 4 + 16 * i} and the next three.
+     */
+    public static void gemmRegistersInt8(KernelContext ctx, ByteArray a, ByteArray b, IntArray c, int dimM, int dimN, int dimK) {
+        int lane = ctx.localIdx & 31;
+        int warpId = ctx.globalIdx / WARP_SIZE;
+        int tilesN = dimN / TILE;
+        int tileRow = (warpId / tilesN) * TILE;
+        int tileCol = (warpId % tilesN) * TILE;
+        int r = tileRow + lane / 4;
+        int nLeft = tileCol + lane / 4;
+        int[] accLeft = ctx.mmaFragmentInt(0);
+        int[] accRight = ctx.mmaFragmentInt(0);
+        for (int k = 0; k < dimK; k += 32) {
+            int first = k + (lane % 4) * 4;
+            byte[] fragA = ctx.mmaFragmentAInt8( //
+                    pack4(a, r * dimK + first, 1), //
+                    pack4(a, (r + 8) * dimK + first, 1), //
+                    pack4(a, r * dimK + first + 16, 1), //
+                    pack4(a, (r + 8) * dimK + first + 16, 1));
+            byte[] fragBLeft = ctx.mmaFragmentBInt8( //
+                    pack4(b, first * dimN + nLeft, dimN), //
+                    pack4(b, (first + 16) * dimN + nLeft, dimN));
+            byte[] fragBRight = ctx.mmaFragmentBInt8( //
+                    pack4(b, first * dimN + nLeft + 8, dimN), //
+                    pack4(b, (first + 16) * dimN + nLeft + 8, dimN));
+            accLeft = ctx.mmaInt8(fragA, fragBLeft, accLeft, MMAShape.M16N8K32);
+            accRight = ctx.mmaInt8(fragA, fragBRight, accRight, MMAShape.M16N8K32);
+        }
+        ctx.mmaStoreInt(accLeft, c, tileRow, tileCol, dimN);
+        ctx.mmaStoreInt(accRight, c, tileRow, tileCol + 8, dimN);
+    }
+
+    private static ByteArray randomInt8(int size, long seed) {
+        byte[] bytes = new byte[size];
+        new Random(seed).nextBytes(bytes);
+        return ByteArray.fromArray(bytes);
+    }
+
     private static HalfFloatArray randomFP16(int size, long seed) {
         Random random = new Random(seed);
         HalfFloatArray array = new HalfFloatArray(size);
@@ -182,6 +235,47 @@ public class TestMMARegisterFragments extends TornadoTestBase {
     @Test
     public void testMultiTileFourWarpsPerGroup() throws TornadoExecutionPlanException {
         runGemm(64, 64, 64, 4 * WARP_SIZE, 0);
+    }
+
+    private void runGemmInt8(int dimM, int dimN, int dimK, int localSize) throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.OPENCL);
+        assertNotBackend(TornadoVMBackendType.METAL);
+
+        ByteArray a = randomInt8(dimM * dimK, 13);
+        ByteArray b = randomInt8(dimK * dimN, 17);
+        IntArray c = new IntArray(dimM * dimN);
+
+        WorkerGrid1D worker = new WorkerGrid1D((dimM / TILE) * (dimN / TILE) * WARP_SIZE);
+        worker.setLocalWork(localSize, 1, 1);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestMMARegisterFragments::gemmRegistersInt8, new KernelContext(), a, b, c, dimM, dimN, dimK) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            plan.withGridScheduler(new GridScheduler("s0.t0", worker)).execute();
+        }
+
+        for (int i = 0; i < dimM; i++) {
+            for (int j = 0; j < dimN; j++) {
+                int sum = 0;
+                for (int k = 0; k < dimK; k++) {
+                    sum += a.get(i * dimK + k) * b.get(k * dimN + j);
+                }
+                assertEquals(sum, c.get(i * dimN + j), String.format("C[%d][%d]", i, j));
+            }
+        }
+    }
+
+    /** Bytes of the whole range, so a lost sign or a swapped byte shows. */
+    @Test
+    public void testInt8SingleTile() throws TornadoExecutionPlanException {
+        runGemmInt8(16, 16, 32, WARP_SIZE);
+    }
+
+    @Test
+    public void testInt8MultiTileFourWarpsPerGroup() throws TornadoExecutionPlanException {
+        runGemmInt8(64, 64, 128, 4 * WARP_SIZE);
     }
 
     /** A built in registers, B loaded from global memory: the two layouts must match. */

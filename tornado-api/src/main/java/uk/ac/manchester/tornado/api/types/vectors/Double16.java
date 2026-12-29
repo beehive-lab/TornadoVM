@@ -71,7 +71,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
      * * Operations on Double16 vectors.
      */
     public static Double16 add(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -79,7 +79,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 add(Double16 a, double b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -87,7 +87,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 sub(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -95,7 +95,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 sub(Double16 a, double b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -103,7 +103,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 div(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -111,7 +111,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 div(Double16 a, double value) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -119,7 +119,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 mult(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -127,7 +127,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 mult(Double16 a, double value) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -135,7 +135,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 min(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -151,7 +151,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 max(Double16 a, Double16 b) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -167,7 +167,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double16 sqrt(Double16 a) {
-        final Double16 result = new Double16();
+        final var result = new Double16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             a.set(i, TornadoMath.sqrt(a.get(i)));
         }
@@ -175,7 +175,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static double dot(Double16 a, Double16 b) {
-        final Double16 m = mult(a, b);
+        final var m = mult(a, b);
         return m.getS0() + m.getS1() + m.getS2() + m.getS3() //
                 + m.getS4() + m.getS5() + m.getS6() + m.getS7() //
                 + m.getS8() + m.getS9() + m.getS10() + m.getS11() //
@@ -342,7 +342,7 @@ public final class Double16 implements TornadoVectorsInterface<DoubleBuffer> {
      * @return {@link Double16}
      */
     public Double16 duplicate() {
-        Double16 vector = new Double16();
+        var vector = new Double16();
         vector.set(this);
         return vector;
     }

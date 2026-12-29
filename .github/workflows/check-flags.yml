@@ -1,0 +1,28 @@
+name: "Flag rules"
+
+# Checks that a pull request adds, renames and removes -Dtornado.* flags through the options catalog
+# (uk.ac.manchester.tornado.api.options): no raw property reads, well-formed keys, OptionDefaultsTest and
+# flags.rst updated, removed keys reported. The rules are in .claude/skills/tornadovm-new-flag/SKILL.md.
+# The script needs only git and bash, so it runs on a GitHub-hosted runner in seconds.
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-flags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The script diffs against the merge base with the target branch.
+          fetch-depth: 0
+
+      - name: Check flag rules
+        run: bash .claude/skills/tornadovm-new-flag/scripts/check-flags.sh "origin/${{ github.base_ref || 'develop' }}"

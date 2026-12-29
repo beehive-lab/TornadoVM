@@ -22,30 +22,25 @@ package uk.ac.manchester.tornado.drivers.opencl;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.COPY_IN_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TASK_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_COPY_IN_SIZE_BYTES;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_KERNEL_TIME;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.isBoxedPrimitive;
-import static uk.ac.manchester.tornado.runtime.common.TornadoOptions.DEBUG;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLKernelStackFrame;
 import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLTornadoDevice;
 import uk.ac.manchester.tornado.drivers.opencl.scheduler.OCLKernelScheduler;
 import uk.ac.manchester.tornado.drivers.opencl.scheduler.OCLScheduler;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoInstalledCode;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 /**
@@ -111,6 +106,19 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         return kernel;
     }
 
+    /** See {@link TornadoInstalledCode#getLengthArguments()}. */
+    private int[] lengthArguments = new int[0];
+
+    @Override
+    public int[] getLengthArguments() {
+        return lengthArguments;
+    }
+
+    @Override
+    public void setLengthArguments(int[] positions) {
+        this.lengthArguments = positions.clone();
+    }
+
     @Override
     public boolean isValid() {
         return valid;
@@ -144,7 +152,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     public int submitWithEvents(long executionPlanId, OCLKernelStackFrame frame, XPUBuffer atomicSpace, TaskDataContext meta, int[] events, long batchThreads) {
         guarantee(kernel != null, "kernel is null");
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         frameWritten[0] = frame.enqueueWrite(executionPlanId, events);
         recordFrameWrite(executionPlanId, frameWritten[0], meta, frame);
 
@@ -167,7 +175,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             throw new TornadoRuntimeException("[ERROR] Generated Kernel is NULL. \nPlease report this issue to https://github.com/beehive-lab/TornadoVM");
         }
         logSubmission();
-        setKernelArgs(frame, meta);
+        setKernelArgs(executionPlanId, frame, meta);
         recordFrameWrite(executionPlanId, frame.enqueueWrite(executionPlanId), meta, frame);
 
         if (meta == null) {
@@ -188,8 +196,8 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         int kernelEvent = global == null || global.length == 0 //
                 ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, null)
                 : enqueue(executionPlanId, global, meta.getLocalWork(), null);
-        if (TornadoOptions.isProfilerEnabled()) {
-            recordKernelTime(executionPlanId, kernelEvent, meta);
+        if (ProfilerActivation.isEnabled()) {
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, kernelEvent));
         }
     }
 
@@ -197,16 +205,16 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 
-    private void setKernelArgs(OCLKernelStackFrame frame, TaskDataContext meta) {
+    private void setKernelArgs(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta) {
         int index = 0;
         setAddressArg(index++, frame.toBuffer());
 
         if (isSPIRVBinary) {
             for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-                if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+                if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                     setAddressArg(index++, frame.toBuffer());
                 } else {
-                    setValueArg(index++, arg.getValue());
+                    setValueArg(index++, arg.value());
                 }
             }
             return;
@@ -225,12 +233,12 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             kernel.setArgUnused(index++);
         }
 
-        setAddressArg(index++, frame.toAtomicAddress());
+        setAddressArg(index++, frame.toAtomicAddress(executionPlanId));
 
         // The KernelContext exists only on the Java side: OpenCL C kernels read work-item ids directly.
         for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-            if (!(arg.getValue() instanceof KernelStackFrame.KernelContextArgument)) {
-                setValueArg(index++, arg.getValue());
+            if (!(arg.value() instanceof KernelStackFrame.KernelContextArgument)) {
+                setValueArg(index++, arg.value());
             }
         }
     }
@@ -251,7 +259,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     }
 
     private void logSubmission() {
-        if (DEBUG) {
+        if (DebugFlags.DEBUG.get()) {
             logger.info("kernel submitted: id=0x%x, method = %s, device =%s", kernel.getOclKernelID(), kernel.getName(), deviceContext.getDevice().getDeviceName());
         }
     }
@@ -265,24 +273,9 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     }
 
     private void recordFrameWrite(long executionPlanId, int eventId, TaskDataContext meta, OCLKernelStackFrame frame) {
-        if (!TornadoOptions.isProfilerEnabled()) {
+        if (!ProfilerActivation.isEnabled()) {
             return;
         }
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        var profiler = meta.getProfiler();
-        profiler.setTimer(COPY_IN_TIME, profiler.getTimer(COPY_IN_TIME) + event.getElapsedTime());
-        profiler.addValueToMetric(TOTAL_COPY_IN_SIZE_BYTES, meta.getId(), frame.getSize());
-        profiler.setTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME, profiler.getTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME) + event.getDriverDispatchTime());
-    }
-
-    private void recordKernelTime(long executionPlanId, int eventId, TaskDataContext meta) {
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        long elapsed = event.getElapsedTime();
-        var profiler = meta.getProfiler();
-        profiler.setTimer(TOTAL_KERNEL_TIME, profiler.getTimer(TOTAL_KERNEL_TIME) + elapsed);
-        profiler.setTaskTimer(TASK_KERNEL_TIME, meta.getId(), elapsed);
-        profiler.setTimer(TOTAL_DISPATCH_KERNEL_TIME, profiler.getTimer(TOTAL_DISPATCH_KERNEL_TIME) + event.getDriverDispatchTime());
+        KernelProfiling.recordFrameWrite(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, eventId), frame.getSize());
     }
 }

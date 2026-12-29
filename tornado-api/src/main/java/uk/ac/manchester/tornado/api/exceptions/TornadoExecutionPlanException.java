@@ -17,7 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoExecutionPlanException extends Exception {
+public class TornadoExecutionPlanException extends Exception implements TornadoError {
 
     public TornadoExecutionPlanException(String reason) {
         super(reason);
@@ -25,5 +25,10 @@ public class TornadoExecutionPlanException extends Exception {
 
     public TornadoExecutionPlanException(String message, Throwable cause) {
         super(message, cause);
+    }
+
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.EXECUTION_PLAN_ERROR.code();
     }
 }

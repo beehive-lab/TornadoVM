@@ -1018,7 +1018,7 @@ public class TaskGraph implements TaskGraphInterface {
      */
     @Override
     public TaskGraph consumeFromDevice(ImmutableTaskGraph producer, Object... objects) {
-        taskGraphImpl.consumeFromDevice(producer.getTaskGraphImplementation(), objects);
+        taskGraphImpl.consumeFromDevice(producer.getTaskGraphImplementation(), ObjectAdapters.adapt(objects));
         return this;
     }
 
@@ -1043,7 +1043,7 @@ public class TaskGraph implements TaskGraphInterface {
      * pages.</li>
      * </ul>
      *
-     * <p>The storage, including the array header, must stay unchanged until every consuming plan is
+     * <p>The storage must stay unchanged until every consuming plan is
      * closed. CPU reads are allowed; the caller must prevent writes through other aliases. Plan
      * closure releases the device binding, never the storage.
      *
@@ -1062,7 +1062,7 @@ public class TaskGraph implements TaskGraphInterface {
      */
     @Override
     public TaskGraph consumeFromUnifiedMemory(Object... objects) {
-        taskGraphImpl.consumeFromUnifiedMemory(objects);
+        taskGraphImpl.consumeFromUnifiedMemory(ObjectAdapters.adapt(objects));
         return this;
     }
 
@@ -1212,6 +1212,10 @@ public class TaskGraph implements TaskGraphInterface {
 
     void freeDeviceMemory() {
         taskGraphImpl.freeDeviceMemory();
+    }
+
+    void resetDevice(long executionPlanId) {
+        taskGraphImpl.resetDevice(executionPlanId);
     }
 
     void syncRuntimeTransferToHost(Object... objects) {

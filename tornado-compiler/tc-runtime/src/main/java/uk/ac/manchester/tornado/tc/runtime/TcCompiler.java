@@ -39,7 +39,7 @@ import uk.ac.manchester.tornado.tc.ir.IrPrinter;
 import uk.ac.manchester.tornado.tc.ir.Loc;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Verifier;
-import uk.ac.manchester.tornado.tc.ir.analysis.KernelFeatures;
+import uk.ac.manchester.tornado.tc.ir.analysis.DivergenceCheck;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.opt.Canonicalizer;
 import uk.ac.manchester.tornado.tc.opt.CfgSimplify;
@@ -56,6 +56,7 @@ import uk.ac.manchester.tornado.tc.lower.SPrinter;
 import uk.ac.manchester.tornado.tc.lower.Structurizer;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
 import uk.ac.manchester.tornado.tc.tornado.AtomicSlots;
+import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.BatchOffset;
 import uk.ac.manchester.tornado.tc.tornado.DeviceFunctionCheck;
 import uk.ac.manchester.tornado.tc.tornado.Legality;
@@ -86,15 +87,21 @@ public final class TcCompiler {
 
     /**
      * The result of compiling one function. {@code readsLengths} is false when the function (its
-     * callees inlined) reads no array length, so its code does not depend on the lengths of its
+     * callees inlined) reads no array length and launches no kernel, so its code does not depend on the lengths of its
      * array arguments; true when it does or when that was not checked (no argument facts).
+     * {@code lengthArguments}: see {@link AbiLowering.Result#lengthArguments()}.
      */
     public record Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
-            List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features, boolean readsLengths) {
+            List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, boolean readsLengths, List<Integer> lengthArguments) {
 
         public Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
-                List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, KernelFeatures features) {
-            this(function, target, succeeded, source, entryName, stages, diagnostics, nanos, domain, atomics, features, true);
+                List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics, boolean readsLengths) {
+            this(function, target, succeeded, source, entryName, stages, diagnostics, nanos, domain, atomics, readsLengths, List.of());
+        }
+
+        public Compilation(String function, TargetCaps target, boolean succeeded, String source, String entryName, List<Stage> stages, List<Diagnostic> diagnostics, long nanos,
+                List<ParallelLoopLowering.Domain> domain, AtomicSlots.Info atomics) {
+            this(function, target, succeeded, source, entryName, stages, diagnostics, nanos, domain, atomics, true);
         }
     }
 
@@ -120,9 +127,15 @@ public final class TcCompiler {
     private List<ValueSpecialisation.Fact> facts = List.of();
     /** Whether the function reads an array length, found when it is specialised (see {@link Compilation#readsLengths}). */
     private boolean readsLengths = true;
+    /** See {@link AbiLowering.Result#lengthArguments()}. */
+    private List<Integer> lengthArguments = List.of();
+    /** Whether this function is a kernel launched from the device, which takes every array length as a hidden parameter. */
+    private boolean deviceLaunched;
     /** The kernel's module with its callees, from Java; null when compiling one function of IR text. */
     private IrModule module;
     private final List<Stage> stages = new ArrayList<>();
+    /** Findings that do not fail the compilation ({@code TC-W} codes), reported with its result. */
+    private final List<Diagnostic> warnings = new ArrayList<>();
     private CEmitter.Result emitted;
     /** File-name stem of this compilation's dumps, chosen at its first dump. */
     private String dumpStem;
@@ -161,7 +174,7 @@ public final class TcCompiler {
      * Compiles a static method with primitive parameters and a primitive result as a CUDA device
      * function in the shape {@code cudf::transform} calls, {@code __device__ void f(R *out, A0 in0, ...)}
      * (see {@link TcOptions#withDeviceFunction}): source a library compiles into its own kernel, with
-     * no array headers, no launch parameters and nothing before the function but includes.
+     * no launch parameters and nothing before the function but includes.
      * {@code descriptor} is the JVM method descriptor, {@code null} for the first method of that name.
      * It is strict floating point unless {@code options} is already a device-function compilation with
      * fused multiply-adds turned back on ({@link TcOptions#withDeviceFunction}).
@@ -278,33 +291,34 @@ public final class TcCompiler {
                     // Each launched kernel is one entry point named after its method (CEmitter.deviceKernelName).
                     var p = parent.compilation();
                     var problem = new Diagnostic("TC-E3208", "two overloads of " + child + " are launched from the device", "", Loc.UNKNOWN);
-                    return new Compilation(p.function(), p.target(), false, "", "", p.stages(), List.of(problem), p.nanos() + nanos, p.domain(), p.atomics(), p.features());
+                    return new Compilation(p.function(), p.target(), false, "", "", p.stages(), List.of(problem), p.nanos() + nanos, p.domain(), p.atomics());
                 }
                 continue;
             }
             int dot = child.lastIndexOf('.');
-            var compiled = compileJava(source, child.substring(0, dot), child.substring(dot + 1), launch.descriptor(), target, options, List.of(), CEmitter.deviceKernelName(child));
+            var compiled = compileJava(source, child.substring(0, dot), child.substring(dot + 1), launch.descriptor(), target, options, List.of(), child);
             var c = compiled.compilation();
             nanos += c.nanos();
             if (!c.succeeded() || compiled.function() == null) {
                 var problems = c.diagnostics().stream()
                         .map(d -> new Diagnostic(d.code(), "in " + child + ", launched from the device: " + d.message(), d.where(), d.loc(), d.line())).toList();
                 var p = parent.compilation();
-                return new Compilation(p.function(), p.target(), false, "", "", p.stages(), problems, p.nanos() + nanos, p.domain(), p.atomics(), p.features());
+                return new Compilation(p.function(), p.target(), false, "", "", p.stages(), problems, p.nanos() + nanos, p.domain(), p.atomics());
             }
             if (!c.atomics().initial().isEmpty()) {
                 // A child numbers its atomic slots from 0 like its parent and shares the parent's
                 // atomics region: refused until children get their own slot range.
                 var p = parent.compilation();
                 var problem = new Diagnostic("TC-E3207", "kernel " + child + ", launched from the device, uses atomic counters", "", Loc.UNKNOWN);
-                return new Compilation(p.function(), p.target(), false, "", "", p.stages(), List.of(problem), p.nanos() + nanos, p.domain(), p.atomics(), p.features());
+                return new Compilation(p.function(), p.target(), false, "", "", p.stages(), List.of(problem), p.nanos() + nanos, p.domain(), p.atomics());
             }
             children.add(compiled.emitted());
             work.addAll(launchedKernels(compiled.function()));
         }
         var p = parent.compilation();
         var source1 = CEmitter.link(parent.emitted(), children, target);
-        return new Compilation(p.function(), p.target(), true, source1, p.entryName(), p.stages(), p.diagnostics(), p.nanos() + nanos, p.domain(), p.atomics(), p.features(), p.readsLengths());
+        return new Compilation(p.function(), p.target(), true, source1, p.entryName(), p.stages(), p.diagnostics(), p.nanos() + nanos, p.domain(), p.atomics(), p.readsLengths(),
+                p.lengthArguments());
     }
 
     /** The kernels {@code function} launches from the device. */
@@ -320,9 +334,14 @@ public final class TcCompiler {
         return names;
     }
 
-    /** {@code rename}: the function name to compile under (a device-launched kernel), {@code null} to keep it. */
+    /** Whether the module holds a function translated from {@code StrictMath} or its FdLibm bodies. */
+    static boolean callsStrictMath(IrModule module) {
+        return module.functions().stream().anyMatch(f -> f.name().startsWith("java.lang.StrictMath.") || f.name().startsWith("java.lang.FdLibm"));
+    }
+
+    /** {@code launchedAs}: {@code Owner.method} of a kernel launched from the device ({@link CEmitter#markDeviceLaunched}), {@code null} for any other. */
     private static Compiled compileJava(Frontend.BytecodeSource source, String className, String methodName, String descriptor, TargetCaps target, TcOptions options,
-            List<ValueSpecialisation.Fact> facts, String rename) {
+            List<ValueSpecialisation.Fact> facts, String launchedAs) {
         long start = System.nanoTime();
         // With Java-exact math, StrictMath's functions are inlined from FdLibm rather than bound
         // (TcOptions.withJavaMath). A new final local, not a reassigned parameter: the translation
@@ -343,25 +362,29 @@ public final class TcCompiler {
             }
             if (signature instanceof Signature.Refused(var problem)) {
                 var name = className.substring(className.lastIndexOf('.') + 1) + "." + methodName;
-                return new Compiled(new Compilation(name, target, false, "", "", List.of(), List.of(problem), System.nanoTime() - start, List.of(), new AtomicSlots.Info(List.of(), Map.of()),
-                        KernelFeatures.NONE), null, null);
+                return new Compiled(new Compilation(name, target, false, "", "", List.of(), List.of(problem), System.nanoTime() - start, List.of(), new AtomicSlots.Info(List.of(), Map.of())), null, null);
             }
         }
         var modes = options.deviceFunction() ? options.deviceFunctionModes() : Frontend.DeviceFunctionModes.NONE;
         var translated = Frontend.withTargetDialect(target.dialect(), () -> Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor)));
         java.util.Optional<Function> kernel = translated.module().map(m -> m.functions().get(0));
-        if (rename != null) {
-            kernel.ifPresent(k -> k.rename(rename));
+        if (launchedAs != null) {
+            kernel.ifPresent(k -> CEmitter.markDeviceLaunched(k, launchedAs));
         }
         List<Diagnostic> frontendDiagnostics = new ArrayList<>(translated.diagnostics());
         long frontendNanos = System.nanoTime() - start;
         var bytecode = new Stage("bytecode", Kind.BYTECODE, options.htmlReport() || options.dumps("bytecode") ? translated.bytecode() : "", 0, 0);
         if (kernel.isEmpty()) {
             var name = className.substring(className.lastIndexOf('.') + 1) + "." + methodName;
-            return new Compiled(new Compilation(name, target, false, "", "", List.of(bytecode), frontendDiagnostics, frontendNanos, List.of(), new AtomicSlots.Info(List.of(), java.util.Map.of()), KernelFeatures.NONE), null, null);
+            return new Compiled(new Compilation(name, target, false, "", "", List.of(bytecode), frontendDiagnostics, frontendNanos, List.of(), new AtomicSlots.Info(List.of(), java.util.Map.of())), null, null);
         }
-        var compiler = new TcCompiler(kernel.get(), target, options);
+        // A StrictMath function is specified bit for bit: its body (FdLibm's, inlined from the JDK) is
+        // exact only when every multiply and add rounds separately, as withJavaMath makes it. Calling
+        // StrictMath directly asks for the same, whatever the plan's floating-point mode.
+        var effective = !options.javaMath() && callsStrictMath(translated.module().get()) ? options.withStrictFloatingPoint(true) : options;
+        var compiler = new TcCompiler(kernel.get(), target, effective);
         compiler.deviceFunctionDescriptor = deviceDescriptor;
+        compiler.deviceLaunched = launchedAs != null;
         compiler.facts = deviceDescriptor == null ? List.copyOf(facts) : deviceFacts;
         compiler.module = translated.module().get();
         compiler.stages.add(bytecode);
@@ -369,16 +392,17 @@ public final class TcCompiler {
         var stages = new ArrayList<>(c.stages());
         var size = stages.size() > 1 ? stages.get(1).size() : 0;
         stages.add(1, new Stage("frontend", Kind.NONE, "", frontendNanos, size));
-        return new Compiled(new Compilation(c.function(), c.target(), c.succeeded(), c.source(), c.entryName(), List.copyOf(stages), c.diagnostics(), c.nanos() + frontendNanos, c.domain(), c.atomics(), c.features(), c.readsLengths()),
+        return new Compiled(new Compilation(c.function(), c.target(), c.succeeded(), c.source(), c.entryName(), List.copyOf(stages), c.diagnostics(), c.nanos() + frontendNanos, c.domain(), c.atomics(), c.readsLengths(),
+                c.lengthArguments()),
                 c.succeeded() ? compiler.function : null, c.succeeded() ? compiler.emitted : null);
     }
 
     /**
      * The facts of a device function: each {@code byte[]} parameter is one row of a strings column,
      * which the library passes as a {@code cudf::string_view}. Its bytes are addressed from
-     * {@code data()} itself, with no array header, so it is a headerless view; its length is
-     * {@code size_bytes()}, which {@link DeviceFunctionCheck} substitutes for {@code .length} before
-     * ABI lowering would refuse a headerless length.
+     * {@code data()} itself, like a device view; its length is {@code size_bytes()}, which
+     * {@link DeviceFunctionCheck} substitutes for {@code .length} before ABI lowering, which cannot
+     * add a length parameter to a device function's fixed signature.
      */
     private static List<ValueSpecialisation.Fact> stringRowFacts(String descriptor) {
         var facts = new ArrayList<ValueSpecialisation.Fact>();
@@ -502,9 +526,6 @@ public final class TcCompiler {
      * legality once types and local-array sizes are final; ABI lowering last, after which the IR is
      * post-ABI.
      */
-    /** -Dtornado.tc.nativeHalf=false: half arithmetic through float (see the native-half step). */
-    private static final boolean NATIVE_HALF = !"false".equals(System.getProperty("tornado.tc.nativeHalf"));
-
     private static final List<Step> PIPELINE = List.of(
             new Step("inline", c -> c.module != null && c.module.functions().size() > 1, c -> Inliner.run(c.module, c.function), Verifier.Stage.PRE_ABI),
             new Step("local-collections", c -> c.module != null, c -> LocalCollections.run(c.function), Verifier.Stage.PRE_ABI),
@@ -523,9 +544,24 @@ public final class TcCompiler {
             }, Verifier.Stage.PRE_ABI),
             new Step("parallel", c -> true, TcCompiler::parallel, Verifier.Stage.PRE_ABI),
             new Step("optimize", c -> true, TcCompiler::optimize, Verifier.Stage.PRE_ABI),
+            // Java's array bounds checks (-Dtornado.tc.bounds.check=true): after optimisation, which folds
+            // lengths and leaves the loop bounds that prove most indices in range, and before local arrays
+            // become pointers. Not for batches, whose indices the runtime offsets.
+            new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && !c.deviceLaunched
+                    && !c.usesIntrinsic("tornado.device_launch") && BoundsChecks.appliesTo(c.function), c -> {
+                BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),
+            // Barriers and warp operations every thread must reach together: once @Parallel loops,
+            // reductions and local arrays are lowered (their barriers included), before ABI lowering
+            // drops the Java locations. Warnings only; the runtime decides whether they refuse the kernel.
+            new Step("divergence", c -> DivergenceCheck.enabled() && DivergenceCheck.appliesTo(c.function), c -> {
+                c.warnings.addAll(DivergenceCheck.run(c.function));
+                return List.of();
+            }, Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
-            new Step("abi", c -> true, c -> AbiLowering.run(c.function, c.target, c.layouts(), ValueSpecialisation.headerlessParameters(c.facts)), Verifier.Stage.POST_ABI),
+            new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
             new Step("vector-memory", c -> c.target.dialect() != TargetCaps.Dialect.CUDA && c.target.dialect() != TargetCaps.Dialect.OPENCL
                     && (c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.LOAD) || c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.STORE)),
                     c -> {
@@ -550,12 +586,23 @@ public final class TcCompiler {
             }, Verifier.Stage.POST_ABI),
             // Half sums, differences and products in half on targets with half arithmetic (CUDA sm_53+, HIP,
             // OpenCL with cl_khr_fp16): the same bits as Java's widen-compute-round, without the
-            // conversions. -Dtornado.tc.nativeHalf=false keeps the float path.
-            new Step("native-half", c -> NATIVE_HALF && c.target.fp16() && (cudaLike(c.target) || c.target.dialect() == TargetCaps.Dialect.OPENCL)
+            // conversions. -Dtornado.tc.native.half=false keeps the float path.
+            new Step("native-half", c -> c.options.nativeHalf() && c.target.fp16() && (cudaLike(c.target) || c.target.dialect() == TargetCaps.Dialect.OPENCL)
                     && NativeHalfArithmetic.applies(c.function), c -> {
                 new NativeHalfArithmetic().run(c.function);
                 return List.of();
             }, Verifier.Stage.POST_ABI));
+
+    /** Array parameters whose index the runtime offsets (device views, index offsets): not bounds-checked. */
+    private static java.util.Set<Integer> offsetParameters(List<ValueSpecialisation.Fact> facts) {
+        var offset = new java.util.HashSet<Integer>();
+        for (int i = 0; i < facts.size(); i++) {
+            if (facts.get(i) instanceof ValueSpecialisation.Fact.IndexOffset || facts.get(i) instanceof ValueSpecialisation.Fact.DeviceView) {
+                offset.add(i);
+            }
+        }
+        return offset;
+    }
 
     /**
      * CUDA, or HIP: C++ compiled by a clang-like device compiler that contracts a * b + c by default
@@ -567,13 +614,22 @@ public final class TcCompiler {
 
     /** Folds what the argument values made constant (loop bounds such as n + 1), so later steps see constants. */
     private List<Diagnostic> specialise() {
-        readsLengths = function.blocks().stream().anyMatch(b -> b.insts().stream().anyMatch(i -> i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.ArrayLength));
+        // A device launch passes the child the lengths of the arrays it launches with (AbiLowering).
+        readsLengths = function.blocks().stream().anyMatch(b -> b.insts().stream().anyMatch(i -> i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.ArrayLength
+                || i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.Intrinsic(var name) && name.equals("tornado.device_launch")));
         ValueSpecialisation.run(function, facts);
         // Through inlined getters too: merging blocks removes the call's return argument.
         for (int round = 0; round < 4 && (new Canonicalizer().run(function) | new CfgSimplify().run(function)); round++) {
         }
         new DeadCodeElimination().run(function);
         return List.of();
+    }
+
+    private List<Diagnostic> abi() {
+        var mode = options.deviceFunction() ? AbiLowering.Mode.DEVICE_FUNCTION : deviceLaunched ? AbiLowering.Mode.DEVICE_LAUNCHED : AbiLowering.Mode.KERNEL;
+        var result = AbiLowering.lower(function, target, layouts(), ValueSpecialisation.knownLengths(facts), mode);
+        lengthArguments = result.lengthArguments();
+        return result.diagnostics();
     }
 
     private List<Diagnostic> tiles() {
@@ -678,7 +734,7 @@ public final class TcCompiler {
             var emitted = new CEmitter.Result[1];
             stage("emit", Kind.SOURCE, () -> {
                 try {
-                    emitted[0] = CEmitter.emit(structured[0], target, true, options.task(), options.fuseMultiplyAdd(),
+                    emitted[0] = CEmitter.emit(structured[0], target, true, options.task(), options.fuseMultiplyAdd(), options.signedOverflowUndefined(),
                             deviceFunctionDescriptor == null ? null
                                     : new CEmitter.DeviceFunction(deviceFunctionDescriptor, options.deviceFunctionModes().nullAware(), options.deviceFunctionModes().errors()));
                 } catch (CEmitter.EmitException e) {
@@ -689,9 +745,12 @@ public final class TcCompiler {
             source = emitted[0].source();
             entry = emitted[0].entryName();
             this.emitted = emitted[0];
+            diagnostics = List.copyOf(warnings);
         } catch (Failed f) {
             ok = false;
-            diagnostics = List.copyOf(f.diagnostics);
+            var all = new ArrayList<>(f.diagnostics);
+            all.addAll(warnings);
+            diagnostics = List.copyOf(all);
         }
         long nanos = System.nanoTime() - start;
         event.end();
@@ -703,8 +762,7 @@ public final class TcCompiler {
             event.diagnostic = diagnostics.isEmpty() ? "" : diagnostics.get(0).code() + ": " + diagnostics.get(0).message();
             event.commit();
         }
-        return new Compilation(function.name(), target, ok, source, entry, List.copyOf(stages), diagnostics, nanos, ParallelLoopLowering.domain(function), AtomicSlots.info(function),
-                ok ? KernelFeatures.of(function) : KernelFeatures.NONE, readsLengths);
+        return new Compilation(function.name(), target, ok, source, entry, List.copyOf(stages), diagnostics, nanos, ParallelLoopLowering.domain(function), AtomicSlots.info(function), readsLengths, ok ? lengthArguments : List.of());
     }
 
     private void check(String name, Verifier.Stage stage) {

@@ -34,8 +34,8 @@ import uk.ac.manchester.tornado.babylon.tc.HatLayouts;
  * as TornadoVM objects, in any task graph: a buffer stands for a {@code ByteArray} over its own
  * memory, and a kernel parameter that receives one gets its layout, so TC compiles the kernel's
  * accessors ({@code universe.body(i).x()}) from its code model. Installed as a TornadoVM
- * {@link ObjectAdapter} service; buffers come from {@link TornadoBuffers} or an {@code Accelerator}
- * on {@link TornadoHatBackend}.
+ * {@link ObjectAdapter} service. Any HAT buffer in native memory works: from {@link TornadoBuffers}, an
+ * {@code Accelerator} or HAT's own factories over an arena.
  */
 public final class HatObjectAdapter implements ObjectAdapter {
 
@@ -44,9 +44,7 @@ public final class HatObjectAdapter implements ObjectAdapter {
     /** The TornadoVM object for {@code buffer}: the same one every time, over its memory in place. */
     static ByteArray objectFor(Buffer buffer) {
         return OBJECTS.computeIfAbsent(buffer, b -> {
-            var segment = MappableIface.getMemorySegment(buffer);
-            var object = ByteArray.fromSegmentShallow(HeaderArena.find(segment).orElseThrow(() -> new IllegalArgumentException(
-                    "a HAT buffer passed to TornadoVM must be allocated with TornadoBuffers or by an Accelerator on TornadoHatBackend")));
+            var object = ByteArray.wrap(MappableIface.getMemorySegment(buffer));
             // The frontend compiles a task's kernel for the layouts of the task's own buffers.
             HatLayouts.record(object, (GroupLayout) MappableIface.getLayout(buffer));
             return object;

@@ -29,6 +29,7 @@ import java.util.concurrent.locks.LockSupport;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.TornadoExecutionResult;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 
 /**
  * Executes the plans of the ranks of an NCCL communicator together. A collective completes only
@@ -50,7 +51,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  * thread pools and futures, every step paid two thread wake-ups in a row (rank threads waking for
  * the step, then the caller waking for the result) and the ranks started the collective at
  * different times; on a two-socket host that doubled the time of a 4 MiB exchange. The spin is
- * bounded by {@code -Dtornado.nccl.spinWaitMicros} (default 1000; 0 parks straight away), so a
+ * bounded by {@code -Dtornado.nccl.spin.wait.micros} (default 1000; 0 parks straight away), so a
  * thread that has nothing to do parks after that long instead of holding a core.
  * </p>
  *
@@ -73,7 +74,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
  */
 public final class NcclPlanGroup implements AutoCloseable {
 
-    private static final long SPIN_WAIT_NANOS = Long.getLong("tornado.nccl.spinWaitMicros", 1000L) * 1000L;
+    private static final long SPIN_WAIT_NANOS = LibraryFlags.NCCL_SPIN_WAIT_MICROS.get() * 1000L;
 
     /** How often the caller re-aborts, after a rank failed, while other ranks have not returned yet. */
     private static final long ABORT_POLL_NANOS = 1_000_000L;
@@ -234,7 +235,7 @@ public final class NcclPlanGroup implements AutoCloseable {
         final long timeout = stepTimeoutNanos;
         final long start = System.nanoTime();
         step.incrementAndGet();
-        for (Thread thread : threads) {
+        for (var thread : threads) {
             LockSupport.unpark(thread);
         }
 
@@ -269,7 +270,7 @@ public final class NcclPlanGroup implements AutoCloseable {
         boolean anyAborted = used.stream().anyMatch(NcclCommunicator::isAborted);
         String aborted = anyAborted ? " The NCCL communicators of this group were aborted; create new ones and new plans." : "";
         if (timedOutRanks != null) {
-            TornadoRuntimeException failure = new TornadoRuntimeException(
+            var failure = new TornadoRuntimeException(
                     "[ERROR] NCCL step did not finish within " + Duration.ofNanos(timeout).toMillis() + " ms; ranks still running: " + timedOutRanks + "." + aborted);
             if (rank >= 0) {
                 failure.initCause(failures[rank]);
@@ -277,7 +278,7 @@ public final class NcclPlanGroup implements AutoCloseable {
             throw failure;
         }
         if (rank >= 0) {
-            TornadoRuntimeException failure = new TornadoRuntimeException("[ERROR] Plan of NCCL rank " + rank + " failed: " + failures[rank].getMessage() + "." + aborted);
+            var failure = new TornadoRuntimeException("[ERROR] Plan of NCCL rank " + rank + " failed: " + failures[rank].getMessage() + "." + aborted);
             failure.initCause(failures[rank]);
             throw failure;
         }
@@ -285,7 +286,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     }
 
     private String unfinishedRanks() {
-        StringBuilder ranks = new StringBuilder("[");
+        var ranks = new StringBuilder("[");
         for (int rank = 0; rank < plans.length; rank++) {
             if (finished.get(rank) == 0) {
                 ranks.append(ranks.length() > 1 ? ", " : "").append(rank);
@@ -295,7 +296,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     }
 
     private void abortUsed() {
-        for (NcclCommunicator communicator : used) {
+        for (var communicator : used) {
             try {
                 communicator.abort();
             } catch (RuntimeException e) {
@@ -307,7 +308,7 @@ public final class NcclPlanGroup implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        for (Thread thread : threads) {
+        for (var thread : threads) {
             LockSupport.unpark(thread);
         }
     }

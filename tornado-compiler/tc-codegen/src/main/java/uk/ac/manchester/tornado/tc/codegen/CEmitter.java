@@ -31,6 +31,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
+import uk.ac.manchester.tornado.tc.ir.ApiTypes;
+import uk.ac.manchester.tornado.tc.ir.Attribute;
+import uk.ac.manchester.tornado.tc.ir.BlockArg;
 import uk.ac.manchester.tornado.tc.ir.Function;
 import uk.ac.manchester.tornado.tc.ir.Inst;
 import uk.ac.manchester.tornado.tc.ir.Loc;
@@ -38,12 +41,15 @@ import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Opcode.BinaryOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.FloatPredicate;
 import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
+import uk.ac.manchester.tornado.tc.ir.TileLibrary;
 import uk.ac.manchester.tornado.tc.ir.Type;
+import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.Type.FloatType;
 import uk.ac.manchester.tornado.tc.ir.Type.IntType;
 import uk.ac.manchester.tornado.tc.ir.target.DynamicSharedMemory;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.lower.S;
+import uk.ac.manchester.tornado.tc.lower.Structurizer;
 
 /**
  * Prints TC-S (post-ABI) as C-family source for a target dialect (path A of the architecture).
@@ -62,8 +68,9 @@ import uk.ac.manchester.tornado.tc.lower.S;
  *
  * <p>Java semantics: shift counts are masked, {@code >>>} shifts an unsigned value, float-to-integer
  * conversions saturate (the dialect names the conversion), and {@code Math.min/max} on floating
- * point use preamble helpers. Integer {@code + - *} are printed as C operators, as on the Graal path
- * (see {@code compatibility-contract.md} §3).</p>
+ * point use preamble helpers. Integer {@code + - *} wrap as in Java: they are computed in the unsigned
+ * type and converted back ({@link #wrapsLikeJava}), except arithmetic TC marked {@code nsw} and, under
+ * {@code tornado.tc.signed.overflow.undefined}, all of it, which print as plain C operators.</p>
  *
  * <p>Error codes: {@code TC-E4001} construct not supported by the target, {@code TC-E4002} unknown
  * intrinsic.</p>
@@ -113,6 +120,20 @@ public final class CEmitter {
     /** The TC function name of a kernel launched from the device ({@code Owner.method}): {@code Owner.method_dp}. */
     public static String deviceKernelName(String ownerDotMethod) {
         return ownerDotMethod + "_dp";
+    }
+
+    /** The attribute marking a kernel launched from the device, set where it is renamed ({@link #markDeviceLaunched}). */
+    public static final String DEVICE_LAUNCHED = "device_launched";
+
+    /** Marks {@code kernel} as launched from the device: renamed with {@link #deviceKernelName} and tagged. */
+    public static void markDeviceLaunched(Function kernel, String ownerDotMethod) {
+        kernel.rename(deviceKernelName(ownerDotMethod));
+        kernel.addAttribute(Attribute.of(DEVICE_LAUNCHED));
+    }
+
+    /** True for a kernel {@link #markDeviceLaunched} tagged, whatever its name (a host task may end in {@code _dp}). */
+    public static boolean isDeviceLaunched(Function f) {
+        return f.attributes().stream().anyMatch(a -> a.name().equals(DEVICE_LAUNCHED));
     }
 
     /** Its entry point, as {@link #entryName} spells that function name: {@code Owner_method_dp}. */
@@ -186,6 +207,11 @@ public final class CEmitter {
 
     private final TargetCaps target;
     private final boolean lineComments;
+    /**
+     * Print int and long arithmetic as plain C (as Graal did): faster where the driver compiler exploits it, wrong
+     * where Java code relies on wrapping.
+     */
+    private final boolean signedOverflowUndefined;
     private final StringBuilder out = new StringBuilder();
     /** The statement each line of {@code out} belongs to (see {@link Result#bodyOrigins}). */
     private final List<S.Stmt> origins = new ArrayList<>();
@@ -198,6 +224,8 @@ public final class CEmitter {
     /** Read-only tables of constants ({@code tc.table}), each declared once at the top of the function. */
     private final Map<Inst, String> tableNames = new IdentityHashMap<>();
     private Map<S.Var, Type> elementTypes = Map.of();
+    /** Kernel parameters declared with their element type in the signature ({@code float *a}): no alias. */
+    private final Set<S.Var> typedParameters = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final CDialect dialect;
     private final Set<CDialect.Feature> features = java.util.EnumSet.noneOf(CDialect.Feature.class);
     private final String task;
@@ -233,18 +261,24 @@ public final class CEmitter {
     /** Intrinsics that read a local array 16 bytes at a time: the array must be 16-byte aligned. */
     private static final Set<String> WIDE_LOCAL_ACCESS = Set.of("tornado.local.load_float4");
 
-    /** The local allocations a 16-byte access reads (directly, or through pointer offsets). */
+    /** The local allocations a 16-byte access reads, following pointer SSA values to their roots. */
     private static Set<Inst> wideLocalAccesses(Function f) {
         Set<Inst> wide = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        boolean[] unresolved = { false };
         for (var block : f.blocks()) {
             for (var inst : block.insts()) {
                 if (inst.opcode() instanceof Opcode.Intrinsic(var name) && WIDE_LOCAL_ACCESS.contains(name) && inst.operandCount() > 0) {
-                    var base = inst.operand(0);
-                    while (base instanceof Inst offset && offset.opcode() instanceof Opcode.PointerOffset) {
-                        base = offset.operand(0);
-                    }
-                    if (base instanceof Inst alloca && alloca.opcode() instanceof Opcode.Alloca) {
-                        wide.add(alloca);
+                    collectWideLocalRoots(f, inst.operand(0), wide, unresolved);
+                }
+            }
+        }
+        // Unknown pointer-producing operations must not silently drop alignment. Aligning the
+        // remaining local arrays is safe and preserves the pre-optimization behavior.
+        if (unresolved[0]) {
+            for (var block : f.blocks()) {
+                for (var inst : block.insts()) {
+                    if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
+                        wide.add(inst);
                     }
                 }
             }
@@ -252,16 +286,61 @@ public final class CEmitter {
         return wide;
     }
 
+    private static void collectWideLocalRoots(Function f, Value pointer, Set<Inst> wide, boolean[] unresolved) {
+        Deque<Value> pending = new ArrayDeque<>();
+        Set<Value> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        pending.add(pointer);
+        while (!pending.isEmpty()) {
+            Value value = pending.removeFirst();
+            if (!visited.add(value)) {
+                continue;
+            }
+            if (value instanceof BlockArg arg) {
+                boolean hasIncoming = false;
+                int index = arg.index();
+                for (var source : f.blocks()) {
+                    var terminator = source.terminator().orElse(null);
+                    if (terminator == null) {
+                        continue;
+                    }
+                    for (var successor : terminator.successors()) {
+                        if (successor.target() == arg.block() && index < successor.args().size()) {
+                            pending.addLast(successor.args().get(index));
+                            hasIncoming = true;
+                        }
+                    }
+                }
+                if (!hasIncoming) {
+                    unresolved[0] = true;
+                }
+            } else if (value instanceof Inst inst) {
+                if (inst.opcode() instanceof Opcode.Alloca(var space, _, _) && space == AddressSpace.SHARED) {
+                    wide.add(inst);
+                } else if (inst.opcode() instanceof Opcode.PointerOffset || inst.opcode() instanceof Opcode.PointerIndex) {
+                    pending.addLast(inst.operand(0));
+                } else if (inst.opcode() instanceof Opcode.Select) {
+                    pending.addLast(inst.operand(1));
+                    pending.addLast(inst.operand(2));
+                } else {
+                    unresolved[0] = true;
+                }
+            } else {
+                unresolved[0] = true;
+            }
+        }
+    }
+
     /** The index of the loops that zero private arrays allocated inside the kernel's control flow. */
     private String zeroIndex;
     private int flagJumps;
 
-    private CEmitter(TargetCaps target, boolean lineComments, String task, Set<String> wrapped, DeviceFunction deviceFunction) {
+    private CEmitter(TargetCaps target, boolean lineComments, String task, Set<String> wrapped, boolean signedOverflowUndefined, DeviceFunction deviceFunction) {
         this.dialect = CDialect.of(target.dialect());
         this.target = target;
         this.lineComments = lineComments;
         this.task = task;
         this.wrapped = wrapped;
+        this.signedOverflowUndefined = signedOverflowUndefined;
         this.deviceFunction = deviceFunction;
     }
 
@@ -315,14 +394,28 @@ public final class CEmitter {
      * and OpenCL C lets the compiler contract unless the kernel says otherwise.
      */
     public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract) {
-        return emit(kernel, target, lineComments, task, contract, null);
+        return emit(kernel, target, lineComments, task, contract, false, null);
+    }
+
+    /**
+     * As above; {@code signedOverflowUndefined} prints int and long arithmetic as plain C instead of wrapping as
+     * Java does.
+     */
+    public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, boolean signedOverflowUndefined) {
+        return emit(kernel, target, lineComments, task, contract, signedOverflowUndefined, null);
     }
 
     /** As above; a non-null {@code deviceFunction} emits a device function instead of a kernel ({@link DeviceFunction}). */
     public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, DeviceFunction deviceFunction) {
+        return emit(kernel, target, lineComments, task, contract, false, deviceFunction);
+    }
+
+    /** As above, with both choices. */
+    public static Result emit(S.Kernel kernel, TargetCaps target, boolean lineComments, String task, boolean contract, boolean signedOverflowUndefined,
+            DeviceFunction deviceFunction) {
         var wrapped = new HashSet<String>();
         while (true) {
-            var emitter = new CEmitter(target, lineComments, task, Set.copyOf(wrapped), deviceFunction);
+            var emitter = new CEmitter(target, lineComments, task, Set.copyOf(wrapped), signedOverflowUndefined, deviceFunction);
             if (!contract) {
                 emitter.features.add(CDialect.Feature.NO_CONTRACT);
             }
@@ -368,6 +461,12 @@ public final class CEmitter {
 
     private Result kernel(S.Kernel k) {
         elementTypes = k.elementTypes();
+        typedParameters.clear();
+        if (deviceFunction != null && k.params().stream().anyMatch(elementTypes::containsKey)) {
+            // A device function's parameters keep the types its descriptor gives them.
+            elementTypes = new HashMap<>(elementTypes);
+            k.params().forEach(elementTypes::remove);
+        }
         var used = new HashSet<String>();
         if (deviceFunction != null) {
             used.add(OUT); // the result pointer's name, taken first so that no parameter gets it
@@ -442,11 +541,28 @@ public final class CEmitter {
                 }
             }
         } else if (f.kind() == Function.Kind.KERNEL) {
-            header.append(dialect.kernelPrefix(tiles)).append(entry).append('(').append(dialect.abiParameters());
+            var prefix = dialect.kernelPrefix(tiles);
+            if (tiles) {
+                // Kernel-wide CUDA Tile hints go between the linkage and __tile_global__.
+                var hints = TileSpellings.kernelHints(f);
+                if (!hints.isEmpty()) {
+                    prefix = prefix.replace("extern \"C\" ", "extern \"C\" " + hints + " ");
+                }
+            }
+            header.append(prefix).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
             var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
+            // A kernel launched from the device keeps byte array parameters: its parent passes an array
+            // as bytes, because a launch argument is not an element access and leaves the parent's
+            // parameter untyped.
+            boolean launchedFromDevice = isDeviceLaunched(f);
             for (var p : k.params()) {
-                var declaration = declaration(p.type(), names.get(p));
+                // An array read as elements of one type is declared with that type: `float *a`.
+                var element = launchedFromDevice ? null : elementTypes.get(p);
+                var declaration = element != null ? dataPointer(p, element) + names.get(p) : declaration(p.type(), names.get(p));
+                if (element != null) {
+                    typedParameters.add(p);
+                }
                 if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
                     declaration = TileSpellings.restrict(declaration, names.get(p));
                 }
@@ -460,7 +576,17 @@ public final class CEmitter {
         header.append(")\n{\n");
 
         stringRowLines.forEach(l -> line(1, l));
-        var dynamicShared = f.kind() == Function.Kind.KERNEL && !f.name().endsWith("_dp") ? dynamicSharedLayout(k) : null;
+        // Elsewhere an array parameter is declared as bytes; one read as elements of a single type is
+        // typed once, as `float *a_data = (float *) a;`, and the body indexes that.
+        for (var p : k.params()) {
+            var element = elementTypes.get(p);
+            if (element != null && !typedParameters.contains(p)) {
+                var data = cIdentifier(names.get(p) + "_data", used);
+                line(1, dataPointer(p, element) + data + " = (" + dataPointer(p, element) + ") " + names.get(p) + ";");
+                names.put(p, data);
+            }
+        }
+        var dynamicShared = f.kind() == Function.Kind.KERNEL && !isDeviceLaunched(f) ? dynamicSharedLayout(k) : null;
         if (dynamicShared != null) {
             line(1, dynamicShared.declaration());
             line(1, DynamicSharedMemory.annotation(entry, dynamicShared.bytes()));
@@ -494,8 +620,8 @@ public final class CEmitter {
         // Locals of one type share a declaration (`float x, v;`, `float *a_data, *b_data;`), in first-use order.
         var groups = new java.util.LinkedHashMap<String, List<String>>();
         for (var v : k.locals()) {
-            if (v.type() instanceof Type.TileType t && t.view()) {
-                continue; // a view's C++ type cannot be named: `auto` at its definition
+            if (v.type() instanceof Type.TileType t && t.view() || v.type().equals(ApiTypes.TILE_RESULTS)) {
+                continue; // a view's (or routine results') C++ type cannot be named: `auto` at its definition
             }
             var d = declarator(v);
             // Pointers and scalars of one base type get separate lines: `float x, v;` and `float *a_data, *b_data;`.
@@ -744,7 +870,7 @@ public final class CEmitter {
             case S.Assign(var target, var value, var loc) -> {
                 var element = elementTypes.get(target);
                 var text = element != null ? "(" + dataPointer(target, element) + ") (" + expr(value).text + ")" : expr(value).text;
-                var declare = target.type() instanceof Type.TileType t && t.view() ? "auto " : "";
+                var declare = target.type() instanceof Type.TileType t && t.view() || target.type().equals(ApiTypes.TILE_RESULTS) ? "auto " : "";
                 line(depth, declare + names.get(target) + " = " + text + ";" + comment(loc));
             }
             case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals(DEVICE_LAUNCH) -> deviceLaunch(op.inst(), op.operands(), loc, depth);
@@ -768,6 +894,9 @@ public final class CEmitter {
                 var condition = expr(op.operands().get(0)).text;
                 boolean always = condition.equals("true") || condition.equals("1");
                 line(depth, (always ? "" : "if (" + condition + ") ") + "return " + code + ";" + comment(loc));
+            }
+            case S.Effect(var op, var loc) when op.inst().opcode() instanceof Opcode.Intrinsic(var name) && name.equals("tile.hint") -> {
+                // Emitted on the kernel itself (TileSpellings.kernelHints), not as a statement.
             }
             case S.Effect(var op, var loc) -> line(depth, effect(op) + ";" + comment(loc));
             case S.ZeroFill(var alloca, var loc) -> {
@@ -987,7 +1116,10 @@ public final class CEmitter {
         if (!TileSpellings.rangeLoop(narrowMultiply(rest))) {
             return false;
         }
-        if (assigns(rest, index) || (hi instanceof S.VarRef(var bound) && assigns(rest, bound)) || continues(label, rest) || !(hi instanceof S.VarRef || hi instanceof S.Const)) {
+        if (assigns(rest, index) || (hi instanceof S.VarRef(var bound) && assigns(rest, bound)) || leaves(rest, Set.of())
+                || !(hi instanceof S.VarRef || hi instanceof S.Const)) {
+            // A break out of the loop would leave i at the iteration it broke on, which the fix-up after
+            // the range loop would overwrite with hi.
             return false;
         }
         var name = expr(new S.VarRef(index)).text;
@@ -1066,6 +1198,34 @@ public final class CEmitter {
             return null;
         }
         return body.subList(k, body.size());
+    }
+
+    /**
+     * Whether {@code body} breaks to, or continues, a label it does not itself define ({@code local} are the labels of the
+     * blocks and loops that enclose the statement within the body), so control leaves the enclosing loop.
+     */
+    private static boolean leaves(List<S.Stmt> body, Set<String> local) {
+        for (var stmt : body) {
+            boolean found = switch (stmt) {
+                case S.Break(var label) -> !local.contains(label);
+                case S.Continue(var label) -> !local.contains(label);
+                case S.If(var c, var t, var e) -> leaves(t, local) || leaves(e, local);
+                case S.Loop(var label, var b, var unroll) -> leaves(b, with(local, label));
+                case S.Labelled(var label, var b) -> leaves(b, with(local, label));
+                case S.Switch(var sel, var cases, var d) -> leaves(d, local) || cases.stream().anyMatch(c -> leaves(c.body(), local));
+                default -> false;
+            };
+            if (found) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> with(Set<String> labels, String label) {
+        var result = new HashSet<>(labels);
+        result.add(label);
+        return result;
     }
 
     private static boolean continues(String loop, List<S.Stmt> body) {
@@ -1305,7 +1465,7 @@ public final class CEmitter {
             case Opcode.Binary(var op) -> wrapsLikeJava(op, inst) ? wrapping(op, inst.type(), ops.get(0), ops.get(1)) : binary(op, inst.type(), ops.get(0), ops.get(1));
             case Opcode.Unary(var op) -> switch (op) {
                 // -MIN_VALUE wraps to MIN_VALUE in Java; negate in the unsigned type (see wrapsLikeJava).
-                case NEG -> !SIGNED_OVERFLOW_UNDEFINED && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64))
+                case NEG -> !signedOverflowUndefined && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64))
                         ? new R("(" + typeName(inst.type()) + ") ((" + unsignedName(inst.type()) + ") 0 - (" + unsignedName(inst.type()) + ") " + wrap(expr(ops.get(0)), UNARY) + ")", UNARY)
                         : new R("-" + prefixOperand(expr(ops.get(0))), UNARY);
                 case FNEG -> new R("-" + prefixOperand(expr(ops.get(0))), UNARY);
@@ -1316,10 +1476,15 @@ public final class CEmitter {
             case Opcode.Select _s -> new R(wrap(expr(ops.get(0)), LOR) + " ? " + wrap(expr(ops.get(1)), COND) + " : " + wrap(expr(ops.get(2)), COND), COND);
             case Opcode.Convert(var op) -> convert(op, ops.get(0), inst.type());
             case Opcode.PointerOffset _p -> {
-                // Offsets are in bytes: a typed data pointer is converted back before adding.
-                var base = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) ? "(" + typeName(v.type()) + ") " + names.get(v) : wrap(expr(ops.get(0)), ADD);
+                // Offsets are in bytes: a typed data pointer or element address is converted back before adding.
+                var typed = ops.get(0) instanceof S.VarRef(var v) && elementTypes.containsKey(v) || isElementPointer(ops.get(0));
+                var base = typed ? "(" + typeName(inst.type()) + ") " + wrap(address(ops.get(0)), UNARY) : wrap(expr(ops.get(0)), ADD);
                 yield new R(base + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
             }
+            // An element address used as a value (a variable, a select arm, a call argument) has the IR's
+            // byte pointer type, so it is converted back: `(unsigned char *) (a_data + i)`. Accesses and
+            // byte offsets take the typed form directly (address).
+            case Opcode.PointerIndex _p -> new R("(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(elementAddress(inst, ops), UNARY), UNARY);
             case Opcode.Load _l -> deref(ops.get(0), inst.type());
             case Opcode.Intrinsic(var name) -> intrinsic(name, inst, ops);
             case Opcode.ArrayLoad _a -> throw unsupported(inst, "Java-level arrays must be lowered by TornadoVM ABI lowering first");
@@ -1409,14 +1574,8 @@ public final class CEmitter {
      * target). Arithmetic TC generated and marked {@code nsw} (grid strides, address offsets) cannot
      * overflow and stays plain, which keeps the driver compilers' loop and address optimisations.
      */
-    /**
-     * {@code -Dtornado.tc.signedOverflowUndefined=true} prints int and long arithmetic as plain C (as
-     * Graal did): faster where the driver compiler exploits it, wrong where Java code relies on wrapping.
-     */
-    private static final boolean SIGNED_OVERFLOW_UNDEFINED = Boolean.getBoolean("tornado.tc.signedOverflowUndefined");
-
-    private static boolean wrapsLikeJava(BinaryOp op, Inst inst) {
-        return !SIGNED_OVERFLOW_UNDEFINED && (op == BinaryOp.ADD || op == BinaryOp.SUB || op == BinaryOp.MUL) && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64)) && !inst.hasAttribute("nsw");
+    private boolean wrapsLikeJava(BinaryOp op, Inst inst) {
+        return !signedOverflowUndefined && (op == BinaryOp.ADD || op == BinaryOp.SUB || op == BinaryOp.MUL) && (inst.type().equals(Type.I32) || inst.type().equals(Type.I64)) && !inst.hasAttribute("nsw");
     }
 
     private R wrapping(BinaryOp op, Type type, S.Expr a, S.Expr b) {
@@ -1467,7 +1626,7 @@ public final class CEmitter {
         var x = wrap(expr(a), REL + 1);
         var y = wrap(expr(b), REL + 1);
         if (dialect.fastMath()) {
-            var fast = fastMathFcmp(p, x, y, expr(a).text, expr(b).text);
+            var fast = fastMathFcmp(p, x, y, dialect.isNaN(expr(a).text, a.type()), dialect.isNaN(expr(b).text, b.type()), expr(a).text.equals(expr(b).text));
             if (fast != null) {
                 return fast;
             }
@@ -1491,17 +1650,17 @@ public final class CEmitter {
     }
 
     /**
-     * The NaN-sensitive predicates under fast math, with {@code isnan} (which fast math keeps): a
-     * value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
+     * The NaN-sensitive predicates under fast math, with the dialect's NaN test (which fast math keeps):
+     * a value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
      */
-    private static R fastMathFcmp(FloatPredicate p, String x, String y, String a, String b) {
-        var nanX = "isnan(" + a + ")";
-        var nanEither = a.equals(b) ? nanX : nanX + " || isnan(" + b + ")";
+    private static R fastMathFcmp(FloatPredicate p, String x, String y, String nanA, String nanB, boolean same) {
+        var nanX = nanA;
+        var nanEither = same ? nanX : nanX + " || " + nanB;
         return switch (p) {
-            case OEQ, OLE, OGE -> a.equals(b) ? new R("!" + nanX, UNARY) : null;
-            case UNE, ULT, UGT -> a.equals(b) ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
+            case OEQ, OLE, OGE -> same ? new R("!" + nanX, UNARY) : null;
+            case UNE, ULT, UGT -> same ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
             case ORD -> new R("!(" + nanEither + ")", UNARY);
-            case UNO -> new R(nanEither, a.equals(b) ? ATOM : LOR);
+            case UNO -> new R(nanEither, same ? ATOM : LOR);
             case ULE -> new R(nanEither + " || " + x + " <= " + y, LOR);
             case UGE -> new R(nanEither + " || " + x + " >= " + y, LOR);
             case UEQ -> new R(nanEither + " || " + x + " == " + y, LOR);
@@ -1523,7 +1682,10 @@ public final class CEmitter {
                 // Java converts NaN to 0. The CUDA and OpenCL saturating conversions give MIN_VALUE for
                 // NaN except from float to int (measured: __float2ll_rz, __double2int_rz and NVIDIA's
                 // convert_long_sat_rtz), so NaN is tested first; the Metal and HIP helpers already do.
-                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP || from.equals(Type.F32) && to.equals(Type.I32)) {
+                // On OpenCL float to int is tested too: the specification makes convert_int_sat_rtz(NaN)
+                // 0, but not every implementation does (Oclgrind 21.10 gives MIN_VALUE).
+                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP
+                        || from.equals(Type.F32) && to.equals(Type.I32) && target.dialect() != TargetCaps.Dialect.OPENCL) {
                     yield new R(converted, ATOM);
                 }
                 var x = wrap(v, UNARY);
@@ -1633,7 +1795,7 @@ public final class CEmitter {
      */
     private R deref(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")", UNARY);
+        return element != null ? new R(element, ATOM) : new R("*((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")", UNARY);
     }
 
     /**
@@ -1643,22 +1805,67 @@ public final class CEmitter {
      */
     private String storeTarget(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + expr(pointer).text + ")";
+        return element != null ? element : "*reinterpret_cast<" + pointerTo(pointer, type) + ">(" + address(pointer).text + ")";
     }
 
     /** The address an atomic or helper takes: {@code &a_data[i]}, or a typed cast of the pointer. */
     private String addressOf(S.Expr pointer, Type type) {
         var element = element(pointer, type);
-        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(expr(pointer), UNARY) + ")";
+        return element != null ? "&" + element : "((" + pointerTo(pointer, type) + ") " + wrap(address(pointer), UNARY) + ")";
     }
 
-    /** {@code name[index]} when {@code pointer} addresses an element of {@code type} of a named array, else null. */
+    /**
+     * A pointer an access or a byte offset consumes: an element address as typed pointer arithmetic
+     * ({@code a_data + i}), which is only valid where the consumer casts it to the type it reads.
+     */
+    private R address(S.Expr pointer) {
+        var op = pointer instanceof S.ElementAddress a ? a.address() : pointer;
+        return op instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex ? elementAddress(inst, ops) : expr(pointer);
+    }
+
+    /** {@code ptr.index T %p[%i]} as typed pointer arithmetic: {@code a_data + i}, or {@code ((float *) p) + i}. */
+    private R elementAddress(Inst inst, List<S.Expr> ops) {
+        var element = ((Opcode.PointerIndex) inst.opcode()).element();
+        if (packedInBytes(ops.get(0), element)) {
+            // Host memory packs the lanes (12 bytes for 3 floats); C pads the type: index in bytes.
+            var bytes = "(" + pointer(space(inst.type()), "unsigned char") + ") " + wrap(expr(ops.get(0)), UNARY);
+            return new R("(" + bytes + ") + (long) " + wrap(expr(ops.get(1)), UNARY) + " * " + elementBytes(element), ADD);
+        }
+        var base = arrayName(ops.get(0), element);
+        var text = base != null ? base : "((" + pointerTo(ops.get(0), element) + ") " + wrap(expr(ops.get(0)), UNARY) + ")";
+        return new R(text + " + " + wrap(expr(ops.get(1)), ADD + 1), ADD);
+    }
+
+    /** True when {@code pointer} prints as a typed pointer ({@code a_data + i}), not as bytes. */
+    private static boolean isElementPointer(S.Expr pointer) {
+        return pointer instanceof S.ElementAddress || pointer instanceof S.Op(var inst, var ops) && inst.opcode() instanceof Opcode.PointerIndex;
+    }
+
+    /**
+     * {@code name[index]} when {@code pointer} addresses an element of {@code type}: of a named array,
+     * or of any other pointer viewed as an array of {@code type} ({@code ((float *) p)[i]}); else null.
+     */
     private String element(S.Expr pointer, Type type) {
-        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type)) {
-            return arrayName(base, type) + "[" + expr(index).text + "]";
+        if (pointer instanceof S.ElementAddress(var address, var base, var index, var element) && element.equals(type) && !packedInBytes(base, element)) {
+            var name = arrayName(base, type);
+            if (name == null && deviceFunction != null) {
+                // A device function's pointers may be const string rows: keep the checked cast.
+                return null;
+            }
+            var array = name != null ? name : "((" + pointerTo(base, type) + ") " + wrap(expr(base), UNARY) + ")";
+            return array + "[" + expr(index).text + "]";
         }
         var array = arrayName(pointer, type);
         return array != null ? array + "[0]" : null;
+    }
+
+    /**
+     * True when element {@code element} of {@code base} lives in memory the host packed and C would
+     * lay out with another stride (a 3-lane vector): such an element is addressed in bytes. A local
+     * array is declared in C, so C's stride is the right one there.
+     */
+    private static boolean packedInBytes(S.Expr base, Type element) {
+        return !(base instanceof S.AllocaRef) && !Structurizer.packedLikeC(element);
     }
 
     private record DynamicShared(String declaration, Map<S.Alloca, Long> offsets, long bytes) {
@@ -1844,6 +2051,9 @@ public final class CEmitter {
     private void tileFeatures(Function f) {
         features.add(CDialect.Feature.TILES);
         f.blocks().stream().flatMap(b -> b.insts().stream()).forEach(i -> {
+            if (i.opcode() instanceof Opcode.Intrinsic(var name)) {
+                TileLibrary.routine(name).ifPresent(r -> features.add(MathDxSpellings.feature(r.library())));
+            }
             if (i.type() instanceof Type.TileType t) {
                 switch (t.dtype()) {
                     case "F16" -> features.add(CDialect.Feature.HALF);

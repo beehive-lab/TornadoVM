@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.ProfilerMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
@@ -96,6 +97,30 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
             }
             assertEquals(value, output.get(i), "element " + i);
         }
+    }
+
+    /** Threads that ask for device information at the same time must not see parts of each other's answers. */
+    @Test
+    public void testDeviceInformationFromManyThreads() throws InterruptedException {
+        TornadoDevice device = TornadoExecutionPlan.getDevice(0, 0);
+        String expected = device.getDescription();
+        AtomicReference<String> wrong = new AtomicReference<>();
+        Thread[] threads = new Thread[8];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread(() -> {
+                for (int k = 0; k < 20_000 && wrong.get() == null; k++) {
+                    String description = device.getDescription();
+                    if (!expected.equals(description)) {
+                        wrong.set(description);
+                    }
+                }
+            });
+            threads[i].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        assertEquals(expected, wrong.get() == null ? expected : wrong.get());
     }
 
     /**
@@ -320,6 +345,67 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
         }
     }
 
+    private static void twice(KernelContext context, FloatArray input, FloatArray output) {
+        int idx = context.globalIdx;
+        if (idx < output.getSize()) {
+            output.set(idx, input.get(idx) * 2);
+        }
+    }
+
+    /**
+     * The pattern of issue #1428: threads that each create, run and close their own execution plans,
+     * sharing no data. A closed plan's buffers go back to the device's pool, so another thread's next
+     * plan binds buffers whose last use was on a queue that is being, or has been, released. Before
+     * the fix, the Metal backend waited on that queue's released shared event and crashed the JVM.
+     */
+    @Test
+    public void test07ClosePlansWhileOthersLaunch() throws Exception {
+        final int numThreads = 6;
+        final int plansPerThread = 300;
+        final int size = 4096;
+        final int localSize = 256;
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread[] threads = new Thread[numThreads];
+        for (int t = 0; t < numThreads; t++) {
+            final int id = t;
+            threads[t] = new Thread(() -> {
+                try {
+                    for (int p = 0; p < plansPerThread && failure.get() == null; p++) {
+                        FloatArray input = new FloatArray(size);
+                        FloatArray output = new FloatArray(size);
+                        input.init(id);
+                        KernelContext context = new KernelContext();
+                        String name = "closeWhileLaunch" + id + "x" + p;
+                        TaskGraph taskGraph = new TaskGraph(name) //
+                                .transferToDevice(DataTransferMode.FIRST_EXECUTION, input) //
+                                .task("twice", TestMultiThreadedExecutionPlans::twice, context, input, output) //
+                                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                        WorkerGrid workerGrid = new WorkerGrid1D(size);
+                        workerGrid.setLocalWork(localSize, 1, 1);
+                        GridScheduler gridScheduler = new GridScheduler(name + ".twice", workerGrid);
+                        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                            plan.withGridScheduler(gridScheduler).execute();
+                            plan.withGridScheduler(gridScheduler).execute();
+                        }
+                        for (int i = 0; i < size; i += 511) {
+                            assertEquals(id * 2.0f, output.get(i), 0.0f, "thread " + id + ", plan " + p + ", element " + i);
+                        }
+                    }
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                }
+            }, "tornadovm-plan-" + t);
+            threads[t].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError("an execution plan failed while others were closing", failure.get());
+        }
+    }
+
     private void compute(int size, int id, boolean profiling) throws TornadoExecutionPlanException {
         FloatArray input = new FloatArray(size);
         input.init(1.0f);
@@ -411,5 +497,111 @@ public class TestMultiThreadedExecutionPlans extends TornadoTestBase {
             }
 
         }
+    }
+
+    /**
+     * {@code resetDevice()} resets the plan it is called on. It used to reset every plan on the device, and released the
+     * command queue and the kernels of a plan that was running on another thread.
+     */
+    @Test
+    public void test08ResetDeviceWhileAnotherPlanRuns() throws InterruptedException {
+        final int size = 1024;
+        final int iterations = 20_000;
+        final int executions = 200;
+        IntArray input = new IntArray(size);
+        for (int i = 0; i < size; i++) {
+            input.set(i, i);
+        }
+        AtomicBoolean finished = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread running = new Thread(() -> {
+            IntArray output = new IntArray(size);
+            TaskGraph taskGraph = new TaskGraph("keepsRunning") //
+                    .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                    .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, iterations) //
+                    .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                for (int i = 0; i < executions; i++) {
+                    output.init(-1);
+                    plan.execute();
+                    checkSpin(input, output, iterations);
+                }
+            } catch (Throwable e) {
+                failure.compareAndSet(null, e);
+            } finally {
+                finished.set(true);
+            }
+        });
+
+        Thread resetting = new Thread(() -> {
+            IntArray output = new IntArray(size);
+            while (!finished.get()) {
+                TaskGraph taskGraph = new TaskGraph("resets") //
+                        .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                        .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, 10) //
+                        .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+                    plan.execute();
+                    plan.resetDevice();
+                    plan.execute();
+                    checkSpin(input, output, 10);
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                    return;
+                }
+            }
+        });
+
+        running.start();
+        resetting.start();
+        running.join();
+        resetting.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    /**
+     * {@code resetDevice()} on one of two plans made from the same task-graph, while the other one runs. The reset
+     * has to wait until the kernel of the task-graph has finished.
+     */
+    @Test
+    public void test09ResetDeviceWhileAPlanOfTheSameTaskGraphRuns() throws Exception {
+        final int size = 1024;
+        final int iterations = 20_000;
+        IntArray input = new IntArray(size);
+        IntArray output = new IntArray(size);
+        for (int i = 0; i < size; i++) {
+            input.set(i, i);
+        }
+        ImmutableTaskGraph taskGraph = new TaskGraph("shared") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
+                .task("t0", TestMultiThreadedExecutionPlans::spin, input, output, iterations) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output) //
+                .snapshot();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try (TornadoExecutionPlan resetting = new TornadoExecutionPlan(taskGraph); TornadoExecutionPlan running = new TornadoExecutionPlan(taskGraph)) {
+            resetting.execute();
+            Thread thread = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 300; i++) {
+                        running.execute();
+                    }
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+            });
+            thread.start();
+            while (thread.isAlive()) {
+                resetting.resetDevice();
+                Thread.sleep(1);
+            }
+            thread.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        checkSpin(input, output, iterations);
     }
 }

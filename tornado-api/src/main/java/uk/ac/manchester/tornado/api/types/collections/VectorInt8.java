@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.vectors.Int8.add;
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.vectors.Int8;
 
@@ -65,7 +66,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
      * @param numElements
      */
     public VectorInt8(int numElements) {
-        this(numElements, new IntArray(numElements * ELEMENT_SIZE));
+        this(numElements, new IntArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {
@@ -88,7 +89,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     private Int8 loadFromArray(final IntArray array, int index) {
-        final Int8 result = new Int8();
+        final var result = new Int8();
         for (int i = 0; i < ELEMENT_SIZE; i++) {
             result.set(i, array.get(index + i));
         }
@@ -128,7 +129,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt8 vector = new VectorInt8(values);
+        var vector = new VectorInt8(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -146,7 +147,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
      * @return
      */
     public VectorInt8 duplicate() {
-        VectorInt8 vector = new VectorInt8(numElements);
+        var vector = new VectorInt8(numElements);
         vector.set(this);
         return vector;
     }
@@ -155,7 +156,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt8 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -163,7 +164,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 sum() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -171,7 +172,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 min() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = Int8.min(result, get(i));
         }
@@ -179,7 +180,7 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int8 max() {
-        Int8 result = new Int8();
+        var result = new Int8();
         for (int i = 0; i < numElements; i++) {
             result = Int8.max(result, get(i));
         }
@@ -219,18 +220,8 @@ public final class VectorInt8 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegmentWithHeader();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
     }
 
 }

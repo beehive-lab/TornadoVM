@@ -16,7 +16,6 @@
  */
 package uk.ac.manchester.tornado.unittests.api;
 
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -54,7 +53,7 @@ public class TestArrayFactories extends TornadoTestBase {
     /** The length in the array's header, which kernels read, and the Java-side length. */
     private static void assertLength(int n, TornadoNativeArray array) {
         assertEquals(n, array.getSize());
-        assertEquals(n, array.getSegmentWithHeader().get(JAVA_LONG, 0));
+        assertEquals((long) n * array.getElementSize(), array.getSegment().byteSize());
     }
 
     @Test

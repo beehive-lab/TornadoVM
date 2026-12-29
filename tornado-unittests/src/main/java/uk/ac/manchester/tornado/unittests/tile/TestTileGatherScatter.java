@@ -98,6 +98,20 @@ public class TestTileGatherScatter extends TornadoTestBase {
         tc.scatterMasked(ov, i, tc.mul(v, 2.0), inside);
     }
 
+    /**
+     * Rank-2 masked copy with a row mask: an (TM, 1) mask against (TM, TN) element pointers, so the
+     * mask has to broadcast. Rows at or past m read the padding and are not written.
+     */
+    public static void maskedRowsCopy(TileContext tc, FloatArray in, FloatArray out, int m, int n) {
+        TensorView iv = tc.view(in, m + TM, n);
+        TensorView ov = tc.view(out, m + TM, n);
+        Tile rows = tc.reshape(tc.add(tc.iota(DType.S32, TM), tc.bidX() * TM), TM, 1);
+        Tile columns = tc.reshape(tc.add(tc.iota(DType.S32, TN), tc.bidY() * TN), 1, TN);
+        Tile inside = tc.lessThan(rows, m);
+        Tile v = tc.gatherMasked(iv, rows, columns, inside, -1.0);
+        tc.scatterMasked(ov, rows, columns, tc.mul(v, 2.0), inside);
+    }
+
     /** Integer gather: out[i] = table[idx[i]] (an embedding-style lookup). */
     public static void lookup(TileContext tc, IntArray idx, FloatArray table, FloatArray out, int n, int tableSize) {
         PartitionView ip = tc.partition(tc.view(idx, n), T);
@@ -198,6 +212,26 @@ public class TestTileGatherScatter extends TornadoTestBase {
         }
         for (int i = n; i < n + 24; i++) {
             assertEquals(7.0f, out.get(i), 0.0f, "masked lane " + i + " was written");
+        }
+    }
+
+    @Test
+    public void testMaskedGatherScatterRowMask2D() throws TornadoExecutionPlanException {
+        int m = 80;
+        int n = 64;
+        int rows = m + TM;
+        FloatArray in = random(rows * n, 9);
+        FloatArray out = new FloatArray(rows * n);
+        out.init(7.0f);
+        TaskGraph g = new TaskGraph("s").transferToDevice(DataTransferMode.EVERY_EXECUTION, in, out) //
+                .task("t", TestTileGatherScatter::maskedRowsCopy, new TileContext(), in, out, m, n) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        run(g, new WorkerGrid2D((m + TM - 1) / TM, n / TN));
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < n; j++) {
+                float expected = i < m ? 2 * in.get(i * n + j) : 7.0f;
+                assertEquals(expected, out.get(i * n + j), 0.0f, "(" + i + ", " + j + ")");
+            }
         }
     }
 

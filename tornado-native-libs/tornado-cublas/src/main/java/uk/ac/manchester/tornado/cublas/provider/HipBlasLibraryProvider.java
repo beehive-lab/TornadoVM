@@ -141,11 +141,11 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        HipBlasCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuBLAS function not supported on hipBLAS: " + functionName);
         }
-        HipBlasContext context = (HipBlasContext) invocation.getContext();
+        var context = (HipBlasContext) invocation.getContext();
         CuBlasOptions options = (invocation.getTuning() instanceof CuBlasOptions hipBlasOptions) ? hipBlasOptions : null;
 
         // The stream belongs to the thread that runs the plan, which need not be the one that
@@ -220,7 +220,7 @@ public final class HipBlasLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        HipBlasContext hipBlasContext = (HipBlasContext) context;
+        var hipBlasContext = (HipBlasContext) context;
         if (hipBlasContext.workspacePtr != 0) {
             HipBlasNativeLib.freeDeviceMemory(hipBlasContext.workspacePtr);
             hipBlasContext.workspacePtr = 0;

@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.images;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
 import uk.ac.manchester.tornado.api.types.utils.FloatingPointError;
@@ -61,7 +62,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y * ELEMENT_SIZE;
+        numElements = ElementCount.of(X, Y, ELEMENT_SIZE);
     }
 
     /**
@@ -73,7 +74,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
      *     number of columns
      */
     public ImageFloat3(int width, int height) {
-        this(width, height, new FloatArray(width * height * ELEMENT_SIZE));
+        this(width, height, new FloatArray(ElementCount.of(width, height, ELEMENT_SIZE)));
     }
 
     public ImageFloat3(float[][] matrix) {
@@ -102,7 +103,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     private Float3 loadFromArray(final FloatArray array, int index) {
-        final Float3 result = new Float3();
+        final var result = new Float3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -135,7 +136,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public ImageFloat3 duplicate() {
-        ImageFloat3 matrix = new ImageFloat3(X, Y);
+        var matrix = new ImageFloat3(X, Y);
         matrix.set(this);
         return matrix;
     }
@@ -147,7 +148,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder();
+        var str = new StringBuilder();
 
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
@@ -160,7 +161,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
 
     @Override
     public String toString() {
-        String result = String.format("ImageFloat3 <%d x %d>", X, Y);
+        var result = String.format("ImageFloat3 <%d x %d>", X, Y);
         if (X <= 8 && Y <= 8) {
             result += "\n" + toString(FloatOps.FMT_3);
         }
@@ -168,7 +169,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float3 mean() {
-        Float3 result = new Float3();
+        var result = new Float3();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
                 result = Float3.add(result, get(col, row));
@@ -179,7 +180,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float3 min() {
-        Float3 result = new Float3(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
+        var result = new Float3(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -191,7 +192,7 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float3 max() {
-        Float3 result = new Float3(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
+        var result = new Float3(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -203,11 +204,11 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float3 stdDev() {
-        final Float3 mean = mean();
-        Float3 varience = new Float3();
+        final var mean = mean();
+        var varience = new Float3();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                Float3 v = Float3.sub(mean, get(col, row));
+                var v = Float3.sub(mean, get(col, row));
                 v = Float3.mult(v, v);
                 v = Float3.div(v, X);
                 varience = Float3.add(v, varience);
@@ -251,8 +252,8 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
         int errors = 0;
         for (int j = 0; j < Y; j++) {
             for (int i = 0; i < X; i++) {
-                final Float3 v = get(i, j);
-                final Float3 r = ref.get(i, j);
+                final var v = get(i, j);
+                final var r = ref.get(i, j);
 
                 final float ulpFactor = Float3.findULPDistance(v, r);
                 averageULP += ulpFactor;
@@ -278,17 +279,8 @@ public final class ImageFloat3 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return getArray().getSegment();
     }
 
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return getArray().getSegmentWithHeader();
-    }
 }

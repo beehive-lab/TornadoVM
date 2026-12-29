@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import uk.ac.manchester.tornado.api.KernelContext;
+import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.tile.TileContext;
 import uk.ac.manchester.tornado.api.TornadoDeviceContext;
 import uk.ac.manchester.tornado.api.common.Access;
@@ -52,9 +54,9 @@ import uk.ac.manchester.tornado.api.types.matrix.TornadoMatrixInterface;
 import uk.ac.manchester.tornado.api.types.vectors.TornadoVectorsInterface;
 import uk.ac.manchester.tornado.api.types.volumes.TornadoVolumesInterface;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.common.enums.DataTypeSize;
@@ -72,8 +74,13 @@ public class TornadoExecutionContext {
     private KernelStackFrame[] kernelStackFrame;
     private List<SchedulableTask> tasks;
     private List<Object> constants;
-    private Map<Integer, Integer> objectMap;
-    private HashMap<Object, Access> objectsAccesses;
+    /**
+     * Index of each object in {@link #objects}, and how the tasks access it. Both are keyed by
+     * identity: two objects that are equal still have a device buffer each, and a kernel may change
+     * the fields that an object's {@code hashCode} is computed from.
+     */
+    private Map<Object, Integer> objectMap;
+    private Map<Object, Access> objectsAccesses;
     private List<Object> objects;
     private List<Object> persistedObjects;
     private Map<String, List<Object>> persistedTaskToObjectsMap;
@@ -105,10 +112,10 @@ public class TornadoExecutionContext {
         meta = new ScheduleContext(name);
         tasks = new ArrayList<>();
         constants = new ArrayList<>();
-        objectMap = new HashMap<>();
+        objectMap = new IdentityHashMap<>();
         objects = new ArrayList<>();
         persistedObjects = new ArrayList<>();
-        objectsAccesses = new HashMap<>();
+        objectsAccesses = new IdentityHashMap<>();
         objectState = new ArrayList<>();
         persistedTaskToObjectsMap =  new HashMap<>();
         devices = new ArrayList<>(INITIAL_DEVICE_CAPACITY);
@@ -126,7 +133,7 @@ public class TornadoExecutionContext {
         this.isIntraPlanConcurrencyEnabled = false;
         // Defaults to the -Dtornado.staged.transfers property, so the plan-level API overrides it
         // rather than replacing it.
-        this.isStagedTransfersEnabled = TornadoOptions.ENABLE_STAGED_TRANSFERS;
+        this.isStagedTransfersEnabled = CudaFlags.STAGED_TRANSFERS.get();
     }
 
     public KernelStackFrame[] getKernelStackFrame() {
@@ -156,7 +163,7 @@ public class TornadoExecutionContext {
                 index = constants.size();
                 constants.add(parameter);
             }
-        } else if (objectMap.containsKey(parameter.hashCode())) {
+        } else if (objectMap.containsKey(parameter)) {
             Access existingAccess = objectsAccesses.get(parameter);
             // Reconcile the access already recorded for this object (e.g. READ_ONLY,
             // set when it was declared via transferToDevice) with the access the
@@ -175,12 +182,12 @@ public class TornadoExecutionContext {
             } else if (access == Access.WRITE_ONLY && existingAccess == Access.READ_ONLY) {
                 objectsAccesses.replace(parameter, access);
             }
-            index = objectMap.get(parameter.hashCode());
+            index = objectMap.get(parameter);
         } else {
             index = objects.size();
             objects.add(parameter);
             objectsAccesses.put(parameter, access);
-            objectMap.put(parameter.hashCode(), index);
+            objectMap.put(parameter, index);
             objectState.add(index, new LocalObjectState(parameter));
         }
         return index;
@@ -224,13 +231,13 @@ public class TornadoExecutionContext {
             } else if (parameter instanceof TornadoVectorsInterface<?> tornadoVector) {
                 totalSize += tornadoVector.getNumBytes();
             } else if (parameter instanceof TornadoCollectionInterface<?> collection) {
-                totalSize += collection.getNumBytesWithHeader();
+                totalSize += collection.getNumBytes();
             } else if (parameter instanceof TornadoVolumesInterface<?> tornadoVolume) {
-                totalSize += tornadoVolume.getNumBytesWithHeader();
+                totalSize += tornadoVolume.getNumBytes();
             } else if (parameter instanceof TornadoMatrixInterface<?> tornadoMatrix) {
-                totalSize += tornadoMatrix.getNumBytesWithHeader();
+                totalSize += tornadoMatrix.getNumBytes();
             } else if (parameter instanceof TornadoImagesInterface<?> tornadoImage) {
-                totalSize += tornadoImage.getNumBytesWithHeader();
+                totalSize += tornadoImage.getNumBytes();
             } else if (parameter instanceof KernelContext || parameter instanceof TileContext || parameter instanceof AtomicInteger) {
                 // Host-side only: contributes nothing to the device footprint. TileContext belongs
                 // here for the same reason KernelContext does, and omitting it made a tile task
@@ -268,9 +275,9 @@ public class TornadoExecutionContext {
             index = constants.indexOf(oldObj);
             constants.set(index, newObj);
         } else {
-            int oldIndex = objectMap.get(oldObj.hashCode());
+            int oldIndex = objectMap.get(oldObj);
             LocalObjectState oldLocalObjectState = objectState.remove(oldIndex);
-            objectMap.remove(oldObj.hashCode());
+            objectMap.remove(oldObj);
             objects.remove(oldIndex);
 
             /* Copy stream-in/out information to the new local object state */
@@ -285,7 +292,7 @@ public class TornadoExecutionContext {
             Access access = objectsAccesses.get(oldObj);
             objectsAccesses.remove(oldObj);
             objectsAccesses.put(newObj, access);
-            objectMap.put(newObj.hashCode(), index);
+            objectMap.put(newObj, index);
             objectState.add(index, newLocalObjectState);
         }
         return index;
@@ -346,7 +353,7 @@ public class TornadoExecutionContext {
         return objects;
     }
 
-    public HashMap<Object, Access> getObjectsAccesses() {
+    public Map<Object, Access> getObjectsAccesses() {
         return objectsAccesses;
     }
 
@@ -601,7 +608,7 @@ public class TornadoExecutionContext {
         if (device instanceof TornadoXPUDevice) {
             tornadoDevice = (TornadoXPUDevice) device;
         } else {
-            throw new RuntimeException("Device " + device.getClass() + " not supported yet");
+            throw new TornadoRuntimeException("Device " + device.getClass() + " not supported yet");
         }
         return getTask(id) == null ? null : tornadoDevice;
     }
@@ -621,7 +628,7 @@ public class TornadoExecutionContext {
                 final LocalObjectState localState = objectState.get(i);
                 Event event = localState.sync(executionPlanId, object, meta().getXPUDevice());
 
-                if (TornadoOptions.isProfilerEnabled() && event != null) {
+                if (ProfilerActivation.isEnabled() && event != null) {
                     long value = profiler.getTimer(ProfilerType.COPY_OUT_TIME_SYNC);
                     value += event.getElapsedTime();
                     profiler.setTimer(ProfilerType.COPY_OUT_TIME_SYNC, value);
@@ -702,9 +709,9 @@ public class TornadoExecutionContext {
 
         newExecutionContext.constants = new ArrayList<>(this.constants);
 
-        newExecutionContext.objectMap = new HashMap<>(objectMap);
+        newExecutionContext.objectMap = new IdentityHashMap<>(objectMap);
 
-        newExecutionContext.objectsAccesses = new HashMap<>(objectsAccesses);
+        newExecutionContext.objectsAccesses = new IdentityHashMap<>(objectsAccesses);
 
         newExecutionContext.objects = new ArrayList<>(objects);
 
@@ -753,7 +760,6 @@ public class TornadoExecutionContext {
     public void setCurrentDeviceMemoryUsage(long currentDeviceMemoryUsage) {
         this.currentDeviceMemoryUsage = currentDeviceMemoryUsage;
     }
-
 
     public void addPersistedObject(String taskgraphUniqueName, Object value) {
         persistedTaskToObjectsMap.computeIfAbsent(taskgraphUniqueName, k -> new ArrayList<>()).add(value);

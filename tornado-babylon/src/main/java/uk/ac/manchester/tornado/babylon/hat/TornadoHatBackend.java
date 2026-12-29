@@ -50,7 +50,7 @@ import uk.ac.manchester.tornado.babylon.tc.HatLayouts;
  * {@code dispatchKernel} becomes a TornadoVM task: TC compiles the kernel's code model through its
  * Babylon frontend for the TornadoVM device ({@code -Dtornado.backend}, {@code -Dtornado.device}),
  * the {@code NDRange} becomes the task's worker grid, and HAT buffers travel as {@code ByteArray}s
- * over their memory in place (see {@link HeaderArena}).
+ * over their memory in place ({@link ByteArray#wrap}).
  *
  * <p>Buffers stay on the device between dispatches. A buffer is uploaded only when the host has
  * written it since (HAT's buffer tracking, {@code preMutate}/{@code postMutate}, which this backend
@@ -114,7 +114,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
     }
 
     private TornadoHatBackend(hat.Config requested) {
-        super(new HeaderArena(), MethodHandles.lookup(), requested);
+        super(uk.ac.manchester.tornado.runtime.ffm.FFMSupport.sharedArena(), MethodHandles.lookup(), requested);
         this.minimizeCopiesRequested = requested.minimizeCopies();
         if (WARM_UP) {
             warmUp();
@@ -494,9 +494,6 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
      * (HAT's matmul, Life) keeps its own plan, and pays nothing for the shared one.
      */
     private synchronized boolean handsOff(Dispatch dispatch) {
-        if (!(arena() instanceof HeaderArena)) {
-            return false;
-        }
         var moving = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Dispatch, Boolean>());
         boolean handOff = false;
         for (Object arg : dispatch.origin().args()) {
@@ -649,14 +646,13 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
     /** The shared plan for the kernels known now: built again when a kernel it does not have is dispatched. */
     private void rebuildShared() {
         closeShared();
-        var headers = (HeaderArena) arena();
         var used = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
         for (var k : shared.kernels.values()) {
             for (Object arg : k.args) {
                 if (arg instanceof Buffer buffer) {
                     used.add(buffer);
                     shared.holders.computeIfAbsent(buffer, b -> {
-                        var bytes = ByteArray.fromSegmentShallow(headers.tornadoSegment(MappableIface.getMemorySegment(buffer)).orElseThrow());
+                        var bytes = ByteArray.wrap(MappableIface.getMemorySegment(buffer));
                         HatLayouts.record(bytes, (GroupLayout) MappableIface.getLayout(buffer));
                         return new Holder(bytes);
                     });
@@ -909,13 +905,12 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
             if (a instanceof Buffer buffer) {
                 var segment = MappableIface.getMemorySegment(buffer);
                 HatLayouts.record(kernel, i, (GroupLayout) MappableIface.getLayout(buffer));
-                var inPlace = ZERO_COPY && arena() instanceof HeaderArena headers ? headers.tornadoSegment(segment) : java.util.Optional.<MemorySegment>empty();
-                var bytes = inPlace.isPresent() ? ByteArray.fromSegmentShallow(inPlace.get()) : ByteArray.fromSegment(segment);
+                var bytes = ZERO_COPY ? ByteArray.wrap(segment) : ByteArray.fromSegment(segment);
                 HatLayouts.record(bytes, (GroupLayout) MappableIface.getLayout(buffer));
                 tornadoArgs[i] = bytes;
                 buffers.add(bytes);
                 // wrapped in place: nothing to copy around the launch
-                segments.add(inPlace.isPresent() ? null : segment);
+                segments.add(ZERO_COPY ? null : segment);
             } else {
                 tornadoArgs[i] = a;
             }

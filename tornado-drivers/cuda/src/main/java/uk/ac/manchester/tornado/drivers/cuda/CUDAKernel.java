@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDAKernelInfo;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
@@ -171,16 +172,15 @@ public class CUDAKernel {
         try {
             clSetKernelArg(oclKernelID, index, buffer.position(), buffer.array());
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
     public void setArgRef(int index, long devicePtr) {
-        System.out.println("Calling the new function");
         try {
             clSetKernelArgRef(oclKernelID, index, devicePtr);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -188,7 +188,7 @@ public class CUDAKernel {
         try {
             clSetKernelArg(oclKernelID, index, 8, null);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -204,7 +204,7 @@ public class CUDAKernel {
         try {
             clSetKernelArg(oclKernelID, index, size, null);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set local memory argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -212,7 +212,7 @@ public class CUDAKernel {
         try {
             clReleaseKernel(oclKernelID);
         } catch (CUDAException e) {
-            e.printStackTrace();
+            logger.warn("Cannot release kernel: %s", e.getMessage());
         }
     }
 
@@ -227,7 +227,7 @@ public class CUDAKernel {
             clGetKernelInfo(oclKernelID, CUDAKernelInfo.CL_KERNEL_FUNCTION_NAME.getValue(), buffer.array());
             kernelName = new String(buffer.array(), StandardCharsets.US_ASCII);
         } catch (CUDAException e) {
-            e.printStackTrace();
+            logger.warn("Cannot query the name of a kernel: %s", e.getMessage());
         }
     }
 

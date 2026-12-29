@@ -62,26 +62,20 @@ import uk.ac.manchester.tornado.babylon.tc.HatLayouts;
  */
 public final class HatTasks {
 
-    private final HeaderArena arena;
-
-    private HatTasks(HeaderArena arena) {
-        this.arena = arena;
+    private HatTasks() {
     }
 
     /** For the buffers of {@code accelerator}, which must run on {@link TornadoHatBackend}. */
     public static HatTasks on(Accelerator accelerator) {
-        if (!(accelerator.arena() instanceof HeaderArena headers)) {
+        if (!(accelerator.backend instanceof TornadoHatBackend)) {
             throw new IllegalArgumentException("HAT buffers can be used in TornadoVM task graphs only when their Accelerator runs on TornadoHatBackend; this one runs on "
                     + accelerator.backend.getClass().getName());
         }
-        return new HatTasks(headers);
+        return new HatTasks();
     }
 
     /** The TornadoVM object for {@code buffer}, over its memory in place, for transfers and task arguments. */
     public ByteArray of(Buffer buffer) {
-        if (HeaderArena.find(MappableIface.getMemorySegment(buffer)).isEmpty()) {
-            throw new IllegalArgumentException("this HAT buffer was not allocated by an Accelerator on TornadoHatBackend, or by TornadoBuffers");
-        }
         return HatObjectAdapter.objectFor(buffer);
     }
 

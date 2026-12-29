@@ -88,6 +88,8 @@ template <typename To, typename From> To as_type(From v) {
 using std::sqrt; using std::exp; using std::log; using std::sin; using std::cos; using std::tan; using std::tanh; using std::floor; using std::ceil;
 using std::atan; using std::asin; using std::acos; using std::sinh; using std::cosh; using std::asinh; using std::acosh; using std::atanh; using std::log10;
 using std::fabs; using std::atan2; using std::pow; using std::fma; using std::isnan;
+// The precise:: overloads, which hold IEEE range whatever the math mode.
+namespace precise { using std::tanh; }
 // min/max as MSL declares them: by value, so address-space-qualified lvalues convert.
 #define TC_MINMAX(t) inline t min(t a, t b) { return a < b ? a : b; } inline t max(t a, t b) { return a > b ? a : b; }
 TC_MINMAX(int) TC_MINMAX(uint) TC_MINMAX(long) TC_MINMAX(ulong) TC_MINMAX(float) TC_MINMAX(half) TC_MINMAX(short) TC_MINMAX(char)

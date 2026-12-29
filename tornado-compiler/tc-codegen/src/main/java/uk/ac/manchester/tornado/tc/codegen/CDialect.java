@@ -48,6 +48,12 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         FP8,
         /** CUDA Tile C++. */
         TILES,
+        /** CUDA Tile C++ calling cuSolverDx through MathDx Tile ({@code cusolverdx_tile.hpp}, the cusolverdx tilelib). */
+        MATHDX_CUSOLVERDX,
+        /** CUDA Tile C++ calling cuBLASDx through MathDx Tile ({@code cublasdx_tile.hpp}, the cublasdx tilelib). */
+        MATHDX_CUBLASDX,
+        /** CUDA Tile C++ calling cuFFTDx through MathDx Tile ({@code cufftdx_tile.hpp}, the cufftdx tilelib). */
+        MATHDX_CUFFTDX,
         /** Reinterpreting half bits where the dialect has no built-in for it (OpenCL without full cl_khr_fp16). */
         HALF_BITS,
         /** Four-lane half vectors where the dialect has no built-in type (CUDA: a struct). */
@@ -141,6 +147,11 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         return false;
     }
 
+    /** A NaN test of a float value of the given type that the target's fast math keeps, as an expression that needs no parentheses. */
+    default String isNaN(String value, Type type) {
+        return "isnan(" + value + ")";
+    }
+
     /** Whether the language has {@code goto}; without it the emitter leaves loops through a jump flag. */
     default boolean gotos() {
         return true;
@@ -172,14 +183,16 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
     /** The qualifier of a kernel-local array declaration in {@code space} (with a trailing space). */
     String arrayQualifier(AddressSpace space);
 
-    /** Alignment, in bytes, of every local (work-group shared) array. */
+    /** Alignment, in bytes, required for local (work-group shared) arrays by this dialect. */
     int LOCAL_ARRAY_ALIGNMENT = 16;
 
     /**
-     * The attribute that follows the declarator of an array in {@code space}. Local arrays are aligned to
-     * {@link #LOCAL_ARRAY_ALIGNMENT} bytes: KernelContext's 16-byte local loads, 16-byte asynchronous
-     * copies and tensor-core fragment loads read whole 16-byte chunks, which the element type alone (4 bytes
-     * for float or int) does not guarantee when a kernel declares several local arrays.
+     * The attribute that follows the declarator of an array in {@code space}. Dialects that align every
+     * local array use {@link #LOCAL_ARRAY_ALIGNMENT} bytes because 16-byte asynchronous copies and
+     * tensor-core fragment loads read whole chunks. OpenCL aligns only local arrays read by
+     * {@code loadLocalFloat4}; that intrinsic's supported local array type is {@code float[]} (as in the
+     * KernelContext API). Reinterpreting a narrower local element type for this load is unsupported: NVIDIA
+     * OpenCL rejects some aligned local {@code short} declarations.
      *
      * @param wideAccess whether the kernel reads this array with a 16-byte access (see
      *            {@link #alignsEveryLocalArray()})

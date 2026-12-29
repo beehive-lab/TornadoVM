@@ -21,21 +21,11 @@
 package uk.ac.manchester.tornado.drivers.cuda.enums;
 
 public enum CUDABuildStatus {
-    CL_BUILD_SUCCESS(0), //
-    CL_BUILD_NONE(-1), //
-    CL_BUILD_ERROR(-2), //
-    CL_BUILD_IN_PROGRESS(-3), //
-    CL_BUILD_UNKNOWN(-4);
-
-    private final int buildStatusCode;
-
-    CUDABuildStatus(final int v) {
-        buildStatusCode = v;
-    }
-
-    public int getBuildStatusCode() {
-        return buildStatusCode;
-    }
+    CL_BUILD_SUCCESS,
+    CL_BUILD_NONE,
+    CL_BUILD_ERROR,
+    CL_BUILD_IN_PROGRESS,
+    CL_BUILD_UNKNOWN;
 
     public static CUDABuildStatus toEnum(final int errorCode) {
         return switch (errorCode) {

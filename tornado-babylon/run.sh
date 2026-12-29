@@ -11,5 +11,5 @@ EXTRA=$1; MAIN=$2; shift 2
 ARGS=$PWD/build/tornado.args
 sed "s|\${TORNADOVM_HOME}|$TORNADOVM_HOME|g" "$TORNADOVM_HOME/tornado-argfile.template" > "$ARGS"
 CP=$PWD/build/tornado-babylon.jar:$HAT_BUILD/hat-core-1.0.jar:$HAT_BUILD/hat-optkl-1.0.jar:$EXTRA
-exec java @"$ARGS" --enable-preview --add-modules=jdk.incubator.code -Dtornado.recover.bailout=False -Dheadless=true $DEVICE ${TC_JVM:-} \
+exec java @"$ARGS" --enable-preview --add-modules=jdk.incubator.code -Dtornado.recover.bailout=False -Dtornado.options.allow=tornado.hat. -Dheadless=true $DEVICE ${TC_JVM:-} \
     -cp "$CP" "$MAIN" "$@"

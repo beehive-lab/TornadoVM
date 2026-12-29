@@ -118,7 +118,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
 
     private static FloatArray mappedWeights() throws IOException {
         MemorySegment mapping = mappedStorage(Arena.ofAuto(), 131072);
-        return FloatArray.fromSegmentShallow(mapping.asSlice(48, TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES));
+        return FloatArray.wrap(mapping.asSlice(48, SIZE * (long) Float.BYTES));
     }
 
     private static int liveMetalBuffers() throws ReflectiveOperationException {
@@ -143,7 +143,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             channel.write(ByteBuffer.wrap(new byte[1]), 131071);
             MemorySegment mapping = channel.map(FileChannel.MapMode.PRIVATE, 0, 131072, arena);
-            FloatArray weights = FloatArray.fromSegmentShallow(mapping.asSlice(49152 + 48, TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES));
+            FloatArray weights = FloatArray.wrap(mapping.asSlice(49152 + 48, SIZE * (long) Float.BYTES));
             assertTrue(isOnUnifiedMemory(weights));
             FloatArray input = new FloatArray(SIZE);
             FloatArray output = new FloatArray(SIZE);
@@ -157,7 +157,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                     for (int i = 0; i < SIZE; i++) {
                         assertEquals(3.0f * run, output.get(i), 0.0f);
                     }
-                    assertEquals(input.getNumBytesOfSegmentWithHeader() + output.getNumBytesOfSegmentWithHeader(), plan.getCurrentDeviceMemoryUsage());
+                    assertEquals(input.getNumBytesOfSegment() + output.getNumBytesOfSegment(), plan.getCurrentDeviceMemoryUsage());
                 }
                 assertRejected(() -> plan.transferToDevice(weights), "consumeFromUnifiedMemory");
             }
@@ -168,13 +168,50 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         }
     }
 
+    /** A file mapped read-only is read in place, and a kernel that writes it is refused. */
+    @Test
+    public void testReadOnlyMapping() throws Exception {
+        requireUnifiedMemory();
+        Path file = Files.createTempFile("tornado-unified", ".bin");
+        try {
+            ByteBuffer bytes = ByteBuffer.allocate(SIZE * Float.BYTES).order(java.nio.ByteOrder.nativeOrder());
+            while (bytes.hasRemaining()) {
+                bytes.putFloat(3.0f);
+            }
+            Files.write(file, bytes.array());
+            FloatArray weights;
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+                weights = FloatArray.wrap(channel.map(FileChannel.MapMode.READ_ONLY, 0, SIZE * (long) Float.BYTES, Arena.ofAuto()));
+            }
+            assertTrue(isOnUnifiedMemory(weights));
+            FloatArray input = new FloatArray(SIZE);
+            FloatArray output = new FloatArray(SIZE);
+            input.init(2.0f);
+            try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("readOnly", weights, input, output).snapshot())) {
+                plan.execute();
+            }
+            assertEquals(6.0f, output.get(0), 0.0f);
+            assertEquals(6.0f, output.get(SIZE - 1), 0.0f);
+
+            var writes = new TaskGraph("writes").consumeFromUnifiedMemory(weights) //
+                    .task("multiply", TestConsumeFromUnifiedMemory::multiply, input, output, weights).snapshot();
+            assertThrows(TornadoRuntimeException.class, () -> {
+                try (TornadoExecutionPlan plan = new TornadoExecutionPlan(writes)) {
+                    plan.execute();
+                }
+            });
+        } finally {
+            Files.delete(file);
+        }
+    }
+
     @Test
     public void testDisjointViewsAndIndependentPlans() throws Exception {
         requireUnifiedMemory();
-        long bytes = TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES;
+        long bytes = SIZE * (long) Float.BYTES;
         MemorySegment backing = mappedStorage(Arena.ofAuto(), 131072);
-        FloatArray a = FloatArray.fromSegmentShallow(backing.asSlice(16, bytes));
-        FloatArray b = FloatArray.fromSegmentShallow(backing.asSlice(bytes + 48, bytes));
+        FloatArray a = FloatArray.wrap(backing.asSlice(16, bytes));
+        FloatArray b = FloatArray.wrap(backing.asSlice(bytes + 48, bytes));
         assertTrue(isOnUnifiedMemory(a));
         assertTrue(isOnUnifiedMemory(b));
         a.init(2.0f);
@@ -216,10 +253,14 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
             weights.init(4.0f);
             plan.execute();
             assertEquals(6.0f, output.get(0), 0.0f);
-            assertEquals(weights.getNumBytesOfSegmentWithHeader() + input.getNumBytesOfSegmentWithHeader() + output.getNumBytesOfSegmentWithHeader(), plan.getCurrentDeviceMemoryUsage());
+            assertEquals(weights.getNumBytesOfSegment() + input.getNumBytesOfSegment() + output.getNumBytesOfSegment(), plan.getCurrentDeviceMemoryUsage());
         }
     }
 
+    /**
+     * Two plans that consume the same memory share one Metal buffer, which stays valid until the last of them releases
+     * it: Metal counts each buffer whole against the device's memory.
+     */
     @Test
     public void testBindingsReleaseIndependentlyInEitherOrder() throws Exception {
         requireMetalUnifiedMemory();
@@ -236,7 +277,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 first.execute();
                 assertEquals(before + 1, liveMetalBuffers());
                 second.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 TornadoExecutionPlan released = releaseFirst ? first : second;
                 TornadoExecutionPlan retained = releaseFirst ? second : first;
                 released.freeDeviceMemory();
@@ -246,7 +287,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
                 retained.execute();
                 assertEquals(6.0f, (releaseFirst ? outB : outA).get(0), 0.0f);
                 released.execute();
-                assertEquals(before + 2, liveMetalBuffers());
+                assertEquals(before + 1, liveMetalBuffers());
                 assertEquals(6.0f, (releaseFirst ? outA : outB).get(0), 0.0f);
             }
             assertEquals(before, liveMetalBuffers());
@@ -273,7 +314,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testMetalAcceptsWholePageAutomaticStorage() throws Exception {
         requireMetalUnifiedMemory();
-        FloatArray weights = FloatArray.fromSegmentShallow(Arena.ofAuto().allocate(65536, 65536));
+        FloatArray weights = FloatArray.wrap(Arena.ofAuto().allocate(65536, 65536));
         assertTrue(isOnUnifiedMemory(weights));
         weights.init(2.0f);
         FloatArray input = new FloatArray(weights.getSize());
@@ -337,7 +378,7 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
         requireUnifiedMemory();
         // Mapped storage passes every storage check, so only the overlap with the alias rejects it.
         FloatArray weights = mappedWeights();
-        FloatArray alias = FloatArray.fromSegmentShallow(weights.getSegmentWithHeader());
+        FloatArray alias = FloatArray.wrap(weights.getSegment());
         FloatArray input = new FloatArray(SIZE);
         FloatArray output = new FloatArray(SIZE);
         TaskGraph imported = graph("imported", weights, input, output);
@@ -351,8 +392,10 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testClosedStorageRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs storage it can close)
         Arena arena = Arena.ofShared();
-        FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(TornadoNativeArray.ARRAY_HEADER + SIZE * (long) Float.BYTES, 16));
+        // Checkstyle: end shared arena
+        FloatArray weights = FloatArray.wrap(arena.allocate(SIZE * (long) Float.BYTES, 16));
         TaskGraph graph = graph("closed", weights, new FloatArray(SIZE), new FloatArray(SIZE));
         arena.close();
         assertFalse(isOnUnifiedMemory(weights));
@@ -392,8 +435,10 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testCloseableArenaRejected() throws Exception {
         requireUnifiedMemory();
+        // Checkstyle: allow shared arena (the test needs a closeable arena)
         try (Arena arena = Arena.ofShared()) {
-            FloatArray weights = FloatArray.fromSegmentShallow(arena.allocate(65536, 65536));
+        // Checkstyle: end shared arena
+            FloatArray weights = FloatArray.wrap(arena.allocate(65536, 65536));
             assertFalse(isOnUnifiedMemory(weights));
             TaskGraph graph = graph("closeable", weights, new FloatArray(weights.getSize()), new FloatArray(weights.getSize()));
             try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
@@ -405,9 +450,9 @@ public class TestConsumeFromUnifiedMemory extends TornadoTestBase {
     @Test
     public void testForeignStorageRejected() throws Exception {
         requireUnifiedMemory();
-        FloatArray owner = FloatArray.fromSegmentShallow(Arena.ofAuto().allocate(65536, 65536));
-        MemorySegment foreign = FFMSupport.asSegment(owner.getSegmentWithHeader().address(), owner.getNumBytesOfSegmentWithHeader());
-        FloatArray weights = FloatArray.fromSegmentShallow(foreign);
+        FloatArray owner = FloatArray.wrap(Arena.ofAuto().allocate(65536, 65536));
+        MemorySegment foreign = FFMSupport.asSegment(owner.getSegment().address(), owner.getNumBytesOfSegment());
+        FloatArray weights = FloatArray.wrap(foreign);
         assertFalse(isOnUnifiedMemory(weights));
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph("foreign", weights, new FloatArray(weights.getSize()), new FloatArray(weights.getSize())).snapshot())) {
             assertNotOnUnifiedMemory(plan::execute, "foreign/global");

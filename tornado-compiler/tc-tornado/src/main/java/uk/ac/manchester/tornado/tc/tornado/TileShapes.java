@@ -110,8 +110,11 @@ final class TileShapes {
         };
     }
 
-    /** Gather and scatter index tiles hold element indices. */
+    /**
+     * Gather and scatter index tiles hold element indices, as S32: the device computes
+     * {@code rows * pitch + columns} in the index element type, which S8 would wrap past 127.
+     */
     static boolean isIndexType(String dtype) {
-        return dtype.equals("S32") || dtype.equals("S8");
+        return dtype.equals("S32");
     }
 }

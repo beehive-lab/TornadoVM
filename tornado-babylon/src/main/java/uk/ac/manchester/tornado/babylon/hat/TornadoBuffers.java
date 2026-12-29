@@ -17,12 +17,14 @@
  */
 package uk.ac.manchester.tornado.babylon.hat;
 
+import java.lang.foreign.Arena;
 import java.lang.invoke.MethodHandles;
 
 import optkl.ifacemapper.BoundSchema;
 import optkl.ifacemapper.Buffer;
 import optkl.ifacemapper.Schema;
 import optkl.util.carriers.ArenaAndLookupCarrier;
+import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
 /**
  * Allocates HAT interface-mapped buffers for TornadoVM programs, without a HAT {@code Accelerator}:
@@ -33,11 +35,11 @@ import optkl.util.carriers.ArenaAndLookupCarrier;
  *         .task("move", Kernels::move, new KernelContext(), particles, dt) ...
  * }</pre>
  *
- * The memory has room for TornadoVM's array header in front, so TornadoVM uses it in place.
+ * TornadoVM uses the memory in place.
  */
 public final class TornadoBuffers {
 
-    private static final HeaderArena ARENA = new HeaderArena();
+    private static final Arena ARENA = FFMSupport.sharedArena();
 
     private TornadoBuffers() {
     }

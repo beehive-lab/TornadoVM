@@ -61,7 +61,7 @@ to 4.8e-7 (relative), on CUDA, OpenCL and the UHD 770.
 
 ```
 HAT program ──Accelerator──▶ TornadoHatBackend.dispatchKernel / dispatchTile
-                              │  NDRange → WorkerGrid; HAT buffers → ByteArray in place (HeaderArena)
+                              │  NDRange → WorkerGrid; HAT buffers → ByteArray in place (ByteArray.wrap)
                               ▼
                      TaskGraph("hat").task("t", <kernel as TaskN>, args) → TornadoVM runtime
                               │
@@ -105,7 +105,7 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 | `F16`, `BF16` | `f16`, and bfloat16 as the bits in an int; arithmetic in f32 and rounded back exactly as the Java bodies round (bfloat16: to nearest even, in integer arithmetic) |
 | `Float2`, `Float4` (`float4View`, `storeFloat4View`, `float4ArrayView`, lanes, `of`, `makeMutable`, `add`/`sub`/`mul`/`div`) | TC vectors; a mutated vector (`vA.x(v)`) lives in a private slot. f32 views of buffers are one 64/128-bit access where the address is aligned (CUDA), `vloadn`/`vstoren` on OpenCL |
 | `HATMath` (`maxf16`, `cosf`, `native_sinf`, …) | TC math intrinsics at the argument's precision |
-| Tiles (`TileContext.load/store/index/shape/irange/BIDX`, `Tile.zeros/full/add/sub/mul/truediv/mma/transpose/sum/min/max/numTiles/ceildiv/arange/reshape/permute`) | CUDA Tile through TC's `tile.*` IR: a tensor is a strided view past HAT's header; 1D tiles are 1 x n; elementwise operations broadcast extents of 1 (a (1, n) row over an (m, n) tile); tiles at the edge of a tensor are masked (zero-padded reads, no writes past it); helpers that take tiles are inlined |
+| Tiles (`TileContext.load/store/index/shape/irange/BIDX`, `Tile.zeros/full/add/sub/mul/truediv/mma/transpose/sum/min/max/numTiles/cdiv/minimum/arange/reshape/permute`) | CUDA Tile through TC's `tile.*` IR: a tensor is a strided view past HAT's header; 1D tiles are 1 x n; elementwise operations broadcast extents of 1 (a (1, n) row over an (m, n) tile); tiles at the edge of a tensor are masked (zero-padded reads, no writes past it); helpers that take tiles are inlined |
 | `dispatchTile` | one CUDA Tile block per tile, numbered as HAT's backends number them (a warp flag on X flattens them) |
 | `Tensor` (16 x 16 x 16 F16 multiply-accumulate: `create`/`zeros`/`fill`, `loadF16` and `store` row- or column-major, `mma`), `WRS()` | two m16n8k16 tensor-core operations per `mma`; operand fragments are loaded where the `mma` uses them (as A or B), accumulators live in a private slot; column-major loads and stores are TC intrinsics added for this (`tornado.mma.load_a.global_col`, `load_b.global_col`, `store_col`). CUDA only |
 
@@ -225,14 +225,14 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 
   Tile-by-tile `add`/`sub`/`mul`, `sum` over each axis, `mma`, `transpose`, `reshape` and `permute` pass the checker.
 - `TestNbody` updates body positions inside the kernel that also reads them (a race). Its expected-precision result is the same on HAT's own backends.
-- Babylon is an OpenJDK project branch, not a JDK release, and HAT's API is still changing. This module is tested with `code-reflection` at `c61f25555` (2026-11; before that `87aaaa4b0`).
+- Babylon is an OpenJDK project branch, not a JDK release, and HAT's API is still changing. This module is tested with `code-reflection` at `dc10b57875a` (2026-12-24). The tile operations HAT added in December 2026 (`axes` reductions, `where`, `exp`, `exp2`, `sqrt`, `rsqrt`, `log`, `log2`) are not supported yet: they are refused with TC-E1003.
 
 ## Build and run
 
 Tested on Linux x86-64 with an RTX 4090 (CUDA 12.6 toolkit, driver for CUDA 13) and an Intel UHD 770.
 
 **1. A Babylon JDK** ([openjdk/babylon](https://github.com/openjdk/babylon), branch `code-reflection`;
-tested at `c61f25555`). Its boot JDK is JDK 26:
+tested at `dc10b57875a`). Its boot JDK is JDK 26:
 
 ```bash
 git clone -b code-reflection https://github.com/openjdk/babylon.git ~/src/babylon
@@ -300,7 +300,7 @@ Options:
 | File | What it is |
 |---|---|
 | `src/main/java/.../babylon/tc/` | The TC frontend: `BabylonFrontend` (the `ModelFrontend` service), `BabylonTranslator` (code model to TC IR), `HatLayouts` / `DeviceLayouts` (HAT schemas as memory layouts), `HatWrites` (members each kernel writes), `Markers` |
-| `src/main/java/.../babylon/hat/` | The HAT backend: `TornadoHatBackend`, `HeaderArena`, `ComputeTracking`, `HatTasks`, `HatObjectAdapter` (+ its thin `HatObjectAdapterService`), `TornadoBuffers` |
+| `src/main/java/.../babylon/hat/` | The HAT backend: `TornadoHatBackend`, `ComputeTracking`, `HatTasks`, `HatObjectAdapter` (+ its thin `HatObjectAdapterService`), `TornadoBuffers` |
 | `src/main/java/.../babylon/Events.java` | JFR events: `tornado.hat.Dispatch`, `tornado.babylon.Translate` |
 | `examples/src/` | Self-checking examples: `@Reflect` TornadoVM kernels, `HatTasks`, tiles, Game of Life (headless and windowed), interface-mapped particles, `HandOff` (two kernels sharing buffers) |
 | `docs/architecture.svg` | The diagram above |
@@ -323,16 +323,17 @@ Options:
 | `./reflect-all-sdk.sh` | a copy of the SDK whose unit tests are compiled by Babylon's javac with every static method `@Reflect`, to run the whole TornadoVM unit-test suite with kernels from their code models |
 | `./examples-tests.sh [dev ...]` | the self-checking examples on every device: `ReflectKernels` (with and without a CUDA graph), `HatTasksChecks` (16 checks of HAT kernels in task graphs: next to plain TornadoVM tasks, shared buffers, one kernel over several buffer shapes, 2D, CUDA graphs, plans closed under use, misuse), `HandOff` (shared plan and a plan per kernel), `NBodyTaskGraph`, and `TileExamples` (10 tile kernels at 256 and at a ragged 1000, CUDA only) |
 
-### HAT's unit tests (157 tests in 30 classes, at `c61f25555`)
+### HAT's unit tests (204 tests in 30 classes, at `dc10b57875a`)
 
 | Device | TornadoVM (TC) | HAT's own backend (of 156, at `87aaaa4b0`) |
 |---|---|---|
-| RTX 4090, CUDA | **155** pass, 2 expected-precision (the values HAT's own backends give) | 130 pass, 6 fail, 4 expected-precision, some classes not launched |
-| RTX 4090, OpenCL | **135** pass, 2 expected-precision; 16 tile and 4 tensor tests refused (CUDA only) | 133 pass, 21 fail, 2 expected-precision |
-| Intel UHD 770, OpenCL | **132** pass; the rest are tiles and tensors (CUDA only) and 4 kernels using `Math.exp` in double precision on a device without FP64 (TC-E4012) | not run |
+| RTX 4090, CUDA | **177** pass, 4 expected-precision; 23 tests of tile operations not supported yet refused (TC-E1003) | 130 pass, 6 fail, 4 expected-precision, some classes not launched |
+| RTX 4090, OpenCL | **140** pass, 2 expected-precision; 62 tile tests refused (CUDA only) | 133 pass, 21 fail, 2 expected-precision |
+| Intel UHD 770, OpenCL | **137** pass, 1 expected-precision; 62 tile tests refused (CUDA only) and 4 kernels using `Math.exp` in double precision on a device without FP64 (TC-E4012) | not run |
 
 The expected-precision tests (`test_bfloat16_14`, `testNbody`) give exactly the values HAT's own
-backends give.
+backends give. On CUDA two FP16 matmul tests (`testMatrixMultiply2DLIF16` and
+`matrixMultiply2DRegisterTilingHalf`) differ from the expected value in the last bits as well.
 
 ### The TornadoVM unit-test suite from code models
 

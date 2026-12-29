@@ -51,7 +51,7 @@
   <rect x="40" y="276" width="560" height="172" rx="10" fill="#ffffff" stroke="#2dd4bf" stroke-width="1.5"/>
   <text x="56" y="300" class="h" fill="#0f766e">TornadoHatBackend  (implements hat.backend.Backend)</text>
   <text x="56" y="322" class="t">• NDRange → WorkerGrid; dispatchKernel / dispatchTile → TaskGraph "hat", task "t"</text>
-  <text x="56" y="341" class="t">• HeaderArena: HAT buffers are TornadoVM ByteArrays in place (zero copy)</text>
+  <text x="56" y="341" class="t">• ByteArray.wrap: HAT buffers are TornadoVM ByteArrays in place (zero copy)</text>
   <text x="56" y="360" class="t">• ComputeTracking: host accesses in the compute method → copy on demand</text>
   <text x="56" y="379" class="t">• Buffers stay on the device; HatWrites skips members no kernel wrote</text>
   <text x="56" y="398" class="t">• Plans reused per kernel and range; optional CUDA graphs</text>

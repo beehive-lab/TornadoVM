@@ -23,6 +23,7 @@ package uk.ac.manchester.tornado.runtime;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,8 +36,8 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoFailureException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.graph.TornadoGraph;
 import uk.ac.manchester.tornado.runtime.graph.TornadoVMBytecodeResult;
@@ -58,6 +59,21 @@ public class TornadoVM {
 
     private final TornadoVMInterpreter[] tornadoVMInterpreters;
 
+    // Interpreter indexes in the order they run: an interpreter whose device reads data written on
+    // another device runs after that device's interpreter.
+    private final int[] executionOrder;
+
+    // For each interpreter, the interpreters it waits for. Empty unless a device reads data
+    // written on another device.
+    private final int[][] interpretersToWaitFor;
+
+    // Whether another interpreter waits for this one: if so, it waits for its device to finish.
+    private final boolean[] hasDependents;
+
+    // Whether the bytecodes run in batches. Fixed here: withBatch on a graph that has already been
+    // compiled does not change its bytecodes.
+    private final boolean batched;
+
     /**
      * It constructs a new TornadoVM instance.
      *
@@ -72,24 +88,107 @@ public class TornadoVM {
     public TornadoVM(TornadoExecutionContext executionContext, TornadoGraph tornadoGraph, TornadoProfiler timeProfiler) {
         this.executionContext = executionContext;
         this.timeProfiler = timeProfiler;
+        this.batched = executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE;
         this.tornadoVMBytecodes = TornadoVMGraphCompiler.compile(tornadoGraph, executionContext);
         this.tornadoVMInterpreters = new TornadoVMInterpreter[executionContext.getValidContextSize()];
-        bindBytecodesToInterpreters();
+        this.interpretersToWaitFor = new int[tornadoVMInterpreters.length][];
+        this.hasDependents = new boolean[tornadoVMInterpreters.length];
+        bindBytecodesToInterpreters(tornadoGraph);
+        this.executionOrder = computeExecutionOrder();
+    }
+
+    /**
+     * It returns true if the task-graph was compiled to run in batches.
+     */
+    public boolean isBatched() {
+        return batched;
     }
 
     /**
      * It binds bytecodes to interpreters for each valid context. One valid context
      * per assigned device.
      */
-    private void bindBytecodesToInterpreters() {
+    private void bindBytecodesToInterpreters(TornadoGraph tornadoGraph) {
         assert tornadoVMInterpreters.length == executionContext.getValidContextSize();
         final Deque<Integer> activeDevices = executionContext.getActiveDeviceIndexes();
         int bound = executionContext.getValidContextSize();
+        final int[] deviceIndexes = new int[bound];
         for (int i = 0; i < bound; i++) {
+            deviceIndexes[i] = activeDevices.pop();
             tornadoVMInterpreters[i] = new TornadoVMInterpreter(executionContext, //
                     tornadoVMBytecodes[i],  //
                     timeProfiler,  //
-                    executionContext.getDevice(activeDevices.pop()));
+                    executionContext.getDevice(deviceIndexes[i]));
+        }
+
+        for (int i = 0; i < bound; i++) {
+            List<Integer> waitFor = new ArrayList<>();
+            for (int writerDevice : tornadoGraph.getDevicesToWaitFor(deviceIndexes[i])) {
+                for (int j = 0; j < bound; j++) {
+                    if (deviceIndexes[j] == writerDevice && j != i) {
+                        waitFor.add(j);
+                        hasDependents[j] = true;
+                    }
+                }
+            }
+            interpretersToWaitFor[i] = waitFor.stream().mapToInt(Integer::intValue).toArray();
+        }
+    }
+
+    /**
+     * Orders the interpreters so that each one runs after the interpreters it waits for. Without
+     * dependencies between devices, this is the order of the devices.
+     *
+     * @throws TornadoRuntimeException
+     *     if two devices each read data the other one writes.
+     */
+    private int[] computeExecutionOrder() {
+        final int n = tornadoVMInterpreters.length;
+        final int[] order = new int[n];
+        final boolean[] placed = new boolean[n];
+        int count = 0;
+        while (count < n) {
+            final int before = count;
+            for (int i = 0; i < n; i++) {
+                if (!placed[i] && allPlaced(interpretersToWaitFor[i], placed)) {
+                    placed[i] = true;
+                    order[count++] = i;
+                }
+            }
+            if (count == before) {
+                throw new TornadoRuntimeException("[UNSUPPORTED] Tasks on different devices of this task graph read each other's results in a cycle. "
+                        + "Move the tasks that exchange data to the same device.");
+            }
+        }
+        return order;
+    }
+
+    private static boolean allPlaced(int[] interpreters, boolean[] placed) {
+        for (int interpreter : interpreters) {
+            if (!placed[interpreter]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasDeviceDependencies() {
+        for (boolean dependents : hasDependents) {
+            if (dependents) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Runs one interpreter. If another interpreter reads data this one writes, it also waits for
+     * its device: the copy-out of that data has to be complete before the other device uploads it.
+     */
+    private void executeInterpreter(int index) {
+        tornadoVMInterpreters[index].execute();
+        if (hasDependents[index]) {
+            tornadoVMInterpreters[index].waitForDevice();
         }
     }
 
@@ -122,8 +221,8 @@ public class TornadoVM {
     }
 
     private Event executeInterpreterSingleThreaded() {
-        for (TornadoVMInterpreter tornadoVMInterpreter : tornadoVMInterpreters) {
-            tornadoVMInterpreter.execute();
+        for (int index : executionOrder) {
+            executeInterpreter(index);
         }
         return new EmptyEvent();
     }
@@ -143,19 +242,38 @@ public class TornadoVM {
         List<Future<?>> futures = new ArrayList<>();
 
         // Submit each task to the thread pool
-        for (TornadoVMInterpreter tornadoVMInterpreter : tornadoVMInterpreters) {
-            Future<?> future = executor.submit(tornadoVMInterpreter::execute);
-            futures.add(future);
+        if (hasDeviceDependencies()) {
+            // An interpreter starts once the interpreters it waits for have finished. Waiting on
+            // the futures in execution order reports the failure of an interpreter before the
+            // failures it causes in the interpreters that wait for it.
+            final CompletableFuture<?>[] byIndex = new CompletableFuture<?>[tornadoVMInterpreters.length];
+            for (int index : executionOrder) {
+                CompletableFuture<?>[] predecessors = new CompletableFuture<?>[interpretersToWaitFor[index].length];
+                for (int p = 0; p < predecessors.length; p++) {
+                    predecessors[p] = byIndex[interpretersToWaitFor[index][p]];
+                }
+                CompletableFuture<Void> future = CompletableFuture.allOf(predecessors).thenRunAsync(() -> executeInterpreter(index), executor);
+                byIndex[index] = future;
+                futures.add(future);
+            }
+        } else {
+            for (TornadoVMInterpreter tornadoVMInterpreter : tornadoVMInterpreters) {
+                Future<?> future = executor.submit(tornadoVMInterpreter::execute);
+                futures.add(future);
+            }
         }
         // Wait for all tasks to complete
         try {
             for (Future<?> future : futures) {
                 future.get();
             }
-        } catch (ExecutionException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TornadoRuntimeException("Interrupted while waiting for the devices of an execution plan", e);
+        } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof TornadoBailoutRuntimeException) {
-                throw new TornadoBailoutRuntimeException(e.getMessage());
+                throw new TornadoBailoutRuntimeException(e.getMessage(), e);
             } else if (cause instanceof TornadoFailureException) {
                 throw new TornadoFailureException(e);
             } else if (cause instanceof TornadoRuntimeException) {
@@ -163,7 +281,7 @@ public class TornadoVM {
             } else if (cause instanceof TornadoDeviceFP64NotSupported) {
                 throw new TornadoDeviceFP64NotSupported(e.getMessage());
             } else {
-                throw new RuntimeException(e);
+                throw new TornadoRuntimeException(e);
             }
         } finally {
             // Shutdown the executor after all tasks have completed
@@ -174,7 +292,7 @@ public class TornadoVM {
     }
 
     private boolean shouldRunConcurrently(boolean isTaskGraphConcurrent) {
-        return (isTaskGraphConcurrent || TornadoOptions.CONCURRENT_INTERPRETERS) && (executionContext.getValidContextSize() > 1);
+        return (isTaskGraphConcurrent || RuntimeFlags.CONCURRENT_DEVICES.get()) && (executionContext.getValidContextSize() > 1);
     }
 
     public void executeActionOnInterpreters(Consumer<TornadoVMInterpreter> action) {

@@ -22,6 +22,7 @@ package uk.ac.manchester.tornado.drivers.metal.mm;
 
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -47,9 +48,7 @@ import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
  * </p>
  *
  * <p>
- * The kernel reaches element {@code i} at {@code i * elementSize} bytes from where the buffer is bound:
- * no native-array header is written into or read from it, which is why the argument has to be
- * compiled headerless (see {@code ValueSpecialisation.Fact.DeviceView}).
+ * Element {@code i} is {@code i * elementSize} bytes from where the buffer is bound.
  * </p>
  *
  * <p>
@@ -67,7 +66,7 @@ public class MetalExternalDeviceBuffer implements XPUBuffer {
     }
 
     /** -Dtornado.mlx.async=true: library calls only encode GPU work and never read buffers on the CPU. */
-    private static final boolean ASYNC_LIBRARY_DISPATCH = Boolean.getBoolean("tornado.mlx.async");
+    private static final boolean ASYNC_LIBRARY_DISPATCH = LibraryFlags.MLX_ASYNC.get();
 
     private final MetalDeviceContextInterface deviceContext;
     private final TornadoNativeArray view;
@@ -147,7 +146,7 @@ public class MetalExternalDeviceBuffer implements XPUBuffer {
         return contents + binding.byteOffset();
     }
 
-    /** The data starts at the bound offset: a borrowed buffer has no header to skip. */
+    /** The data starts at the bound offset. */
     @Override
     public long libraryOffset() {
         return binding.byteOffset();

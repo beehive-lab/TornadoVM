@@ -23,7 +23,6 @@
 
 package uk.ac.manchester.tornado.runtime.analyzer;
 
-import java.lang.annotation.Annotation;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -54,7 +53,7 @@ public class ReduceCodeAnalysis {
 
         HashMap<Integer, MetaReduceTasks> tableMetaDataReduce = new HashMap<>();
 
-        for (TaskPackage taskMetadata : taskPackages) {
+        for (var taskMetadata : taskPackages) {
 
             if (taskMetadata instanceof PrebuiltTaskPackage) {
                 // We skip analysis of pre-built tasks
@@ -68,9 +67,9 @@ public class ReduceCodeAnalysis {
 
             final Method kernel = methodTask ? taskMetadata.getMethod() : TaskUtils.resolveMethodHandle(taskMetadata.getTaskParameters()[0]);
             ArrayList<Integer> reduceIndices = new ArrayList<>();
-            Annotation[][] declared = kernel.getParameterAnnotations();
+            var declared = kernel.getParameterAnnotations();
             for (int paramIndex = 0; paramIndex < declared.length; paramIndex++) {
-                for (Annotation annotation : declared[paramIndex]) {
+                for (var annotation : declared[paramIndex]) {
                     if (annotation instanceof Reduce) {
                         reduceIndices.add(paramIndex);
                     }
@@ -84,9 +83,9 @@ public class ReduceCodeAnalysis {
             // A @Reduce parameter the kernel only reads has no operation: the task is still rewritten,
             // with no final reduction for it.
             var info = KernelAccess.reductions(kernel, reduceIndices).orElse(new KernelAccess.Reductions(List.of(), -1, -1, 0));
-            List<REDUCE_OPERATION> operations = info.operations().stream().map(ReduceCodeAnalysis::operationOf).toList();
+            var operations = info.operations().stream().map(ReduceCodeAnalysis::operationOf).toList();
             if (info.boundParameter() >= 0) {
-                Object bound = taskPackages.get(taskIndex).getTaskParameters()[info.boundParameter() + argOffset];
+                var bound = taskPackages.get(taskIndex).getTaskParameters()[info.boundParameter() + argOffset];
                 if (bound instanceof TornadoNativeArray array) {
                     inputSize = array.getSize();
                 } else if (bound.getClass().isArray()) {

@@ -47,7 +47,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * A {@code byte[]} parameter is one row of a strings column: the library passes a
  * {@code cudf::string_view}, and the method sees its UTF-8 bytes. It is read-only (a store into it is
  * refused), and its {@code .length} becomes {@link #STRING_LENGTH}, the view's {@code size_bytes()},
- * since a headerless view has no length of its own to read.
+ * since the function's fixed signature has no room for a length parameter.
  *
  * <p>
  * Read-only is enforced by where a store may go, not by tracking the row: a store must go directly into

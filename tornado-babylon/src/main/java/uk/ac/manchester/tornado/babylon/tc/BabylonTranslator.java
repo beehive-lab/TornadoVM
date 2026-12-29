@@ -1647,7 +1647,7 @@ final class BabylonTranslator {
                         : new uk.ac.manchester.tornado.tc.ir.Value[] { a.get(0), a.get(1) });
                 return null;
             }
-            case "ceildiv" -> {
+            case "ceildiv", "cdiv" -> { // HAT renamed it to cdiv in December 2026
                 if (operands.stream().allMatch(x -> descriptor(x.type()).equals("I"))) {
                     var a = v(operands.get(0));
                     var c = v(operands.get(1));
@@ -1840,14 +1840,14 @@ final class BabylonTranslator {
                 tileDims.put(permuted, order.stream().map(x -> d.get(x.intValue())).toList());
                 return permuted;
             }
-            case "sum", "min", "max" -> {
-                if (name.equals("min") && operands.stream().allMatch(x -> descriptor(x.type()).equals("I"))) {
+            case "sum", "min", "max", "minimum" -> { // the minimum of two ints is "minimum" since December 2026, "min" before
+                if (name.startsWith("min") && operands.stream().allMatch(x -> descriptor(x.type()).equals("I"))) {
                     // A select, not math.min: CUDA Tile kernels cannot call device functions such as min().
                     var a = v(operands.get(0));
                     var c = v(operands.get(1));
                     return b.select(b.icmp(IntPredicate.SLT, a, c), a, c);
                 }
-                if (operands.size() == 2 && !descriptor(operands.get(0).type()).equals("I")) {
+                if (!name.equals("minimum") && operands.size() == 2 && !descriptor(operands.get(0).type()).equals("I")) {
                     var t = v(operands.get(0));
                     var d = dims(t);
                     long axis = uk.ac.manchester.tornado.tc.ir.analysis.Constants.integer(v(operands.get(1))).orElseThrow(

@@ -56,9 +56,9 @@ public class CompilableTask implements SchedulableTask {
 
     @Override
     public String toString() {
-        final StringBuilder buffer = new StringBuilder();
+        final var buffer = new StringBuilder();
         buffer.append("task: ").append(meta.getId()).append(" ").append(method.getName()).append("()\n");
-        Access[] argumentsAccess = meta.getArgumentsAccess();
+        var argumentsAccess = meta.getArgumentsAccess();
         for (int i = 0; i < args.length; i++) {
             buffer.append(String.format("arg  : [%s] %s -> %s%n", argumentsAccess[i], args[i], resolvedArgs[i]));
         }
@@ -118,7 +118,7 @@ public class CompilableTask implements SchedulableTask {
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof CompilableTask) {
-            CompilableTask other = (CompilableTask) obj;
+            var other = (CompilableTask) obj;
             return getId().equals(other.getId());
         }
         return false;

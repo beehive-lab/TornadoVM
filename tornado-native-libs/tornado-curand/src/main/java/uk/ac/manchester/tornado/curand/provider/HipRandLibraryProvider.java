@@ -99,11 +99,11 @@ public final class HipRandLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        HipRandCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] Unknown cuRAND function for hipRAND: " + functionName);
         }
-        HipRandContext context = (HipRandContext) invocation.getContext();
+        var context = (HipRandContext) invocation.getContext();
         // The stream belongs to the thread that runs the plan, which need not be the one that
         // created this context: follow it, or the call runs on another thread's stream, unordered
         // with the kernels around it.

@@ -37,7 +37,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
-import uk.ac.manchester.tornado.runtime.common.TornadoOptions;
+import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.TornadoTaskGraph;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
@@ -112,7 +112,7 @@ public class TestCudaGraphMultiGraphPlan extends TornadoTestBase {
      */
     private static void assertWaitedOnce(long runsBefore, long expectedRuns) {
         TornadoVMBackendType backend = TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice().getTornadoVMBackend();
-        if (backend != TornadoVMBackendType.CUDA || TornadoOptions.isProfilerEnabled() || TornadoOptions.VM_USE_DEPS) {
+        if (backend != TornadoVMBackendType.CUDA || ProfilerActivation.isEnabled()) {
             return;
         }
         assertEquals(expectedRuns, TornadoTaskGraph.getDeferredWaitRunCount() - runsBefore, "task-graph runs that deferred the wait for the device");

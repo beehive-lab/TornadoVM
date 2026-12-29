@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.utils.StorageFormats.toRowMajor
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorInt;
 import uk.ac.manchester.tornado.api.types.utils.IntOps;
@@ -52,7 +53,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     public Matrix2DInt(int rows, int columns, IntArray array) {
         super(rows, columns);
         storage = array;
-        numElements = columns * rows;
+        numElements = ElementCount.of(columns, rows);
     }
 
     /**
@@ -64,7 +65,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
      *     number of columns
      */
     public Matrix2DInt(int rows, int columns) {
-        this(rows, columns, new IntArray(rows * columns));
+        this(rows, columns, new IntArray(ElementCount.of(rows, columns)));
     }
 
     public Matrix2DInt(int[][] matrix) {
@@ -114,7 +115,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
         int baseIndex = toRowMajor(row, 0, COLUMNS);
         int to = getFinalIndexOfRange(baseIndex);
         int size = to - baseIndex;
-        IntArray f = new IntArray(size);
+        var f = new IntArray(size);
         int j = 0;
         for (int i = baseIndex; i < to; i++) {
             f.set(j, storage.get(i));
@@ -125,7 +126,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
 
     public VectorInt column(int col) {
         int index = StorageFormats.toRowMajor(0, col, COLUMNS);
-        final VectorInt v = new VectorInt(ROWS);
+        final var v = new VectorInt(ROWS);
         for (int i = 0; i < ROWS; i++) {
             v.set(i, storage.get(index + (i * COLUMNS)));
         }
@@ -133,7 +134,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     }
 
     public VectorInt diag() {
-        final VectorInt v = new VectorInt(Math.min(ROWS, COLUMNS));
+        final var v = new VectorInt(Math.min(ROWS, COLUMNS));
         for (int i = 0; i < ROWS; i++) {
             // v.set(i, storage[i * (COLUMNS + 1)]);
         }
@@ -159,7 +160,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     }
 
     public Matrix2DInt duplicate() {
-        Matrix2DInt matrix = new Matrix2DInt(ROWS, COLUMNS);
+        var matrix = new Matrix2DInt(ROWS, COLUMNS);
         matrix.set(this);
         return matrix;
     }
@@ -184,7 +185,7 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
 
     @Override
     public String toString() {
-        String result = String.format("MatrixInt <%d x %d>", ROWS, COLUMNS);
+        var result = String.format("MatrixInt <%d x %d>", ROWS, COLUMNS);
         if (ROWS < 16 && COLUMNS < 16) {
             result += "\n" + toString(IntOps.FMT);
         }
@@ -212,18 +213,8 @@ public final class Matrix2DInt extends Matrix2DType implements TornadoMatrixInte
     }
 
     @Override
-    public long getNumBytesWithHeader() {
-        return storage.getNumBytesOfSegment();
-    }
-
-    @Override
     public MemorySegment getSegment() {
         return storage.getSegment();
-    }
-
-    @Override
-    public MemorySegment getSegmentWithHeader() {
-        return storage.getSegmentWithHeader();
     }
 
 }
