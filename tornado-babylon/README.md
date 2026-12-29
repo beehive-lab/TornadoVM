@@ -122,7 +122,7 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 
 2. **Done: a low-overhead dispatch path for HAT's compute loops.**
    - **Member-level analysis.** The translator records which members of each HAT buffer a kernel writes, through the helpers it passes buffers to (`HatWrites`). A host read of a member no kernel wrote needs no copy at all: Life's `grid.width()` between generations. A read of a scalar member that was written copies back only that member's bytes.
-   - **CUDA graphs:** `-Dtornado.hat.cudaGraph=true` launches each kernel's plan through a CUDA graph. HAT's tests pass 154/156 with it, as without.
+   - **CUDA graphs:** `-Dtornado.hat.cuda.graph=true` launches each kernel's plan through a CUDA graph. HAT's tests pass 154/156 with it, as without.
    - **Results** (`LifeBench`, 1024 x 1024, RTX 4090, best of 30 rounds of 100 generations; every grid identical to Java's):
 
      | Backend | Generations per second |
@@ -136,7 +136,7 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 
    - **What remains:** a generation costs about 50 µs against a 7 µs kernel. Most of it is the synchronisation of each blocking execution, since the host updates the control struct between generations. Going further needs asynchronous executions in TornadoVM.
    - **Where a dispatch's time goes** (Nsight Systems and JFR, Life): about 35 µs in this backend's dispatch, of which 21 µs are CUDA calls (launch 4, stream synchronisation 5, the control struct's upload 5, events 3, copies back 3), and about 20 µs in HAT's own dispatcher and the compute method.
-   - **Options:** `-Dtornado.hat.resident=false`, `-Dtornado.hat.shared=false`, `-Dtornado.hat.plans=<n>`, `-Dtornado.hat.memberCopies=false`, `-Dtornado.hat.traceResidency=true`, `-Dtornado.hat.cudaGraph=true`.
+   - **Options:** `-Dtornado.hat.resident=false`, `-Dtornado.hat.shared=false`, `-Dtornado.hat.plans=<n>`, `-Dtornado.hat.member.copies=false`, `-Dtornado.hat.trace.residency=true`, `-Dtornado.hat.cuda.graph=true`.
 
 3. **Done: Game of Life with its window.**
    - `lifebench.LifeWindow` runs HAT's `life` demo as `life.Main` does: the real Swing `Viewer`, the demo's pattern (a 10018 x 6798 grid) and its compute loop. The loop refreshes the window at its frame rate (5 frames per second) and runs generations in between. The harness skips the start button and reports generations per second over 10 s.
@@ -203,7 +203,7 @@ dynamic parallelism (`KernelContext.launch` with a `static final DeviceKernel`).
 - **Double precision:** kernels that use it are refused on devices without FP64 (TC-E4012), for example `Math.exp` on doubles on an Intel UHD 770.
 - **First dispatch:** about 0.15 s for the plan, TC and NVRTC (longer with nvcc for CUDA Tile). Later dispatches reuse the plan. While a plan is built, a kernel's code model is translated up to three times (access analysis, loop-index check, compilation); the model is lowered once, and the second and third translations take about 1.2 ms each.
 - **Plans kept:** at most 64 (`-Dtornado.hat.plans`), by last use. A kernel dispatched with a scalar value or range that changes every time gets a plan per value; the compiled kernel is shared (TC compiles such scalars as runtime values), the plan is not.
-- **CUDA graphs** (`-Dtornado.hat.cudaGraph=true`) use a plan per kernel, not the shared plan.
+- **CUDA graphs** (`-Dtornado.hat.cuda.graph=true`) use a plan per kernel, not the shared plan.
 - **`HatTasks`:** buffers must come from an `Accelerator` on `TornadoHatBackend`. A kernel is a method reference to a static `@Reflect` method of up to 12 parameters; a lambda is refused with a clear message.
 - **`@Parallel` loops** in TornadoVM kernels compiled from their code models need class files compiled with `-g`.
 
@@ -287,10 +287,10 @@ Options:
 - `-Dtornado.tc.frontend=auto` (default: code models for HAT kernels; HAT kernels have no other way
   in), `babylon` (every method with a code model) or `bytecode` (off).
 - `-Dhat.t.device=<backend>:<device>` picks the HAT backend's device, by the backend's name (`cuda:0`, `opencl:1`) or index (`1:0`). With a name, that backend is the only one enabled. TornadoVM creates a backend the first time it is used, so both start equally fast.
-- `-Dtornado.hat.zeroCopy=false` copies HAT buffers around each dispatch instead of wrapping them in
+- `-Dtornado.hat.zero.copy=false` copies HAT buffers around each dispatch instead of wrapping them in
   place.
-- `-Dtornado.hat.strictFP=true` gives the plans strict floating point.
-- `-Dtornado.babylon.dumpModels=true` prints each lowered model as TC reads it.
+- `-Dtornado.hat.strict.fp=true` gives the plans strict floating point.
+- `-Dtornado.babylon.dump.models=true` prints each lowered model as TC reads it.
 
 `@Parallel` through code models needs the class file's local variable names: compile with `-g`
 (Maven's default).
@@ -406,5 +406,5 @@ the same HAT kernels compiled by TC on TornadoVM, and by HAT's own CUDA and Open
 - First dispatch of 2DTILING (1024), `-d cuda:0`, median of 5 runs: **147 ms** on TornadoVM (270 ms before TornadoVM created
   its backends on first use; HAT's CUDA backend took 168 ms when last measured); the whole program, launch to exit, **511 ms**
   (590 ms before). `TornadoHatBackend` initialises TornadoVM and the device on a background thread from the moment the
-  `Accelerator` is built (`TornadoExecutionPlan.initializeDeviceAsync`; `-Dtornado.hat.warmUp=false` turns it off).
+  `Accelerator` is built (`TornadoExecutionPlan.initializeDeviceAsync`; `-Dtornado.hat.warm.up=false` turns it off).
   Translating the code model is 19 ms, 16 of them the first, cold translation. Later dispatches reuse the plan.

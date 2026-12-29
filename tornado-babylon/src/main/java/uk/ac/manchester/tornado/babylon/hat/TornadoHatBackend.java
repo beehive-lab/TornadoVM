@@ -41,6 +41,8 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.WorkerGrid3D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.options.BabylonFlags;
+import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.types.arrays.ByteArray;
 import uk.ac.manchester.tornado.babylon.tc.HatLayouts;
 
@@ -63,14 +65,14 @@ import uk.ac.manchester.tornado.babylon.tc.HatLayouts;
  */
 public class TornadoHatBackend extends Backend implements optkl.ifacemapper.BufferTracker, AutoCloseable {
 
-    /** {@code -Dtornado.hat.strictFP=true}: IEEE division/sqrt and no contraction (plan.withStrictFloatingPoint()). */
-    private static final boolean STRICT_FP = Boolean.getBoolean("tornado.hat.strictFP");
+    /** {@code -Dtornado.hat.strict.fp=true}: IEEE division/sqrt and no contraction (plan.withStrictFloatingPoint()). */
+    private static final boolean STRICT_FP = BabylonFlags.HAT_STRICT_FP.get();
 
-    /** {@code -Dtornado.hat.cudaGraph=true}: each kernel's plan launches through a CUDA graph (CUDA devices). */
-    private static final boolean CUDA_GRAPH = Boolean.getBoolean("tornado.hat.cudaGraph");
+    /** {@code -Dtornado.hat.cuda.graph=true}: each kernel's plan launches through a CUDA graph (CUDA devices). */
+    private static final boolean CUDA_GRAPH = BabylonFlags.HAT_CUDA_GRAPH.get();
 
     /** {@code -Dtornado.hat.resident=false}: copy every buffer to the device and back on every dispatch. */
-    private static final boolean RESIDENT = !"false".equals(System.getProperty("tornado.hat.resident"));
+    private static final boolean RESIDENT = BabylonFlags.HAT_RESIDENT.get();
 
     /** The program asked for HAT's minimised copies ({@code HAT=MC}): no copy back when a compute method returns. */
     private final boolean minimizeCopiesRequested;
@@ -86,20 +88,21 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
      * creates a backend the first time it is used, so naming it costs nothing over its index.
      */
     private static hat.Config selectDevice(hat.Config config) {
-        String device = System.getProperty("hat.t.device");
+        String device = System.getProperty("hat.t.device"); // check-flags: allow HAT's own property
         var named = device == null ? null : java.util.regex.Pattern.compile("([A-Za-z]+):(\\d+)").matcher(device.trim());
         if (named == null || !named.matches()) {
             return config;
         }
         String backend = named.group(1);
-        if (System.getProperty("tornado.enabled.backends") == null) {
+        if (!RuntimeFlags.ENABLED_BACKENDS.isSet()) {
             var known = Arrays.stream(uk.ac.manchester.tornado.api.enums.TornadoVMBackendType.values()).map(Enum::name).toList();
             if (known.stream().noneMatch(backend::equalsIgnoreCase)) {
                 throw new IllegalArgumentException("-Dhat.t.device=" + device + ": TornadoVM has no " + backend + " backend (" + known + ")");
             }
             // The only backend enabled is backend 0. Nothing is created here: the warm-up creates
             // it in the background (asking TornadoVM for its backends would create them now).
-            System.setProperty("tornado.enabled.backends", backend.toLowerCase(java.util.Locale.ROOT));
+            // Not TornadoRuntimeProvider.setProperty: that starts TornadoVM, which reads the option first.
+            System.setProperty(RuntimeFlags.ENABLED_BACKENDS.key(), backend.toLowerCase(java.util.Locale.ROOT)); // check-flags: allow set before TornadoVM starts
             System.setProperty("hat.t.device", "0:" + named.group(2));
             return config;
         }
@@ -121,8 +124,8 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
         }
     }
 
-    /** {@code -Dtornado.hat.warmUp=false}: initialise TornadoVM on the first dispatch instead. */
-    private static final boolean WARM_UP = !"false".equals(System.getProperty("tornado.hat.warmUp"));
+    /** {@code -Dtornado.hat.warm.up=false}: initialise TornadoVM on the first dispatch instead. */
+    private static final boolean WARM_UP = BabylonFlags.HAT_WARM_UP.get();
 
     /**
      * Initialises TornadoVM's runtime and the dispatch device (its context, queues and memory) with
@@ -134,7 +137,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
      */
     private static void warmUp() {
         try {
-            String device = System.getProperty("hat.t.device");
+            String device = System.getProperty("hat.t.device"); // check-flags: allow HAT's own property
             if (device != null && device.matches("\\d+:\\d+")) {
                 String[] d = device.split(":");
                 TornadoExecutionPlan.initializeDeviceAsync(Integer.parseInt(d[0]), Integer.parseInt(d[1]));
@@ -158,8 +161,8 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
         thread.start();
     }
 
-    /** {@code -Dtornado.hat.zeroCopy=false}: copy HAT buffers into TornadoVM arrays on every dispatch instead. */
-    private static final boolean ZERO_COPY = !"false".equals(System.getProperty("tornado.hat.zeroCopy"));
+    /** {@code -Dtornado.hat.zero.copy=false}: copy HAT buffers into TornadoVM arrays on every dispatch instead. */
+    private static final boolean ZERO_COPY = BabylonFlags.HAT_ZERO_COPY.get();
 
     @Override
     public void computeContextHandoff(ComputeContext computeContext) {
@@ -205,8 +208,8 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
 
     private final java.util.Map<Object, Residence> residences = new java.util.IdentityHashMap<>();
 
-    /** {@code -Dtornado.hat.traceResidency=true}: print every upload, copy back and host write this backend sees. */
-    private static final boolean TRACE = Boolean.getBoolean("tornado.hat.traceResidency");
+    /** {@code -Dtornado.hat.trace.residency=true}: print every upload, copy back and host write this backend sees. */
+    private static final boolean TRACE = BabylonFlags.HAT_TRACE_RESIDENCY.get();
 
     private static void trace(String what, Object buffer) {
         if (TRACE) {
@@ -251,8 +254,8 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
         }
     }
 
-    /** {@code -Dtornado.hat.memberCopies=false}: copy a whole buffer back for any host read. */
-    private static final boolean MEMBER_COPIES = !"false".equals(System.getProperty("tornado.hat.memberCopies"));
+    /** {@code -Dtornado.hat.member.copies=false}: copy a whole buffer back for any host read. */
+    private static final boolean MEMBER_COPIES = BabylonFlags.HAT_MEMBER_COPIES.get();
 
     /** A host read of one member: only that member's bytes come back when it is a scalar. */
     synchronized void preAccessMember(MappableIface b, String member, boolean indexed) {
@@ -397,7 +400,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
      * wrote then reaches another kernel through the host (copied back, uploaded again): HandOff, two
      * kernels over two 16 MB buffers, 3.85 ms per step that way.
      */
-    private static final boolean SHARED = RESIDENT && ZERO_COPY && !CUDA_GRAPH && !"false".equals(System.getProperty("tornado.hat.shared"));
+    private static final boolean SHARED = RESIDENT && ZERO_COPY && !CUDA_GRAPH && BabylonFlags.HAT_SHARED.get();
 
     /**
      * The graph that owns a buffer's device memory in the shared plan. Running it uploads the buffer
@@ -704,7 +707,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
             graphs.add(graph.snapshot());
         }
         var plan = new TornadoExecutionPlan(graphs.toArray(uk.ac.manchester.tornado.api.ImmutableTaskGraph[]::new));
-        String device = System.getProperty("hat.t.device");
+        String device = System.getProperty("hat.t.device"); // check-flags: allow HAT's own property
         if (device != null && device.matches("\\d+:\\d+")) {
             String[] d = device.split(":");
             plan.withDevice(TornadoExecutionPlan.getDevice(Integer.parseInt(d[0]), Integer.parseInt(d[1])));
@@ -829,7 +832,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
      * count) makes a new one each time: the least recently used one is then closed, and its device
      * memory released. The compiled kernel is TC's to keep and is reused.
      */
-    private static final int MAX_PLANS = Math.max(1, Integer.getInteger("tornado.hat.plans", 64));
+    private static final int MAX_PLANS = Math.max(1, BabylonFlags.HAT_PLANS.get());
 
     /** By last use (guarded by itself). */
     private final java.util.LinkedHashMap<List<Object>, Dispatch> plans = new java.util.LinkedHashMap<>(16, 0.75f, true);
@@ -930,7 +933,7 @@ public class TornadoHatBackend extends Backend implements optkl.ifacemapper.Buff
         }
         var plan = new TornadoExecutionPlan(graph.snapshot());
         // The plan's device, not only the task's (-Dhat.t.device): on-demand copies back use the plan's.
-        String device = System.getProperty("hat.t.device");
+        String device = System.getProperty("hat.t.device"); // check-flags: allow HAT's own property
         if (device != null && device.matches("\\d+:\\d+")) {
             String[] d = device.split(":");
             plan.withDevice(TornadoExecutionPlan.getDevice(Integer.parseInt(d[0]), Integer.parseInt(d[1])));

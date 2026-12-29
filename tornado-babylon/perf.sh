@@ -25,7 +25,7 @@ for k in 1D 2D 2DLI 2DTILING 2DREGISTERTILING 2DREGISTERTILING_V 2DREGISTERTILIN
         log=$OUT/$k.$be.log; rm -f table-results-mxm-*.csv
         case $be in
             tornado-cuda) ./run.sh -d 1:0 $H/hat-example-matmul-1.0.jar:$H/hat-example-shared-1.0.jar matmul.Main --kernel=$k --check --size=$SIZE --iterations=$IT > $log 2>&1 ;;
-            tornado-opencl) TC_JVM=-Dtornado.hat.strictFP=true ./run.sh -d 0:0 $H/hat-example-matmul-1.0.jar:$H/hat-example-shared-1.0.jar matmul.Main --kernel=$k --check --size=$SIZE --iterations=$IT > $log 2>&1 ;;
+            tornado-opencl) TC_JVM=-Dtornado.hat.strict.fp=true ./run.sh -d 0:0 $H/hat-example-matmul-1.0.jar:$H/hat-example-shared-1.0.jar matmul.Main --kernel=$k --check --size=$SIZE --iterations=$IT > $log 2>&1 ;;
             hat-cuda) hat_native cuda matmul matmul.Main --kernel=$k --check --size=$SIZE --iterations=$IT > $log 2>&1 ;;
             hat-opencl) hat_native opencl matmul matmul.Main --kernel=$k --check --size=$SIZE --iterations=$IT > $log 2>&1 ;;
         esac

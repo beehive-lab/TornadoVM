@@ -32,6 +32,8 @@ import jdk.incubator.code.dialect.core.SSA;
 import jdk.incubator.code.dialect.java.JavaOp;
 import jdk.incubator.code.dialect.java.JavaType;
 import jdk.incubator.code.dialect.java.MethodRef;
+import uk.ac.manchester.tornado.api.options.BabylonFlags;
+import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.tc.frontend.classfile.ClassFile;
 import uk.ac.manchester.tornado.tc.frontend.classfile.TypeAnnotations;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
@@ -52,7 +54,7 @@ import uk.ac.manchester.tornado.tc.ir.Loc;
  */
 public final class BabylonFrontend implements ModelFrontend {
 
-    private static final String MODE = System.getProperty("tornado.tc.frontend", "auto");
+    private static final String MODE = BabylonFlags.FRONTEND.get();
 
     @Override
     public Optional<Frontend.ModuleResult> translate(Frontend.BytecodeSource source, String className, String methodName, String descriptor) {
@@ -72,7 +74,7 @@ public final class BabylonFrontend implements ModelFrontend {
         if (!MODE.equals("babylon") && !isHat(kernel)) {
             return Optional.empty();
         }
-        if (Boolean.getBoolean("tornado.tc.verbose")) {
+        if (TcFlags.VERBOSE.get()) {
             System.err.println("[TC] Babylon frontend: " + kernel.getDeclaringClass().getName() + "." + kernel.getName() + " from its code model");
         }
         var event = new uk.ac.manchester.tornado.babylon.Events.Translate();
@@ -164,7 +166,7 @@ public final class BabylonFrontend implements ModelFrontend {
             });
         }
         var ssa = SSA.transform(lowered);
-        if (Boolean.getBoolean("tornado.babylon.dumpModels")) {
+        if (BabylonFlags.DUMP_MODELS.get()) {
             System.err.println("[TC] Babylon code model of " + m + ", lowered, as TC reads it:\n" + ssa.toText());
         }
         return ssa;

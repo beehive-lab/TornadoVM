@@ -26,6 +26,7 @@ Pick the class of its area in `tornado-api/src/main/java/uk/ac/manchester/tornad
 | `TaskFlags` | per-task keys (`TaskOption`) |
 | `OpenCLFlags`, `CudaFlags`, `HipFlags`, `MetalFlags` | one backend |
 | `TcFlags` | TornadoVM compiler (TC); the `tc-*` modules never read flags, the driver passes them via `TcOptions` |
+| `BabylonFlags` | the `tornado-babylon` module (code models, HAT) |
 | `LibraryFlags` | native libraries |
 
 Template:
