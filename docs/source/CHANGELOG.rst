@@ -7,6 +7,16 @@ This file summarizes the new features and major changes for each *TornadoVM* ver
 
 CHANGELOG
 
+Unreleased
+----------
+
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+- `#1545 <https://github.com/beehive-lab/TornadoVM/pull/1545>`_: ``tornado`` passes everything after the main class, ``-m MODULE`` or ``-jar FILE`` to the application, as ``java`` does.
+  Options of ``tornado`` such as ``--debug``, ``--printKernel`` or ``--help`` have to come before the application: after it, they no longer configure the launcher and reach the application as arguments, without a message.
+  Only ``--jvm`` and ``--params`` right after the application are still options of ``tornado``. ``tornado Main x --params p`` used to pass only ``p``, and now passes ``x --params p``.
+
 TornadoVM 8.3.1
 ---------------
 20/12/26

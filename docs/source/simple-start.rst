@@ -80,6 +80,7 @@ As with ``java``, the options of ``tornado`` go before the application, and ever
 
 
 The exceptions are ``--jvm`` and ``--params`` right after the application, which are still options of ``tornado``.
+If the first option of the application itself has one of these names, pass it inside ``--params``, for example ``--params="--params x"``.
 
 
 Use the following command to identify the ``ids`` of the devices that are being discovered by TornadoVM:
