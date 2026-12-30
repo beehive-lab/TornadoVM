@@ -1,4 +1,4 @@
-name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
+name: "GPU CI [JDK 25 on pull requests, JDK 21 and 25 nightly]"
 
 # Build once per backend, then run that ONE artifact on the JDKs it supports.
 #
@@ -17,13 +17,18 @@ name: "GPU CI [build each SDK once, test on JDK 21 and 25]"
 
 # Scope per event (see the plan job, which computes all of it):
 #   pull request to develop   fast tests (--quickPass) on the default device, Linux and macOS,
-#                             all backends, jdk21 SDK on JDK 21 and jdk22plus SDK on JDK 25.
-#                             HIP runs too, on the amd-builder runner: whenever that runner is
+#                             jdk22plus SDK on JDK 25 only. That JDK 21 still builds is checked by
+#                             no-gpu-tests.yml, on a GitHub-hosted runner.
+#                             All backends, unless every changed file belongs to the drivers of
+#                             some of them (tornado-drivers/<backend>): then only those backends.
+#                             HIP runs on the amd-builder runner: whenever that runner is
 #                             online, and always for pull requests from forks (see the plan job).
 #                             Skipped when the change touches documentation or non-CI workflows only.
-#   schedule (nightly)        the same legs against develop, but the full test suite on EVERY
-#                             device each backend reports. 00:00 UTC.
-#   workflow_dispatch         fast or full (the `full` input) against the chosen branch.
+#   schedule (nightly)        every backend against develop, jdk21 SDK on JDK 21 and jdk22plus SDK
+#                             on JDK 25, with the full test suite on EVERY device each backend
+#                             reports. 00:00 UTC.
+#   workflow_dispatch         the nightly's legs, fast or full (the `full` input), against the
+#                             chosen branch.
 #
 # Merges into develop and master run no tests: the pull request already did, and the nightly
 # run covers whatever landed since.
@@ -68,7 +73,7 @@ on:
     - cron: "0 0 * * *"
 
 # One live run per pull request. Without this every push to a pull request left its predecessor
-# in the queue, and the queue is the whole cost here: this workflow is 18 jobs on three self-hosted
+# in the queue, and the queue is the whole cost here: this workflow is many jobs on three self-hosted
 # runners that take one job at a time, so a superseded run does not just linger, it delays every
 # other pull request behind it. On 2026-09-18 the repository held 32 unfinished runs and 212
 # unfinished jobs, five of those runs being five different pushes to one branch; jobs sat queued
@@ -90,35 +95,32 @@ env:
 jobs:
   code-quality:
     if: github.repository == 'beehive-lab/TornadoVM'
-    runs-on: [self-hosted, Linux, x64]
-    env:
-      JAVA_HOME: /opt/jenkins/jdks/graal-23.1.0/jdk-21.0.3
-      MAVEN_HOME: /opt/maven
-    # Checkstyle itself takes seconds, but on the runners' congested uplink the runner's report
-    # that the job finished has taken over five minutes to reach GitHub, which then cancelled a
-    # job whose steps had all passed and skipped every GPU leg behind it.
+    # GitHub-hosted, like the plan job: every GPU leg waits for these two, so on a self-hosted
+    # runner they kept all the machines idle while they queued for one of them.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.CHECKOUT_REF }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Run Checkstyle
-        run: |
-          export PATH=$JAVA_HOME/bin:$MAVEN_HOME/bin:$PATH
-          ./mvnw checkstyle:check
+        run: ./mvnw checkstyle:check
 
-  # Both matrices are computed here rather than written inline, because they are not a plain
-  # cross product: the jdk21 SDK is paired with JDK 21 alone, while the jdk22plus SDK is paired
-  # with JDK 25.
+  # The matrices are computed here rather than written inline, because they are not a plain cross
+  # product: the jdk21 SDK is paired with JDK 21 alone, while the jdk22plus SDK is paired with
+  # JDK 25, and a pull request takes only some of the legs.
   plan:
     if: github.repository == 'beehive-lab/TornadoVM'
-    runs-on: [self-hosted, Linux, x64]
-    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       legs_linux: ${{ steps.matrices.outputs.legs_linux }}
       legs_macos: ${{ steps.matrices.outputs.legs_macos }}
       legs_linux_hip: ${{ steps.matrices.outputs.legs_linux_hip }}
-      hip: ${{ steps.amd-builder.outputs.online }}
       test_scope: ${{ steps.matrices.outputs.test_scope }}
       ref: ${{ steps.matrices.outputs.ref }}
     steps:
@@ -179,6 +181,18 @@ jobs:
           fi
           echo "online=$ONLINE" >> "$GITHUB_OUTPUT"
 
+      - name: List the files the pull request changes
+        # The whole pull request, not just the last push. If the list cannot be read, no file is
+        # written and every backend is tested.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)' > changed.tmp \
+            && mv changed.tmp changed-files.txt \
+            || echo "::warning::Could not list the changed files. Testing every backend."
+
       - id: matrices
         env:
           FULL: ${{ inputs.full }}
@@ -186,7 +200,7 @@ jobs:
           HIP: ${{ steps.amd-builder.outputs.online }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json, os, re, sys
 
           # The CUDA legs are pinned to one machine. A leg builds and tests in one job, so its SDK
           # never leaves the box it was built on; the pin decides which box that is. The CUDA
@@ -221,12 +235,41 @@ jobs:
               ("macos",     "macos", "metal",  ["self-hosted", "macOS", "arm64"], "jenkins"),
               ("linux_hip", "linux", "hip",    ["amd-builder"], "amd-builder"),
           ]
-          if os.environ.get("HIP") != "true":
-              targets = [t for t in targets if t[2] != "hip"]
-          # The nightly run takes the full scope; a manual dispatch decides for itself; a pull
-          # request gets the fast tests. The legs are the same either way -- what changes is the
-          # suite and the devices it runs on (see the test step in gpu-ci-platform.yml).
           event = os.environ["GITHUB_EVENT_NAME"]
+
+          # A pull request that changes nothing but backend drivers is tested on those backends
+          # only: the drivers do not depend on each other. A file anywhere else (the compiler, the
+          # runtime, drivers-common, the unit tests, the build) can affect every backend. Files
+          # that do not start this workflow (see `paths` above) do not count either way.
+          everything = {t[2] for t in targets}
+          backends = everything
+          if event == "pull_request" and os.path.exists("changed-files.txt"):
+              ignored = re.compile(r"\.(md|rst|png|svg)$|^docs/|^\.claude/|(^|/)(LICENSE|NOTICE)[^/]*$"
+                                   r"|^\.github/(?!scripts/|workflows/(gpu-ci|gpu-ci-platform|no-gpu-tests)\.yml$)")
+              touched = set()
+              for path in open("changed-files.txt").read().splitlines():
+                  if path and not ignored.search(path):
+                      driver = re.match(r"tornado-drivers/([^/]+)/", path)
+                      touched.add(driver.group(1) if driver else "")
+              if touched and touched <= everything:
+                  backends = touched
+          print("Backends under test: " + ", ".join(sorted(backends)), file=sys.stderr)
+          targets = [t for t in targets if t[2] in backends]
+
+          # With amd-builder offline HIP is left out, unless it is all there is to test: then its
+          # leg waits for the runner, rather than the pull request passing with nothing tested.
+          if os.environ.get("HIP") != "true" and backends != {"hip"}:
+              targets = [t for t in targets if t[2] != "hip"]
+
+          # A pull request tests the jdk22plus SDK on JDK 25; no-gpu-tests.yml checks that the
+          # jdk21 one still builds. The other events test both.
+          sdks = [("jdk22plus", "jdk25")]
+          if event != "pull_request":
+              sdks.insert(0, ("jdk21", "jdk21"))
+
+          # The nightly run takes the full scope; a manual dispatch decides for itself; a pull
+          # request gets the fast tests: a shorter suite, on the default device only (see the test
+          # step in gpu-ci-platform.yml).
           if event == "workflow_dispatch":
               full = os.environ.get("FULL") == "true"
           else:
@@ -239,31 +282,30 @@ jobs:
           build_minutes = {"hip": 120}
           test_minutes = 240 if full else 60
 
-          # Emitted per chain: each chain is its own machine (or pair of machines), and a chain
-          # with no legs (HIP while amd-builder is offline) is skipped by its caller.
+          # Emitted per chain: each chain is its own machine (or pair of machines). A chain with no
+          # legs (its backends are not under test, or amd-builder is offline) prints an empty value,
+          # on which its caller job is skipped, since an empty matrix is an error.
           chains = ("linux", "macos", "linux_hip")
           legs = {c: [] for c in chains}
           for chain, platform, backend, runner, host in targets:
-              for sdk, jdk in (("jdk21", "jdk21"), ("jdk22plus", "jdk25")):
+              for sdk, jdk in sdks:
                   legs[chain].append(dict(platform=platform, backend=backend, runner=runner,
                                           host=host, sdk=sdk, jdk=jdk,
                                           timeout=build_minutes.get(backend, 40) + test_minutes))
 
-          # An empty chain still prints a matrix; its caller job is skipped on plan.outputs.hip,
-          # since an empty matrix is an error.
           for chain in chains:
-              print(f"legs_{chain}=" + json.dumps({"include": legs[chain]}))
+              print(f"legs_{chain}=" + (json.dumps({"include": legs[chain]}) if legs[chain] else ""))
           print("test_scope=" + ("full" if full else "fast"))
           print("ref=" + os.environ.get("REF", ""))
           EOF
 
   # One chain per platform. They run concurrently, and no chain waits for another machine.
   #
-  # macOS has ONE runner for its four jobs per run, strictly serialised, so with several pull
+  # macOS has ONE runner for its jobs, strictly serialised, so with several pull
   # requests open its checks queue behind each other. That wait is accepted: Metal and the macOS
   # OpenCL driver get device coverage on every pull request.
   linux:
-    if: github.repository == 'beehive-lab/TornadoVM'
+    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.legs_linux != ''
     needs: [code-quality, plan]
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
@@ -273,7 +315,7 @@ jobs:
       ref: ${{ needs.plan.outputs.ref }}
 
   macos:
-    if: github.repository == 'beehive-lab/TornadoVM'
+    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.legs_macos != ''
     needs: [code-quality, plan]
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
@@ -283,10 +325,10 @@ jobs:
       ref: ${{ needs.plan.outputs.ref }}
 
   # HIP on the amd-builder runner: a machine of its own, so a chain of its own. Skipped (not
-  # failed) when the plan found that runner offline; never skipped for a pull request from a fork,
-  # which cannot look the runner up (see the plan job).
+  # failed) when the plan left HIP out: the pull request does not touch it, or the runner is
+  # offline (see the plan job).
   linux-hip:
-    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.hip == 'true'
+    if: github.repository == 'beehive-lab/TornadoVM' && needs.plan.outputs.legs_linux_hip != ''
     needs: [code-quality, plan]
     uses: ./.github/workflows/gpu-ci-platform.yml
     with:
