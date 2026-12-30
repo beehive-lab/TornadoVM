@@ -89,7 +89,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      *         An array of {@link BFloat16Array} instances to be concatenated into the new instance.
      */
     public BFloat16Array(BFloat16Array... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

@@ -79,7 +79,7 @@ public final class Int8Array extends TornadoNativeArray {
      *         An array of {@link Int8Array} instances to be concatenated into the new instance.
      */
     public Int8Array(Int8Array... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

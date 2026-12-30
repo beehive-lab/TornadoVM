@@ -88,7 +88,7 @@ public final class LongArray extends TornadoNativeArray {
      *         An array of {@link LongArray} instances to be concatenated into the new instance.
      */
     public LongArray(LongArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

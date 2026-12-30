@@ -85,7 +85,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      *         An array of {@link HalfFloatArray} instances to be concatenated into the new instance.
      */
     public HalfFloatArray(HalfFloatArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

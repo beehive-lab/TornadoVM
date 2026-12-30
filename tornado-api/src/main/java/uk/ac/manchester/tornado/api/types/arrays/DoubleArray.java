@@ -86,7 +86,7 @@ public final class DoubleArray extends TornadoNativeArray {
      *         An array of {@link DoubleArray} instances to be concatenated into the new instance.
      */
     public DoubleArray(DoubleArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**

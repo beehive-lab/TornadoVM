@@ -88,7 +88,7 @@ public final class ByteArray extends TornadoNativeArray {
      *         An array of {@link ByteArray} instances to be concatenated into the new instance.
      */
     public ByteArray(ByteArray... arrays) {
-        concat(arrays);
+        this(concat(arrays).getSegment());
     }
 
     /**
