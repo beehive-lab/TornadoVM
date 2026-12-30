@@ -23,6 +23,7 @@ import os
 import platform
 import re
 import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -1209,7 +1210,7 @@ class TornadoVMRunnerTool():
             sys.exit(1)
 
     def buildApplicationParameters(self, args):
-        """ What the application receives: --params as written, for the shell to split, then its arguments, one word each. """
+        """ What the application receives: --params as written, split by the shell (by java on Windows), then its arguments, one word each. """
         params = [args.application_parameters] if args.application_parameters else []
         if os.name == 'nt':
             params.append(subprocess.list2cmdline(args.application_arguments))
@@ -1287,32 +1288,31 @@ class TornadoVMRunnerTool():
 
         executionFlags = javaFlags
 
+        # raw=True leaves the path of java unquoted, for --printJavaFlags: its readers strip the java
+        # binary by checking flags[0].endswith("java"), e.g. get_tornado_flags() in
+        # gen-tornado-argfile-template.py. A path left there would become the main class of the argfile.
         if os.name == 'nt':
-            # -Dstdout.encoding=UTF-8 (see the generated argfile) makes the JVM
-            # write correct UTF-8 bytes, but os.system() below runs this command
-            # through cmd.exe, which decodes child-process output using the
-            # console's own active code page - normally a legacy OEM page (437/
-            # 850), not UTF-8. Without switching the console to code page 65001
-            # first, those UTF-8 bytes get misread back as the wrong single-byte
-            # characters (e.g. the checkmark in "Validation PASSED" renders as
-            # mojibake instead of a '?' substitution or the correct glyph).
-            # Properly quote the command path if it contains spaces.
-            # raw=True skips the chcp/quoting wrapper: --printJavaFlags (and any other
-            # caller that wants a plain "<java> <flags...>" listing rather than an
-            # os.system()-ready shell command) needs self.cmd's bare "...\\bin\\java"
-            # token so consumers that strip the leading java binary by checking
-            # flags[0].endswith("java"/"java.exe") - e.g.
-            # gen-tornado-argfile-template.py's get_tornado_flags() - actually match it.
-            # Otherwise the printed string starts with "chcp 65001 >nul && \"<path>\"
-            # <flags>", and since "chcp" isn't stripped, it ends up as the first token
-            # of the generated tornado-argfile - which `java @argfile` then treats as
-            # the main class name (ClassNotFoundException: chcp) once it hits it before
-            # any following -cp/main-class arguments on the actual command line.
-            if raw:
-                return self.cmd + " " + executionFlags
-            return 'chcp 65001 >nul && "' + self.cmd + '" ' + executionFlags
-        else:
-            return shellPath(self.cmd) + " " + executionFlags
+            return (self.cmd if raw else '"' + self.cmd + '"') + " " + executionFlags
+        return shellPath(self.cmd) + " " + executionFlags
+
+    def runJavaCommand(self, command):
+        """ Runs a command of buildJavaCommand and returns the exit code of the JVM. """
+        if os.name == 'nt':
+            # The JVM writes UTF-8 (-Dstdout.encoding=UTF-8, see the generated argfile), but the console
+            # decodes it with its own code page, normally a legacy one (437/850), unless it is set to 65001.
+            os.system("chcp 65001 >nul")
+            # Ctrl+C is for the JVM, which may have shutdown hooks to run: subprocess.call would kill it.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            # No shell: cmd.exe would act on the &, | and %NAME% of the arguments, which list2cmdline
+            # quotes only for the program that receives them.
+            return subprocess.call(command)
+        status = os.system(command)
+        ## os.system() returns a wait-status, not a plain exit code: on POSIX the exit code
+        ## sits in the high byte, so a JVM exit of 1 becomes 256 and sys.exit() truncates it
+        ## to 0, masking failures from CI. Decode it back to the real exit code / signal.
+        if os.WIFSIGNALED(status):
+            return 128 + os.WTERMSIG(status)
+        return os.WEXITSTATUS(status)
 
     def findTcIrViz(self):
         """The tcirviz jar: $TCIRVIZ_JAR, the SDK's share/java/tcirviz, or $TCIRVIZ_HOME/build."""
@@ -1354,7 +1354,7 @@ class TornadoVMRunnerTool():
 
         if (args.versionJVM):
             command = javaFlags + " -version"
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
         if (args.printFlags):
@@ -1370,12 +1370,12 @@ class TornadoVMRunnerTool():
 
         if (args.showDevices):
             command = javaFlags + "uk.ac.manchester.tornado.drivers.TornadoDeviceQuery verbose"
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
         if (args.listFlags):
             command = javaFlags + "uk.ac.manchester.tornado.api.options.OptionsDocTool --list" + (" --all" if args.listAllFlags else "")
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
         params = self.buildApplicationParameters(args)
@@ -1386,15 +1386,7 @@ class TornadoVMRunnerTool():
         else:
             command = javaFlags + " " + str(args.application) + " " + params
         ## Execute the command
-        status = os.system(command)
-        ## os.system() returns a wait-status, not a plain exit code: on POSIX the exit code
-        ## sits in the high byte, so a JVM exit of 1 becomes 256 and sys.exit() truncates it
-        ## to 0, masking failures from CI. Decode it back to the real exit code / signal.
-        if os.name == 'posix':
-            if os.WIFSIGNALED(status):
-                sys.exit(128 + os.WTERMSIG(status))
-            status = os.WEXITSTATUS(status)
-        sys.exit(status)
+        sys.exit(self.runJavaCommand(command))
 
 
 def exportTerminalWidth():
