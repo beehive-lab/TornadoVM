@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
  * Turns a colour picture into shades of grey. Each thread converts one pixel to its luma, as
@@ -59,7 +60,9 @@ public class BlackAndWhiteTransform {
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, colour) //
                 .task("grey", BlackAndWhiteTransform::greyKernel, new KernelContext(), colour, grey) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, grey);
-        GridScheduler grid = new GridScheduler("image.grey", new WorkerGrid1D(colour.getSize()));
+        WorkerGrid1D worker = new WorkerGrid1D(colour.getSize());
+        worker.setLocalWork(WorkGroups.sizeFor(colour.getSize(), 256), 1, 1);
+        GridScheduler grid = new GridScheduler("image.grey", worker);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(grid).withPreCompilation();

@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
  * Prices European call and put options with the closed-form solution of F. Black and M. Scholes,
@@ -112,7 +113,9 @@ public class BlackScholes {
                 .transferToDevice(DataTransferMode.FIRST_EXECUTION, spot, strike, years) //
                 .task("price", BlackScholes::priceKernel, new KernelContext(), spot, strike, years, call, put) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, call, put);
-        GridScheduler grid = new GridScheduler("options.price", new WorkerGrid1D(options));
+        WorkerGrid1D worker = new WorkerGrid1D(options);
+        worker.setLocalWork(WorkGroups.sizeFor(options, 256), 1, 1);
+        GridScheduler grid = new GridScheduler("options.price", worker);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(grid);

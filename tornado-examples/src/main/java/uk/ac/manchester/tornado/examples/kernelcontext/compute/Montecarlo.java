@@ -25,6 +25,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
  * Estimates pi by sampling points in the unit square: the share that falls inside the quarter
@@ -88,7 +89,9 @@ public class Montecarlo {
         TaskGraph graph = new TaskGraph("montecarlo") //
                 .task("sample", Montecarlo::sampleKernel, new KernelContext(), deviceHits) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, deviceHits);
-        GridScheduler grid = new GridScheduler("montecarlo.sample", new WorkerGrid1D(samples));
+        WorkerGrid1D worker = new WorkerGrid1D(samples);
+        worker.setLocalWork(WorkGroups.sizeFor(samples, 256), 1, 1);
+        GridScheduler grid = new GridScheduler("montecarlo.sample", worker);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(grid).withPreCompilation();

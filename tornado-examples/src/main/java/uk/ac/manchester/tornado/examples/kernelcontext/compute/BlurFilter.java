@@ -30,6 +30,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
  * Blurs a picture with a Gaussian filter. Each colour channel is a task of its own, so the three
@@ -120,7 +121,9 @@ public class BlurFilter {
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, blurredRed, blurredGreen, blurredBlue);
         GridScheduler grid = new GridScheduler();
         for (String task : new String[] { "blur.red", "blur.green", "blur.blue" }) {
-            grid.addWorkerGrid(task, new WorkerGrid2D(width, height));
+            WorkerGrid2D worker = new WorkerGrid2D(width, height);
+            worker.setLocalWork(WorkGroups.sizeFor(width, 16), WorkGroups.sizeFor(height, 16), 1);
+            grid.addWorkerGrid(task, worker);
         }
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {

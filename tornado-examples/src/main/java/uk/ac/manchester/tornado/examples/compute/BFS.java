@@ -29,6 +29,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
  * Breadth-first search: the number of edges on the shortest path from vertex 0 to every vertex of
@@ -128,7 +129,9 @@ public class BFS {
                 .transferToDevice(DataTransferMode.EVERY_EXECUTION, control) //
                 .task("level", BFS::levelKernel, new KernelContext(), firstEdge, neighbours, distance, control) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, distance, control);
-        GridScheduler grid = new GridScheduler("bfs.level", new WorkerGrid1D(vertices));
+        WorkerGrid1D worker = new WorkerGrid1D(vertices);
+        worker.setLocalWork(WorkGroups.sizeFor(vertices, 256), 1, 1);
+        GridScheduler grid = new GridScheduler("bfs.level", worker);
 
         try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
             plan.withGridScheduler(grid);
