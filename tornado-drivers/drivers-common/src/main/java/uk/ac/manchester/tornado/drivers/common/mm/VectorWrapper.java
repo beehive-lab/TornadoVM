@@ -21,13 +21,13 @@
 package uk.ac.manchester.tornado.drivers.common.mm;
 
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableByteCount;
+import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.primitiveSize;
 
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
@@ -50,7 +50,7 @@ public class VectorWrapper implements XPUBuffer {
     private static final int INIT_VALUE = -1;
     private final DeviceBufferOperations deviceContext;
     private final long batchSize;
-    private final JavaKind kind;
+    private final Class<?> elementType;
     private long bufferId;
     private long bufferOffset;
     private long bufferSize;
@@ -64,7 +64,7 @@ public class VectorWrapper implements XPUBuffer {
         this.bufferId = INIT_VALUE;
         this.bufferOffset = 0;
         var payload = TornadoUtils.getAnnotatedObjectFromField(object, Payload.class);
-        this.kind = getJavaKind(payload.getClass());
+        this.elementType = elementTypeOf(payload.getClass());
         this.bufferSize = sizeOf(payload);
         this.access = access;
     }
@@ -90,7 +90,7 @@ public class VectorWrapper implements XPUBuffer {
         this.bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            new TornadoLogger().info("allocated: array kind=%s, size=%s, offset=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset);
+            new TornadoLogger().info("allocated: array kind=%s, size=%s, offset=%d", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true), bufferOffset);
         }
     }
 
@@ -106,7 +106,7 @@ public class VectorWrapper implements XPUBuffer {
         bufferSize = INIT_VALUE;
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            new TornadoLogger().info("deallocated: array kind=%s, size=%s, offset=%d", kind.getJavaName(), humanReadableByteCount(bufferSize, true), bufferOffset);
+            new TornadoLogger().info("deallocated: array kind=%s, size=%s, offset=%d", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true), bufferOffset);
         }
     }
 
@@ -218,7 +218,7 @@ public class VectorWrapper implements XPUBuffer {
         return switch (array) {
             case TornadoNativeArray nativeArray -> nativeArray.getNumBytesOfSegment();
             case HalfFloat[] halfFloats -> (long) halfFloats.length * Short.BYTES;
-            default -> (long) Array.getLength(array) * kind.getByteCount();
+            default -> (long) Array.getLength(array) * primitiveSize(elementType);
         };
     }
 
@@ -242,7 +242,7 @@ public class VectorWrapper implements XPUBuffer {
 
     @Override
     public String toString() {
-        return String.format("buffer<%s> %s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
+        return String.format("buffer<%s> %s", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true));
     }
 
     @Override
@@ -269,12 +269,12 @@ public class VectorWrapper implements XPUBuffer {
         }
     }
 
-    private static JavaKind getJavaKind(Class<?> type) {
+    private static Class<?> elementTypeOf(Class<?> type) {
         if (TornadoNativeArray.class.isAssignableFrom(type) || type == HalfFloat[].class) {
-            return JavaKind.Object;
+            return Object.class;
         }
         TornadoInternalError.guarantee(type.isArray() && type.getComponentType().isPrimitive(), "The type should be an array, but found: " + type);
-        return JavaKind.fromJavaClass(type.getComponentType());
+        return type.getComponentType();
     }
 
     @Override

@@ -24,13 +24,13 @@ package uk.ac.manchester.tornado.drivers.common.mm;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.humanReadableByteCount;
+import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.primitiveSize;
 
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.options.DebugFlags;
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
@@ -48,7 +48,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     private static final int INIT_VALUE = -1;
     protected final DeviceBufferOperations deviceContext;
-    private final JavaKind kind;
+    private final Class<?> elementType;
     private final long batchSize;
     private long bufferId;
     private long bufferOffset;
@@ -57,9 +57,9 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
     private TornadoLogger logger;
     private Access access;
 
-    protected ArrayWrapper(final DeviceBufferOperations device, final JavaKind kind, long batchSize, Access access) {
+    protected ArrayWrapper(final DeviceBufferOperations device, final Class<?> elementType, long batchSize, Access access) {
         this.deviceContext = device;
-        this.kind = kind;
+        this.elementType = elementType;
         this.batchSize = batchSize;
         this.bufferId = INIT_VALUE;
         this.bufferSize = INIT_VALUE;
@@ -68,8 +68,8 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
         logger = new TornadoLogger(this.getClass());
     }
 
-    protected ArrayWrapper(final T array, final DeviceBufferOperations device, final JavaKind kind, long batchSize, Access access) {
-        this(device, kind, batchSize, access);
+    protected ArrayWrapper(final T array, final DeviceBufferOperations device, final Class<?> elementType, long batchSize, Access access) {
+        this(device, elementType, batchSize, access);
         bufferSize = sizeOf(array);
     }
 
@@ -103,7 +103,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
         this.bufferId = deviceContext.getBufferProvider().getOrAllocateBufferWithSize(bufferSize, access);
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            logger.info("allocated: array kind=%s, size=%s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
+            logger.info("allocated: array kind=%s, size=%s", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true));
             logger.info("allocated: %s", toString());
         }
 
@@ -121,7 +121,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
         bufferSize = INIT_VALUE;
 
         if (DebugFlags.FULL_DEBUG.get()) {
-            logger.info("deallocated: array kind=%s, size=%s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
+            logger.info("deallocated: array kind=%s, size=%s", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true));
             logger.info("deallocated: %s", toString());
         }
     }
@@ -234,7 +234,7 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
     protected abstract int readArrayData(long executionPlanId, long bufferId, long offset, long bytes, T value, long hostOffset, int[] waitEvents);
 
     public long sizeOf(final T array) {
-        return (long) Array.getLength(array) * kind.getByteCount();
+        return (long) Array.getLength(array) * primitiveSize(elementType);
     }
 
     private long sizeOfBatch(long batchSize) {
@@ -266,12 +266,12 @@ public abstract class ArrayWrapper<T> implements XPUBuffer {
 
     @Override
     public int getSizeOfType() {
-        return kind.getByteCount();
+        return primitiveSize(elementType);
     }
 
     @Override
     public String toString() {
-        return String.format("buffer<%s> %s", kind.getJavaName(), humanReadableByteCount(bufferSize, true));
+        return String.format("buffer<%s> %s", elementType.getSimpleName(), humanReadableByteCount(bufferSize, true));
     }
 
     @Override

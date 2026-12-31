@@ -20,17 +20,16 @@
  */
 package uk.ac.manchester.tornado.drivers.common.mm;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 
 public class CharArrayWrapper extends ArrayWrapper<char[]> {
 
     public CharArrayWrapper(DeviceBufferOperations device, long batchSize, Access access) {
-        super(device, JavaKind.Char, batchSize, access);
+        super(device, char.class, batchSize, access);
     }
 
     public CharArrayWrapper(final char[] array, final DeviceBufferOperations device, long batchSize, Access access) {
-        super(array, device, JavaKind.Char, batchSize, access);
+        super(array, device, char.class, batchSize, access);
     }
 
     @Override

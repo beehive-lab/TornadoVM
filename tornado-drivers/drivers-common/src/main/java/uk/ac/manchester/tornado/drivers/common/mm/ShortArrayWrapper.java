@@ -20,17 +20,16 @@
  */
 package uk.ac.manchester.tornado.drivers.common.mm;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 
 public class ShortArrayWrapper extends ArrayWrapper<short[]> {
 
     public ShortArrayWrapper(DeviceBufferOperations deviceContext, long batchSize, Access access) {
-        super(deviceContext, JavaKind.Short, batchSize, access);
+        super(deviceContext, short.class, batchSize, access);
     }
 
     public ShortArrayWrapper(final short[] array, final DeviceBufferOperations device, long batchSize, Access access) {
-        super(array, device, JavaKind.Short, batchSize, access);
+        super(array, device, short.class, batchSize, access);
     }
 
     @Override

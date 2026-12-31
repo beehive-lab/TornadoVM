@@ -20,17 +20,16 @@
  */
 package uk.ac.manchester.tornado.drivers.common.mm;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 
 public class FloatArrayWrapper extends ArrayWrapper<float[]> {
 
     public FloatArrayWrapper(DeviceBufferOperations deviceContext, long batchSize, Access access) {
-        super(deviceContext, JavaKind.Float, batchSize, access);
+        super(deviceContext, float.class, batchSize, access);
     }
 
     public FloatArrayWrapper(final float[] array, final DeviceBufferOperations device, long batchSize, Access access) {
-        super(array, device, JavaKind.Float, batchSize, access);
+        super(array, device, float.class, batchSize, access);
     }
 
     @Override
