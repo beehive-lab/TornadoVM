@@ -83,7 +83,8 @@ public final class GlobalValueNumbering implements Pass {
                 ordinal.putIfAbsent(arg, ordinal.size());
             }
             for (var inst : List.copyOf(frame.block.insts())) {
-                if (inst.producesValue() && inst.opcode().isPure()) {
+                // An equal division that dominates this one has the same divisor, and has already run.
+                if (inst.producesValue() && (inst.opcode().isPure() || inst.opcode() instanceof Opcode.Binary)) {
                     var key = key(inst, ordinal);
                     var existing = scope.get(key);
                     if (existing != null) {
