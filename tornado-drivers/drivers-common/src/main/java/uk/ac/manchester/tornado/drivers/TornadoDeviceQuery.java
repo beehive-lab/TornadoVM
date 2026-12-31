@@ -26,7 +26,7 @@ import java.util.HashMap;
 
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
-import uk.ac.manchester.tornado.drivers.common.utils.ColoursTerminal;
+import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 
 /**
  * Program to query all devices reachable from TornadoVM.

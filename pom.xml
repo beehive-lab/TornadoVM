@@ -501,6 +501,50 @@
         </resources>
         <finalName>${project.artifactId}-${project.version}-${buildNumber}</finalName>
         <plugins>
+            <!-- Licence headers of every file in the repository: ./mvnw -N apache-rat:check
+                 Run it on a clean checkout; build output is excluded only where .gitignore names it. -->
+            <plugin>
+                <groupId>org.apache.rat</groupId>
+                <artifactId>apache-rat-plugin</artifactId>
+                <version>0.16.1</version>
+                <inherited>false</inherited>
+                <configuration>
+                    <consoleOutput>true</consoleOutput>
+                    <excludeSubProjects>false</excludeSubProjects>
+                    <excludes>
+                        <!-- Build output and local settings. -->
+                        <exclude>**/target/**</exclude>
+                        <exclude>**/.flattened-pom.xml</exclude>
+                        <exclude>dist/**</exclude>
+                        <exclude>.git</exclude>
+                        <exclude>.git/**</exclude>
+                        <exclude>.idea/**</exclude>
+                        <exclude>.build/**</exclude>
+                        <exclude>OpenCL-Headers/**</exclude>
+                        <exclude>setvars.*</exclude>
+                        <!-- Documentation, and text files without a comment syntax or creative content. -->
+                        <exclude>**/*.md</exclude>
+                        <exclude>**/*.rst</exclude>
+                        <exclude>**/*.json</exclude>
+                        <exclude>**/*.txt</exclude>
+                        <exclude>**/.editorconfig</exclude>
+                        <exclude>**/META-INF/services/*</exclude>
+                        <exclude>example-argfile</exclude>
+                        <exclude>tornado-assembly/src/etc/tornado.release</exclude>
+                        <exclude>tornado-assembly/src/etc/exportLists/*</exclude>
+                        <exclude>etc/tornado.conf</exclude>
+                        <!-- Settings that IDEs export. -->
+                        <exclude>scripts/templates/**</exclude>
+                        <!-- Input and expected output of compiler and library tests. -->
+                        <exclude>**/*.tcir</exclude>
+                        <exclude>**/src/test/lit/**</exclude>
+                        <exclude>**/src/test/resources/**</exclude>
+                        <exclude>**/*.mlpackage/**</exclude>
+                        <!-- Starting point of a user's own project, who chooses its licence. -->
+                        <exclude>.claude/skills/tornadovm-demo/template/**</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
             <!-- CI-friendly versions: <revision> in <properties> above (default jdk21, overridden per
                  jdkNN profile) lets the jdk21 and jdk22plus profiles each drive `${project.version}`
                  without ever mutating a committed pom.xml. This plugin resolves ${revision} into the concrete
