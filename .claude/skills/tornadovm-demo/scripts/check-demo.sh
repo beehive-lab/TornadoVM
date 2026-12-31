@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # Starts a demo from a clean clone, by JBang and by run.sh, and checks that the GPU answers.
 #   check-demo.sh <repository: folder or URL> <jbang alias> <free port>
 set -uo pipefail
-[ $# -eq 3 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
+[ $# -eq 3 ] || { sed -n '/^# Starts a demo/,/^#   check-demo/p' "$0" >&2; exit 2; }
 repository=$1 alias=$2 port=$3
 [ -d "$repository" ] && repository=$(cd "$repository" && pwd)
 unset TORNADOVM_HOME # a demo must not need the SDK

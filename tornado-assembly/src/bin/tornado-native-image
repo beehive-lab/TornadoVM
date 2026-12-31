@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Builds a TornadoVM application as a GraalVM native image: the runtime, the drivers and TC, the
 # kernel compiler, in one executable that needs no JVM. Kernels are still compiled when the
 # application runs (TC reads the kernels' class files from the image) and run on the GPU as usual.
@@ -25,7 +40,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] && [ -n "$cp" ] || { sed -n '5p' "$0" | sed 's/^# //' >&2; exit 2; }
+[ $# -ge 1 ] && [ -n "$cp" ] || { grep -m1 '^#   GRAALVM_HOME=' "$0" | sed 's/^# //' >&2; exit 2; }
 main=$1; shift
 out=${out:-$(echo "$main" | sed 's/.*\.//' | tr 'A-Z' 'a-z')}
 if grep -q 'tornado.jdk.preview=true' "$TORNADOVM_HOME/etc/tornado.jdk" 2>/dev/null; then
