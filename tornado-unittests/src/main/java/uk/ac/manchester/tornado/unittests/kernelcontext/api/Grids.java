@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.unittests.kernelcontext.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -28,10 +29,12 @@ import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
+import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
@@ -144,5 +147,39 @@ public class Grids extends TornadoTestBase {
 
         });
 
+    }
+
+    private static final int STRIDE = 1024;
+
+    private static void markThread(KernelContext context, IntArray marks) {
+        marks.set(context.globalIdy * STRIDE + context.globalIdx, 1);
+    }
+
+    private void checkNoThreadBeyondGrid(WorkerGrid worker, int width, int height) throws TornadoExecutionPlanException {
+        IntArray marks = new IntArray(STRIDE * height);
+        marks.init(0);
+        TaskGraph taskGraph = new TaskGraph("grid") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, marks) //
+                .task("mark", Grids::markThread, new KernelContext(), marks) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, marks);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(new GridScheduler("grid.mark", worker)).execute();
+        }
+        for (int i = 0; i < marks.getSize(); i++) {
+            assertEquals(i % STRIDE < width ? 1 : 0, marks.get(i), "column " + i % STRIDE + " of row " + i / STRIDE);
+        }
+    }
+
+    /** Without a local work size, the backend's own choice must not start threads beyond the grid. */
+    @Test
+    public void testDefaultLocalWork1D() throws TornadoExecutionPlanException {
+        for (int width : new int[] { 100, 257, 400, 512, 1000 }) {
+            checkNoThreadBeyondGrid(new WorkerGrid1D(width), width, 1);
+        }
+    }
+
+    @Test
+    public void testDefaultLocalWork2D() throws TornadoExecutionPlanException {
+        checkNoThreadBeyondGrid(new WorkerGrid2D(400, 30), 400, 30);
     }
 }

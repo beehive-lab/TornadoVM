@@ -45,4 +45,18 @@ public final class LocalWorkLimits {
         }
         return totalThreads <= maxWorkGroupSize;
     }
+
+    /**
+     * The block size for a dimension without a local work size: the largest one up to {@code limit}
+     * that divides {@code globalWork}. CUDA and HIP launch whole blocks, so any other size would start
+     * threads beyond the end of the grid. When only 1 divides it, as for a large prime, blocks hold a
+     * single thread: correct, but slow.
+     */
+    public static int defaultBlockSize(long globalWork, int limit) {
+        int size = (int) Math.max(1, Math.min(globalWork, limit));
+        while (globalWork % size != 0) {
+            size--;
+        }
+        return size;
+    }
 }

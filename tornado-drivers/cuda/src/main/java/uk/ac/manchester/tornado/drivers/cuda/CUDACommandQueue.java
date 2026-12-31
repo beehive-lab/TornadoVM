@@ -37,6 +37,7 @@ import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.drivers.common.CommandQueue;
+import uk.ac.manchester.tornado.drivers.common.LocalWorkLimits;
 import uk.ac.manchester.tornado.drivers.cuda.exceptions.CUDAException;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDAHandles;
@@ -159,7 +160,7 @@ public class CUDACommandQueue extends CommandQueue {
     private static final int CU_EVENT_DEFAULT = 0x0;
     private static final int CU_EVENT_DISABLE_TIMING = 0x2;
 
-    /** Default block size when the caller supplies no local work size. */
+    /** Largest block when the caller supplies no local work size. */
     private static final int DEFAULT_BLOCK_SIZE = 256;
 
     static void nativeEnableTiming(boolean enabled) {
@@ -440,7 +441,7 @@ public class CUDACommandQueue extends CommandQueue {
         }
 
         int[] block = new int[3];
-        block[0] = local[0] > 0 ? (int) local[0] : (dim >= 1 ? DEFAULT_BLOCK_SIZE : 1);
+        block[0] = local[0] > 0 ? (int) local[0] : (dim >= 1 ? LocalWorkLimits.defaultBlockSize(global[0], DEFAULT_BLOCK_SIZE) : 1);
         block[1] = local[1] > 0 ? (int) local[1] : 1;
         block[2] = local[2] > 0 ? (int) local[2] : 1;
         if (global[0] > 0 && block[0] > global[0]) {
