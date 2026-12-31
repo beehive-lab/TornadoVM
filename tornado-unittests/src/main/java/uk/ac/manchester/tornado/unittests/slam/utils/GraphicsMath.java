@@ -2,6 +2,10 @@
  * Copyright (c) 2013-2020, 2023, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
+ * Portions of this file are derived from KFusion (https://github.com/GerhardR/kfusion),
+ * Copyright (c) 2011-2013 Gerhard Reitmayr, TU Graz. Used under the MIT License; see the
+ * LICENSE file.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
