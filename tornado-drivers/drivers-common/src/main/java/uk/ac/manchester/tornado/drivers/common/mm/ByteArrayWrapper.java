@@ -20,17 +20,16 @@
  */
 package uk.ac.manchester.tornado.drivers.common.mm;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 
 public class ByteArrayWrapper extends ArrayWrapper<byte[]> {
 
     public ByteArrayWrapper(DeviceBufferOperations device, long batchSize, Access access) {
-        super(device, JavaKind.Byte, batchSize, access);
+        super(device, byte.class, batchSize, access);
     }
 
     public ByteArrayWrapper(final byte[] array, final DeviceBufferOperations device, long batchSize, Access access) {
-        super(array, device, JavaKind.Byte, batchSize, access);
+        super(array, device, byte.class, batchSize, access);
     }
 
     @Override

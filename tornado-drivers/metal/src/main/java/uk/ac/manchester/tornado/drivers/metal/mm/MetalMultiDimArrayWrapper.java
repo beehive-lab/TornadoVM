@@ -23,7 +23,6 @@ package uk.ac.manchester.tornado.drivers.metal.mm;
 import java.lang.reflect.Array;
 import java.util.function.Function;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
@@ -42,7 +41,7 @@ public class MetalMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
     private Access access;
 
     public MetalMultiDimArrayWrapper(MetalDeviceContext device, Function<MetalDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
-        super(device, JavaKind.Object, batchSize, access);
+        super(device, Object.class, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;

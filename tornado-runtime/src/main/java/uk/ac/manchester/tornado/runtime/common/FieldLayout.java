@@ -139,7 +139,7 @@ public final class FieldLayout {
     public static int sizeOf(Field field) {
         Class<?> type = field.getType();
         if (type.isPrimitive()) {
-            return JavaKind.fromJavaClass(type).getByteCount();
+            return RuntimeUtilities.primitiveSize(type);
         }
         return isArray(type) ? ARRAY_FIELD_BYTES : REFERENCE_BYTES;
     }

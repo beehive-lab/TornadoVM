@@ -20,17 +20,16 @@
  */
 package uk.ac.manchester.tornado.drivers.common.mm;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 
 public class DoubleArrayWrapper extends ArrayWrapper<double[]> {
 
     public DoubleArrayWrapper(DeviceBufferOperations deviceContext, long batchSize, Access access) {
-        super(deviceContext, JavaKind.Double, batchSize, access);
+        super(deviceContext, double.class, batchSize, access);
     }
 
     public DoubleArrayWrapper(final double[] array, final DeviceBufferOperations device, long batchSize, Access access) {
-        super(array, device, JavaKind.Double, batchSize, access);
+        super(array, device, double.class, batchSize, access);
     }
 
     @Override

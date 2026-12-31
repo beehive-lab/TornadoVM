@@ -309,6 +309,22 @@ public final class RuntimeUtilities {
         }
     }
 
+    /**
+     * Bytes one value of a primitive type takes in device memory.
+     *
+     * @throws TornadoRuntimeException
+     *     if {@code type} is not one of the eight primitive types
+     */
+    public static int primitiveSize(Class<?> type) {
+        return switch (type.getName()) {
+            case "boolean", "byte" -> 1;
+            case "char", "short" -> 2;
+            case "int", "float" -> 4;
+            case "long", "double" -> 8;
+            default -> throw new TornadoRuntimeException("[ERROR] " + type.getName() + " is not a primitive type");
+        };
+    }
+
     public static void dumpKernel(byte[] source) {
         String sourceCode = new String(source);
         if (DebugFlags.PRINT_KERNEL_DIR.get().isEmpty()) {
