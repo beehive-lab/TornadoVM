@@ -2,6 +2,10 @@
  * Copyright (c) 2026 APT Group, Department of Computer Science,
  * The University of Manchester.
  *
+ * Portions of this file are derived from NVIDIA cuda-samples
+ * (https://github.com/NVIDIA/cuda-samples), Copyright (c) 2022, NVIDIA CORPORATION.
+ * All rights reserved. Used under the BSD 3-Clause License; see the LICENSE file.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -28,6 +32,9 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 
 /**
  * All-pairs N-body, naive vs shared-memory tiled, timed against each other.
+ *
+ * <p>
+ * The tiling follows {@code nbody} from NVIDIA's cuda-samples ({@code cpp/5_Domain_Specific/nbody}).
  *
  * <p>
  * The existing {@code kernelcontext.compute.NBody} example is the naive form: every thread re-reads
