@@ -17,6 +17,10 @@
  */
 package uk.ac.manchester.tornado.api.tile;
 
+import uk.ac.manchester.tornado.api.types.BFloat16;
+import uk.ac.manchester.tornado.api.types.FP8;
+import uk.ac.manchester.tornado.api.types.HalfFloat;
+
 /**
  * An immutable, compile-time shaped, dense array of scalars: the unit of work of the tile
  * programming model, and the direct analogue of {@code ct::tile<E, ct::shape<...>>}.
@@ -80,6 +84,29 @@ public final class Tile {
      */
     public double getElement(int index) {
         return data[index];
+    }
+
+    /**
+     * The value an element of type {@code dtype} holds once {@code value} is stored in it. The
+     * JVM path computes in {@code double}, so each operation passes its result through here:
+     * floating-point types round, and integers wrap at their width, as on the device.
+     */
+    static double round(DType dtype, double value) {
+        return switch (dtype) {
+            case F32, TF32 -> (float) value;
+            case F16 -> new HalfFloat((float) value).getFloat32();
+            case BF16 -> BFloat16.bf16ToFloat(BFloat16.bf16FromFloat((float) value));
+            case FP8_E4M3 -> FP8.e4m3ToFloat(FP8.e4m3FromFloat((float) value));
+            case FP8_E5M2 -> FP8.e5m2ToFloat(FP8.e5m2FromFloat((float) value));
+            case S32 -> (int) (long) value;
+            case S8 -> (byte) (long) value;
+            case F64, PRED -> value;
+        };
+    }
+
+    /** {@link #round} of a product. Two ints are multiplied as ints, because a double cannot hold the low bits of a large product. */
+    static double multiply(DType dtype, double left, double right) {
+        return dtype == DType.S32 ? (int) left * (int) right : round(dtype, left * right);
     }
 
     int getElementCount() {
