@@ -35,11 +35,10 @@ import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * Bit-manipulation methods of {@code Integer} and {@code Math}. {@code numberOfLeadingZeros} and
- * {@code bitCount} map to device built-ins; {@code numberOfTrailingZeros}, {@code highestOneBit},
- * {@code lowestOneBit} and {@code reverse} have none, and the compiler inlines the JDK's own
- * bit-arithmetic code for them. {@code Integer.divideUnsigned}/{@code Long.divideUnsigned} are not
- * covered here.
+ * Bit-manipulation methods of {@code Integer}, {@code Long} and {@code Math}. {@code numberOfLeadingZeros},
+ * {@code numberOfTrailingZeros} and {@code bitCount} map to device built-ins; for {@code highestOneBit},
+ * {@code lowestOneBit} and {@code reverse} the compiler inlines the JDK's own bit-arithmetic code.
+ * {@code Integer.divideUnsigned}/{@code Long.divideUnsigned} are not covered here.
  * <p>
  * How to run?
  * </p>
@@ -70,6 +69,19 @@ public class TestBitManipulation extends TornadoTestBase {
             trailingZeros.set(i, Integer.numberOfTrailingZeros(value));
             highestBit.set(i, Integer.highestOneBit(value));
             lowestBit.set(i, Integer.lowestOneBit(value));
+        }
+    }
+
+    public static void bitCounts(IntArray ints, LongArray longs, IntArray out) {
+        for (@Parallel int i = 0; i < ints.getSize(); i++) {
+            int x = ints.get(i);
+            long y = longs.get(i);
+            out.set(6 * i, Integer.numberOfTrailingZeros(x));
+            out.set(6 * i + 1, Integer.numberOfLeadingZeros(x));
+            out.set(6 * i + 2, Integer.bitCount(x));
+            out.set(6 * i + 3, Long.numberOfTrailingZeros(y));
+            out.set(6 * i + 4, Long.numberOfLeadingZeros(y));
+            out.set(6 * i + 5, Long.bitCount(y));
         }
     }
 
@@ -205,6 +217,39 @@ public class TestBitManipulation extends TornadoTestBase {
         }
     }
 
+    /** Every single bit, every run of low ones, and 0, whose leading and trailing zeros are the type's width. */
+    @Test
+    public void testBitCountsOfIntsAndLongs() throws TornadoExecutionPlanException {
+        final int size = 512;
+        IntArray ints = new IntArray(size);
+        LongArray longs = new LongArray(size);
+        Random r = new Random(10);
+        for (int i = 0; i < size; i++) {
+            long bit = 1L << (i & 63);
+            long value = switch (i >> 6) {
+                case 0 -> bit;
+                case 1 -> bit - 1;
+                case 2 -> -bit;
+                default -> r.nextLong() << r.nextInt(64);
+            };
+            longs.set(i, value);
+            ints.set(i, (int) value);
+        }
+        IntArray out = new IntArray(6 * size);
+        IntArray expected = new IntArray(6 * size);
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, ints, longs) //
+                .task("t0", TestBitManipulation::bitCounts, ints, longs, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+
+        bitCounts(ints, longs, expected);
+        for (int i = 0; i < expected.getSize(); i++) {
+            assertEquals(expected.get(i), out.get(i), "value " + i % 6 + " of " + longs.get(i / 6));
+        }
+    }
 
     /** Integer.reverse has no device intrinsic: the compiler inlines the JDK's own bit-twiddling code. */
     @Test

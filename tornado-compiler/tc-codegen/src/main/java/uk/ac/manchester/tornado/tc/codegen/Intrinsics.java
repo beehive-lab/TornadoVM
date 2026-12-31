@@ -190,6 +190,13 @@ public final class Intrinsics {
         // device compilers assume a non-negative result (Intel OpenCL: max(abs(MIN_VALUE), 2) gave MIN_VALUE).
         cudaTyped("math.abs", "i32", "($0 < 0 ? (int) (0u - (unsigned int) $0) : $0)");
         cudaTyped("math.abs", "i64", "($0 < 0 ? (long long) (0ull - (unsigned long long) $0) : $0)");
+        // Bit counts of the operand's width; clz of 0 is that width, as in Java, and so is ctz through it.
+        cuda("math.ctz32", "__clz((int) __brev((unsigned int) $0))");
+        cuda("math.ctz64", "__clzll((long long) __brevll((unsigned long long) $0))");
+        cuda("math.clz32", "__clz($0)");
+        cuda("math.clz64", "__clzll($0)");
+        cuda("math.popcount32", "__popc((unsigned int) $0)");
+        cuda("math.popcount64", "__popcll((unsigned long long) $0)");
         openCl();
         metal();
         // The lane and group come from the thread's linear index in its work-group, which is how the hardware
@@ -223,6 +230,13 @@ public final class Intrinsics {
         TABLE.put(new Key("tornado.dp4a.packed", Dialect.HIP, ""), Spelling.withHelper("tc_dp4a($0, $1, $2)", "tc_dp4a"));
         TABLE.put(new Key("math.min", Dialect.HIP, "i64"), Spelling.withHelper("tc_llmin($0, $1)", "tc_llmin"));
         TABLE.put(new Key("math.max", Dialect.HIP, "i64"), Spelling.withHelper("tc_llmax($0, $1)", "tc_llmax"));
+        // Clang's own bit counts, undefined for 0: the header's versions are overloaded on the operand's type.
+        hipRow("math.ctz32", "($0 == 0 ? 32 : __builtin_ctz((unsigned int) $0))");
+        hipRow("math.ctz64", "($0 == 0 ? 64 : __builtin_ctzll((unsigned long long) $0))");
+        hipRow("math.clz32", "($0 == 0 ? 32 : __builtin_clz((unsigned int) $0))");
+        hipRow("math.clz64", "($0 == 0 ? 64 : __builtin_clzll((unsigned long long) $0))");
+        hipRow("math.popcount32", "__builtin_popcount((unsigned int) $0)");
+        hipRow("math.popcount64", "__builtin_popcountll((unsigned long long) $0)");
     }
 
     private static void hipRow(String name, String template) {
@@ -289,6 +303,13 @@ public final class Intrinsics {
         // abs returns the unsigned type in OpenCL C; Java keeps MIN_VALUE, which the cast back restores.
         openclTyped("math.abs", "i32", "($0 < 0 ? (int) (0u - (uint) $0) : $0)");
         openclTyped("math.abs", "i64", "($0 < 0 ? (long) (0ul - (ulong) $0) : $0)");
+        // OpenCL C 1.2 has no ctz: the zeros below the lowest one are the ones of ~x & (x - 1).
+        opencl("math.ctz32", "(int) popcount(~(uint) $0 & ((uint) $0 - 1u))");
+        opencl("math.ctz64", "(int) popcount(~(ulong) $0 & ((ulong) $0 - 1ul))");
+        for (var width : List.of("32", "64")) {
+            opencl("math.clz" + width, "(int) clz($0)");
+            opencl("math.popcount" + width, "(int) popcount($0)");
+        }
     }
 
     /**
@@ -393,6 +414,11 @@ public final class Intrinsics {
         // abs of an integer returns the unsigned type in MSL; Java keeps MIN_VALUE, which the cast restores.
         metalTyped("math.abs", "i32", "($0 < 0 ? (int) (0u - (uint) $0) : $0)");
         metalTyped("math.abs", "i64", "($0 < 0 ? (long) (0ul - (ulong) $0) : $0)");
+        for (var width : List.of("32", "64")) {
+            metal("math.ctz" + width, "(int) ctz($0)");
+            metal("math.clz" + width, "(int) clz($0)");
+            metal("math.popcount" + width, "(int) popcount($0)");
+        }
     }
 
     private static void metal(String name, String template) {
