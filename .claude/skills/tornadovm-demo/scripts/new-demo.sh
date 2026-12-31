@@ -1,9 +1,24 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # Creates a demo that runs: water on the GPU, a Quarkus page, JBang, Leyden and a test.
 #   new-demo.sh <new folder> <jbang alias> <port> "<Title: what it does>"
 #   TORNADO_VERSION=x.y.z-jdk22plus chooses another release from Maven Central
 set -euo pipefail
-[ $# -eq 4 ] || { sed -n '2,4p' "$0" >&2; exit 2; }
+[ $# -eq 4 ] || { sed -n '/^# Creates a demo/,/^set /{/^#/p}' "$0" >&2; exit 2; }
 folder=$1 alias=$2 port=$3 title=$4
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../../.." && pwd)
