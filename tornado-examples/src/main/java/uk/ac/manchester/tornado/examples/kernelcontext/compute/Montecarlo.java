@@ -1,12 +1,12 @@
 /*
- * Copyright (c) 2021-2022 APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *    http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -15,138 +15,97 @@
  * limitations under the License.
  *
  */
-
 package uk.ac.manchester.tornado.examples.kernelcontext.compute;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
-import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
 /**
- * Monte Carlo PI approximation using KernelContext (adapted from Marawacc).
- * Each work-item samples a point and writes whether it lands in the unit
- * circle.
+ * Estimates pi by sampling points in the unit square: the share that falls inside the quarter
+ * circle of radius one tends to pi / 4.
  * <p>
- * Runs a KernelContext task and copies the output back on every execution.
- * The host sums the hits and multiplies by 4.
+ * Each thread takes one sample. Its coordinates come from hashing the thread's index with the
+ * SplitMix64 mixing function (Steele, Lea and Flood, "Fast Splittable Pseudorandom Number
+ * Generators", OOPSLA 2014), so no generator state is shared and every run gives the same answer.
  * </p>
  * <p>
  * How to run?
  * </p>
  * <code>
- * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.Montecarlo
+ * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.Montecarlo [samples]
  * </code>
  */
 public class Montecarlo {
 
-    private static void computeMontecarlo(KernelContext context, FloatArray output, final int iterations) {
-        int j = context.globalIdx;
+    private static final long GOLDEN_GAMMA = 0x9E3779B97F4A7C15L;
 
-        long seed = j;
-        // generate a pseudo random number (you do need it twice)
-        seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-        seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+    private static long mix(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
 
-        // this generates a number between 0 and 1 (with an awful entropy)
-        float x = (seed & 0x0FFFFFFF) / 268435455f;
+    /** The {@code n}-th pseudo-random number, uniform in [0, 1): the top 24 bits of the hash. */
+    private static float uniform(long n) {
+        return (int) (mix((n + 1) * GOLDEN_GAMMA) >>> 40) * 0x1p-24f;
+    }
 
-        // repeat for y
-        seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-        seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-        float y = (seed & 0x0FFFFFFF) / 268435455f;
+    private static int insideCircle(int sample) {
+        float x = uniform(2L * sample);
+        float y = uniform(2L * sample + 1);
+        return x * x + y * y < 1.0f ? 1 : 0;
+    }
 
-        float dist = (float) Math.sqrt(x * x + y * y);
-        if (dist <= 1.0f) {
-            output.set(j, 1.0f);
-        } else {
-            output.set(j, 0.0f);
+    private static void sampleKernel(KernelContext context, IntArray hits) {
+        hits.set(context.globalIdx, insideCircle(context.globalIdx));
+    }
+
+    private static void sampleSequential(IntArray hits) {
+        for (int i = 0; i < hits.getSize(); i++) {
+            hits.set(i, insideCircle(i));
         }
     }
 
-    private static void computeMontecarlo(FloatArray output, final int iterations) {
-        for (int j = 0; j < iterations; j++) {
-            long seed = j;
-            // generate a pseudo random number (you do need it twice)
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-
-            // this generates a number between 0 and 1 (with an awful entropy)
-            float x = (seed & 0x0FFFFFFF) / 268435455f;
-
-            // repeat for y
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            float y = (seed & 0x0FFFFFFF) / 268435455f;
-
-            float dist = (float) Math.sqrt(x * x + y * y);
-            if (dist <= 1.0f) {
-                output.set(j, 1.0f);
-            } else {
-                output.set(j, 0.0f);
-            }
+    private static double estimatePi(IntArray hits) {
+        long inside = 0;
+        for (int i = 0; i < hits.getSize(); i++) {
+            inside += hits.get(i);
         }
+        return 4.0 * inside / hits.getSize();
     }
 
-    public static void montecarlo(final int size) {
-        FloatArray output = new FloatArray(size);
-        FloatArray seq = new FloatArray(size);
+    public static void main(String[] args) throws TornadoExecutionPlanException {
+        int samples = args.length > 0 ? Integer.parseInt(args[0]) : 1 << 24;
+        IntArray deviceHits = new IntArray(samples);
+        IntArray hostHits = new IntArray(samples);
 
-        WorkerGrid workerGrid = new WorkerGrid1D(size);
-        GridScheduler gridScheduler = new GridScheduler("s0.t0", workerGrid);
-        KernelContext context = new KernelContext();
-        // [Optional] Set the global work size
-        workerGrid.setGlobalWork(size, 1, 1);
-        // [Optional] Set the local work group to be 1024, 1, 1
-        workerGrid.setLocalWork(1024, 1, 1);
+        TaskGraph graph = new TaskGraph("montecarlo") //
+                .task("sample", Montecarlo::sampleKernel, new KernelContext(), deviceHits) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, deviceHits);
+        GridScheduler grid = new GridScheduler("montecarlo.sample", new WorkerGrid1D(samples));
 
-        TaskGraph t0 = new TaskGraph("s0") //
-                .task("t0", Montecarlo::computeMontecarlo, context, output, size) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).withPreCompilation();
+            long start = System.nanoTime();
+            plan.execute();
+            long deviceTime = System.nanoTime() - start;
 
-        ImmutableTaskGraph immutableTaskGraph = t0.snapshot();
-        TornadoExecutionPlan executor = new TornadoExecutionPlan(immutableTaskGraph);
-        executor.withGridScheduler(gridScheduler);
+            start = System.nanoTime();
+            sampleSequential(hostHits);
+            long hostTime = System.nanoTime() - start;
 
-        long start = System.nanoTime();
-        executor.execute();
-        long end = System.nanoTime();
-        long tornadoTime = (end - start);
-
-        float sum = 0;
-        for (int j = 0; j < size; j++) {
-            sum += output.get(j);
+            double devicePi = estimatePi(deviceHits);
+            double hostPi = estimatePi(hostHits);
+            System.out.printf("TornadoVM : pi = %.6f in %.3f ms%n", devicePi, deviceTime / 1e6);
+            System.out.printf("Sequential: pi = %.6f in %.3f ms%n", hostPi, hostTime / 1e6);
+            // A point on the circle's edge may round differently on the device.
+            System.out.println("Validation: " + (Math.abs(devicePi - hostPi) < 1e-3 ? "passed" : "FAILED"));
         }
-        sum *= 4;
-        System.out.println("Total time (Tornado)   : " + (tornadoTime));
-        System.out.println("Pi value(Tornado)   : " + (sum / size));
-
-        start = System.nanoTime();
-        computeMontecarlo(seq, size);
-        end = System.nanoTime();
-        long sequentialTime = (end - start);
-
-        sum = 0;
-        for (int j = 0; j < size; j++) {
-            sum += seq.get(j);
-        }
-        sum *= 4;
-
-        System.out.println("Total time (Sequential): " + (sequentialTime));
-        System.out.println("Pi value(seq)   : " + (sum / size));
-
-        double speedup = (double) sequentialTime / (double) tornadoTime;
-        System.out.println("Speedup: " + speedup);
     }
-
-    public static void main(String[] args) {
-        System.out.println("Compute Montecarlo");
-        montecarlo(16777216);
-    }
-
 }

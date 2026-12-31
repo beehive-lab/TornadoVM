@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,264 +17,131 @@
  */
 package uk.ac.manchester.tornado.examples.kernelcontext.compute;
 
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.Graphics;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
-import java.io.File;
 import java.io.IOException;
 
-import javax.imageio.ImageIO;
-import javax.swing.JFrame;
-
 import uk.ac.manchester.tornado.api.GridScheduler;
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
 /**
- * It applies a Blur filter to an input image. Algorithm taken from CUDA course CS344 in Udacity.
- *
+ * Blurs a picture with a Gaussian filter. Each colour channel is a task of its own, so the three
+ * can run on different devices, for example with {@code -Dblur.green.device=0:1}.
  * <p>
- * Example borrowed from the Marawacc parallel programming framework with the permission from the author.
+ * Each thread computes one pixel: the average of the pixels around it, weighted by a Gaussian of
+ * their distance. Beyond the border, the nearest pixel of the picture is used.
  * </p>
  * <p>
- * How to run?
+ * How to run? Without arguments it blurs a drawn test picture.
  * </p>
  * <code>
- * $ tornado --threadInfo -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlurFilter
+ * tornado --threadInfo -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlurFilter [input] [output.png]
  * </code>
  */
 public class BlurFilter {
-    // CHECKSTYLE:OFF
-    public static void main(String[] args) {
-        JFrame frame = new JFrame("Blur Image Filter Example with TornadoVM");
 
-        frame.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent event) {
-                System.exit(0);
-            }
-        });
+    private static final int RADIUS = 12;
+    private static final float SIGMA = 5.0f;
 
-        frame.add(new BlurFilterImage());
-        frame.pack();
-        frame.setVisible(true);
+    /** The weights of a square window, {@code 2 * RADIUS + 1} pixels wide, which add up to one. */
+    private static FloatArray gaussianWindow() {
+        int side = 2 * RADIUS + 1;
+        double[] curve = new double[side];
+        double sum = 0;
+        for (int i = 0; i < side; i++) {
+            curve[i] = Math.exp(-(i - RADIUS) * (i - RADIUS) / (2.0 * SIGMA * SIGMA));
+            sum += curve[i];
+        }
+        FloatArray window = new FloatArray(side * side);
+        for (int i = 0; i < window.getSize(); i++) {
+            window.set(i, (float) (curve[i / side] * curve[i % side] / (sum * sum)));
+        }
+        return window;
     }
 
-    @SuppressWarnings("serial")
-    public static class BlurFilterImage extends Component {
-
-        public static final boolean PARALLEL_COMPUTATION = Boolean.parseBoolean(System.getProperty("run:parallel", "True"));
-        public static final int FILTER_WIDTH = 31;
-        private static final String IMAGE_FILE = "/tmp/image.jpg";
-        private BufferedImage image;
-
-        public BlurFilterImage() {
-            loadImage();
-        }
-
-        private static void channelConvolutionSequential(IntArray channel, IntArray channelBlurred, final int numRows, final int numCols, FloatArray filter, final int filterWidth) {
-            // Dealing with an even width filter is trickier
-            assert (filterWidth % 2 == 1);
-
-            // For every pixel in the image
-            for (int r = 0; r < numRows; ++r) {
-                for (int c = 0; c < numCols; ++c) {
-                    float result = 0.0f;
-                    // For every value in the filter around the pixel (c, r)
-                    for (int filter_r = -filterWidth / 2; filter_r <= filterWidth / 2; ++filter_r) {
-                        for (int filter_c = -filterWidth / 2; filter_c <= filterWidth / 2; ++filter_c) {
-                            // Find the global image position for this filter
-                            // position
-                            // clamp to boundary of the image
-                            int image_r = Math.min(Math.max(r + filter_r, 0), (numRows - 1));
-                            int image_c = Math.min(Math.max(c + filter_c, 0), (numCols - 1));
-
-                            float image_value = (channel.get(image_r * numCols + image_c));
-                            float filter_value = filter.get((filter_r + filterWidth / 2) * filterWidth + filter_c + filterWidth / 2);
-
-                            result += image_value * filter_value;
-                        }
-                    }
-                    channelBlurred.set(r * numCols + c, result > 255 ? 255 : (int) result);
-                }
+    private static int blurredPixel(int x, int y, IntArray channel, FloatArray window, int width, int height) {
+        float sum = 0.5f; // rounds to the nearest integer
+        int weight = 0;
+        for (int dy = -RADIUS; dy <= RADIUS; dy++) {
+            int row = TornadoMath.min(TornadoMath.max(y + dy, 0), height - 1) * width;
+            for (int dx = -RADIUS; dx <= RADIUS; dx++) {
+                int column = TornadoMath.min(TornadoMath.max(x + dx, 0), width - 1);
+                sum += window.get(weight) * channel.get(row + column);
+                weight++;
             }
         }
-
-        private static void compute(KernelContext context, IntArray channel, IntArray channelBlurred, final int numRows, final int numCols, FloatArray filter, final int filterWidth) {
-            // For every pixel in the image
-            assert (filterWidth % 2 == 1);
-            int r = context.globalIdy;
-            int c = context.globalIdx;
-            float result = 0.0f;
-            for (int filter_r = -filterWidth / 2; filter_r <= filterWidth / 2; filter_r++) {
-                for (int filter_c = -filterWidth / 2; filter_c <= filterWidth / 2; filter_c++) {
-                    int image_r = Math.min(Math.max(r + filter_r, 0), (numRows - 1));
-                    int image_c = Math.min(Math.max(c + filter_c, 0), (numCols - 1));
-                    float image_value = (channel.get(image_r * numCols + image_c));
-                    float filter_value = filter.get((filter_r + filterWidth / 2) * filterWidth + filter_c + filterWidth / 2);
-                    result += image_value * filter_value;
-                }
-            }
-            channelBlurred.set(r * numCols + c, result > 255 ? 255 : (int) result);
-        }
-
-        public void loadImage() {
-            try {
-                image = ImageIO.read(new File(IMAGE_FILE));
-            } catch (IOException e) {
-                throw new RuntimeException("Input file not found: " + IMAGE_FILE);
-            }
-        }
-
-        private void parallelCompute() {
-
-            int w = image.getWidth();
-            int h = image.getHeight();
-
-            IntArray redChannel = new IntArray(w * h);
-            IntArray greenChannel = new IntArray(w * h);
-            IntArray blueChannel = new IntArray(w * h);
-            IntArray alphaChannel = new IntArray(w * h);
-
-            IntArray redFilter = new IntArray(w * h);
-            IntArray greenFilter = new IntArray(w * h);
-            IntArray blueFilter = new IntArray(w * h);
-
-            FloatArray filter = new FloatArray(w * h);
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    filter.set(i * h + j, 1.f / (FILTER_WIDTH * FILTER_WIDTH));
-                }
-            }
-
-            // data initialisation
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    int rgb = image.getRGB(i, j);
-                    alphaChannel.set(i * h + j, (rgb >> 24) & 0xFF);
-                    redChannel.set(i * h + j, (rgb >> 16) & 0xFF);
-                    greenChannel.set(i * h + j, (rgb >> 8) & 0xFF);
-                    blueChannel.set(i * h + j, (rgb & 0xFF));
-                }
-            }
-
-            long start = System.nanoTime();
-            WorkerGrid workerGrid = new WorkerGrid2D(w, h);
-            GridScheduler gridScheduler = new GridScheduler("blur.red", workerGrid);
-            gridScheduler.addWorkerGrid("blur.green", workerGrid);
-            gridScheduler.addWorkerGrid("blur.blue", workerGrid);
-            KernelContext context = new KernelContext();
-            TaskGraph parallelFilter = new TaskGraph("blur") //
-                    .transferToDevice(DataTransferMode.FIRST_EXECUTION, redChannel, greenChannel, blueChannel, filter) //
-                    .task("red", BlurFilterImage::compute, context, redChannel, redFilter, w, h, filter, FILTER_WIDTH) //
-                    .task("green", BlurFilterImage::compute, context, greenChannel, greenFilter, w, h, filter, FILTER_WIDTH) //
-                    .task("blue", BlurFilterImage::compute, context, blueChannel, blueFilter, w, h, filter, FILTER_WIDTH) //
-                    .transferToHost(DataTransferMode.EVERY_EXECUTION, redFilter, greenFilter, blueFilter);
-
-            ImmutableTaskGraph immutableTaskGraph = parallelFilter.snapshot();
-            TornadoExecutionPlan executor = new TornadoExecutionPlan(immutableTaskGraph);
-
-            workerGrid.setGlobalWork(h, w, 1);
-            workerGrid.setLocalWorkToNull();
-            executor.withGridScheduler(gridScheduler) //
-                    .execute();
-
-            // now recombine into the output image - Alpha is 255 for no
-            // transparency
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    Color c = new Color(redFilter.get(i * h + j), greenFilter.get(i * h + j), blueFilter.get(i * h + j), alphaChannel.get(i * h + j));
-                    image.setRGB(i, j, c.getRGB());
-                }
-            }
-            long end = System.nanoTime();
-            System.out.println("Parallel Total time: \n\tns = " + (end - start) + "\n\tseconds = " + ((end - start) * 1e-9));
-
-        }
-
-        private void sequentialComputation() {
-
-            int w = image.getWidth();
-            int h = image.getHeight();
-
-            IntArray redChannel = new IntArray(w * h);
-            IntArray greenChannel = new IntArray(w * h);
-            IntArray blueChannel = new IntArray(w * h);
-            IntArray alphaChannel = new IntArray(w * h);
-
-            IntArray redFilter = new IntArray(w * h);
-            IntArray greenFilter = new IntArray(w * h);
-            IntArray blueFilter = new IntArray(w * h);
-
-            FloatArray filter = new FloatArray(w * h);
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    filter.set(i * h + j, 1.f / (FILTER_WIDTH * FILTER_WIDTH));
-                }
-            }
-
-            // data initialisation
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    int rgb = image.getRGB(i, j);
-                    alphaChannel.set(i * h + j, (rgb >> 24) & 0xFF);
-                    redChannel.set(i * h + j, (rgb >> 16) & 0xFF);
-                    greenChannel.set(i * h + j, (rgb >> 8) & 0xFF);
-                    blueChannel.set(i * h + j, (rgb & 0xFF));
-                }
-            }
-
-            long start = System.nanoTime();
-            channelConvolutionSequential(redChannel, redFilter, w, h, filter, FILTER_WIDTH);
-            channelConvolutionSequential(greenChannel, greenFilter, w, h, filter, FILTER_WIDTH);
-            channelConvolutionSequential(blueChannel, blueFilter, w, h, filter, FILTER_WIDTH);
-
-            // now recombine into the output image - Alpha is 255 for no
-            // transparency
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < h; j++) {
-                    Color c = new Color(redFilter.get(i * h + j), greenFilter.get(i * h + j), blueFilter.get(i * h + j), alphaChannel.get(i * h + j));
-                    image.setRGB(i, j, c.getRGB());
-                }
-            }
-            long end = System.nanoTime();
-            System.out.println("Sequential Total time: \n\tns = " + (end - start) + "\n\tseconds = " + ((end - start) * 1e-9));
-        }
-
-        @Override
-        public void paint(Graphics g) {
-            loadImage();
-            if (PARALLEL_COMPUTATION) {
-                parallelCompute();
-            } else {
-                sequentialComputation();
-            }
-
-            // draw the image
-            g.drawImage(this.image, 0, 0, null);
-        }
-
-        @Override
-        public Dimension getPreferredSize() {
-            if (image == null) {
-                return new Dimension(100, 100);
-            } else {
-                return new Dimension(image.getWidth(), image.getHeight());
-            }
-        }
-
+        return TornadoMath.min((int) sum, 255);
     }
 
+    private static void blurKernel(KernelContext context, IntArray channel, IntArray blurred, FloatArray window, int width, int height) {
+        blurred.set(context.globalIdy * width + context.globalIdx, blurredPixel(context.globalIdx, context.globalIdy, channel, window, width, height));
+    }
+
+    private static void blurSequential(IntArray channel, IntArray blurred, FloatArray window, int width, int height) {
+        for (int i = 0; i < channel.getSize(); i++) {
+            blurred.set(i, blurredPixel(i % width, i / width, channel, window, width, height));
+        }
+    }
+
+    private static IntArray channelOf(IntArray pixels, int shift) {
+        IntArray channel = new IntArray(pixels.getSize());
+        for (int i = 0; i < pixels.getSize(); i++) {
+            channel.set(i, pixels.get(i) >> shift & 0xFF);
+        }
+        return channel;
+    }
+
+    public static void main(String[] args) throws IOException, TornadoExecutionPlanException {
+        BufferedImage picture = ExampleImages.open(args);
+        int width = picture.getWidth();
+        int height = picture.getHeight();
+        IntArray pixels = ExampleImages.pixels(picture);
+        IntArray red = channelOf(pixels, 16);
+        IntArray green = channelOf(pixels, 8);
+        IntArray blue = channelOf(pixels, 0);
+        IntArray blurredRed = new IntArray(pixels.getSize());
+        IntArray blurredGreen = new IntArray(pixels.getSize());
+        IntArray blurredBlue = new IntArray(pixels.getSize());
+        FloatArray window = gaussianWindow();
+
+        KernelContext context = new KernelContext();
+        TaskGraph graph = new TaskGraph("blur") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, red, green, blue, window) //
+                .task("red", BlurFilter::blurKernel, context, red, blurredRed, window, width, height) //
+                .task("green", BlurFilter::blurKernel, context, green, blurredGreen, window, width, height) //
+                .task("blue", BlurFilter::blurKernel, context, blue, blurredBlue, window, width, height) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, blurredRed, blurredGreen, blurredBlue);
+        GridScheduler grid = new GridScheduler();
+        for (String task : new String[] { "blur.red", "blur.green", "blur.blue" }) {
+            grid.addWorkerGrid(task, new WorkerGrid2D(width, height));
+        }
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).withPreCompilation();
+            long start = System.nanoTime();
+            plan.execute();
+            System.out.printf("TornadoVM : %.3f ms%n", (System.nanoTime() - start) / 1e6);
+        }
+
+        IntArray expected = new IntArray(pixels.getSize());
+        long start = System.nanoTime();
+        blurSequential(red, expected, window, width, height);
+        System.out.printf("Sequential: %.3f ms (one of three channels)%n", (System.nanoTime() - start) / 1e6);
+
+        int largest = 0;
+        for (int i = 0; i < pixels.getSize(); i++) {
+            largest = Math.max(largest, Math.abs(expected.get(i) - blurredRed.get(i)));
+            pixels.set(i, pixels.get(i) & 0xFF000000 | blurredRed.get(i) << 16 | blurredGreen.get(i) << 8 | blurredBlue.get(i));
+        }
+        // Devices may fuse multiply and add, which can round a pixel to the neighbouring value.
+        System.out.println("Validation: " + (largest <= 1 ? "passed" : "FAILED, off by up to " + largest));
+        ExampleImages.save(pixels, width, height, args, "tornadovm-blur.png");
+    }
 }
-// CHECKSTYLE:ON

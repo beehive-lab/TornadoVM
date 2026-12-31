@@ -16,7 +16,7 @@ Example Usage
 
 .. code-block:: bash
 
-   $ tornado --jvm "-Dtornado.debug.full=true" -m tornado.examples/uk.ac.manchester.examples.compute.Montecarlo 1024
+   $ tornado --jvm "-Dtornado.debug.full=true" -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.Montecarlo 1024
 
 To list every flag with its type, its default and the value it is currently set to:
 
