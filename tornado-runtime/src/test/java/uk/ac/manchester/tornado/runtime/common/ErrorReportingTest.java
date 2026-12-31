@@ -23,6 +23,7 @@ package uk.ac.manchester.tornado.runtime.common;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -114,6 +115,19 @@ public class ErrorReportingTest {
         assertEquals("TC-E1002", error.getErrorCode());
         assertEquals("100% literal text", error.getMessage());
         assertEquals("TVM-1005", new TornadoInternalError("a %s", "b").getErrorCode());
+    }
+
+    @Test
+    public void testInternalErrorMessages() {
+        TornadoInternalError.guarantee(true, "not used: %s");
+        var failed = assertThrows(TornadoInternalError.class, () -> TornadoInternalError.guarantee(false, "size %d is not %s", 3, "even"));
+        assertTrue(failed.getMessage().endsWith("size 3 is not even"));
+        // Without arguments the text is not a format, and a percent sign in an argument is only text.
+        assertTrue(assertThrows(TornadoInternalError.class, () -> TornadoInternalError.guarantee(false, "100% full")).getMessage().endsWith("100% full"));
+        assertTrue(assertThrows(TornadoInternalError.class, () -> TornadoInternalError.shouldNotReachHere("load %s", "50% of x")).getMessage().endsWith("load 50% of x"));
+        assertTrue(assertThrows(TornadoInternalError.class, () -> TornadoInternalError.unimplemented("fp%d", 8)).getMessage().endsWith("fp8"));
+        var cause = new IllegalStateException("why");
+        assertEquals(cause, assertThrows(TornadoInternalError.class, () -> TornadoInternalError.shouldNotReachHere(cause)).getCause());
     }
 
     /** A new exception or code must follow the convention: see docs/source/error-codes.rst. */
