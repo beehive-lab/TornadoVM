@@ -50,6 +50,10 @@ JPlag found no match for `TornadoVMConfigAccess` (0.00). `MetalInstalledCode`, w
 
 **`JavaKind` is removed in [#1559](https://github.com/beehive-lab/TornadoVM/pull/1559).** It had the name and most of the methods of JVMCI's `jdk.vm.ci.meta.JavaKind` in the JDK, which is GPLv2: 11 of its 41 code lines are identical, all of them declarations and simple getters.
 
+### Java code outside TC
+
+The same scan of the 1,317 Java files outside `tornado-compiler` (at `89ac2d1108`) against Graal and JVMCI, 3,673 files, put one file above the rest. `TornadoInternalError` followed JVMCI's `JVMCIError`, which is GPLv2: 16 of its 38 code lines were the same once the class name was swapped. It is rewritten in [#1563](https://github.com/beehive-lab/TornadoVM/pull/1563). JPlag skipped 208 files that were too short to compare.
+
 ### Limits
 
 A scan can find copied code. It cannot prove that code was written independently, and it says nothing about sources it was not given.
