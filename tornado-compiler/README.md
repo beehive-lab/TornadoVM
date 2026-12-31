@@ -62,7 +62,7 @@ flowchart LR
   IR/verifier, `E3xxx` Tornado lowering, `E4xxx` target, `E9xxx` internal), the Java line and bci, and
   a hint. The runtime turns the code's category into the matching TornadoVM exception.
 - **Clean-room.** No code is taken from Graal, LLVM, MLIR or HAT. Algorithms are implemented from
-  their publications ([provenance](https://github.com/mikepapadim/tornado-compiler-spec/blob/main/compiler-replacement/provenance.md)). Every module's
+  their publications ([provenance](PROVENANCE.md)). Every module's
   `SourceRulesTest` fails the build on a Graal, JVMCI, GraalVM SDK or ASM import.
 
 ### How the runtime uses it

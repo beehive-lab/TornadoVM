@@ -58,7 +58,7 @@ Config: `tornado-assembly/src/etc/checkstyle.xml` (severity = error; written for
 
 ## Commit & PR conventions
 
-- **Commit message: a single line, no body, and NO `Co-Authored-By` / AI-attribution trailer.** The project keeps a clean human-authored history.
+- **Commit message:** a short summary line, and a trailer that names the AI tool and version used (`Generated-by:` or `Co-authored-by:`), as `CONTRIBUTING.md` asks. Never leave it out.
 - **Branch from and PR into `develop`** (not `master`/`main`). Open with `gh pr create --base develop`. A signed CLA is required — see `CONTRIBUTING.md`.
 - Auto-format with the project's Eclipse/IntelliJ config before committing (`CONTRIBUTING.md`; `make intellijinit` after `source setvars.sh`).
 
