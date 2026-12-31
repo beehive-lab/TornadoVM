@@ -151,8 +151,10 @@ public class Grids extends TornadoTestBase {
 
     private static final int STRIDE = 1024;
 
+    /** Reads the array as well: TornadoVM does not copy an array to the device that a kernel only writes. */
     private static void markThread(KernelContext context, IntArray marks) {
-        marks.set(context.globalIdy * STRIDE + context.globalIdx, 1);
+        int index = context.globalIdy * STRIDE + context.globalIdx;
+        marks.set(index, marks.get(index) + 1);
     }
 
     private void checkNoThreadBeyondGrid(WorkerGrid worker, int width, int height) throws TornadoExecutionPlanException {
