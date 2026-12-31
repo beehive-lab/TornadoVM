@@ -32,6 +32,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -147,6 +148,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
     private boolean reduceExpressionRewritten = false;
     private ReduceTaskGraph reduceTaskGraph;
     private boolean reduceAnalysis = false;
+    private final Set<String> rowReductionTasks = new HashSet<>();
     private final TaskGraphProfiler profiler = new TaskGraphProfiler();
     private boolean isFinished;
     private GridScheduler gridScheduler;
@@ -1136,8 +1138,7 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
 
     private TornadoTaskGraphInterface reduceAnalysis() {
         TornadoTaskGraphInterface abstractTaskGraph = null;
-        if (analysisTaskGraph == null && !reduceAnalysis) {
-            analysisTaskGraph = ReduceCodeAnalysis.analyzeTaskGraph(taskPackages);
+        if (!reduceAnalysis) {
             reduceAnalysis = true;
             if (analysisTaskGraph != null && analysisTaskGraph.isValid()) {
                 if (unifiedMemory.isDeclared()) {
@@ -1154,7 +1155,33 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         return abstractTaskGraph;
     }
 
+    private void validateRowGrids() {
+        if (gridScheduler == null) {
+            return;
+        }
+        for (String id : rowReductionTasks) {
+            String key = getId() + "." + id;
+            var grid = gridScheduler.get(key);
+            if (grid == null) {
+                continue;
+            }
+            // Row distribution and shared memory indexing use only the X dimension.
+            long[] global = grid.getGlobalWork();
+            long[] local = grid.getLocalWork();
+            if (global[0] <= 0 || global[0] > Integer.MAX_VALUE || global[1] != 1 || global[2] != 1 || (local != null && (local[1] != 1 || local[2] != 1))) {
+                throw new TornadoRuntimeException("Row reduction requires a positive one-dimensional grid for " + key);
+            }
+            if (local != null && (local[0] <= 0 || local[0] > getTask(key).getDevice().getDeviceMaxWorkgroupDimensions()[0])) {
+                throw new TornadoRuntimeException("Invalid local work size for " + key);
+            }
+        }
+    }
+
     private TornadoTaskGraphInterface analyzeSkeletonAndRun() {
+        if (!reduceAnalysis && analysisTaskGraph == null) {
+            analysisTaskGraph = ReduceCodeAnalysis.analyzeTaskGraph(taskPackages, rowReductionTasks);
+        }
+        validateRowGrids();
         TornadoTaskGraphInterface abstractTaskGraph;
         if (!reduceExpressionRewritten) {
             abstractTaskGraph = reduceAnalysis();

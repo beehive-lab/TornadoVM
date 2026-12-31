@@ -27,7 +27,9 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import uk.ac.manchester.tornado.api.annotations.Reduce;
 import uk.ac.manchester.tornado.api.common.PrebuiltTaskPackage;
@@ -48,6 +50,10 @@ public class ReduceCodeAnalysis {
      * @return {@link MetaReduceTasks}
      */
     public static MetaReduceCodeAnalysis analyzeTaskGraph(List<TaskPackage> taskPackages) {
+        return analyzeTaskGraph(taskPackages, new HashSet<>());
+    }
+
+    public static MetaReduceCodeAnalysis analyzeTaskGraph(List<TaskPackage> taskPackages, Set<String> rowTasks) {
         int taskIndex = 0;
         int inputSize = 0;
 
@@ -83,6 +89,21 @@ public class ReduceCodeAnalysis {
             // A @Reduce parameter the kernel only reads has no operation: the task is still rewritten,
             // with no final reduction for it.
             var info = KernelAccess.reductions(kernel, reduceIndices).orElse(new KernelAccess.Reductions(List.of(), -1, -1, 0));
+            if (!info.rowWrites().isEmpty()) {
+                // Rows finish on the device. Never substitute a scalar partial buffer for their output.
+                Object[] args = taskMetadata.getTaskParameters();
+                for (int parameter : info.rowWrites()) {
+                    int output = parameter + argOffset;
+                    for (int i = argOffset; i < args.length; i++) {
+                        if (i != output && args[i] == args[output]) {
+                            throw new TornadoRuntimeException("Row reduction output or scratch aliases another argument of " + taskMetadata.getId());
+                        }
+                    }
+                }
+                rowTasks.add(taskMetadata.getId());
+                taskIndex++;
+                continue;
+            }
             var operations = info.operations().stream().map(ReduceCodeAnalysis::operationOf).toList();
             if (info.boundParameter() >= 0) {
                 var bound = taskPackages.get(taskIndex).getTaskParameters()[info.boundParameter() + argOffset];

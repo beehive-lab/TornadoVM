@@ -215,7 +215,7 @@ public final class TcCompiler {
             int receiver = f.params().size() - parameterCount(descriptor);
             var info = uk.ac.manchester.tornado.tc.tornado.ReductionLowering.info(f, reduceIndices.stream().map(i -> i + receiver).toList());
             return new uk.ac.manchester.tornado.tc.tornado.ReductionLowering.Info(info.operations(), info.boundParameter() < 0 ? -1 : info.boundParameter() - receiver, info.boundConstant(),
-                    info.start());
+                    info.start(), info.rowWrites().stream().map(index -> index - receiver).toList());
         });
     }
 
@@ -611,11 +611,22 @@ public final class TcCompiler {
         // A device launch passes the child the lengths of the arrays it launches with (AbiLowering).
         readsLengths = function.blocks().stream().anyMatch(b -> b.insts().stream().anyMatch(i -> i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.ArrayLength
                 || i.opcode() instanceof uk.ac.manchester.tornado.tc.ir.Opcode.Intrinsic(var name) && name.equals("tornado.device_launch")));
-        ValueSpecialisation.run(function, facts);
+        int row = ReductionLowering.rowAccumulator(function, facts);
+        var specialisedFacts = facts;
+        if (row >= 0 && facts.get(row) instanceof ValueSpecialisation.Fact.Reduce reduction) {
+            // Only row accumulators keep their original length on the device.
+            specialisedFacts = new ArrayList<>(facts);
+            specialisedFacts.set(row, new ValueSpecialisation.Fact.Length(reduction.elements()));
+        }
+        ValueSpecialisation.run(function, specialisedFacts);
         // Through inlined getters too: merging blocks removes the call's return argument.
         for (int round = 0; round < 4 && (new Canonicalizer().run(function) | new CfgSimplify().run(function)); round++) {
         }
         new DeadCodeElimination().run(function);
+        // The runtime has already selected the output buffer and any scalar fold.
+        if (row != ReductionLowering.rowAccumulator(function, facts)) {
+            return List.of(new Diagnostic("TC-E3204", "row reduction classification changed during specialisation", "", Loc.UNKNOWN));
+        }
         return List.of();
     }
 
