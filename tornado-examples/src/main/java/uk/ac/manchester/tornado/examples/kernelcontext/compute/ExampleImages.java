@@ -51,11 +51,11 @@ final class ExampleImages {
         return IntArray.fromArray(image.getRGB(0, 0, width, image.getHeight(), null, 0, width));
     }
 
-    /** Writes a PNG file named by the second argument, or {@code defaultName} in the temporary directory. */
+    /** Writes a PNG file named by the second argument, or {@code defaultName} in the current directory. */
     static void save(IntArray pixels, int width, int height, String[] args, String defaultName) throws IOException {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         image.setRGB(0, 0, width, height, pixels.toHeapArray(), 0, width);
-        File file = args.length > 1 ? new File(args[1]) : new File(System.getProperty("java.io.tmpdir"), defaultName);
+        File file = args.length > 1 ? new File(args[1]) : new File(defaultName);
         ImageIO.write(image, "png", file);
         System.out.println("Wrote " + file);
     }
