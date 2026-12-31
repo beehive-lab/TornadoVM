@@ -48,7 +48,7 @@ Seven files outside TC carried Oracle's copyright notice until October 2026. The
 
 JPlag found no match for `TornadoVMConfigAccess` (0.00). `MetalInstalledCode`, which never carried the notice, shares structure with the earlier `OCLInstalledCode` (0.69) and `CUDAInstalledCode` (0.62).
 
-**`JavaKind` needs a decision.** It has the name and most of the methods of JVMCI's `jdk.vm.ci.meta.JavaKind` in the JDK, which is GPLv2: 11 of its 41 code lines are identical, all of them declarations and simple getters.
+**`JavaKind` is removed in [#1559](https://github.com/beehive-lab/TornadoVM/pull/1559).** It had the name and most of the methods of JVMCI's `jdk.vm.ci.meta.JavaKind` in the JDK, which is GPLv2: 11 of its 41 code lines are identical, all of them declarations and simple getters.
 
 ### Limits
 
