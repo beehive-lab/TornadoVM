@@ -149,6 +149,16 @@ public class PassEquivalenceTest {
         assertTrue(rHalf.mismatches().isEmpty(), String.join("\n", rHalf.mismatches()));
     }
 
+    /** The interpreter traps if arithmetic marked nsw overflows, and the checker reports a trap that only the pass causes. */
+    @Test
+    public void noWrapMarksOnlyWhatCannotOverflow() throws IOException {
+        var checker = new PassEquivalence();
+        var result = runCorpus(stage -> new PassManager(stage).add(new NoWrapInference()), checker, "no-wrap", false);
+        assertTrue(result.changedByPass().getOrDefault("no-wrap", 0) > 0, "no-wrap did not transform any function");
+        assertTrue(checker.stats().inputsChecked > 0, "no-wrap checked 0 inputs");
+        assertTrue(result.mismatches().isEmpty(), String.join("\n", result.mismatches()));
+    }
+
     @Test
     public void mathPeepholesWithinOneUlpButNotBitExact() throws IOException {
         var oneUlp = new PassEquivalence().withMaxUlps(1);

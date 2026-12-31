@@ -565,7 +565,7 @@ public final class TcCompiler {
             new Step("optimize.post-abi", c -> true, c -> {
                 PassManager.standard(Verifier.Stage.POST_ABI).verifyEach(c.options.verifyEach())
                         .observe((run, fn) -> TcTrace.current().ir("optimize.post-abi", run.pass(), run.changed(), run.nanos(), fn)).run(c.function);
-                // After the passes, which rebuild instructions: loop increments that cannot overflow.
+                // After the passes, which rebuild and move instructions: arithmetic that cannot overflow.
                 new NoWrapInference().run(c.function);
                 return List.of();
             }, Verifier.Stage.POST_ABI),

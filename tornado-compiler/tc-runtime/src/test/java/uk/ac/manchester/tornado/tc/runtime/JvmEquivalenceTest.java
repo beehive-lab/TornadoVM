@@ -49,6 +49,7 @@ import uk.ac.manchester.tornado.tc.ir.interp.Interpreter;
 import uk.ac.manchester.tornado.tc.ir.interp.Memory;
 import uk.ac.manchester.tornado.tc.ir.interp.Values;
 import uk.ac.manchester.tornado.tc.opt.Inliner;
+import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
 
 /**
@@ -291,6 +292,8 @@ public class JvmEquivalenceTest {
                 Inliner.run(copy, kernel);
             }
             PassManager.standard(Verifier.Stage.PRE_ABI).run(kernel);
+            // The interpreter traps if arithmetic marked nsw overflows.
+            new NoWrapInference().run(kernel);
             return kernel;
         } catch (RuntimeException e) {
             if (!REFUSED.contains(where)) {
