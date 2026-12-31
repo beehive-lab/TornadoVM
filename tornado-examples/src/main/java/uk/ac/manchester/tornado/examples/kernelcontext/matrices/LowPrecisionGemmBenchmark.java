@@ -2,6 +2,10 @@
  * Copyright (c) 2026 APT Group, Department of Computer Science,
  * The University of Manchester.
  *
+ * Portions of this file are derived from NVIDIA cuda-samples
+ * (https://github.com/NVIDIA/cuda-samples), Copyright (c) 2022, NVIDIA CORPORATION.
+ * All rights reserved. Used under the BSD 3-Clause License; see the LICENSE file.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -40,6 +44,10 @@ import uk.ac.manchester.tornado.api.types.arrays.IntArray;
  * Low-precision GEMM benchmark: the same {@code C[M,N] = A[M,K] * B[K,N]} computed six ways, all
  * through {@link KernelContext}, timed back-to-back so the tensor-core and launch-overhead
  * effects are directly comparable.
+ *
+ * <p>
+ * Based on the tensor-core GEMM samples of NVIDIA's cuda-samples (such as
+ * {@code cpp/3_CUDA_Features/immaTensorCoreGemm}).
  *
  * <ol>
  * <li><b>fp32 shared-memory tiled</b> -- classic tiled GEMM, no tensor cores. The baseline.</li>

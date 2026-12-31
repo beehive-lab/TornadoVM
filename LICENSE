@@ -224,8 +224,26 @@ the ported portions.
         kernelcontext/cdp/CdpQuadtree.java
         kernelcontext/cdp/CdpSimplePrint.java
         kernelcontext/cdp/CdpSimpleQuicksort.java
+        kernelcontext/compute/BinomialOptions.java
+        kernelcontext/compute/Fdtd3dStencil.java
+        kernelcontext/compute/NBodyTiled.java
+        kernelcontext/matrices/FP8GemmStage.java
+        kernelcontext/matrices/LowPrecisionGemmBenchmark.java
     tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
         kernelcontext/api/TestCudaSamplesDynamicParallelism.java
+
+  NVIDIA CUDALibrarySamples                            Apache-2.0
+  https://github.com/NVIDIA/CUDALibrarySamples
+  Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  (The Apache License, Version 2.0 is the licence at the top of this file.)
+    tornado-examples/src/main/java/uk/ac/manchester/tornado/examples/
+        tile/TileBlockedPotrf.java
+        tile/TileFftConvolution1D.java
+        tile/TileRegLeastSquares.java
+    tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
+        tile/TestTileMathDxFft.java
+        tile/TestTileMathDxSolver.java
+        tile/TestTileMathDxSolverMore.java
 
   NVIDIA TileGym                                       MIT
   https://github.com/NVIDIA/TileGym
