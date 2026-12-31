@@ -458,7 +458,7 @@ public class MetalDevice implements MetalTargetDevice {
     }
 
     private void queryMetalAPI(int value) {
-        throw TornadoInternalError.unimplementedMetal();
+        throw TornadoInternalError.unimplemented("Metal backend");
     }
 
     @Override
