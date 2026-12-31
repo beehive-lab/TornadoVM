@@ -500,6 +500,24 @@
             </resource>
         </resources>
         <finalName>${project.artifactId}-${project.version}-${buildNumber}</finalName>
+        <pluginManagement>
+            <plugins>
+                <!-- The plugin's default engine (9.3) cannot parse Java 21 record patterns, and a file it
+                     cannot parse is a file nobody checks. -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>3.6.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.puppycrawl.tools</groupId>
+                            <artifactId>checkstyle</artifactId>
+                            <version>10.26.1</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <!-- Licence headers of every file in the repository: ./mvnw -N apache-rat:check
                  Run it on a clean checkout; build output is excluded only where .gitignore names it. -->

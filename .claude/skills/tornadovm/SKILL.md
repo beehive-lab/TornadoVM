@@ -54,7 +54,7 @@ Useful flags: `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times 
 make checkstyle          # = ./mvnw checkstyle:check
 ```
 
-Config: `tornado-assembly/src/etc/checkstyle.xml` (severity = error, derived from GraalVM's rules). Suppress a block with `// CHECKSTYLE.OFF: <Rule>` … `// CHECKSTYLE.ON: <Rule>`. Most common failure after edits: `UnusedImports` (remove imports orphaned by deleted code). A green checkstyle is required — CI enforces it.
+Config: `tornado-assembly/src/etc/checkstyle.xml` (severity = error; written for TornadoVM, each group of rules says why it is there). Suppress a block with `// CHECKSTYLE:OFF` … `// CHECKSTYLE:ON`. Most common failure after edits: `UnusedImports` (remove imports orphaned by deleted code). A green checkstyle is required — CI enforces it.
 
 ## Commit & PR conventions
 
