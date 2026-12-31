@@ -30,6 +30,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -186,79 +187,41 @@ public class ComputeTests extends TornadoTestBase {
         }
     }
 
-    private static float cnd(float X) {
-        final float c1 = 0.319381530f;
-        final float c2 = -0.356563782f;
-        final float c3 = 1.781477937f;
-        final float c4 = -1.821255978f;
-        final float c5 = 1.330274429f;
-        final float zero = 0.0f;
-        final float one = 1.0f;
-        final float two = 2.0f;
-        final float temp4 = 0.2316419f;
-        final float oneBySqrt2pi = 0.398942280f;
-        float absX = TornadoMath.abs(X);
-        float t = one / (one + temp4 * absX);
-        float y = one - oneBySqrt2pi * TornadoMath.exp(-X * X / two) * t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * c5))));
-        return (X < zero) ? (one - y) : y;
+    /** Normal distribution function, from formula 7.1.26 (error function) of Abramowitz and Stegun. */
+    private static float normalCdf(float x) {
+        float z = TornadoMath.abs(x) * 0.70710678f;
+        float t = 1.0f / (1.0f + 0.3275911f * z);
+        float series = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
+        float upperTail = 0.5f * series * TornadoMath.exp(-z * z);
+        return x < 0 ? upperTail : 1.0f - upperTail;
     }
 
-    private static void blackScholesKernel(FloatArray input, FloatArray callResult, FloatArray putResult) {
-        for (@Parallel int idx = 0; idx < callResult.getSize(); idx++) {
-            float rand = input.get(idx);
-            final float S_LOWER_LIMIT = 10.0f;
-            final float S_UPPER_LIMIT = 100.0f;
-            final float K_LOWER_LIMIT = 10.0f;
-            final float K_UPPER_LIMIT = 100.0f;
-            final float T_LOWER_LIMIT = 1.0f;
-            final float T_UPPER_LIMIT = 10.0f;
-            final float R_LOWER_LIMIT = 0.01f;
-            final float R_UPPER_LIMIT = 0.05f;
-            final float SIGMA_LOWER_LIMIT = 0.01f;
-            final float SIGMA_UPPER_LIMIT = 0.10f;
-            final float S = S_LOWER_LIMIT * rand + S_UPPER_LIMIT * (1.0f - rand);
-            final float K = K_LOWER_LIMIT * rand + K_UPPER_LIMIT * (1.0f - rand);
-            final float T = T_LOWER_LIMIT * rand + T_UPPER_LIMIT * (1.0f - rand);
-            final float r = R_LOWER_LIMIT * rand + R_UPPER_LIMIT * (1.0f - rand);
-            final float v = SIGMA_LOWER_LIMIT * rand + SIGMA_UPPER_LIMIT * (1.0f - rand);
-
-            float d1 = (TornadoMath.log(S / K) + ((r + (v * v / 2)) * T)) / v * TornadoMath.sqrt(T);
-            float d2 = d1 - (v * TornadoMath.sqrt(T));
-            callResult.set(idx, S * cnd(d1) - K * TornadoMath.exp(T * (-1) * r) * cnd(d2));
-            putResult.set(idx, K * TornadoMath.exp(T * -r) * cnd(-d2) - S * cnd(-d1));
-        }
+    /** Black-Scholes prices of one-year options on an asset worth 100, for a strike price each. */
+    private static void priceOption(int i, FloatArray strike, FloatArray call, FloatArray put) {
+        final float spot = 100.0f;
+        final float rate = 0.03f;
+        final float volatility = 0.25f;
+        float discountedStrike = strike.get(i) * TornadoMath.exp(-rate);
+        float d1 = TornadoMath.log(spot / discountedStrike) / volatility + 0.5f * volatility;
+        float price = spot * normalCdf(d1) - discountedStrike * normalCdf(d1 - volatility);
+        call.set(i, price);
+        put.set(i, price - spot + discountedStrike);
     }
 
-    private static void checkBlackScholes(FloatArray call, FloatArray put, FloatArray callPrice, FloatArray putPrice) {
-        double delta = 1.8;
-        for (int i = 0; i < call.getSize(); i++) {
-            assertEquals(call.get(i), callPrice.get(i), delta);
-            assertEquals(put.get(i), putPrice.get(i), delta);
-        }
+    private static void blackScholesKernel(KernelContext context, FloatArray strike, FloatArray call, FloatArray put) {
+        priceOption(context.globalIdx, strike, call, put);
     }
 
-    private static void computeMontecarlo(FloatArray output, final int iterations) {
-        for (@Parallel int j = 0; j < iterations; j++) {
-            long seed = j;
-            // generate a pseudo random number (you do need it twice)
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+    /** One if the {@code i}-th point, spread over the unit square by a Weyl sequence, is in the quarter circle. */
+    private static int insideCircle(int i) {
+        // Multiples of odd constants modulo 2^32, scaled to [0, 1).
+        float x = ((i * 0xC13FA9A9) >>> 8) * 0x1p-24f;
+        float y = ((i * 0x91E10DA5) >>> 8) * 0x1p-24f;
+        return x * x + y * y < 1.0f ? 1 : 0;
+    }
 
-            // this generates a number between 0 and 1 (with an awful entropy)
-            float x = (seed & 0x0FFFFFFF) / 268435455f;
-
-            // repeat for y
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
-            float y = (seed & 0x0FFFFFFF) / 268435455f;
-
-            float dist = (float) Math.sqrt(x * x + y * y);
-            if (dist <= 1.0f) {
-                output.set(j, 1.0f);
-            } else {
-                output.set(j, 0.0f);
-            }
-        }
+    private static void montecarloKernel(KernelContext context, IntArray hits) {
+        hits.set(context.globalIdx, insideCircle(context.globalIdx));
     }
 
     public static void mandelbrotFractal(int size, ShortArray output) {
@@ -819,63 +782,56 @@ public class ComputeTests extends TornadoTestBase {
 
     @Test
     public void testBlackScholes() throws TornadoExecutionPlanException {
-        Random random = new Random();
         final int size = 8192;
-        FloatArray input = new FloatArray(size);
-        FloatArray callPrice = new FloatArray(size);
-        FloatArray putPrice = new FloatArray(size);
-        FloatArray seqCall = new FloatArray(size);
-        FloatArray seqPut = new FloatArray(size);
-
-        IntStream.range(0, size).forEach(i -> input.set(i, random.nextFloat()));
-
-        TaskGraph taskGraph = new TaskGraph("s0") //
-                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
-                .task("t0", ComputeTests::blackScholesKernel, input, callPrice, putPrice) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, callPrice, putPrice);
-
-        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.execute();
+        FloatArray strike = new FloatArray(size);
+        FloatArray call = new FloatArray(size);
+        FloatArray put = new FloatArray(size);
+        FloatArray expectedCall = new FloatArray(size);
+        FloatArray expectedPut = new FloatArray(size);
+        for (int i = 0; i < size; i++) {
+            strike.set(i, 50 + 100.0f * i / size);
+            priceOption(i, strike, expectedCall, expectedPut);
         }
 
-        blackScholesKernel(input, seqCall, seqPut);
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, strike) //
+                .task("t0", ComputeTests::blackScholesKernel, new KernelContext(), strike, call, put) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, call, put);
+        GridScheduler grid = new GridScheduler("s0.t0", new WorkerGrid1D(size));
 
-        blackScholesKernel(input, seqCall, seqPut);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid).execute();
+        }
 
-        checkBlackScholes(seqCall, seqPut, callPrice, putPrice);
+        for (int i = 0; i < size; i++) {
+            assertEquals(expectedCall.get(i), call.get(i), 0.001f);
+            assertEquals(expectedPut.get(i), put.get(i), 0.001f);
+        }
+        // At the money (strike 100), the textbook values are 11.348 and 8.393.
+        assertEquals(11.348f, call.get(size / 2), 0.01f);
+        assertEquals(8.393f, put.get(size / 2), 0.01f);
     }
 
     @Test
     public void testMontecarlo() throws TornadoExecutionPlanException {
         final int size = 8192;
-        FloatArray output = new FloatArray(size);
-        FloatArray seq = new FloatArray(size);
+        IntArray hits = new IntArray(size);
 
         TaskGraph taskGraph = new TaskGraph("s0") //
-                .task("t0", ComputeTests::computeMontecarlo, output, size) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+                .task("t0", ComputeTests::montecarloKernel, new KernelContext(), hits) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, hits);
+        GridScheduler grid = new GridScheduler("s0.t0", new WorkerGrid1D(size));
 
-        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.execute();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(grid).execute();
         }
 
-        float sumTornado = 0;
-        for (int j = 0; j < size; j++) {
-            sumTornado += output.get(j);
+        int inside = 0;
+        for (int i = 0; i < size; i++) {
+            assertEquals(insideCircle(i), hits.get(i));
+            inside += hits.get(i);
         }
-        sumTornado *= 4;
-
-        computeMontecarlo(seq, size);
-
-        float sumSeq = 0;
-        for (int j = 0; j < size; j++) {
-            sumSeq += seq.get(j);
-        }
-        sumSeq *= 4;
-
-        assertEquals(sumSeq, sumTornado, 0.1);
+        assertEquals(Math.PI, 4.0 * inside / size, 0.05);
     }
 
     private void validateMandelbrot(int size, ShortArray output) {
