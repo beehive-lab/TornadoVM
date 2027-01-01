@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -63,6 +64,8 @@ public class JvmEquivalenceTest {
     private static final Path CLASSES = Path.of("../tc-frontend/target/test-classes");
     private static final String PACKAGE = "uk.ac.manchester.tornado.tc.frontend.kernels.";
     private static final Set<String> EXACT_MATH = Set.of("abs", "min", "max", "sqrt", "fma", "floor", "ceil", "rint");
+    /** Kernels that TC refuses after the frontend on purpose: this one writes to a fragment it was passed. */
+    private static final Set<String> REFUSED = Set.of("RegressionKernels.fragmentWrittenInHelper");
     private static final int INPUTS = 24;
     private static final int LENGTH = 16;
 
@@ -139,7 +142,7 @@ public class JvmEquivalenceTest {
                         continue;
                     }
                     methods++;
-                    var optimised = optimised(module);
+                    var optimised = optimised(module, cls.getSimpleName() + "." + m.getName(), mismatches);
                     int threads = usesContext(m) ? THREADS : 1;
                     if (threads > 1 && sharedOrCollective(module)) {
                         skipped.merge("KernelContext with local memory, barriers or atomics", 1, Integer::sum);
@@ -276,8 +279,8 @@ public class JvmEquivalenceTest {
         }
     }
 
-    /** Inlined and optimised as TcCompiler does before ABI lowering; null when a pass refuses it. */
-    private static Function optimised(IrModule module) {
+    /** Inlined and optimised as TcCompiler does before ABI lowering; null when a pass throws or the verifier rejects the result, which is a mismatch. */
+    private static Function optimised(IrModule module, String where, List<String> mismatches) {
         try {
             var copy = new IrModule();
             for (var fn : module.functions()) {
@@ -290,6 +293,9 @@ public class JvmEquivalenceTest {
             PassManager.standard(Verifier.Stage.PRE_ABI).run(kernel);
             return kernel;
         } catch (RuntimeException e) {
+            if (!REFUSED.contains(where)) {
+                mismatches.add(where + " optimised: " + String.valueOf(e.getMessage()).lines().limit(2).collect(Collectors.joining(" ")));
+            }
             return null;
         }
     }
