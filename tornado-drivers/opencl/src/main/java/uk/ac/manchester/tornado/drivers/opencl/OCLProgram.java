@@ -54,6 +54,8 @@ public class OCLProgram {
     private final List<OCLKernel> kernels;
     private final ByteBuffer buffer;
     private final TornadoLogger logger;
+    /** How many installed kernels use this program; the driver's program is released with the last one. */
+    private int users = 1;
 
     public OCLProgram(long oclProgramPointer, OCLDeviceContext deviceContext) {
         this.programPointer = oclProgramPointer;
@@ -195,7 +197,24 @@ public class OCLProgram {
         }
     }
 
-    public void cleanup() {
+    /** Adds a user of this program; false if it has been released already. */
+    synchronized boolean retain() {
+        if (users == 0) {
+            return false;
+        }
+        users++;
+        return true;
+    }
+
+    synchronized boolean isReleased() {
+        return users == 0;
+    }
+
+    /** Drops one user, and releases the program and its kernels when none is left. */
+    public synchronized void cleanup() {
+        if (users == 0 || --users > 0) {
+            return;
+        }
         try {
             kernels.forEach(OCLKernel::cleanup);
             clReleaseProgram(programPointer);

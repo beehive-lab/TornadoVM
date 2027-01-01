@@ -28,6 +28,7 @@ import static uk.ac.manchester.tornado.drivers.opencl.enums.OCLBuildStatus.CL_BU
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -55,6 +56,12 @@ public class OCLCodeCache {
     private final String OPENCL_LOG_DIR = OpenCLFlags.LOG_DIR.get();
 
     private final ConcurrentHashMap<String, OCLInstalledCode> cache;
+    /**
+     * Built programs by compiler flags and source. Tasks that run the same method often get the same
+     * source (the layers of a neural network, for example); they share one build, and each has its own
+     * kernel object, which holds its arguments.
+     */
+    private final ConcurrentHashMap<String, OCLProgram> programs = new ConcurrentHashMap<>();
     private final OCLDeviceContextInterface deviceContext;
     private boolean kernelAvailable;
 
@@ -148,8 +155,14 @@ public class OCLCodeCache {
         logger.info("Installing code for %s into code cache", entryPoint);
 
         boolean isSPIRVBinary = isInputSourceSPIRVBinary(source);
+        final String compilerFlags = meta.getCompilerFlags(TornadoVMBackendType.OPENCL);
+        final String programKey = isSPIRVBinary ? null : compilerFlags + "\n" + new String(source, StandardCharsets.UTF_8);
+        final OCLProgram built = isSPIRVBinary ? null : programs.get(programKey);
+        final boolean shared = built != null && built.retain();
         final OCLProgram program;
-        if (isSPIRVBinary) {
+        if (shared) {
+            program = built;
+        } else if (isSPIRVBinary) {
             program = deviceContext.createProgramWithIL(source, new long[] { source.length });
         } else {
             program = deviceContext.createProgramWithSource(source, new long[] { source.length });
@@ -172,8 +185,12 @@ public class OCLCodeCache {
         if (meta.isPrintKernelEnabled()) {
             RuntimeUtilities.dumpKernel(source);
         }
-        logger.debug("\tOpenCL compiler flags = %s", meta.getCompilerFlags(TornadoVMBackendType.OPENCL));
-        program.build(meta.getCompilerFlags(TornadoVMBackendType.OPENCL));
+        logger.debug("\tOpenCL compiler flags = %s", compilerFlags);
+        if (shared) {
+            logger.debug("\treusing the program built for the same source");
+        } else {
+            program.build(compilerFlags);
+        }
         final OCLBuildStatus status = program.getStatus(deviceContext.getDeviceId());
         logger.debug("\tOpenCL compilation status = %s", status.toString());
 
@@ -189,6 +206,10 @@ public class OCLCodeCache {
         if (status == CL_BUILD_SUCCESS) {
             kernel = program.clCreateKernel(entryPoint);
             kernelAvailable = true;
+            if (programKey != null) {
+                programs.values().removeIf(OCLProgram::isReleased);
+                programs.put(programKey, program);
+            }
         }
 
         final OCLInstalledCode code = new OCLInstalledCode(entryPoint, source, (OCLDeviceContext) deviceContext, program, kernel, isSPIRVBinary);
@@ -208,6 +229,7 @@ public class OCLCodeCache {
             code.invalidate();
         }
         cache.clear();
+        programs.clear();
     }
 
     public boolean isCached(String key) {
