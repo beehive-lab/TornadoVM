@@ -87,11 +87,6 @@ final class OpenClDialect implements CDialect {
     }
 
     @Override
-    public String restrictQualifier() {
-        return "restrict";
-    }
-
-    @Override
     public String abiParameters() {
         return "__global long *_kernel_context, __constant uchar *_constant_region, __local uchar *_local_region, __global int *_atomics";
     }

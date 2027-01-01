@@ -235,7 +235,7 @@ final class TcArguments {
         }
         var disjoint = new java.util.ArrayList<Integer>();
         for (var r : ranges) {
-            boolean overlaps = MappedDeviceMemory.contains((TornadoNativeArray) arguments[(int) r[0]]) || ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
+            boolean overlaps = MappedDeviceMemory.contains(arguments[(int) r[0]]) || ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
             if (!overlaps) {
                 disjoint.add((int) r[0]);
             }

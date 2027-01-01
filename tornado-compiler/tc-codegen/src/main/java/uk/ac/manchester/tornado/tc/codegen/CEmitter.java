@@ -556,14 +556,17 @@ public final class CEmitter {
             // as bytes, because a launch argument is not an element access and leaves the parent's
             // parameter untyped.
             boolean launchedFromDevice = isDeviceLaunched(f);
-            for (var p : k.params()) {
+            // By position: names.get(p), and p's own name, can differ from the name in the function.
+            var original = f.params();
+            for (int i = 0; i < k.params().size(); i++) {
+                var p = k.params().get(i);
                 // An array read as elements of one type is declared with that type: `float *a`.
                 var element = launchedFromDevice ? null : elementTypes.get(p);
                 var declaration = element != null ? dataPointer(p, element) + names.get(p) : declaration(p.type(), names.get(p));
                 if (element != null) {
                     typedParameters.add(p);
                 }
-                if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
+                if (noAlias.contains(original.get(i).name()) && p.type() instanceof Type.PointerType) {
                     declaration = NoAliasParameters.restrict(declaration, names.get(p), dialect.restrictQualifier());
                 }
                 header.append(", ").append(dialect.kernelParameter(p.type(), declaration, names.get(p), index++));

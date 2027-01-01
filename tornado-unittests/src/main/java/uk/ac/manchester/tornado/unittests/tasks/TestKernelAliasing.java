@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
@@ -116,6 +117,8 @@ public class TestKernelAliasing extends TornadoTestBase {
 
     @Test
     public void testOneArrayPassedTwice() throws TornadoExecutionPlanException {
+        // The Metal compiler assumes that buffers do not overlap, whatever TornadoVM declares.
+        assertNotBackend(TornadoVMBackendType.METAL);
         runAddWeighted(true);
     }
 
@@ -136,6 +139,47 @@ public class TestKernelAliasing extends TornadoTestBase {
         for (int i = 0; i < size; i++) {
             int group = i / GROUP * GROUP;
             assertEquals(input.get(group + (i - group + 1) % GROUP), output.get(i), 0f, "element " + i);
+        }
+    }
+
+    private static void increment(KernelContext context, FloatArray array) {
+        array.set(context.globalIdx, array.get(context.globalIdx) + 1);
+    }
+
+    /** A kernel that has already run with two separate arrays runs again after one is mapped onto the other. */
+    @Test
+    public void testArraysMappedAfterTheFirstRun() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.METAL);
+        var weight = new FloatArray(GROUP * ROW);
+        var row = new FloatArray(GROUP * ROW);
+        fill(weight);
+        fill(row);
+        var first = new TaskGraph("first").transferToDevice(DataTransferMode.FIRST_EXECUTION, weight) //
+                .task("t0", TestKernelAliasing::increment, new KernelContext(), weight) //
+                .persistOnDevice(weight);
+        var second = new TaskGraph("second").consumeFromDevice("first", weight).transferToDevice(DataTransferMode.UNDER_DEMAND, row) //
+                .task("t0", TestKernelAliasing::addWeighted, new KernelContext(), weight, row, ROW) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, row);
+        var grid = new GridScheduler("first.t0", new WorkerGrid1D(GROUP * ROW));
+        grid.addWorkerGrid("second.t0", new WorkerGrid1D(GROUP));
+        try (var plan = new TornadoExecutionPlan(first.snapshot(), second.snapshot())) {
+            plan.withGridScheduler(grid);
+            plan.withGraph(0).execute();
+            plan.withGraph(1).execute();
+            plan.mapOnDeviceMemoryRegion(row, weight, 0, 0, 1);
+            plan.withGraph(0).execute();
+            plan.withGraph(1).execute();
+        }
+        for (int i = 0; i < GROUP; i++) {
+            // The first graph has added 1 twice.
+            float w = (i * ROW) % 31 + 3;
+            for (int k = 0; k < ROW; k++) {
+                float expected = (i * ROW + k) % 31 + 3 + w;
+                if (k == 0) {
+                    w = expected;
+                }
+                assertEquals(expected, row.get(i * ROW + k), 0f, "element " + (i * ROW + k));
+            }
         }
     }
 }

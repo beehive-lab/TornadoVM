@@ -56,6 +56,7 @@ import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
 import uk.ac.manchester.tornado.api.runtime.TaskContextInterface;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.EmptyEvent;
+import uk.ac.manchester.tornado.runtime.common.MappedDeviceMemory;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
@@ -124,6 +125,8 @@ public class TornadoVMInterpreter {
     private final EventLists eventLists;
     private final TornadoXPUDevice interpreterDevice;
     private final TornadoInstalledCode[] installedCodes;
+    /** The {@link MappedDeviceMemory#version} each task was last checked against. */
+    private final int[] mappingVersions;
 
     private final List<Object> constants;
     private final List<SchedulableTask> taskExecutionContexts;
@@ -203,6 +206,7 @@ public class TornadoVMInterpreter {
         localTaskList = graphExecutionContext.getTasksForDevice(interpreterDevice.getDeviceContext());
 
         installedCodes = new TornadoInstalledCode[localTaskList.size()];
+        mappingVersions = new int[localTaskList.size()];
 
         logger.debug("created %d kernelStackFrame", kernelStackFrame.length);
         logger.debug("created %d event lists", eventLists.slots());
@@ -1066,6 +1070,8 @@ public class TornadoVMInterpreter {
             installedCodes[globalToLocalTaskIndex(taskIndex)].invalidate();
         }
 
+        recompileIfMapped(taskIndex, task);
+
         updateBatchThreads(task, batchThreads, indexInWrite, currentBatch);
 
         task.enableDefaultThreadScheduler(graphExecutionContext.useDefaultThreadScheduler());
@@ -1436,6 +1442,25 @@ public class TornadoVMInterpreter {
             execute(false);
         } finally {
             transfersOnly = false;
+        }
+    }
+
+    /**
+     * Compiles a task again after one of its arrays has been mapped onto another on the device: its
+     * kernel may have been compiled as if they did not overlap.
+     */
+    private void recompileIfMapped(int taskIndex, SchedulableTask task) {
+        int local = globalToLocalTaskIndex(taskIndex);
+        int version = MappedDeviceMemory.version();
+        if (mappingVersions[local] == version) {
+            return;
+        }
+        mappingVersions[local] = version;
+        if (Arrays.stream(task.getArguments()).anyMatch(MappedDeviceMemory::contains)) {
+            task.forceCompilation();
+            if (installedCodes[local] != null) {
+                installedCodes[local].invalidate();
+            }
         }
     }
 

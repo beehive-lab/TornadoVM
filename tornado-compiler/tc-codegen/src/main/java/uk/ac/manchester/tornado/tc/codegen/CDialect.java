@@ -105,7 +105,7 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
 
     /**
      * The qualifier of a pointer parameter whose memory no other parameter overlaps, or an empty string
-     * where TC does not use one.
+     * where TC does not use one (OpenCL: NVIDIA's compiler fails on some kernels that have it).
      */
     default String restrictQualifier() {
         return "";

@@ -17,31 +17,47 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
+import java.util.Collections;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 /**
  * The arrays that {@code TornadoExecutionPlan.mapOnDeviceMemoryRegion} has connected. Two of them can
  * occupy the same device memory although their host memory is apart, so a kernel may not assume that
- * they do not overlap.
+ * they do not overlap. Kernels compiled before the mapping may have assumed it: an interpreter
+ * compiles them again when {@link #version} has changed.
  */
 public final class MappedDeviceMemory {
 
-    /** Host addresses. One that is reused by a later array only costs that array an optimisation. */
-    private static final Set<Long> MAPPED = ConcurrentHashMap.newKeySet();
+    /** By identity (arrays do not override {@code equals}), and without keeping the arrays alive. */
+    private static final Set<Object> MAPPED = Collections.newSetFromMap(new WeakHashMap<>());
+
+    private static volatile int version;
 
     private MappedDeviceMemory() {
     }
 
     public static void add(Object array) {
-        if (array instanceof TornadoNativeArray nativeArray) {
-            MAPPED.add(nativeArray.getSegment().address());
+        synchronized (MAPPED) {
+            if (array instanceof TornadoNativeArray && MAPPED.add(array)) {
+                version++;
+            }
         }
     }
 
-    public static boolean contains(TornadoNativeArray array) {
-        return !MAPPED.isEmpty() && MAPPED.contains(array.getSegment().address());
+    public static boolean contains(Object array) {
+        if (version == 0) {
+            return false;
+        }
+        synchronized (MAPPED) {
+            return MAPPED.contains(array);
+        }
+    }
+
+    /** Changes whenever an array is mapped for the first time. */
+    public static int version() {
+        return version;
     }
 }
