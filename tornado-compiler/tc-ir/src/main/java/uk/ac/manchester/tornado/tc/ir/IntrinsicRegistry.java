@@ -177,13 +177,23 @@ public final class IntrinsicRegistry {
     private IntrinsicRegistry() {
     }
 
+    /** More than the names TC's own frontend produces; IR text can contain any name. */
+    private static final int MAX_FOUND = 4096;
+
     /** Lookups already made: every pass asks for the effects of every intrinsic it meets. */
     private static final Map<String, Optional<Def>> FOUND = new ConcurrentHashMap<>();
 
     /** The entry describing {@code intrinsic} (an exact entry wins over the longest family). */
     public static Optional<Def> lookup(String intrinsic) {
         var known = FOUND.get(intrinsic);
-        return known != null ? known : FOUND.computeIfAbsent(intrinsic, IntrinsicRegistry::scan);
+        if (known != null) {
+            return known;
+        }
+        var found = scan(intrinsic);
+        if (FOUND.size() < MAX_FOUND) {
+            FOUND.put(intrinsic, found);
+        }
+        return found;
     }
 
     private static Optional<Def> scan(String intrinsic) {

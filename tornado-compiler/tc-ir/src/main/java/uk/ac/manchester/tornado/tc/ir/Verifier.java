@@ -73,7 +73,7 @@ public final class Verifier {
     }
     private Function function;
     private DominatorTree dominators;
-    /** Positions of the instructions of the block being verified. */
+    /** The position in its block of every instruction verified so far. */
     private final Map<Value, Integer> positions = new IdentityHashMap<>();
 
     private Verifier(Stage stage) {
@@ -170,7 +170,6 @@ public final class Verifier {
 
     private void verifyBlock(Block block) {
         var insts = block.insts();
-        positions.clear();
         for (int i = 0; i < insts.size(); i++) {
             positions.put(insts.get(i), i);
         }
