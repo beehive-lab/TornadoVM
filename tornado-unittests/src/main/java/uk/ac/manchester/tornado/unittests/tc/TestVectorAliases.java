@@ -61,6 +61,18 @@ public class TestVectorAliases extends TornadoTestBase {
         }
     }
 
+    /** {@code duplicate} makes a new vector: later setters on either one leave the other alone. */
+    public static void duplicateThenSet(KernelContext context, FloatArray out) {
+        int id = context.globalIdx;
+        if (id < out.getSize()) {
+            Float4 a = new Float4(1f, 2f, 3f, 4f);
+            Float4 b = a.duplicate();
+            a.setX(9f);
+            b.setY(20f);
+            out.set(id, a.getX() * 1000f + a.getY() * 100f + b.getX() * 10f + b.getY());
+        }
+    }
+
     /** A second reference made before a loop sees the setters the loop runs on the first. */
     public static void aliasInLoop(KernelContext context, FloatArray out) {
         int id = context.globalIdx;
@@ -123,6 +135,14 @@ public class TestVectorAliases extends TornadoTestBase {
     @Test
     public void testCopyThenSet() throws TornadoExecutionPlanException {
         FloatArray out = run(TestVectorAliases::copyThenSet);
+        for (int i = 0; i < N; i++) {
+            assertEquals(9000f + 200f + 10f + 20f, out.get(i), "index " + i);
+        }
+    }
+
+    @Test
+    public void testDuplicateThenSet() throws TornadoExecutionPlanException {
+        FloatArray out = run(TestVectorAliases::duplicateThenSet);
         for (int i = 0; i < N; i++) {
             assertEquals(9000f + 200f + 10f + 20f, out.get(i), "index " + i);
         }

@@ -40,6 +40,30 @@ public final class VectorAliasKernels {
         }
     }
 
+    /** {@code duplicate} makes a new vector: later setters on either one leave the other alone. */
+    public static void duplicateThenSet(KernelContext context, FloatArray out) {
+        int id = context.globalIdx;
+        if (id < out.getSize()) {
+            Float4 a = new Float4(1f, 2f, 3f, 4f);
+            Float4 b = a.duplicate();
+            a.setX(9f);
+            b.setY(20f);
+            out.set(id, a.getX() * 1000f + a.getY() * 100f + b.getX() * 10f + b.getY());
+        }
+    }
+
+    /** Lanes set by a loop index, which is a constant only after unrolling. */
+    public static void lanesByIndex(KernelContext context, FloatArray out) {
+        int id = context.globalIdx;
+        if (id < out.getSize()) {
+            Float4 v = new Float4();
+            for (int lane = 0; lane < 4; lane++) {
+                v.set(lane, id + lane * 2f);
+            }
+            out.set(id, v.getX() * 1000f + v.getY() * 100f + v.getZ() * 10f + v.getW());
+        }
+    }
+
     /** A second reference made before a loop sees the setters the loop runs on the first. */
     public static void aliasInLoop(KernelContext context, FloatArray out) {
         int id = context.globalIdx;
