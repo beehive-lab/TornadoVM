@@ -76,7 +76,7 @@ final class Intrinsics {
             }
             case "tornado.vector.insert_at": {
                 var lanes = ((long[]) env.get(inst.operand(0))).clone();
-                lanes[lane(inst, (int) Interpreter.asLong(env.get(inst.operand(2))))] = Interpreter.asLong(env.get(inst.operand(1)));
+                lanes[lane(inst, (int) Interpreter.asLong(env.get(inst.operand(1))))] = Interpreter.asLong(env.get(inst.operand(2)));
                 return lanes;
             }
             case "tc.table":
