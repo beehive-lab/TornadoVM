@@ -81,7 +81,10 @@ API reference
 *************
 
 Every operation below is a real method on ``TileContext`` or ``PartitionView``, and every one has
-a JVM implementation as well as a lowering, so a tile kernel also runs as ordinary Java.
+a JVM implementation as well as a lowering, so a tile kernel also runs as ordinary Java. The JVM
+implementation rounds or wraps each result to the element type, as the device does. With the default
+settings, however, the device compiler may fuse a multiplication and an addition, and the last bits of
+``F32`` and ``F64`` results can then differ from the JVM. ``-Dtornado.enable.fma=false`` turns this off.
 
 That dual life is worth knowing when a test passes unexpectedly. If a tile kernel fails to
 compile and ``tornado.recover.bailout`` is enabled, the task quietly runs the JVM implementation

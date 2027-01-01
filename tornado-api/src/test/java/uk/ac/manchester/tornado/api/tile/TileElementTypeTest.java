@@ -22,8 +22,15 @@ package uk.ac.manchester.tornado.api.tile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.math.BigDecimal;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+
+import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
 /**
  * The JVM path of a tile kernel gives the values of the element type, as the device does. It used to keep every
@@ -97,6 +104,85 @@ public class TileElementTypeTest {
         check(Math.fma(x, x, -1.0f), TC.fma(floats(x), floats(x), floats(-1)));
         float z = -(x * x);
         check(Math.fma(x, x, z), TC.fma(floats(x), floats(x), floats(z)));
+    }
+
+    @Test
+    public void scalarsAreConvertedToTheElementType() {
+        check(1, TC.equalTo(floats(0.1), 0.1));
+        check(0, TC.greaterThan(TC.full(DType.F16, 0.1, 4), 0.1));
+        check(1, TC.equalTo(ints(2), 2.5));
+        check(0, TC.lessThan(ints(2), 2.5));
+        // An 8-bit tile is compared with an int, which does not wrap.
+        check(0, TC.equalTo(TC.full(DType.S8, 44, 4), 300));
+        TensorView view = TC.view(FloatArray.fromElements(1, 2, 3, 4), 4);
+        check((float) 0.1, TC.gatherMasked(view, ints(0), TC.equalTo(ints(0), 1), 0.1));
+        TensorView integers = TC.view(IntArray.fromElements(1, 2, 3, 4), 4);
+        check(2, TC.gatherMasked(integers, ints(0), TC.equalTo(ints(0), 1), 2.5));
+    }
+
+    @Test
+    public void integerFloorAndCeilingDivision() {
+        check(-4, TC.floorDiv(ints(-7), ints(2)));
+        check(-3, TC.ceilDiv(ints(-7), ints(2)));
+        check(Integer.MIN_VALUE, TC.floorDiv(ints(Integer.MIN_VALUE), ints(-1)));
+        assertThrows(ArithmeticException.class, () -> TC.floorDiv(ints(7), ints(0)));
+        assertThrows(ArithmeticException.class, () -> TC.ceilDiv(ints(7), ints(0)));
+        check(-4.0, TC.floorDiv(floats(-7), floats(2)));
+    }
+
+    @Test
+    public void bfloat16RoundsTiesToEven() {
+        check(-5.8125, TC.add(TC.full(DType.BF16, -3.421875, 4), TC.full(DType.BF16, -2.40625, 4)));
+        check(Double.POSITIVE_INFINITY, TC.full(DType.BF16, Float.MAX_VALUE, 4));
+        check(Float.intBitsToFloat(0x10000), TC.full(DType.BF16, Float.intBitsToFloat(0x8001), 4));
+        check(0, TC.full(DType.BF16, Float.intBitsToFloat(0x8000), 4));
+    }
+
+    @Test
+    public void narrowFmaRoundsOnce() {
+        var random = new Random(7);
+        for (DType dtype : new DType[] { DType.F16, DType.BF16 }) {
+            for (int i = 0; i < 20_000; i++) {
+                double x = Tile.round(dtype, random.nextGaussian() * Math.scalb(1.0, random.nextInt(20) - 10));
+                double y = Tile.round(dtype, random.nextGaussian() * Math.scalb(1.0, random.nextInt(20) - 10));
+                double z = Tile.round(dtype, random.nextGaussian() * Math.scalb(1.0, random.nextInt(20) - 10));
+                BigDecimal exact = new BigDecimal(x).multiply(new BigDecimal(y)).add(new BigDecimal(z));
+                double result = TC.fma(TC.full(dtype, x, 1), TC.full(dtype, y, 1), TC.full(dtype, z, 1)).getElement(0);
+                if (Double.isInfinite(result)) {
+                    continue;
+                }
+                // No neighbour is closer to the exact value, and a tie goes to the even one.
+                BigDecimal distance = exact.subtract(new BigDecimal(result)).abs();
+                for (double neighbour : new double[] { neighbour(dtype, result, 1), neighbour(dtype, result, -1) }) {
+                    if (Double.isInfinite(neighbour)) {
+                        continue;
+                    }
+                    int order = distance.compareTo(exact.subtract(new BigDecimal(neighbour)).abs());
+                    assertTrue(order < 0 || order == 0 && (bits(dtype, result) & 1) == 0, dtype + ": " + x + " * " + y + " + " + z + " = " + result);
+                }
+            }
+        }
+    }
+
+    private static int bits(DType dtype, double value) {
+        return dtype == DType.F16 ? Float.floatToFloat16((float) value) & 0xFFFF : Float.floatToRawIntBits((float) value) >>> 16;
+    }
+
+    /** The next value of a 16-bit type away from zero (1) or towards it (-1); 0 has the smallest values as neighbours. */
+    private static double neighbour(DType dtype, double value, int step) {
+        int bits = bits(dtype, value);
+        int next = (bits & 0x7FFF) == 0 && step < 0 ? bits ^ 0x8001 : bits + step;
+        return dtype == DType.F16 ? Float.float16ToFloat((short) next) : Float.intBitsToFloat(next << 16);
+    }
+
+    @Test
+    public void atomicAddAndSubWrap() {
+        IntArray array = IntArray.fromElements(Integer.MAX_VALUE, Integer.MIN_VALUE);
+        PartitionView blocks = TC.partition(TC.view(array, 2), 1);
+        blocks.atomicAdd(TC.full(DType.S32, 1, 1), 0);
+        blocks.atomicSub(TC.full(DType.S32, 1, 1), 1);
+        assertEquals(Integer.MIN_VALUE, array.get(0));
+        assertEquals(Integer.MAX_VALUE, array.get(1));
     }
 
     @Test

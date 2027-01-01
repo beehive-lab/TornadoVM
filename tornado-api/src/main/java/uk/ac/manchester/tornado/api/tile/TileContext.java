@@ -667,9 +667,15 @@ public class TileContext {
     }
 
     private Tile compareScalar(Tile a, double scalar, String operator) {
+        // The device converts the scalar before it compares: to an int for an integer tile, and to the element type for most others.
+        double converted = switch (a.getDType()) {
+            case S32, S8 -> (int) scalar;
+            case FP8_E4M3, FP8_E5M2 -> (float) scalar;
+            default -> Tile.round(a.getDType(), scalar);
+        };
         Tile result = Tile.allocate(DType.PRED, a.getShape());
         for (int i = 0; i < a.getElementCount(); i++) {
-            result.getData()[i] = holds(a.getData()[i], scalar, operator) ? 1.0 : 0.0;
+            result.getData()[i] = holds(a.getData()[i], converted, operator) ? 1.0 : 0.0;
         }
         return result;
     }
@@ -939,7 +945,7 @@ public class TileContext {
                     case F32 -> Math.fma((float) x, (float) y, (float) z);
                     case F64 -> Math.fma(x, y, z);
                     case S32 -> (int) x * (int) y + (int) z;
-                    // The product of two narrower values is exact in double.
+                    case F16, BF16 -> Tile.fusedMultiplyAdd16(dtype, x, y, z);
                     default -> Tile.round(dtype, x * y + z);
                 };
             }
@@ -1040,12 +1046,12 @@ public class TileContext {
 
     /** Division rounding towards negative infinity, {@code ct::floordiv}. */
     public Tile floorDiv(Tile a, Tile b) {
-        return zip(a, b, (left, right) -> Math.floor(left / right));
+        return zip(a, b, isInteger(a.getDType()) ? (left, right) -> Math.floorDiv((int) left, (int) right) : (left, right) -> Math.floor(left / right));
     }
 
     /** Division rounding towards positive infinity, {@code ct::ceildiv}. */
     public Tile ceilDiv(Tile a, Tile b) {
-        return zip(a, b, (left, right) -> Math.ceil(left / right));
+        return zip(a, b, isInteger(a.getDType()) ? (left, right) -> Math.ceilDiv((int) left, (int) right) : (left, right) -> Math.ceil(left / right));
     }
 
     /**
@@ -1557,7 +1563,7 @@ public class TileContext {
             for (int column = 0; column < columns; column++) {
                 double value;
                 if (mask != null && broadcastRead(mask, row, column) == 0) {
-                    value = padding;
+                    value = Tile.round(view.getDType(), padding);
                 } else {
                     int at = elementIndex(view, indices, row, column);
                     if (at < 0) {
