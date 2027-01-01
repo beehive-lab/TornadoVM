@@ -598,6 +598,9 @@ public class TestTcCompilerBugs extends TornadoTestBase {
         for (int i = 0; i < n; i++) {
             assertEquals(Double.doubleToRawLongBits(1.0 / Math.sqrt(a.get(i))), Double.doubleToRawLongBits(out.get(i)), "double, input " + a.get(i));
             assertEquals(Float.floatToRawIntBits(1.0f / (float) Math.sqrt(b.get(i))), Float.floatToRawIntBits(outF.get(i)), "float, input " + b.get(i));
+        }
+    }
+
     public static void strictMath(DoubleArray a, DoubleArray out) {
         for (@Parallel int i = 0; i < a.getSize(); i++) {
             double x = a.get(i);
