@@ -65,7 +65,7 @@ public class TornadoMath {
     }
 
     public static HalfFloat min(HalfFloat a, HalfFloat b) {
-        return (a.getHalfFloatValue() > b.getHalfFloatValue()) ? b : a;
+        return new HalfFloat(Math.min(a.getFloat32(), b.getFloat32()));
     }
 
 
@@ -94,7 +94,7 @@ public class TornadoMath {
     }
 
     public static HalfFloat max(HalfFloat a, HalfFloat b) {
-        return (a.getHalfFloatValue() > b.getHalfFloatValue()) ? a : b;
+        return new HalfFloat(Math.max(a.getFloat32(), b.getFloat32()));
     }
 
     public static float abs(float a) {
