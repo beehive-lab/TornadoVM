@@ -717,8 +717,9 @@ public class TcCompilerTest {
         var c = review("batchShared", java.util.List.of(new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.Length(100),
                 new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.IndexOffset(1000)));
         assertTrue(c.succeeded(), c.diagnostics().toString());
-        assertTrue(c.source().contains("i_global = i + 1000;") && c.source().contains("k = (int) ((unsigned int) i_global + (unsigned int) 1);")
-                && c.source().contains("out[(int) ((unsigned int) (int) ((unsigned int) k - (unsigned int) 1) - (unsigned int) 1000)] = k;"), c.source());
+        // k is i + 1000 + 1, and the element is k - 1 - 1000.
+        assertTrue(c.source().matches("(?s).*(\\w+) = \\(int\\) \\(\\(unsigned int\\) i \\+ \\(unsigned int\\) 1001\\);.*"
+                + "out\\[\\(int\\) \\(\\(unsigned int\\) \\1 - \\(unsigned int\\) 1001\\)\\] = \\1;.*"), c.source());
     }
 
     /** Not reproduced as a failure: a vector setter after a branch that defined another reference compiles. */
