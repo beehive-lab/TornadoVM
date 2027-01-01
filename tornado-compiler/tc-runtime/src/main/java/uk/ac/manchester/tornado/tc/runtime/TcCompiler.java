@@ -549,7 +549,8 @@ public final class TcCompiler {
             // become pointers. Not for batches, whose indices the runtime offsets.
             new Step("bounds", c -> BoundsChecks.enabled() && !c.options.deviceFunction() && c.batchOffset().isEmpty() && !c.deviceLaunched
                     && !c.usesIntrinsic("tornado.device_launch") && BoundsChecks.appliesTo(c.function), c -> {
-                BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts));
+                // The checks compare with the arrays' lengths, even where the Java code reads none.
+                c.readsLengths |= BoundsChecks.run(c.function, ValueSpecialisation.knownLengths(c.facts), offsetParameters(c.facts)).checked() > 0;
                 return List.of();
             }, Verifier.Stage.PRE_ABI),
             new Step("local-arrays", c -> LocalArrays.hasPending(c.function), c -> LocalArrays.run(c.function), Verifier.Stage.PRE_ABI),

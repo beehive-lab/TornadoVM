@@ -208,4 +208,27 @@ public class TestBoundsChecks extends TornadoTestBase {
             assertEquals(i, a.get(i));
         }
     }
+
+    /** With dynamic shapes, each array is checked against its own length, not that of the first task. */
+    @Test
+    public void testDynamicShapes() throws Exception {
+        for (int size : new int[] { 128, N, 61 }) {
+            IntArray a = new IntArray(size);
+            WorkerGrid1D grid = new WorkerGrid1D(size < 64 ? 64 : size);
+            grid.setLocalWork(64, 1, 1);
+            TaskGraph graph = new TaskGraph("s0").task("t0", TestBoundsChecks::unguarded, new KernelContext(), a).transferToHost(DataTransferMode.EVERY_EXECUTION, a);
+            try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+                plan.withDynamicShapes().withGridScheduler(new GridScheduler("s0.t0", grid));
+                if (size < 64) {
+                    var e = expectOutOfBounds(plan);
+                    assertTrue(e.getMessage().contains("out of bounds for length " + size), e.getMessage());
+                } else {
+                    plan.execute();
+                    for (int i = 0; i < size; i++) {
+                        assertEquals(i, a.get(i));
+                    }
+                }
+            }
+        }
+    }
 }
