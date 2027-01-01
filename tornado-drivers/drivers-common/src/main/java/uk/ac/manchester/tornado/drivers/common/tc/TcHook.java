@@ -569,6 +569,8 @@ public final class TcHook {
     private static final class ReuseMismatch extends IllegalStateException {
         private ReuseMismatch(String message, Throwable cause) {
             super(message, cause);
+            // Printed too, because -Dtornado.recover.bailout=true can turn the exception into sequential Java.
+            System.err.println(message);
         }
     }
 
