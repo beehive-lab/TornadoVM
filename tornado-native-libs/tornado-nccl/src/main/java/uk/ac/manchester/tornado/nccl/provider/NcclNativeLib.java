@@ -177,7 +177,7 @@ public final class NcclNativeLib {
      * library {@code -Dtornado.nccl.library=rccl|nccl} names. Each is loaded on first use.
      */
     public static NcclNativeLib forBackend(TornadoVMBackendType backend) {
-        String library = LibraryFlags.NCCL_LIBRARY.get();
+        var library = LibraryFlags.NCCL_LIBRARY.get();
         boolean rccl = library.equals("auto") ? backend == TornadoVMBackendType.HIP : library.equals("rccl");
         return rccl ? Rccl.BINDINGS : Nccl.BINDINGS;
     }
@@ -230,8 +230,8 @@ public final class NcclNativeLib {
     /** NCCL version as {@code major * 10000 + minor * 100 + patch}. */
     public int version() {
         load();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment version = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var version = FFMSupport.allocateInt(arena);
             check((int) ncclGetVersion.invokeExact(version), "ncclGetVersion");
             return version.get(C_INT, 0);
         } catch (Throwable t) {
@@ -242,8 +242,8 @@ public final class NcclNativeLib {
     /** CUDA runtime ordinal of the device whose context is current on the calling thread. */
     public int currentDeviceOrdinal() {
         load();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment device = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var device = FFMSupport.allocateInt(arena);
             int result = (int) cudaGetDevice.invokeExact(device);
             if (result != CUDA_SUCCESS) {
                 throw new TornadoRuntimeException("[ERROR] cudaGetDevice failed with status " + result);
@@ -257,14 +257,14 @@ public final class NcclNativeLib {
     /** Creates one communicator per device ordinal, in the same order; rank {@code i} runs on {@code ordinals[i]}. */
     public long[] commInitAll(int[] ordinals) {
         load();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment comms = FFMSupport.allocateArray(arena, C_LONG, ordinals.length);
-            MemorySegment devices = FFMSupport.allocateArray(arena, C_INT, ordinals.length);
+        try (var arena = Arena.ofConfined()) {
+            var comms = FFMSupport.allocateArray(arena, C_LONG, ordinals.length);
+            var devices = FFMSupport.allocateArray(arena, C_INT, ordinals.length);
             for (int i = 0; i < ordinals.length; i++) {
                 devices.setAtIndex(C_INT, i, ordinals[i]);
             }
             check((int) ncclCommInitAll.invokeExact(comms, ordinals.length, devices), "ncclCommInitAll");
-            long[] result = new long[ordinals.length];
+            var result = new long[ordinals.length];
             for (int i = 0; i < ordinals.length; i++) {
                 result[i] = comms.getAtIndex(C_LONG, i);
             }
@@ -277,8 +277,8 @@ public final class NcclNativeLib {
     /** A new NCCL unique id: the 128 bytes every process of a communicator must be given. */
     public byte[] getUniqueId() {
         load();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment id = arena.allocate(UNIQUE_ID);
+        try (var arena = Arena.ofConfined()) {
+            var id = arena.allocate(UNIQUE_ID);
             check((int) ncclGetUniqueId.invokeExact(id), "ncclGetUniqueId");
             return id.toArray(ValueLayout.JAVA_BYTE);
         } catch (Throwable t) {
@@ -294,9 +294,9 @@ public final class NcclNativeLib {
      */
     public long commInitRank(int worldSize, byte[] uniqueId, int rank) {
         load();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment comm = FFMSupport.allocateLong(arena);
-            MemorySegment id = arena.allocate(UNIQUE_ID);
+        try (var arena = Arena.ofConfined()) {
+            var comm = FFMSupport.allocateLong(arena);
+            var id = arena.allocate(UNIQUE_ID);
             MemorySegment.copy(uniqueId, 0, id, ValueLayout.JAVA_BYTE, 0, UNIQUE_ID_BYTES);
             check((int) ncclCommInitRank.invokeExact(comm, worldSize, id, rank), "ncclCommInitRank");
             return comm.get(C_LONG, 0);
@@ -354,9 +354,9 @@ public final class NcclNativeLib {
      * started collective runs, and the fork and join points that order it with the plan's stream.
      */
     long[] createSideChannel() {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocateArray(arena, C_LONG, 1);
-            long[] result = new long[3];
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocateArray(arena, C_LONG, 1);
+            var result = new long[3];
             cudaCheck((int) cudaStreamCreateWithFlags.invokeExact(handle, CUDA_STREAM_NON_BLOCKING), "cudaStreamCreateWithFlags");
             result[0] = handle.get(C_LONG, 0);
             for (int i = 1; i < 3; i++) {
@@ -463,7 +463,7 @@ public final class NcclNativeLib {
 
     private void check(int result, String call) throws Throwable {
         if (result != NCCL_SUCCESS) {
-            MemorySegment message = (MemorySegment) ncclGetErrorString.invokeExact(result);
+            var message = (MemorySegment) ncclGetErrorString.invokeExact(result);
             String text = message.equals(MemorySegment.NULL) ? "unknown error" : FFMSupport.readCString(message);
             throw new TornadoRuntimeException("[ERROR] " + call + " failed: " + text + " (ncclResult_t " + result + ")");
         }

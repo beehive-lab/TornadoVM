@@ -32,7 +32,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
@@ -72,7 +71,7 @@ public final class FieldLayout {
         }
     };
 
-    private static final Map<Field, VarHandle> HANDLES = new ConcurrentHashMap<>();
+    private static final MemberMap<Field, VarHandle> HANDLES = new MemberMap<>();
 
     private final Field[] all;
     private final Field[] own;
@@ -89,11 +88,11 @@ public final class FieldLayout {
             fields.addAll(Arrays.asList(parent.all));
             position = parent.end;
         }
-        List<Field> declared = Arrays.stream(type.getDeclaredFields()) //
+        var declared = Arrays.stream(type.getDeclaredFields()) //
                 .filter(field -> !Modifier.isStatic(field.getModifiers())) //
                 .sorted(Comparator.comparingInt(FieldLayout::sizeOf).reversed().thenComparing(Field::getName)) //
                 .toList();
-        for (Field field : declared) {
+        for (var field : declared) {
             int size = sizeOf(field);
             int alignment = Math.min(size, Long.BYTES);
             position = (position + alignment - 1) / alignment * alignment;
@@ -140,7 +139,7 @@ public final class FieldLayout {
     public static int sizeOf(Field field) {
         Class<?> type = field.getType();
         if (type.isPrimitive()) {
-            return JavaKind.fromJavaClass(type).getByteCount();
+            return RuntimeUtilities.primitiveSize(type);
         }
         return isArray(type) ? ARRAY_FIELD_BYTES : REFERENCE_BYTES;
     }

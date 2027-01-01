@@ -92,7 +92,7 @@ public class CUDANvidiaPowerMetricHandler implements PowerMetric {
             nvmlInit();
             nvmlDeviceGetHandleByIndex(this.deviceContext.getDevice().getIndex(), this.nvmlDevice);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            logger.warn("No power readings for this device: %s", e.getMessage());
         }
     }
 
@@ -104,7 +104,8 @@ public class CUDANvidiaPowerMetricHandler implements PowerMetric {
         try {
             nvmlDeviceGetPowerUsage(this.nvmlDevice, powerUsage);
         } catch (CUDAException e) {
-            logger.error(e.getMessage());
+            // Asked for once per kernel: the failed initialisation has already been reported.
+            logger.debug(e.getMessage());
         }
     }
 }

@@ -29,7 +29,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
@@ -90,7 +89,7 @@ public final class CUDATileCompiler {
     public static synchronized String toolchainIdentity() {
         if (resolvedIdentity == null) {
             try {
-                String nvcc = locateNvcc();
+                var nvcc = locateNvcc();
                 resolvedIdentity = nvcc + "|" + versionOf(nvcc);
             } catch (TornadoDeviceTileNotSupported e) {
                 resolvedIdentity = "unavailable";
@@ -134,20 +133,20 @@ public final class CUDATileCompiler {
      * @return the cubin image, ready for cuModuleLoadDataEx
      */
     public static byte[] compile(byte[] source, int computeMajor, int computeMinor, String extraFlags) {
-        String nvcc = locateNvcc();
+        var nvcc = locateNvcc();
         requireTileCapableToolkit(nvcc);
 
         Path workingDirectory = null;
         try {
             workingDirectory = Files.createTempDirectory("tornado-cutile-");
-            Path input = workingDirectory.resolve("tornado_tile_kernel.cu");
-            Path output = workingDirectory.resolve("tornado_tile_kernel.cubin");
+            var input = workingDirectory.resolve("tornado_tile_kernel.cu");
+            var output = workingDirectory.resolve("tornado_tile_kernel.cubin");
             Files.write(input, source);
 
             // -tilecubin emits a cubin containing the tile code; --tile-only skips SIMT
             // code generation, which the generated translation unit has none of anyway.
             var command = new ArrayList<>(List.of(nvcc, "-tilecubin", "--tile-only", "-std=c++20", "-arch=sm_" + computeMajor + computeMinor));
-            List<String> libraries = CUDAMathDxTile.libraries(source);
+            var libraries = CUDAMathDxTile.libraries(source);
             if (!libraries.isEmpty()) {
                 command.addAll(CUDAMathDxTile.flags(libraries, versionOf(nvcc)));
             }
@@ -156,12 +155,12 @@ public final class CUDATileCompiler {
             }
             command.addAll(List.of("-o", output.toString(), input.toString()));
 
-            Path log = workingDirectory.resolve("nvcc.log");
+            var log = workingDirectory.resolve("nvcc.log");
             // The output goes to a file rather than a pipe this process reads. Draining the pipe
             // before waitFor would block indefinitely on an nvcc that hangs without closing its
             // stdout, which would defeat the timeout below; a file also cannot fill up and
             // deadlock the child on a full pipe buffer.
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            var process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
             if (!process.waitFor(COMPILE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new TornadoBailoutRuntimeException("[ERROR] The CUDA Tile compiler did not finish within "
@@ -194,13 +193,13 @@ public final class CUDATileCompiler {
         }
         var candidates = new ArrayList<String>();
         CudaFlags.NVCC.find().filter(path -> !path.isBlank()).ifPresent(candidates::add);
-        String cudaPath = System.getenv("CUDA_PATH");
+        var cudaPath = System.getenv("CUDA_PATH");
         if (cudaPath != null && !cudaPath.isBlank()) {
             candidates.add(cudaPath + "/bin/nvcc");
         }
         String home = System.getProperty("user.home");
         if (home != null) {
-            Path siteRoot = Paths.get(home, ".local", "lib");
+            var siteRoot = Paths.get(home, ".local", "lib");
             if (Files.isDirectory(siteRoot)) {
                 try (var pythonDirectories = Files.list(siteRoot)) {
                     pythonDirectories.filter(Files::isDirectory) //
@@ -216,7 +215,7 @@ public final class CUDATileCompiler {
         candidates.add("/usr/local/cuda/bin/nvcc");
         candidates.add("nvcc");
 
-        for (String candidate : candidates) {
+        for (var candidate : candidates) {
             if (candidate.indexOf('/') < 0 || Files.isExecutable(Paths.get(candidate))) {
                 // Tile-capable, not merely runnable: on a box with a system CUDA 12.x on PATH and
                 // a userspace 13.3 wheel, accepting the first nvcc that answers --version would
@@ -261,7 +260,7 @@ public final class CUDATileCompiler {
             if (process.exitValue() != 0) {
                 return 0;
             }
-            Matcher release = RELEASE_PATTERN.matcher(readQuietly(output));
+            var release = RELEASE_PATTERN.matcher(readQuietly(output));
             return release.find() ? Integer.parseInt(release.group(1)) * 1000 + Integer.parseInt(release.group(2)) : 0;
         } catch (IOException e) {
             return 0;

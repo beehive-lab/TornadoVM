@@ -2,6 +2,10 @@
  * Copyright (c) 2026 APT Group, Department of Computer Science,
  * The University of Manchester.
  *
+ * Portions of this file are derived from NVIDIA cuda-samples
+ * (https://github.com/NVIDIA/cuda-samples), Copyright (c) 2022, NVIDIA CORPORATION.
+ * All rights reserved. Used under the BSD 3-Clause License; see the LICENSE file.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -31,6 +35,10 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 /**
  * The FP8 (E4M3) stage of {@link LowPrecisionGemmBenchmark}, kept in its own class so that the
  * hardware-gated failure on pre-Ada GPUs stays isolated from the rest of the benchmark.
+ *
+ * <p>
+ * Based on the tensor-core GEMM samples of NVIDIA's cuda-samples (such as
+ * {@code cpp/3_CUDA_Features/immaTensorCoreGemm}).
  *
  * <p>
  * FP8 tensor-core MMA needs compute capability &gt;= 8.9 (Ada/Hopper) AND PTX ISA &gt;= 8.4

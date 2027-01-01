@@ -408,7 +408,7 @@ public class TornadoMemorySegment {
      *         the size of one element in bytes
      */
     public void replicateFirstElement(long numElements, int elementBytes) {
-        MemorySegment data = segment.asSlice(0, numElements * elementBytes);
+        var data = segment.asSlice(0, numElements * elementBytes);
         long byteSize = data.byteSize();
         for (long filled = elementBytes; filled < byteSize; filled *= 2) {
             MemorySegment.copy(data, 0, data, filled, Math.min(filled, byteSize - filled));

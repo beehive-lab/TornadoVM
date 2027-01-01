@@ -309,6 +309,22 @@ public final class RuntimeUtilities {
         }
     }
 
+    /**
+     * Bytes one value of a primitive type takes in device memory.
+     *
+     * @throws TornadoRuntimeException
+     *     if {@code type} is not one of the eight primitive types
+     */
+    public static int primitiveSize(Class<?> type) {
+        return switch (type.getName()) {
+            case "boolean", "byte" -> 1;
+            case "char", "short" -> 2;
+            case "int", "float" -> 4;
+            case "long", "double" -> 8;
+            default -> throw new TornadoRuntimeException("[ERROR] " + type.getName() + " is not a primitive type");
+        };
+    }
+
     public static void dumpKernel(byte[] source) {
         String sourceCode = new String(source);
         if (DebugFlags.PRINT_KERNEL_DIR.get().isEmpty()) {
@@ -322,7 +338,7 @@ public final class RuntimeUtilities {
                     file.flush();
                 }
             } catch (IOException e) {
-                e.printStackTrace();
+                new TornadoLogger().error("unable to write the kernel to %s: %s", fileLog, e.getMessage());
             }
         }
     }
@@ -331,8 +347,7 @@ public final class RuntimeUtilities {
         try (FileOutputStream fos = (append ? new FileOutputStream(file, true) : new FileOutputStream(file))) {
             fos.write(source);
         } catch (IOException e) {
-            new TornadoLogger().error("unable to dump source: ", e.getMessage());
-            throw new RuntimeException("unable to dump source: " + e.getMessage());
+            throw new TornadoRuntimeException("unable to dump source: " + e.getMessage(), e);
         }
 
     }
@@ -344,8 +359,7 @@ public final class RuntimeUtilities {
             bw.flush();
             bw.close();
         } catch (IOException e) {
-            new TornadoLogger().error("unable to dump source: ", e.getMessage());
-            throw new RuntimeException("unable to dump source: " + e.getMessage());
+            throw new TornadoRuntimeException("unable to dump source: " + e.getMessage(), e);
         }
 
     }
@@ -355,7 +369,7 @@ public final class RuntimeUtilities {
         try (FileOutputStream fis = new FileOutputStream(file);) {
             fis.write(binary);
         } catch (IOException e) {
-            e.printStackTrace();
+            new TornadoLogger().error("unable to write %s: %s", file, e.getMessage());
         }
     }
 
@@ -364,7 +378,7 @@ public final class RuntimeUtilities {
             PrintWriter printWriter = new PrintWriter(fileWriter);
             printWriter.println(jsonProfile);
         } catch (IOException e) {
-            throw new TornadoRuntimeException("JSon profiler file cannot be append");
+            throw new TornadoRuntimeException("Cannot append the profiler output to " + ProfilerFlags.PROFILER_DUMP_DIR.get() + ": " + e.getMessage(), e);
         }
     }
 
@@ -381,8 +395,7 @@ public final class RuntimeUtilities {
             bw.write(cleanedString);
             bw.flush();
         } catch (IOException e) {
-            new TornadoLogger().error("unable to dump bytecodes: ", e.getMessage());
-            throw new RuntimeException("unable to dump bytecodes: " + e.getMessage());
+            throw new TornadoRuntimeException("unable to dump bytecodes: " + e.getMessage(), e);
         }
     }
 

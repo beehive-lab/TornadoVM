@@ -20,67 +20,17 @@
  */
 package uk.ac.manchester.tornado.drivers.hip.scheduler;
 
-import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
-import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
-import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
-import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class HIPScheduler {
+/**
+ * Selects the thread scheduler of a HIP device. Every device of this backend is an AMD GPU.
+ */
+public final class HIPScheduler {
 
-    /**
-     * Supported Vendors for specific Thread-Schedulers
-     */
-    public enum SUPPORTED_VENDORS {
-        AMD("Advanced Micro Devices"), //
-        CODEPLAY("Codeplay"), //
-        INTEL("Intel");
-
-        private String name;
-
-        SUPPORTED_VENDORS(String name) {
-            this.name = name;
-        }
-
-        String getName() {
-            return this.name;
-        }
-    }
-
-    private static HIPKernelScheduler getInstanceGPUScheduler(final HIPDeviceContext context) {
-        HIPTargetDevice device = context.getDevice();
-        if (device.getDeviceVendor().contains(SUPPORTED_VENDORS.AMD.getName())) {
-            return new HIPAMDScheduler(context);
-        } else {
-            return new HIPGenericGPUScheduler(context);
-        }
-    }
-
-    public static HIPKernelScheduler instanceScheduler(HIPDeviceType type, final HIPDeviceContext context) {
-        switch (type) {
-            case CL_DEVICE_TYPE_GPU -> {
-                return getInstanceGPUScheduler(context);
-            }
-            case CL_DEVICE_TYPE_ACCELERATOR -> {
-                if (context.getDevice().getDeviceVendor().contains(SUPPORTED_VENDORS.CODEPLAY.getName())) {
-                    return getInstanceGPUScheduler(context);
-                } else {
-                    return new HIPCPUScheduler(context);
-                }
-            }
-            case CL_DEVICE_TYPE_CPU -> {
-                return TaskFlags.BLOCK_SCHEDULER.get() ? new HIPCPUScheduler(context) : getInstanceGPUScheduler(context);
-            }
-            default -> new TornadoLogger().fatal("No scheduler available for device: %s", context);
-        }
-        return null;
+    private HIPScheduler() {
     }
 
     public static HIPKernelScheduler create(final HIPDeviceContext context) {
-        if (context.getDevice().getDeviceType() != null) {
-            HIPDeviceType type = context.getDevice().getDeviceType();
-            return instanceScheduler(type, context);
-        }
-        return null;
+        return new HIPAMDScheduler(context);
     }
 }

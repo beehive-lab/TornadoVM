@@ -17,16 +17,39 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoBailoutRuntimeException extends RuntimeException {
+public class TornadoBailoutRuntimeException extends RuntimeException implements TornadoError {
 
     static final String RESET = "\u001B[0m";
     static final String RED = "\u001B[31m";
 
+    private final String errorCode;
+    private final transient TornadoErrorContext errorContext;
+
     public TornadoBailoutRuntimeException(final String msg) {
-        super(RED + msg + RESET);
+        this(msg, null, TornadoErrorCode.BAILOUT.code(), TornadoErrorContext.UNKNOWN);
     }
 
     public TornadoBailoutRuntimeException(final String msg, Exception e) {
-        super(RED + msg + RESET, e);
+        this(msg, e, TornadoErrorCode.BAILOUT.code(), TornadoErrorContext.UNKNOWN);
+    }
+
+    /**
+     * @param errorCode
+     *     a {@link TornadoErrorCode#code()}, or the {@code TC-E} code of a compiler diagnostic
+     */
+    public TornadoBailoutRuntimeException(final String msg, final Throwable cause, final String errorCode, final TornadoErrorContext errorContext) {
+        super(RED + msg + RESET, cause);
+        this.errorCode = errorCode;
+        this.errorContext = errorContext;
+    }
+
+    @Override
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    @Override
+    public TornadoErrorContext getErrorContext() {
+        return errorContext == null ? TornadoErrorContext.UNKNOWN : errorContext;
     }
 }

@@ -19,12 +19,11 @@ package uk.ac.manchester.tornado.drivers.common.tc;
 
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.runtime.common.KernelAccess;
+import uk.ac.manchester.tornado.runtime.common.MemberMap;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.runtime.TcCompiler;
 import uk.ac.manchester.tornado.tc.tornado.AccessAnalysis;
@@ -32,13 +31,13 @@ import uk.ac.manchester.tornado.tc.tornado.AccessAnalysis;
 /** TC's parameter accesses for the runtime ({@link KernelAccess}), cached per method. */
 public final class TcAccessProvider implements KernelAccess.Provider {
 
-    private static final Map<Method, Optional<Access[]>> CACHE = new ConcurrentHashMap<>();
+    private static final MemberMap<Method, Optional<Access[]>> CACHE = new MemberMap<>();
     /**
      * The runtime asks before every launch of a kernel ({@code TornadoVMInterpreter}), so the answer
      * is computed once per method: uncached, each launch re-read the class file and re-ran the
      * frontend (jitLLM decode on Metal, Llama-3.2-1B: 18 to 5 tokens/s).
      */
-    private static final Map<Method, Optional<Boolean>> WRITES_LOOP_INDEX = new ConcurrentHashMap<>();
+    private static final MemberMap<Method, Optional<Boolean>> WRITES_LOOP_INDEX = new MemberMap<>();
 
     @Override
     public Optional<Access[]> access(Method method) {

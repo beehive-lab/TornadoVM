@@ -21,7 +21,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_INT;
 import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
 
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
 
@@ -75,7 +74,7 @@ final class DeviceMemset {
         if (backend == TornadoVMBackendType.HIP) {
             if (!hipLoaded) {
                 hipLoaded = true;
-                SymbolLookup lib = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
+                var lib = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
                 hip = lib == null ? null : FFMSupport.downcall(lib, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_LONG, C_LONG), "hipMemsetD32Async");
             }
             return hip;
@@ -83,7 +82,7 @@ final class DeviceMemset {
         if (backend == TornadoVMBackendType.CUDA) {
             if (!cudaLoaded) {
                 cudaLoaded = true;
-                SymbolLookup lib = FFMSupport.loadLibrary("libcuda.so.1", "libcuda.so", "nvcuda.dll");
+                var lib = FFMSupport.loadLibrary("libcuda.so.1", "libcuda.so", "nvcuda.dll");
                 cuda = lib == null ? null : FFMSupport.downcall(lib, FunctionDescriptor.of(C_INT, C_LONG, C_INT, C_LONG, C_LONG), "cuMemsetD32Async");
             }
             return cuda;

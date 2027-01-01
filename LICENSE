@@ -224,8 +224,26 @@ the ported portions.
         kernelcontext/cdp/CdpQuadtree.java
         kernelcontext/cdp/CdpSimplePrint.java
         kernelcontext/cdp/CdpSimpleQuicksort.java
+        kernelcontext/compute/BinomialOptions.java
+        kernelcontext/compute/Fdtd3dStencil.java
+        kernelcontext/compute/NBodyTiled.java
+        kernelcontext/matrices/FP8GemmStage.java
+        kernelcontext/matrices/LowPrecisionGemmBenchmark.java
     tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
         kernelcontext/api/TestCudaSamplesDynamicParallelism.java
+
+  NVIDIA CUDALibrarySamples                            Apache-2.0
+  https://github.com/NVIDIA/CUDALibrarySamples
+  Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  (The Apache License, Version 2.0 is the licence at the top of this file.)
+    tornado-examples/src/main/java/uk/ac/manchester/tornado/examples/
+        tile/TileBlockedPotrf.java
+        tile/TileFftConvolution1D.java
+        tile/TileRegLeastSquares.java
+    tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
+        tile/TestTileMathDxFft.java
+        tile/TestTileMathDxSolver.java
+        tile/TestTileMathDxSolverMore.java
 
   NVIDIA TileGym                                       MIT
   https://github.com/NVIDIA/TileGym
@@ -243,6 +261,17 @@ the ported portions.
         tile/TestTileRowKernels.java
     The other TestTile*.java files are TornadoVM's own work and are not
     derived from TileGym.
+
+  KFusion                                              MIT
+  https://github.com/GerhardR/kfusion
+    tornado-api/src/main/java/uk/ac/manchester/tornado/api/types/utils/
+        VolumeOps.java
+    tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
+        compute/ComputeTests.java (renderTrack)
+        slam/GraphicsTests.java
+        slam/utils/GraphicsMath.java
+        slam/utils/ImagingOps.java
+        slam/utils/Renderer.java
 
 Code compiled into the native libraries of binary distributions
 ---------------------------------------------------------------
@@ -390,6 +419,32 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 For additional information on the license terms, see the CUDA EULA at
 https://docs.nvidia.com/cuda/eula/index.html
+
+
+-------------------------------------------------------------------------------
+KFusion
+-------------------------------------------------------------------------------
+
+Copyright (c) 2011-2013 Gerhard Reitmayr, TU Graz
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 -------------------------------------------------------------------------------

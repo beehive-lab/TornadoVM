@@ -100,6 +100,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.reuse.device.buffers", "TRUE");
         DEFAULTS.put("tornado.deallocate.buffers", "TRUE");
         DEFAULTS.put("tornado.debug", "FALSE");
+        DEFAULTS.put("tornado.debug.plan.leaks", "FALSE");
         DEFAULTS.put("tornado.fullDebug", "FALSE");
         DEFAULTS.put("tornado.opencl.syncflush", "FALSE");
         DEFAULTS.put("tornado.vmflush", "TRUE");
@@ -127,6 +128,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.stats", "false");
         DEFAULTS.put("tornado.tc.memoize", "true");
         DEFAULTS.put("tornado.tc.varyingScalars", "3");
+        DEFAULTS.put("tornado.tc.bounds.check", "false");
         DEFAULTS.put("tornado.tc.dynamicShapes", "false");
         // Metal
         DEFAULTS.put("tornado.metal.codecache.enable", "False");
@@ -166,6 +168,7 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.tc.dump", "none");
         DEFAULTS.put("tornado.tc.dumpDir", "tc-dumps");
         DEFAULTS.put("tornado.tc.verify", "end");
+        DEFAULTS.put("tornado.tc.divergence", "warn");
         DEFAULTS.put("tornado.tc.only", "");
         // Blank on develop, which meant no report: the closed set names it `none`.
         DEFAULTS.put("tornado.tc.report", "none");
@@ -195,6 +198,8 @@ public class OptionDefaultsTest {
         DEFAULTS.put("tornado.fuzz.genDir", null);
         // Blank on develop, which meant choose by what loads: the closed set names it `auto`.
         DEFAULTS.put("tornado.lib.tier", "auto");
+        DEFAULTS.put("tornado.lib.context.pool", "true");
+        DEFAULTS.put("tornado.lib.context.pool.log", "false");
         DEFAULTS.put("tornado.cudf.library", "auto");
         DEFAULTS.put("tornado.cuvs.library", "auto");
         DEFAULTS.put("tornado.nccl.library", "auto");

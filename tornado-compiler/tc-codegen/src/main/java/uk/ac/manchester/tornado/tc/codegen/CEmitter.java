@@ -68,8 +68,9 @@ import uk.ac.manchester.tornado.tc.lower.Structurizer;
  *
  * <p>Java semantics: shift counts are masked, {@code >>>} shifts an unsigned value, float-to-integer
  * conversions saturate (the dialect names the conversion), and {@code Math.min/max} on floating
- * point use preamble helpers. Integer {@code + - *} are printed as C operators, as on the Graal path
- * (see {@code compatibility-contract.md} §3).</p>
+ * point use preamble helpers. Integer {@code + - *} wrap as in Java: they are computed in the unsigned
+ * type and converted back ({@link #wrapsLikeJava}), except arithmetic TC marked {@code nsw} and, under
+ * {@code tornado.tc.signed.overflow.undefined}, all of it, which print as plain C operators.</p>
  *
  * <p>Error codes: {@code TC-E4001} construct not supported by the target, {@code TC-E4002} unknown
  * intrinsic.</p>
@@ -1625,7 +1626,7 @@ public final class CEmitter {
         var x = wrap(expr(a), REL + 1);
         var y = wrap(expr(b), REL + 1);
         if (dialect.fastMath()) {
-            var fast = fastMathFcmp(p, x, y, expr(a).text, expr(b).text);
+            var fast = fastMathFcmp(p, x, y, dialect.isNaN(expr(a).text, a.type()), dialect.isNaN(expr(b).text, b.type()), expr(a).text.equals(expr(b).text));
             if (fast != null) {
                 return fast;
             }
@@ -1649,17 +1650,17 @@ public final class CEmitter {
     }
 
     /**
-     * The NaN-sensitive predicates under fast math, with {@code isnan} (which fast math keeps): a
-     * value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
+     * The NaN-sensitive predicates under fast math, with the dialect's NaN test (which fast math keeps):
+     * a value compared with itself, ordered/unordered tests, and the unordered forms. Null: print as usual.
      */
-    private static R fastMathFcmp(FloatPredicate p, String x, String y, String a, String b) {
-        var nanX = "isnan(" + a + ")";
-        var nanEither = a.equals(b) ? nanX : nanX + " || isnan(" + b + ")";
+    private static R fastMathFcmp(FloatPredicate p, String x, String y, String nanA, String nanB, boolean same) {
+        var nanX = nanA;
+        var nanEither = same ? nanX : nanX + " || " + nanB;
         return switch (p) {
-            case OEQ, OLE, OGE -> a.equals(b) ? new R("!" + nanX, UNARY) : null;
-            case UNE, ULT, UGT -> a.equals(b) ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
+            case OEQ, OLE, OGE -> same ? new R("!" + nanX, UNARY) : null;
+            case UNE, ULT, UGT -> same ? new R(nanX, ATOM) : new R(nanEither + " || " + x + (p == FloatPredicate.UNE ? " != " : p == FloatPredicate.ULT ? " < " : " > ") + y, LOR);
             case ORD -> new R("!(" + nanEither + ")", UNARY);
-            case UNO -> new R(nanEither, a.equals(b) ? ATOM : LOR);
+            case UNO -> new R(nanEither, same ? ATOM : LOR);
             case ULE -> new R(nanEither + " || " + x + " <= " + y, LOR);
             case UGE -> new R(nanEither + " || " + x + " >= " + y, LOR);
             case UEQ -> new R(nanEither + " || " + x + " == " + y, LOR);
@@ -1681,7 +1682,10 @@ public final class CEmitter {
                 // Java converts NaN to 0. The CUDA and OpenCL saturating conversions give MIN_VALUE for
                 // NaN except from float to int (measured: __float2ll_rz, __double2int_rz and NVIDIA's
                 // convert_long_sat_rtz), so NaN is tested first; the Metal and HIP helpers already do.
-                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP || from.equals(Type.F32) && to.equals(Type.I32)) {
+                // On OpenCL float to int is tested too: the specification makes convert_int_sat_rtz(NaN)
+                // 0, but not every implementation does (Oclgrind 21.10 gives MIN_VALUE).
+                if (target.dialect() == TargetCaps.Dialect.METAL || target.dialect() == TargetCaps.Dialect.HIP
+                        || from.equals(Type.F32) && to.equals(Type.I32) && target.dialect() != TargetCaps.Dialect.OPENCL) {
                     yield new R(converted, ATOM);
                 }
                 var x = wrap(v, UNARY);

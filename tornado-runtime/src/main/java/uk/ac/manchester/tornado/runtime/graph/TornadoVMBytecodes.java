@@ -234,11 +234,11 @@ public enum TornadoVMBytecodes {
 
     private static TornadoVMBytecodes[] buildLookup() {
         int max = 0;
-        for (TornadoVMBytecodes bytecode : values()) {
+        for (var bytecode : values()) {
             max = Math.max(max, bytecode.value);
         }
-        TornadoVMBytecodes[] lookup = new TornadoVMBytecodes[max + 1];
-        for (TornadoVMBytecodes bytecode : values()) {
+        var lookup = new TornadoVMBytecodes[max + 1];
+        for (var bytecode : values()) {
             lookup[bytecode.value] = bytecode;
         }
         return lookup;

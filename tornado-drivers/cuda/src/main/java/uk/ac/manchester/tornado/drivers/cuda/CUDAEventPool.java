@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
@@ -80,15 +81,9 @@ public class CUDAEventPool {
         final int currentEvent = eventIndex;
         guarantee(!retain.get(currentEvent), "overwriting retained event");
 
-        /*
-         * CUDADriver can produce an out of resources error which results in an invalid
-         * event (-1). If this happens, then we log a fatal exception and gracefully
-         * exit.
-         */
+        // The driver can run out of resources, which it reports as an invalid event (-1).
         if (oclEventId == -1) {
-            logger.fatal("invalid event: event=0x%x, description=%s\n", oclEventId, descriptorId.getNameDescription());
-            logger.fatal("terminating application as system integrity has been compromised.");
-            System.exit(-1);
+            throw new TornadoRuntimeException("The CUDA driver returned an invalid event for " + descriptorId.getNameDescription() + ": it may be out of resources");
         }
 
         if (events[currentEvent] > 0 && !retain.get(currentEvent)) {

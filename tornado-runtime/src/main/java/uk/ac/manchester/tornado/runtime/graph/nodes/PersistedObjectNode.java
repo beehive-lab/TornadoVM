@@ -24,7 +24,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public class PersistedObjectNode extends ContextOpNode{
+public class PersistedObjectNode extends ContextOpNode {
     private ObjectNode value;
 
     public PersistedObjectNode(ContextNode context) {

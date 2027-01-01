@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import install_python_modules as tornadoReq
 tornadoReq.check_python_dependencies()
@@ -173,14 +174,37 @@ def verify_jdk_matches_java_home(jdk):
     print("[OK]")
 
 
+def provision_maven(attempts=3, delay_seconds=10):
+    """
+    Makes the Maven wrapper download its Maven distribution, if it is not there yet. The wrapper itself does not
+    retry, so without this one failed download ends the build.
+    """
+    command = [get_mvn_command(), "-v"]
+    environment = dict(os.environ)
+    for attempt in range(1, attempts + 1):
+        if subprocess.run(command, stdout=subprocess.DEVNULL, env=environment, shell=is_win_or_bat()).returncode == 0:
+            return
+        if attempt < attempts:
+            print(f"[WARNING] The Maven wrapper failed (attempt {attempt} of {attempts}); retrying in {delay_seconds} s", flush=True)
+            time.sleep(delay_seconds)
+            delay_seconds *= 3
+            # by default the wrapper hides why a download failed
+            environment["MVNW_VERBOSE"] = "true"
+    print(f"[ERROR] The Maven wrapper failed {attempts} times: see its messages above. It needs to download Maven from the "
+          "URL in .mvn/wrapper/maven-wrapper.properties, or from the repository in MVNW_REPOURL.")
+    sys.exit(-1)
+
+
 def maven_cleanup():
     mvn_cmd = get_mvn_command()
     print("mvnw -Popencl-backend,cuda-backend,hip-backend clean")
 
-    subprocess.run(
+    result = subprocess.run(
         [mvn_cmd, "-Popencl-backend,cuda-backend,hip-backend", "clean"],
-        stdout=subprocess.PIPE, shell=is_win_or_bat()
+        stdout=subprocess.PIPE, shell=is_win_or_bat(), universal_newlines=True
     )
+    if result.returncode != 0:
+        print(f"{result.stdout}\n[WARNING] 'mvnw clean' failed with exit code {result.returncode}; the build continues with the old files")
 
 
 def process_backends_as_mvn_profiles(selected_backends):
@@ -306,18 +330,12 @@ def build_tornadovm(args, backend_profiles):
         result = subprocess.run(
             process,
             check=True,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
             shell=is_win_or_bat(),
         )
 
-        if result.returncode == 0:
-            print("Maven build succeeded")
-        else:
-            print("Maven clean failed. Error output:")
-            print(result.stderr)
+        print("Maven build succeeded")
     except subprocess.CalledProcessError as e:
-        print(f"Error running 'mvn clean': {e}")
+        print(f"[ERROR] The Maven build failed with exit code {e.returncode}; the cause is in the output above. Command: {' '.join(process)}")
         sys.exit(-1)
 
     return result
@@ -726,9 +744,14 @@ def package_sdk_archives():
 
 
 def main():
+    # when the output is not a terminal, keep the messages in order with those of the commands that run in between
+    sys.stdout.reconfigure(line_buffering=True)
+
     args = parse_args()
 
     verify_jdk_matches_java_home(args.jdk)
+
+    provision_maven()
 
     maven_cleanup()
 

@@ -59,7 +59,7 @@ public final class SourceRules {
                         violations.add(file + ": unused import: " + imports.group().strip());
                     }
                 }
-                if (!file.getFileName().toString().equals("module-info.java") && !text.contains(LICENCE_MARKER)) {
+                if (!text.contains(LICENCE_MARKER)) {
                     violations.add(file + ": missing licence header");
                 }
             }

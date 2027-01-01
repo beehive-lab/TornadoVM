@@ -147,6 +147,11 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
         return false;
     }
 
+    /** A NaN test of a float value of the given type that the target's fast math keeps, as an expression that needs no parentheses. */
+    default String isNaN(String value, Type type) {
+        return "isnan(" + value + ")";
+    }
+
     /** Whether the language has {@code goto}; without it the emitter leaves loops through a jump flag. */
     default boolean gotos() {
         return true;

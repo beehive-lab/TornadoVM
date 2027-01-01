@@ -24,7 +24,6 @@ import static uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.resolveD
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import uk.ac.manchester.tornado.api.GridScheduler;
@@ -44,7 +43,6 @@ import uk.ac.manchester.tornado.runtime.TornadoAcceleratorBackend;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.CompilerFlags;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
-import uk.ac.manchester.tornado.runtime.tasks.meta.MetaDataUtils.BackendSelectionContainer;
 
 /**
  * Abstract Runtime (RT) Context: Class that maintains fields for deployment and compilation for the
@@ -105,10 +103,10 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     AbstractRTContext(String id, AbstractRTContext parent) {
         this.id = id;
 
-        Optional<String> device = TaskFlags.DEVICE.lookup(id);
+        var device = TaskFlags.DEVICE.lookup(id);
         isDeviceDefined = device.isPresent();
         if (isDeviceDefined) {
-            BackendSelectionContainer backendSelection = MetaDataUtils.resolveDriverDeviceIndexes(device.get());
+            var backendSelection = MetaDataUtils.resolveDriverDeviceIndexes(device.get());
             backendIndex = backendSelection.backendIndex();
             deviceIndex = backendSelection.deviceIndex();
         } else if (null != parent) {
@@ -160,7 +158,7 @@ public abstract class AbstractRTContext implements TaskContextInterface {
     }
 
     private int getDeviceIndex(int driverIndex, TornadoDevice device) {
-        TornadoAcceleratorBackend backend = TornadoCoreRuntime.getTornadoRuntime().getBackend(driverIndex);
+        var backend = TornadoCoreRuntime.getTornadoRuntime().getBackend(driverIndex);
         int totalNumDevices = backend.getNumDevices();
         // Identical GPUs share platform and device names: match the device itself first.
         for (int deviceIndex = 0; deviceIndex < totalNumDevices; deviceIndex++) {

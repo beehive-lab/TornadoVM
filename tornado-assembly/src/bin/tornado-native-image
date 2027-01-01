@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Builds a TornadoVM application as a GraalVM native image: the runtime, the drivers and TC, the
 # kernel compiler, in one executable that needs no JVM. Kernels are still compiled when the
 # application runs (TC reads the kernels' class files from the image) and run on the GPU as usual.
@@ -25,7 +40,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] && [ -n "$cp" ] || { sed -n '5p' "$0" | sed 's/^# //' >&2; exit 2; }
+[ $# -ge 1 ] && [ -n "$cp" ] || { grep -m1 '^#   GRAALVM_HOME=' "$0" | sed 's/^# //' >&2; exit 2; }
 main=$1; shift
 out=${out:-$(echo "$main" | sed 's/.*\.//' | tr 'A-Z' 'a-z')}
 if grep -q 'tornado.jdk.preview=true' "$TORNADOVM_HOME/etc/tornado.jdk" 2>/dev/null; then
@@ -53,6 +68,26 @@ if [ $trace = 1 ]; then
   done
 fi
 
+# From GraalVM 25.2, build the drivers' FFM call handles into the image: a driver call then costs
+# nanoseconds instead of microseconds. GraalVM 25.0 cannot compile a handle that is a constant
+# (the build fails with "unexpected input could not be handled: linkToNative"), so there, and on
+# other distributions, the handles are made at run time.
+handles=()
+version=$("$GRAALVM_HOME/bin/native-image" --version | sed -n 's/.*GraalVM[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -1)
+read -r major minor <<< "${version:-0 0}"
+if [ "$major" -gt 25 ] || { [ "$major" -eq 25 ] && [ "$minor" -ge 2 ]; }; then
+  drivers=uk.ac.manchester.tornado.drivers
+  classes=uk.ac.manchester.tornado.runtime.ffm.DowncallHandles
+  case ",$mods," in *,tornado.drivers.opencl,*) classes=$classes,$drivers.opencl.ffm.OpenCLAPI\$Handles ;; esac
+  case ",$mods," in *,tornado.drivers.metal,*) classes=$classes,$drivers.metal.ffm.MetalDowncalls ;; esac
+  case ",$mods," in *,tornado.drivers.cuda,*)
+    classes=$classes,$drivers.cuda.ffm.CUDADriverAPI\$Handles,$drivers.cuda.ffm.NVRTCAPI\$Handles,$drivers.cuda.ffm.NVTXAPI\$Handles ;;
+  esac
+  handles=("--initialize-at-build-time=$classes")
+else
+  echo "[native-image] driver calls are slower in images built with GraalVM older than 25.2" >&2
+fi
+
 "$GRAALVM_HOME/bin/native-image" --no-fallback -H:+UnlockExperimentalVMOptions -H:+ForeignAPISupport \
-  -H:ConfigurationFileDirectories="$config" "${jvm[@]}" -cp "$cp" -o "$out" "$main"
+  -H:ConfigurationFileDirectories="$config" ${handles[@]+"${handles[@]}"} "${jvm[@]}" -cp "$cp" -o "$out" "$main"
 echo "[native-image] built ./$out"

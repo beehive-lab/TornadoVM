@@ -68,7 +68,7 @@ public final class Tornado implements TornadoSetting {
      * The text of a key. For an option, also under its former names, the way the option itself is read.
      */
     private static Optional<String> lookup(String key) {
-        OptionResolver resolver = OptionResolver.global();
+        var resolver = OptionResolver.global();
         return OptionRegistry.catalog().find(key).<Optional<String>> map(resolver::text).orElseGet(() -> resolver.source().lookup(key));
     }
 
@@ -78,10 +78,10 @@ public final class Tornado implements TornadoSetting {
      */
     @Override
     public void loadTornadoProperty(String filename) {
-        PropertiesFileSource file = PropertiesFileSource.load(Path.of(filename), OptionResolver::warn);
-        OptionRegistry registry = OptionRegistry.catalog();
-        for (String key : file.keys()) {
-            List<String> names = registry.find(key).map(Tornado::names).orElse(List.of(key));
+        var file = PropertiesFileSource.load(Path.of(filename), OptionResolver::warn);
+        var registry = OptionRegistry.catalog();
+        for (var key : file.keys()) {
+            var names = registry.find(key).map(Tornado::names).orElse(List.of(key));
             if (names.stream().allMatch(name -> System.getProperty(name) == null)) { // check-flags: allow options-file plumbing
                 file.lookup(key).ifPresent(value -> System.setProperty(key, value)); // check-flags: allow options-file plumbing
             }

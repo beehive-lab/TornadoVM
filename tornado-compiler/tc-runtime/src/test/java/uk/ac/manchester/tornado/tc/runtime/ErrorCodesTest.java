@@ -34,12 +34,12 @@ import org.junit.jupiter.api.Test;
 
 import uk.ac.manchester.tornado.tc.ir.ErrorCodes;
 
-/** Every TC-Exxxx code in the compiler and the runtime hook has a category and an entry in ErrorCodes. */
+/** Every TC-Exxxx and TC-Wxxxx code in the compiler and the runtime hook has a category and an entry in ErrorCodes. */
 public class ErrorCodesTest {
 
     @Test
     public void everyCodeIsRegistered() throws IOException {
-        var code = Pattern.compile("\"(TC-E\\d{4})\"");
+        var code = Pattern.compile("\"(TC-[EW]\\d{4})\"");
         var missing = new TreeSet<String>();
         for (var root : new Path[] { Path.of(".."), Path.of("../../tornado-drivers/drivers-common/src/main/java") }) {
             for (var file : sources(root)) {

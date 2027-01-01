@@ -106,7 +106,7 @@ public enum DType {
      * @return the C++ type
      */
     public static String tileCppType(DType dtype, int[] shape) {
-        StringBuilder builder = new StringBuilder("ct::tile<");
+        var builder = new StringBuilder("ct::tile<");
         builder.append(dtype.getCppType()).append(", ct::shape<");
         for (int i = 0; i < shape.length; i++) {
             if (i > 0) {

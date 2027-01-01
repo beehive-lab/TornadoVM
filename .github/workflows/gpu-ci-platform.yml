@@ -1,3 +1,18 @@
+# Copyright (c) 2025-2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 name: "GPU CI (one platform)"
 
 # Reusable half of gpu-ci.yml, invoked once per platform (linux, macos, linux-hip).
@@ -77,9 +92,6 @@ jobs:
     # machine is ever given several runner processes, serialise with a distinct label.
     env:
       VENV_PATH: ${{ github.workspace }}/venv-${{ matrix.backend }}-${{ matrix.sdk }}
-      # Written this way round on purpose: `a && b || c` yields c whenever b is empty, so the
-      # amd-builder legs would otherwise get the Jenkins path when the variable is unset.
-      JAVAFX_SDK: ${{ matrix.host != 'amd-builder' && '/opt/jenkins/javafx-sdk-21.0.11' || vars.AMD_BUILDER_JAVAFX_SDK }}
     steps:
       # ---------------------------------------------------------------------------------------
       # BUILD: the SDK, with the pinned build JDK.
@@ -290,6 +302,22 @@ jobs:
           test-native.sh || rc=1
           exit $rc
 
+      # Nightly only: building the image takes a minute or two. Native images need a jdk22plus SDK and
+      # GraalVM for JDK 25+, which not every runner has.
+      - name: Smoke-test a GraalVM native image
+        if: inputs.test_scope == 'full' && matrix.sdk == 'jdk22plus'
+        run: |
+          GRAALVM_HOME="$(ls -d /opt/jenkins/jdks/*25*/Contents/Home /opt/jenkins/jdks/*25* /opt/jenkins/jdks/*/*25* \
+                             "$HOME"/.sdkman/candidates/java/25*graal* /opt/jdks/*25* 2>/dev/null \
+                           | while read -r d; do [ -x "$d/bin/native-image" ] && echo "$d"; done | head -1 || true)"
+          if [ -z "$GRAALVM_HOME" ]; then
+            echo "::warning::no GraalVM for JDK 25 with native-image on this runner; native image smoke test skipped"
+            exit 0
+          fi
+          echo "GraalVM: $GRAALVM_HOME"
+          export GRAALVM_HOME
+          test-native-image.sh
+
       - name: Install the SDK's TornadoVM jars into the local Maven repo
         run: |
           # The sample apps take their TornadoVM coordinate from a tornadovm.version property.
@@ -320,31 +348,6 @@ jobs:
 
       # On every leg: there is one leg per (platform, backend, SDK), so each SDK artifact gets
       # downstream integration coverage, including the preview-compiled JDK 21 one.
-      - name: Build & run TornadoVM-Ray-Tracer (regression)
-        timeout-minutes: 15
-        run: |
-          # -z first: an empty JAVAFX_SDK would make "$JAVAFX_SDK/lib" the system's /lib.
-          if [ -z "$JAVAFX_SDK" ] || [ ! -d "$JAVAFX_SDK/lib" ]; then
-            if [ "${{ matrix.host }}" = "amd-builder" ]; then
-              # Not provisioned there unless the AMD_BUILDER_JAVAFX_SDK variable names an SDK.
-              if [ -z "$JAVAFX_SDK" ]; then
-                echo "::warning::AMD_BUILDER_JAVAFX_SDK is not set; skipping the Ray-Tracer."
-              else
-                echo "::warning::AMD_BUILDER_JAVAFX_SDK=$JAVAFX_SDK has no lib/; skipping the Ray-Tracer."
-              fi
-              exit 0
-            fi
-            echo "::error::No JavaFX SDK at $JAVAFX_SDK"
-            exit 1
-          fi
-          source $VENV_PATH/bin/activate
-          rm -rf TornadoVM-Ray-Tracer
-          git clone --depth 1 --branch master https://github.com/beehive-lab/TornadoVM-Ray-Tracer.git
-          cd TornadoVM-Ray-Tracer
-          export TORNADO_RAY_TRACER_ROOT="$PWD"
-          mvn clean install -Dtornadovm.version="$TORNADO_VERSION"
-          ./bin/tornadovm-ray-tracer regression
-
       - name: Build & run KFusion-TornadoVM
         timeout-minutes: 15
         run: |

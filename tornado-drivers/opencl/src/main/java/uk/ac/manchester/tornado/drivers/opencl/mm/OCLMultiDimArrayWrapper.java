@@ -23,29 +23,29 @@ package uk.ac.manchester.tornado.drivers.opencl.mm;
 import java.lang.reflect.Array;
 import java.util.function.Function;
 
-import uk.ac.manchester.tornado.runtime.common.JavaKind;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.exceptions.TornadoMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoOutOfMemoryException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
+import uk.ac.manchester.tornado.drivers.common.mm.ArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
-import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
-public class OCLMultiDimArrayWrapper<T, E> extends OCLArrayWrapper<T> {
+public class OCLMultiDimArrayWrapper<T, E> extends ArrayWrapper<T> {
 
-    private final Function<OCLDeviceContext, ? extends OCLArrayWrapper<E>> innerWrapperFactory;
-    private final OCLLongArrayWrapper tableWrapper;
+    private final Function<OCLDeviceContext, ? extends ArrayWrapper<E>> innerWrapperFactory;
+    private final LongArrayWrapper tableWrapper;
     private long[] addresses;
-    private OCLArrayWrapper<E>[] wrappers;
+    private ArrayWrapper<E>[] wrappers;
     private final OCLDeviceContext deviceContext;
     private Access access;
 
-    public OCLMultiDimArrayWrapper(OCLDeviceContext device, Function<OCLDeviceContext, ? extends OCLArrayWrapper<E>> factory, long batchSize, Access access) {
-        super(device, JavaKind.Object, batchSize, access);
+    public OCLMultiDimArrayWrapper(OCLDeviceContext device, Function<OCLDeviceContext, ? extends ArrayWrapper<E>> factory, long batchSize, Access access) {
+        super(device, Object.class, batchSize, access);
         this.deviceContext = device;
         this.access = access;
         innerWrapperFactory = factory;
-        tableWrapper = new OCLLongArrayWrapper(device, batchSize, access);
+        tableWrapper = new LongArrayWrapper(device, batchSize, access);
     }
 
     @Override
@@ -69,22 +69,34 @@ public class OCLMultiDimArrayWrapper<T, E> extends OCLArrayWrapper<T> {
             throw new TornadoMemoryException("[ERROR] Bytes Allocated < 0: " + Array.getLength(value));
         }
         addresses = new long[Array.getLength(value)];
-        wrappers = new OCLArrayWrapper[Array.getLength(value)];
+        wrappers = new ArrayWrapper[Array.getLength(value)];
         tableWrapper.allocate(addresses, batchSize, access);
         allocateElements((T) value, batchSize, access);
     }
 
     private void allocateElements(T values, long batchSize, Access access) {
         final E[] elements = innerCast(values);
-        try {
-            for (int i = 0; i < elements.length; i++) {
-                wrappers[i] = innerWrapperFactory.apply(deviceContext);
-                wrappers[i].allocate(elements[i], batchSize, access);
-                addresses[i] = wrappers[i].toBuffer();
+        for (int i = 0; i < elements.length; i++) {
+            wrappers[i] = innerWrapperFactory.apply(deviceContext);
+            wrappers[i].allocate(elements[i], batchSize, access);
+            addresses[i] = wrappers[i].toBuffer();
+        }
+    }
+
+    /**
+     * Releases the address table and every row. Safe after an allocation that failed part-way:
+     * the rows it did not reach have no buffer.
+     */
+    @Override
+    public void markAsFreeBuffer() {
+        tableWrapper.markAsFreeBuffer();
+        if (wrappers == null) {
+            return;
+        }
+        for (ArrayWrapper<E> wrapper : wrappers) {
+            if (wrapper != null) {
+                wrapper.markAsFreeBuffer();
             }
-        } catch (TornadoOutOfMemoryException | TornadoMemoryException e) {
-            new TornadoLogger().fatal("OOM: multi-dim array: %s", e.getMessage());
-            System.exit(-1);
         }
     }
 

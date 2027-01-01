@@ -47,7 +47,8 @@ public class PrimitiveSerialiser {
             case Float floatValue -> buffer.putFloat(floatValue);
             case Long longValue -> buffer.putLong(longValue);
             case Double doubleValue -> buffer.putDouble(doubleValue);
-            case null, default -> new TornadoLogger().warn("unable to serialise: %s (%s)", value, value.getClass().getName());
+            case null -> new TornadoLogger().warn("unable to serialise a null value");
+            default -> new TornadoLogger().warn("unable to serialise: %s (%s)", value, value.getClass().getName());
         }
 
         if (alignment != 0) {

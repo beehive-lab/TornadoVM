@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -140,7 +141,7 @@ public class TestDevices extends TornadoTestBase {
         List<TornadoBackend> backendsWithNVIDIAAccess = tornadoDeviceMap.getBackendsWithDevicePredicate(device -> device //
                 .getPhysicalDevice() //
                 .getDeviceName()     //
-                .toLowerCase()       //
+                .toLowerCase(Locale.ROOT)       //
                 .contains("nvidia"));
         if (backendsWithNVIDIAAccess.isEmpty()) {
             throw new UnsupportedConfigurationException("Test requires an NVIDIA device");
@@ -154,7 +155,7 @@ public class TestDevices extends TornadoTestBase {
                         .anyMatch(device -> device//
                                 .getPhysicalDevice()//
                                 .getDeviceName()    //
-                                .toLowerCase()      //
+                                .toLowerCase(Locale.ROOT)      //
                                 .contains("nvidia")));
 
         assertFalse(backendsWithNVIDIAAccess2.isEmpty());
@@ -170,7 +171,7 @@ public class TestDevices extends TornadoTestBase {
         // Get the first that meets the criteria
         TornadoDevice device = deviceStream.findFirst().orElseThrow(() -> new UnsupportedConfigurationException("Test requires an NVIDIA device"));
         assertNotNull(device);
-        assertTrue(device.getPhysicalDevice().getDeviceName().toLowerCase().contains("nvidia"));
+        assertTrue(device.getPhysicalDevice().getDeviceName().toLowerCase(Locale.ROOT).contains("nvidia"));
     }
 
     @Test

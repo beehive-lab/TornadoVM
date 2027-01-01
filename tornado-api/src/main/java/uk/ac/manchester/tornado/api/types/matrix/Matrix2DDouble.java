@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.utils.StorageFormats.toRowMajor
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorDouble;
 import uk.ac.manchester.tornado.api.types.utils.DoubleOps;
@@ -51,7 +52,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
     public Matrix2DDouble(int rows, int columns, DoubleArray array) {
         super(rows, columns);
         storage = array;
-        numElements = columns * rows;
+        numElements = ElementCount.of(columns, rows);
     }
 
     /**
@@ -64,7 +65,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
      *
      */
     public Matrix2DDouble(int rows, int columns) {
-        this(rows, columns, new DoubleArray(rows * columns));
+        this(rows, columns, new DoubleArray(ElementCount.of(rows, columns)));
     }
 
     public Matrix2DDouble(double[][] matrix) {
@@ -107,7 +108,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
         int baseIndex = toRowMajor(row, 0, COLUMNS);
         int to = getFinalIndexOfRange(baseIndex);
         int size = to - baseIndex;
-        DoubleArray f = new DoubleArray(size);
+        var f = new DoubleArray(size);
         int j = 0;
         for (int i = baseIndex; i < to; i++, j++) {
             f.set(j, storage.get(i));
@@ -117,7 +118,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
 
     public VectorDouble column(int col) {
         int baseIndex = StorageFormats.toRowMajor(0, col, COLUMNS);
-        final VectorDouble v = new VectorDouble(ROWS);
+        final var v = new VectorDouble(ROWS);
         for (int i = 0; i < ROWS; i++) {
             v.set(i, storage.get(baseIndex + (i * COLUMNS)));
         }
@@ -125,7 +126,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
     }
 
     public VectorDouble diag() {
-        final VectorDouble v = new VectorDouble(Math.min(ROWS, COLUMNS));
+        final var v = new VectorDouble(Math.min(ROWS, COLUMNS));
         for (int i = 0; i < ROWS; i++) {
             v.set(i, storage.get(i * (COLUMNS + 1)));
         }
@@ -151,7 +152,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
     }
 
     public Matrix2DDouble duplicate() {
-        Matrix2DDouble matrix = new Matrix2DDouble(ROWS, COLUMNS);
+        var matrix = new Matrix2DDouble(ROWS, COLUMNS);
         matrix.set(this);
         return matrix;
     }
@@ -163,7 +164,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 str.append(String.format(fmt, get(i, j)) + " ");
@@ -175,7 +176,7 @@ public final class Matrix2DDouble extends Matrix2DType implements TornadoMatrixI
 
     @Override
     public String toString() {
-        String result = String.format("MatrixDouble <%d x %d>", ROWS, COLUMNS);
+        var result = String.format("MatrixDouble <%d x %d>", ROWS, COLUMNS);
         if (ROWS < 16 && COLUMNS < 16) {
             result += "\n" + toString(DoubleOps.FMT);
         }

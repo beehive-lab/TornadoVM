@@ -115,4 +115,11 @@ Mark the modes where this PR is tested, if it affects them (see above).
 
 Provide instructions about how to test the new patch. 
 
+#### AI-generated contributions
+
+Declare whether AI was used to generate any part of this PR (code, tests, documentation). Mark one.
+
+- [ ] AI was used.
+- [ ] AI was not used.
+
 ----------------------------------------------------------------------------

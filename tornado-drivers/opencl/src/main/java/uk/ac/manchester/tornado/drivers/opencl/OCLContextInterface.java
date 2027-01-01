@@ -36,8 +36,6 @@ public interface OCLContextInterface {
 
     TornadoPlatformInterface getPlatform();
 
-    void createCommandQueue(int index);
-
     int getPlatformIndex();
 
 }

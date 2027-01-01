@@ -127,11 +127,11 @@ public final class Option<T> {
      *     if the option has no default and is not set; use {@link #find()} for such options
      */
     public T get() {
-        OptionResolver resolver = OptionResolver.global();
+        var resolver = OptionResolver.global();
         if (dynamic) {
             return resolver.value(this);
         }
-        Resolved<T> memo = resolved;
+        var memo = resolved;
         if (memo == null || memo.resolver() != resolver) {
             memo = new Resolved<>(resolver, resolver.value(this));
             resolved = memo;
@@ -144,7 +144,7 @@ public final class Option<T> {
      *     no effect
      */
     public boolean isResolved() {
-        Resolved<T> memo = resolved;
+        var memo = resolved;
         return !dynamic && memo != null && memo.resolver() == OptionResolver.global();
     }
 
@@ -152,7 +152,7 @@ public final class Option<T> {
      * @return the value this static option was read as, if it has been read
      */
     public Optional<T> resolvedValue() {
-        Resolved<T> memo = resolved;
+        var memo = resolved;
         return isResolved() ? Optional.of(memo.value()) : Optional.empty();
     }
 

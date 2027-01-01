@@ -23,7 +23,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
 import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
@@ -66,7 +65,7 @@ final class CkAttentionNativeLib {
      * {@code 0..i}.
      */
     static int sdpaForward(long stream, long q, long k, long v, long o, int b, int h, int sQ, int sKv, int d, float scale, boolean causal, long[] strides) {
-        MemorySegment segment = STRIDES.forBytes((long) strides.length * Long.BYTES);
+        var segment = STRIDES.forBytes((long) strides.length * Long.BYTES);
         for (int i = 0; i < strides.length; i++) {
             segment.setAtIndex(C_LONG, i, strides[i]);
         }

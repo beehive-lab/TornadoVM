@@ -90,8 +90,7 @@ public class MetalProgram {
             metalGetProgramBuildInfo(programPointer, deviceId, METAL_PROGRAM_BUILD_STATUS.getValue(), buffer.array());
             result = MetalBuildStatus.toEnum(buffer.getInt());
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -104,7 +103,7 @@ public class MetalProgram {
             result = new String(buffer.array(), "ASCII");
         } catch (MetalException | UnsupportedEncodingException e) {
             logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         result = result.substring(0, result.indexOf('\0'));
         return result;
@@ -115,8 +114,7 @@ public class MetalProgram {
         try {
             metalBuildProgram(programPointer, devices, options);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -125,7 +123,7 @@ public class MetalProgram {
             kernels.forEach(MetalKernel::cleanup);
             metalReleaseProgram(programPointer);
         } catch (MetalException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -136,8 +134,7 @@ public class MetalProgram {
             metalGetProgramInfo(programPointer, METAL_PROGRAM_NUM_DEVICES.getValue(), buffer.array());
             result = buffer.getInt();
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -152,8 +149,7 @@ public class MetalProgram {
                 result[i] = buffer.getLong();
             }
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -168,8 +164,7 @@ public class MetalProgram {
                 result[i] = buffer.getLong();
             }
         } catch (MetalException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -209,7 +204,7 @@ public class MetalProgram {
 
         } catch (MetalException e) {
             logger.error("unable to retrieve binary from Metal driver: %s", e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
     }
@@ -232,7 +227,7 @@ public class MetalProgram {
             kernel = new MetalKernel(metalCreateKernel(programPointer, entryPoint), deviceContext);
             kernels.add(kernel);
         } catch (MetalException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
         return kernel;

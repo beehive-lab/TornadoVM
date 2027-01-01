@@ -224,7 +224,7 @@ public class MetalMemorySegmentWrapper implements XPUBuffer {
 
     /** Uses the caller's storage as this buffer: Metal maps it in place, nothing is allocated or copied. */
     public void registerUnifiedMemory(TornadoNativeArray array) {
-        MemorySegment segment = array.getSegment();
+        var segment = array.getSegment();
         bufferId = deviceContext.getPlatformContext().mapOnUnifiedMemory(segment);
         bufferSize = segment.byteSize();
         unifiedMemory = true;

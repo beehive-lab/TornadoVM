@@ -1,3 +1,19 @@
+/*
+ * Copyright (c) 2019-2026, APT Group, Department of Computer Science,
+ * The University of Manchester.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 open module tornado.unittests {
     requires transitive org.junit.jupiter.api;
     requires org.junit.platform.launcher;
@@ -15,8 +31,10 @@ open module tornado.unittests {
     requires tornado.cutlass;
     requires tornado.cuvs;
     requires tornado.mlx;
+    requires tornado.coreml;
     requires tornado.portable;
     requires java.desktop;
+    requires jdk.management;
     requires jdk.incubator.vector;
 
     exports uk.ac.manchester.tornado.unittests;
@@ -39,6 +57,7 @@ open module tornado.unittests {
     exports uk.ac.manchester.tornado.unittests.cutlass;
     exports uk.ac.manchester.tornado.unittests.cuvs;
     exports uk.ac.manchester.tornado.unittests.mlx;
+    exports uk.ac.manchester.tornado.unittests.coreml;
     exports uk.ac.manchester.tornado.unittests.deviceview;
     exports uk.ac.manchester.tornado.unittests.fields;
     exports uk.ac.manchester.tornado.unittests.flatmap;

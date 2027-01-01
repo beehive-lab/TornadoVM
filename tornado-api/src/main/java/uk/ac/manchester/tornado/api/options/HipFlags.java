@@ -36,7 +36,8 @@ public final class HipFlags {
     public static final Option<String> COMPILER_FLAGS = Option.string("tornado.hip.compiler.flags") //
             .defaultValue("") //
             .description("Options passed to hipRTC, added to those of `tornado.hip.compile.profile` and a plan's `withCompilerFlags(...)`; an option "
-                    + "of the same name replaces the profile's.") //
+                    + "of the same name replaces the profile's. Kernels are compiled with `-mllvm -disable-lsr` (no loop strength reduction); "
+                    + "`-mllvm -disable-lsr=false` turns that pass back on.") //
             .category(CATEGORY).build();
 
     public static final Option<Integer> PRIORITY = Option.integer("tornado.hip.priority") //

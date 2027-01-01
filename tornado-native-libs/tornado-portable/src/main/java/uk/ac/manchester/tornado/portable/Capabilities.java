@@ -153,13 +153,13 @@ public final class Capabilities {
      * wavefront (TC rejects the waits it can prove, TC-E4019); use this to size warp-level work.
      */
     public static int subgroupWidth(TornadoDevice device) {
-        TargetCaps caps = target(device);
+        var caps = target(device);
         return caps == null || caps.warpSize() <= 0 ? 32 : caps.warpSize();
     }
 
     /** Kernels may launch kernels ({@code KernelContext.launch}). CUDA only today. */
     public static boolean deviceLaunch(TornadoDevice device) {
-        TargetCaps caps = target(device);
+        var caps = target(device);
         return caps != null && caps.deviceLaunch();
     }
 
@@ -169,11 +169,11 @@ public final class Capabilities {
      * gfx1250 on HIP. Elsewhere a framework takes its non-MMA path.
      */
     public static boolean matrixUnits(TornadoDevice device) {
-        TargetCaps caps = target(device);
+        var caps = target(device);
         if (caps == null) {
             return false;
         }
-        String dialect = caps.dialect().name();
+        var dialect = caps.dialect().name();
         if (dialect.equals("CUDA")) {
             return caps.computeCapability() >= 80;
         }
@@ -186,7 +186,7 @@ public final class Capabilities {
 
     /** One line for logs: what this device gets. */
     public static String describe(TornadoDevice device) {
-        TargetCaps caps = target(device);
+        var caps = target(device);
         return device.getDeviceName() + " [" + device.getTornadoVMBackend() + (caps != null && caps.arch() != null ? " " + caps.arch() : "") + "] cudf=" + cudf(device) + " cuvs="
                 + cuvs(device) + " parquet=" + parquet(device) + " subgroup=" + subgroupWidth(device) + " mma=" + matrixUnits(device) + " deviceLaunch=" + deviceLaunch(device);
     }

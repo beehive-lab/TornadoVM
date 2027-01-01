@@ -148,7 +148,7 @@ final class CuVSNativeLib {
             RMM_ALLOC = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG, C_POINTER, C_LONG), "cuvsRMMAlloc");
             RMM_FREE = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG), "cuvsRMMFree");
             STREAM_SYNC = FFMSupport.downcall(LIBCUVS, FunctionDescriptor.of(C_INT, C_LONG), "cuvsStreamSync");
-            SymbolLookup hip = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
+            var hip = ROCmLibraries.load(List.of("libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so"), List.of("amdhip64_7.dll", "amdhip64_6.dll"));
             HIP_MEMCPY = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_POINTER, C_LONG, C_LONG, C_INT), "hipMemcpy");
             HIP_GET_DEVICE = hip == null ? null : FFMSupport.downcall(hip, FunctionDescriptor.of(C_INT, C_POINTER), "hipGetDevice");
         }
@@ -159,8 +159,8 @@ final class CuVSNativeLib {
         if (HIP_GET_DEVICE == null) {
             return -1;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment device = arena.allocate(C_INT);
+        try (var arena = Arena.ofConfined()) {
+            var device = arena.allocate(C_INT);
             return (int) HIP_GET_DEVICE.invokeExact(device) == 0 ? device.get(C_INT, 0) : -1;
         } catch (Throwable e) {
             return -1;
@@ -217,7 +217,7 @@ final class CuVSNativeLib {
     }
 
     private static boolean useHipvs() {
-        String library = LibraryFlags.CUVS_LIBRARY.get();
+        var library = LibraryFlags.CUVS_LIBRARY.get();
         if (!library.equals("auto")) {
             return library.equals("hipvs");
         }
@@ -256,10 +256,10 @@ final class CuVSNativeLib {
     }
 
     private static MemorySegment tensor(Arena arena, long pointer, int deviceType, int deviceId, byte code, int bits, long rows, long cols) {
-        MemorySegment t = arena.allocate(DL_MANAGED_TENSOR);
+        var t = arena.allocate(DL_MANAGED_TENSOR);
         int ndim = cols == 0 ? 1 : 2;
         // FFMSupport keeps this portable: on JDK 21 Arena.allocate(C_LONG, n) allocates ONE long of value n
-        MemorySegment shape = FFMSupport.allocateLongArray(arena, ndim == 2 ? new long[] { rows, cols } : new long[] { rows });
+        var shape = FFMSupport.allocateLongArray(arena, ndim == 2 ? new long[] { rows, cols } : new long[] { rows });
         t.set(C_POINTER, offset("data"), MemorySegment.ofAddress(pointer));
         t.set(C_INT, offset("device_type"), deviceType);
         t.set(C_INT, offset("device_id"), deviceId);
@@ -282,8 +282,8 @@ final class CuVSNativeLib {
     // ---- resources ----
 
     static long resourcesCreate() {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment res = arena.allocate(C_LONG);
+        try (var arena = Arena.ofConfined()) {
+            var res = arena.allocate(C_LONG);
             check((int) RESOURCES_CREATE.invokeExact(res), "cuvsResourcesCreate");
             return res.get(C_LONG, 0);
         } catch (Throwable t) {
@@ -311,8 +311,8 @@ final class CuVSNativeLib {
     }
 
     static int deviceId(long res) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment id = arena.allocate(C_INT);
+        try (var arena = Arena.ofConfined()) {
+            var id = arena.allocate(C_INT);
             check((int) DEVICE_ID_GET.invokeExact(res, id), "cuvsDeviceIdGet");
             return id.get(C_INT, 0);
         } catch (Throwable t) {
@@ -324,12 +324,12 @@ final class CuVSNativeLib {
 
     static void bruteForceKnn(long res, MemorySegment dataset, MemorySegment queries, int metric, MemorySegment neighbors, MemorySegment distances) {
         long index = 0;
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment indexOut = arena.allocate(C_LONG);
+        try (var arena = Arena.ofConfined()) {
+            var indexOut = arena.allocate(C_LONG);
             check((int) BRUTE_FORCE_INDEX_CREATE.invokeExact(indexOut), "cuvsBruteForceIndexCreate");
             index = indexOut.get(C_LONG, 0);
             check((int) BRUTE_FORCE_BUILD.invokeExact(res, dataset, metric, 2.0f, index), "cuvsBruteForceBuild");
-            MemorySegment noFilter = arena.allocate(CUVS_FILTER); // { addr = 0, type = NO_FILTER }
+            var noFilter = arena.allocate(CUVS_FILTER); // { addr = 0, type = NO_FILTER }
             check((int) BRUTE_FORCE_SEARCH.invokeExact(res, index, queries, neighbors, distances, noFilter), "cuvsBruteForceSearch");
         } catch (Throwable t) {
             throw rethrow(t);
@@ -358,15 +358,15 @@ final class CuVSNativeLib {
     static void allNeighborsOnHost(MemorySegment dataset, long rows, long dim, int algo, int metric, long k, MemorySegment neighbors, MemorySegment distances,
             CuVSAllNeighborsOptions options) {
         long res = resourcesCreate();
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment data = hostTensor(arena, dataset, DL_FLOAT, 32, rows, dim);
+        try (var arena = Arena.ofConfined()) {
+            var data = hostTensor(arena, dataset, DL_FLOAT, 32, rows, dim);
             long clusters = options != null && options.getClusters() > 0 ? options.getClusters() : 1L;
             long overlap = options != null && options.getOverlapFactor() > 0 ? options.getOverlapFactor() : 1L;
             if (HIPVS) {
                 allNeighborsOnHostStaged(arena, res, data, rows, algo, metric, k, neighbors, distances, options, clusters, overlap);
             } else {
-                MemorySegment ids = hostTensor(arena, neighbors, DL_INT, 64, rows, k);
-                MemorySegment dist = hostTensor(arena, distances, DL_FLOAT, 32, rows, k);
+                var ids = hostTensor(arena, neighbors, DL_INT, 64, rows, k);
+                var dist = hostTensor(arena, distances, DL_FLOAT, 32, rows, k);
                 allNeighbors(res, data, algo, metric, k, ids, dist, options, clusters, overlap);
             }
         } finally {
@@ -384,7 +384,7 @@ final class CuVSNativeLib {
         long ids = 0;
         long dist = 0;
         try {
-            MemorySegment out = arena.allocate(C_LONG);
+            var out = arena.allocate(C_LONG);
             check((int) RMM_ALLOC.invokeExact(res, out, idsBytes), "cuvsRMMAlloc");
             ids = out.get(C_LONG, 0);
             check((int) RMM_ALLOC.invokeExact(res, out, distBytes), "cuvsRMMAlloc");
@@ -419,11 +419,11 @@ final class CuVSNativeLib {
     private static void allNeighbors(long res, MemorySegment dataset, int algo, int metric, long k, MemorySegment neighbors, MemorySegment distances, CuVSAllNeighborsOptions options,
             long clusters, long overlap) {
         long params = 0;
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(C_LONG);
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(C_LONG);
             check((int) ALL_NEIGHBORS_PARAMS_CREATE.invokeExact(out), "cuvsAllNeighborsIndexParamsCreate");
             params = out.get(C_LONG, 0);
-            MemorySegment p = FFMSupport.asSegment(params, 48);
+            var p = FFMSupport.asSegment(params, 48);
             p.set(C_INT, ALL_NEIGHBORS_ALGO, algo);
             p.set(C_LONG, ALL_NEIGHBORS_OVERLAP, overlap);
             p.set(C_LONG, ALL_NEIGHBORS_N_CLUSTERS, clusters);
@@ -434,7 +434,7 @@ final class CuVSNativeLib {
                 check((int) NN_DESCENT_PARAMS_CREATE.invokeExact(out), "cuvsNNDescentIndexParamsCreate");
                 long nnd = out.get(C_LONG, 0);
                 p.set(C_LONG, ALL_NEIGHBORS_NN_DESCENT_PARAMS, nnd);
-                MemorySegment q = FFMSupport.asSegment(nnd, 48);
+                var q = FFMSupport.asSegment(nnd, 48);
                 // the conversion copies every field, so the metric and degree must match the call
                 q.set(C_INT, NND_METRIC, metric);
                 q.set(C_LONG, NND_GRAPH_DEGREE, k);
@@ -464,10 +464,10 @@ final class CuVSNativeLib {
     // ---- k-means ----
 
     private static long kmeansParams(Arena arena, int nClusters, int maxIter) throws Throwable {
-        MemorySegment out = arena.allocate(C_LONG);
+        var out = arena.allocate(C_LONG);
         check((int) KMEANS_PARAMS_CREATE.invokeExact(out), "cuvsKMeansParamsCreate");
         long params = out.get(C_LONG, 0);
-        MemorySegment p = FFMSupport.asSegment(params, 16);
+        var p = FFMSupport.asSegment(params, 16);
         p.set(C_INT, KMEANS_METRIC, 0); // L2Expanded
         p.set(C_INT, KMEANS_N_CLUSTERS, nClusters);
         p.set(C_INT, KMEANS_MAX_ITER, maxIter);
@@ -476,10 +476,10 @@ final class CuVSNativeLib {
 
     static void kmeansFit(long res, MemorySegment data, int nClusters, int maxIter, MemorySegment centroids) {
         long params = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             params = kmeansParams(arena, nClusters, maxIter);
-            MemorySegment inertia = arena.allocate(C_DOUBLE);
-            MemorySegment nIter = arena.allocate(C_INT);
+            var inertia = arena.allocate(C_DOUBLE);
+            var nIter = arena.allocate(C_INT);
             check((int) KMEANS_FIT.invokeExact(res, params, data, MemorySegment.NULL, centroids, inertia, nIter), "cuvsKMeansFit");
         } catch (Throwable t) {
             throw rethrow(t);
@@ -490,9 +490,9 @@ final class CuVSNativeLib {
 
     static void kmeansPredict(long res, MemorySegment data, int nClusters, MemorySegment centroids, MemorySegment labels) {
         long params = 0;
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             params = kmeansParams(arena, nClusters, 1);
-            MemorySegment inertia = arena.allocate(C_DOUBLE);
+            var inertia = arena.allocate(C_DOUBLE);
             check((int) KMEANS_PREDICT.invokeExact(res, params, data, MemorySegment.NULL, centroids, labels, false, inertia), "cuvsKMeansPredict");
         } catch (Throwable t) {
             throw rethrow(t);
@@ -521,7 +521,7 @@ final class CuVSNativeLib {
 
     private static String lastError() {
         try {
-            MemorySegment text = (MemorySegment) LAST_ERROR_TEXT.invokeExact();
+            var text = (MemorySegment) LAST_ERROR_TEXT.invokeExact();
             return text.equals(MemorySegment.NULL) ? "unknown error" : FFMSupport.readCString(text);
         } catch (Throwable t) {
             return "unknown error";

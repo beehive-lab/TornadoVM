@@ -79,7 +79,7 @@ public final class Cusparse {
      */
     public static LibraryTaskDescriptor cusparseSpMV(int rows, int cols, int nnz, float alpha, IntArray csrRowOffsets, IntArray csrColInd, FloatArray csrValues, FloatArray x, float beta,
             FloatArray y) {
-        Access[] access = new Access[10];
+        var access = new Access[10];
         Arrays.fill(access, Access.READ_ONLY);
         access[9] = (beta != 0.0f) ? Access.READ_WRITE : Access.WRITE_ONLY; // y
         return new LibraryTaskDescriptor() //
@@ -115,7 +115,7 @@ public final class Cusparse {
      */
     public static LibraryTaskDescriptor cusparseSpMM(int rows, int k, int n, int nnz, float alpha, IntArray csrRowOffsets, IntArray csrColInd, FloatArray csrValues, FloatArray b, float beta,
             FloatArray c) {
-        Access[] access = new Access[11];
+        var access = new Access[11];
         Arrays.fill(access, Access.READ_ONLY);
         access[10] = (beta != 0.0f) ? Access.READ_WRITE : Access.WRITE_ONLY; // c
         return new LibraryTaskDescriptor() //

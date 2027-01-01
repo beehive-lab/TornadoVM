@@ -85,7 +85,7 @@ public final class NativeArrayLayouts {
         if (object == null) {
             return OptionalInt.empty();
         }
-        Integer size = ELEMENT_SIZES.get(object.getClass());
+        var size = ELEMENT_SIZES.get(object.getClass());
         return size == null ? OptionalInt.empty() : OptionalInt.of(size);
     }
 

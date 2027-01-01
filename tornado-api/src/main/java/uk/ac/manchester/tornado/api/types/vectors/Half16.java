@@ -74,7 +74,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
      * * Operations on {@code Half16} vectors.
      */
     public static Half16 add(Half16 a, Half16 b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.add(a.get(i), b.get(i)));
         }
@@ -82,7 +82,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 add(Half16 a, HalfFloat b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.add(a.get(i), b));
         }
@@ -90,7 +90,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 sub(Half16 a, Half16 b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.sub(a.get(i), b.get(i)));
         }
@@ -98,7 +98,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 sub(Half16 a, HalfFloat b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.sub(a.get(i), b));
         }
@@ -106,7 +106,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 div(Half16 a, Half16 b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.div(a.get(i), b.get(i)));
         }
@@ -114,7 +114,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 div(Half16 a, HalfFloat value) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.div(a.get(i), value));
         }
@@ -122,7 +122,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 mult(Half16 a, Half16 b) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.mult(a.get(i), b.get(i)));
         }
@@ -130,7 +130,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static Half16 mult(Half16 a, HalfFloat value) {
-        final Half16 result = new Half16();
+        final var result = new Half16();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, HalfFloat.mult(a.get(i), value));
         }
@@ -138,7 +138,7 @@ public final class Half16 implements TornadoVectorsInterface<ShortBuffer> {
     }
 
     public static HalfFloat dot(Half16 a, Half16 b) {
-        final Half16 m = mult(a, b);
+        final var m = mult(a, b);
         return HalfFloat.add(HalfFloat.add(HalfFloat.add(HalfFloat.add(m.getS0(), m.getS1()), HalfFloat.add(m.getS2(), m.getS3())), HalfFloat.add(HalfFloat.add(m.getS4(), m.getS5()), HalfFloat.add(m
                 .getS6(), m.getS7()))), HalfFloat.add(HalfFloat.add(HalfFloat.add(m.getS8(), m.getS9()), HalfFloat.add(m.getS10(), m.getS11())), HalfFloat.add(HalfFloat.add(m.getS12(), m.getS13()),
                         HalfFloat.add(m.getS14(), m.getS15()))));

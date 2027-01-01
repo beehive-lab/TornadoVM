@@ -20,10 +20,8 @@
  */
 package uk.ac.manchester.tornado.drivers.opencl.scheduler;
 
-import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.drivers.opencl.OCLDeviceContext;
 import uk.ac.manchester.tornado.drivers.opencl.OCLKernel;
-import uk.ac.manchester.tornado.drivers.opencl.OCLTargetDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class OCLAMDScheduler extends OCLKernelScheduler {
@@ -35,17 +33,17 @@ public class OCLAMDScheduler extends OCLKernelScheduler {
 
     public OCLAMDScheduler(final OCLDeviceContext context) {
         super(context);
-        OCLTargetDevice device = context.getDevice();
+        var device = context.getDevice();
         maxWorkItemSizes = device.getDeviceMaxWorkItemSizes();
     }
 
     @Override
     public int launch(long executionPlanId, OCLKernel kernel, TaskDataContext meta, int[] waitEvents, long batchThreads) {
         if (meta.isWorkerGridAvailable()) {
-            WorkerGrid grid = meta.getWorkerGrid(meta.getId());
-            long[] global = grid.getGlobalWork();
-            long[] offset = grid.getGlobalOffset();
-            long[] local = grid.getLocalWork();
+            var grid = meta.getWorkerGrid(meta.getId());
+            var global = grid.getGlobalWork();
+            var offset = grid.getGlobalOffset();
+            var local = grid.getLocalWork();
             return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, grid.dimension(), offset, global, local, waitEvents);
         } else {
             return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, meta.getDims(), meta.getGlobalOffset(), meta.getGlobalWork(), null, waitEvents);
@@ -54,7 +52,7 @@ public class OCLAMDScheduler extends OCLKernelScheduler {
 
     @Override
     public void calculateGlobalWork(final TaskDataContext meta, long batchThreads) {
-        final long[] globalWork = meta.getGlobalWork();
+        final var globalWork = meta.getGlobalWork();
         for (int i = 0; i < meta.getDims(); i++) {
             long value = (batchThreads <= 0) ? (long) (meta.getDomain().get(i).cardinality()) : batchThreads;
             // adjust for irregular problem sizes
@@ -67,7 +65,7 @@ public class OCLAMDScheduler extends OCLKernelScheduler {
 
     @Override
     public void calculateLocalWork(final TaskDataContext meta) {
-        final long[] localWork = meta.initLocalWork();
+        final var localWork = meta.initLocalWork();
         switch (meta.getDims()) {
             case 3:
                 localWork[2] = calculateGroupSize(maxWorkItemSizes[2], meta.getOpenCLGpuBlock2DY(), meta.getGlobalWork()[2]);

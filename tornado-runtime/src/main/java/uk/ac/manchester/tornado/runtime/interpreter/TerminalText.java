@@ -55,7 +55,7 @@ final class TerminalText {
 
     /** The number of terminal columns a string takes: its code points, without the colour codes. */
     static int width(String text) {
-        final String plain = text.replaceAll("\u001B\\[[;\\d]*m", "");
+        final var plain = text.replaceAll("\u001B\\[[;\\d]*m", "");
         return plain.codePointCount(0, plain.length());
     }
 
@@ -96,7 +96,7 @@ final class TerminalText {
 
     /** The terminal width: {@code $COLUMNS} when the shell exports it, otherwise 140 columns. */
     static int terminalWidth() {
-        final String columns = System.getenv("COLUMNS");
+        final var columns = System.getenv("COLUMNS");
         if (columns != null) {
             try {
                 final int width = Integer.parseInt(columns.strip());
@@ -116,14 +116,14 @@ final class TerminalText {
      */
     String box(String title, List<String> lines, String footer) {
         int inner = 0;
-        for (String line : lines) {
+        for (var line : lines) {
             inner = Math.max(inner, width(line));
         }
         inner = Math.max(inner, width(title) + 3);
         inner = Math.max(inner, width(footer) + 3);
         final List<String> out = new ArrayList<>();
         out.add(paint(DIM, "\u256d\u2500 ") + title + " " + paint(DIM, "\u2500".repeat(inner - width(title) - 1) + "\u256e"));
-        for (String line : lines) {
+        for (var line : lines) {
             out.add(paint(DIM, "\u2502") + " " + padRight(line, inner) + " " + paint(DIM, "\u2502"));
         }
         out.add(paint(DIM, "\u2570\u2500 ") + footer + " " + paint(DIM, "\u2500".repeat(inner - width(footer) - 1) + "\u256f"));

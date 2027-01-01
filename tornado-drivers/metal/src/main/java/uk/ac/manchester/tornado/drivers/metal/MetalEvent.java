@@ -20,8 +20,6 @@
  */
 package uk.ac.manchester.tornado.drivers.metal;
 
-import static uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandExecutionStatus.METAL_COMPLETE;
-import static uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandExecutionStatus.createMetalCommandExecutionStatus;
 import static uk.ac.manchester.tornado.drivers.metal.enums.MetalEventInfo.METAL_EVENT_COMMAND_EXECUTION_STATUS;
 import static uk.ac.manchester.tornado.drivers.metal.enums.MetalProfilingInfo.METAL_PROFILING_COMMAND_END;
 import static uk.ac.manchester.tornado.drivers.metal.enums.MetalProfilingInfo.METAL_PROFILING_COMMAND_QUEUED;
@@ -32,8 +30,9 @@ import java.nio.ByteBuffer;
 
 import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.enums.TornadoExecutionStatus;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.options.MetalFlags;
-import uk.ac.manchester.tornado.drivers.metal.enums.MetalCommandExecutionStatus;
+import uk.ac.manchester.tornado.drivers.common.CommandExecutionStatus;
 import uk.ac.manchester.tornado.drivers.metal.enums.MetalProfilingInfo;
 import uk.ac.manchester.tornado.drivers.metal.exceptions.MetalException;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalObjects;
@@ -107,7 +106,7 @@ public class MetalEvent implements Event {
         try {
             metalWaitForEvents(new long[] { metalEventID });
         } catch (MetalException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 
@@ -127,9 +126,9 @@ public class MetalEvent implements Event {
         return readEventTime(METAL_PROFILING_COMMAND_END);
     }
 
-    private MetalCommandExecutionStatus getCLStatus() {
+    private CommandExecutionStatus getCLStatus() {
         if (status == 0) {
-            return METAL_COMPLETE;
+            return CommandExecutionStatus.COMPLETE;
         }
 
         buffer.clear();
@@ -141,23 +140,22 @@ public class MetalEvent implements Event {
             logger.error(e.getMessage());
         }
 
-        return createMetalCommandExecutionStatus(status);
+        return CommandExecutionStatus.of(status);
     }
 
     @Override
     public void waitOn() {
         switch (getCLStatus()) {
-            case METAL_COMPLETE:
+            case COMPLETE:
                 break;
-            case METAL_SUBMITTED:
+            case SUBMITTED:
                 queue.flush();
-            case METAL_QUEUED:
-            case METAL_RUNNING:
+            case QUEUED:
+            case RUNNING:
                 waitOnPassive();
                 break;
-            case METAL_ERROR:
-            case METAL_UNKNOWN:
-                logger.fatal("error on event: %s", name);
+            case ERROR:
+                throw new TornadoRuntimeException("The Metal driver reports an error for event " + name);
         }
     }
 
@@ -167,7 +165,7 @@ public class MetalEvent implements Event {
             internalBuffer[1] = metalEventID;
             metalWaitForEvents(internalBuffer);
         } catch (MetalException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Waiting for event " + name + " failed: " + e.getMessage(), e);
         }
     }
 

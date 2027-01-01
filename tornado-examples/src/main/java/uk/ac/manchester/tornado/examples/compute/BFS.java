@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013-2023, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,241 +15,142 @@
  * limitations under the License.
  *
  */
-
 package uk.ac.manchester.tornado.examples.compute;
 
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Random;
-import java.util.stream.IntStream;
 
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
+import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.annotations.Parallel;
-import uk.ac.manchester.tornado.api.common.TornadoDevice;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
-import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
- * Parallel Implementation of the BFS: this is based on the Marawacc compiler framework.
+ * Breadth-first search: the number of edges on the shortest path from vertex 0 to every vertex of
+ * an undirected graph.
+ * <p>
+ * The graph is stored as adjacency lists packed into one array (compressed sparse rows). The device
+ * runs one level per execution. Each thread owns a vertex, and a vertex not yet reached looks for a
+ * neighbour on the current level ("bottom-up" search: Beamer, Asanovic and Patterson,
+ * "Direction-Optimizing Breadth-First Search", SC 2012). A thread writes only its own vertex, so no
+ * atomics are needed. The search ends when a level reaches nothing new.
+ * </p>
  * <p>
  * How to run?
  * </p>
  * <code>
- * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.compute.BFS
+ * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.compute.BFS [vertices]
  * </code>
  */
 public class BFS {
-    // CHECKSTYLE:OFF
 
-    public static final boolean SAMPLE = false;
-    private static final boolean BIDIRECTIONAL = false;
-    private static final boolean PRINT_SOLUTION = false;
-    private static final boolean VALIDATION = true;
+    private static final int UNREACHED = -1;
+    private static final int EDGES_PER_VERTEX = 4;
 
-    IntArray vertices;
-    IntArray verticesJava;
-    IntArray adjacencyMatrix;
-    IntArray modify;
-    IntArray modifyJava;
-    IntArray currentDepth;
+    /** Slots of the array that the host and the device use to talk to each other. */
+    private static final int LEVEL = 0;
+    private static final int PROGRESS = 1;
 
-    /**
-     * Set to one the connection between node from and node to into the adjacency matrix.
-     */
-    public static void connect(int from, int to, IntArray graph, int N) {
-        if (from != to && (graph.get(from * N + to) == 0)) {
-            graph.set(from * N + to, 1);
-        }
-    }
-
-    /**
-     * It builds a simple graph just for showing the example.
-     */
-    public static void initializeAdjacencyMatrixSimpleGraph(IntArray adjacencyMatrix, int numNodes) {
-        adjacencyMatrix.init(0);
-        connect(0, 1, adjacencyMatrix, numNodes);
-        connect(0, 4, adjacencyMatrix, numNodes);
-        connect(1, 2, adjacencyMatrix, numNodes);
-        connect(2, 3, adjacencyMatrix, numNodes);
-        connect(2, 4, adjacencyMatrix, numNodes);
-        connect(3, 4, adjacencyMatrix, numNodes);
-    }
-
-    private static int[] generateIntRandomArray(int numNodes) {
-        Random r = new Random();
-        int bound = r.nextInt(numNodes);
-        IntStream streamArray = r.ints(bound, 0, numNodes);
-        int[] array = streamArray.toArray();
-        return array;
-    }
-
-    public static void generateRandomGraph(IntArray adjacencyMatrix, int numNodes, int root) {
-        Random r = new Random();
-        int bound = r.nextInt(numNodes);
-        IntStream fromStream = r.ints(bound, 0, numNodes);
-        int[] f = fromStream.toArray();
-        for (int k = 0; k < f.length; k++) {
-
-            int from = f[k];
-            if (k == 0) {
-                from = root;
+    private static void levelKernel(KernelContext context, IntArray firstEdge, IntArray neighbours, IntArray distance, IntArray control) {
+        int vertex = context.globalIdx;
+        if (distance.get(vertex) == UNREACHED) {
+            int level = control.get(LEVEL);
+            int reached = 0;
+            for (int edge = firstEdge.get(vertex); edge < firstEdge.get(vertex + 1); edge++) {
+                if (distance.get(neighbours.get(edge)) == level) {
+                    reached = 1;
+                }
             }
-
-            int[] toArray = generateIntRandomArray(numNodes);
-
-            for (int i = 0; i < toArray.length; i++) {
-                connect(from, toArray[i], adjacencyMatrix, numNodes);
+            if (reached == 1) {
+                distance.set(vertex, level + 1);
+                control.set(PROGRESS, 1);
             }
         }
     }
 
-    private static void initializeVertices(int numNodes, IntArray vertices, int root) {
-        for (@Parallel int i = 0; i < numNodes; i++) {
-            if (i == root) {
-                vertices.set(i, 0);
-            } else {
-                vertices.set(i, -1);
-            }
-        }
-    }
-
-    private static void runBFS(IntArray vertices, IntArray adjacencyMatrix, int numNodes, IntArray h_true, IntArray currentDepth) {
-        for (@Parallel int from = 0; from < numNodes; from++) {
-            for (@Parallel int to = 0; to < numNodes; to++) {
-                int elementAccess = from * numNodes + to;
-
-                if (adjacencyMatrix.get(elementAccess) == 1) {
-                    int dfirst = vertices.get(from);
-                    int dsecond = vertices.get(to);
-                    if ((currentDepth.get(0) == dfirst) && (dsecond == -1)) {
-                        vertices.set(to, dfirst + 1);
-                        h_true.set(0, 0);
-                    }
-
-                    if (BIDIRECTIONAL) {
-                        if ((currentDepth.get(0) == dsecond) && (dfirst == -1)) {
-                            vertices.set(from, dsecond + 1);
-                            h_true.set(0, 0);
-                        }
-                    }
+    private static int[] searchSequential(IntArray firstEdge, IntArray neighbours, int vertices) {
+        int[] distance = new int[vertices];
+        Arrays.fill(distance, UNREACHED);
+        distance[0] = 0;
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        queue.add(0);
+        while (!queue.isEmpty()) {
+            int vertex = queue.remove();
+            for (int edge = firstEdge.get(vertex); edge < firstEdge.get(vertex + 1); edge++) {
+                int neighbour = neighbours.get(edge);
+                if (distance[neighbour] == UNREACHED) {
+                    distance[neighbour] = distance[vertex] + 1;
+                    queue.add(neighbour);
                 }
             }
         }
+        return distance;
     }
 
-    public static void main(String[] args) {
-        int size = 10000;
-        if (SAMPLE) {
-            size = 5;
+    public static void main(String[] args) throws TornadoExecutionPlanException {
+        int vertices = args.length > 0 ? Integer.parseInt(args[0]) : 1 << 18;
+
+        // Random undirected edges; each appears in the lists of both its ends.
+        int edges = vertices * EDGES_PER_VERTEX;
+        int[] from = new int[edges];
+        int[] to = new int[edges];
+        int[] degree = new int[vertices];
+        Random random = new Random(2012);
+        for (int e = 0; e < edges; e++) {
+            from[e] = random.nextInt(vertices);
+            to[e] = random.nextInt(vertices);
+            degree[from[e]]++;
+            degree[to[e]]++;
         }
-        new BFS().tornadoBFS(0, size);
-    }
-
-    public boolean validateBFS(IntArray vertices, IntArray verticesJava) {
-        boolean check = true;
-        for (int i = 0; i < vertices.getSize(); i++) {
-            if (vertices.get(i) != verticesJava.get(i)) {
-                check = false;
-            }
+        IntArray firstEdge = new IntArray(vertices + 1);
+        firstEdge.set(0, 0);
+        for (int v = 0; v < vertices; v++) {
+            firstEdge.set(v + 1, firstEdge.get(v) + degree[v]);
         }
-        return check;
-    }
-
-    public boolean checkModify(IntArray modify, IntArray modifyJava) {
-        boolean check = true;
-        for (int i = 0; i < modify.getSize(); i++) {
-            if (modify.get(i) != modifyJava.get(i)) {
-                check = false;
-            }
-        }
-        return check;
-    }
-
-    public void tornadoBFS(int rootNode, int numNodes) {
-
-        vertices = new IntArray(numNodes);
-        verticesJava = new IntArray(numNodes);
-        adjacencyMatrix = new IntArray(numNodes * numNodes);
-        boolean validModifyResults = true;
-
-        if (SAMPLE) {
-            initializeAdjacencyMatrixSimpleGraph(adjacencyMatrix, numNodes);
-        } else {
-            generateRandomGraph(adjacencyMatrix, numNodes, rootNode);
+        IntArray neighbours = new IntArray(2 * edges);
+        for (int e = 0; e < edges; e++) {
+            neighbours.set(firstEdge.get(from[e]) + --degree[from[e]], to[e]);
+            neighbours.set(firstEdge.get(to[e]) + --degree[to[e]], from[e]);
         }
 
-        // Step 1: vertices initialisation
-        initializeVertices(numNodes, vertices, rootNode);
-        TaskGraph taskGraph = new TaskGraph("s0") //
-                .task("t0", BFS::initializeVertices, numNodes, vertices, rootNode) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, vertices);
+        IntArray distance = new IntArray(vertices);
+        distance.init(UNREACHED);
+        distance.set(0, 0);
+        IntArray control = new IntArray(2);
 
-        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-        TornadoExecutionPlan executor = new TornadoExecutionPlan(immutableTaskGraph);
-        executor.execute();
+        TaskGraph graph = new TaskGraph("bfs") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, firstEdge, neighbours, distance) //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, control) //
+                .task("level", BFS::levelKernel, new KernelContext(), firstEdge, neighbours, distance, control) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, distance, control);
+        WorkerGrid1D worker = new WorkerGrid1D(vertices);
+        worker.setLocalWork(WorkGroups.sizeFor(vertices, 256), 1, 1);
+        GridScheduler grid = new GridScheduler("bfs.level", worker);
 
-        // initialization of Java vertices
-        initializeVertices(numNodes, verticesJava, rootNode);
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid);
+            int level = 0;
+            do {
+                control.set(LEVEL, level++);
+                control.set(PROGRESS, 0);
+                plan.execute();
+            } while (control.get(PROGRESS) == 1);
 
-        modify = new IntArray(1);
-        modify.init(1);
-
-        modifyJava = new IntArray(1);
-        modifyJava.init(1);
-
-        currentDepth = new IntArray(1);
-        currentDepth.init(0);
-
-        TornadoDevice device = TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice();
-        TaskGraph taskGraph1 = new TaskGraph("s1") //
-                .transferToDevice(DataTransferMode.EVERY_EXECUTION, vertices, adjacencyMatrix, modify, currentDepth) //
-                .task("t1", BFS::runBFS, vertices, adjacencyMatrix, numNodes, modify, currentDepth) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, vertices, modify);
-
-        ImmutableTaskGraph immutableTaskGraph1 = taskGraph1.snapshot();
-        TornadoExecutionPlan executor1 = new TornadoExecutionPlan(immutableTaskGraph1) //
-                .withDevice(device);
-
-        boolean done = false;
-
-        while (!done) {
-            // 2. Parallel BFS
-            boolean allDone = true;
-            System.out.println("Current Depth: " + currentDepth.get(0));
-            runBFS(verticesJava, adjacencyMatrix, numNodes, modifyJava, currentDepth);
-            executor1.execute();
-            currentDepth.set(0, currentDepth.get(0) + 1);
-
-            if (VALIDATION && !(validModifyResults = checkModify(modify, modifyJava))) {
-                break;
+            int[] expected = searchSequential(firstEdge, neighbours, vertices);
+            int wrong = 0;
+            int reached = 0;
+            for (int v = 0; v < vertices; v++) {
+                wrong += distance.get(v) == expected[v] ? 0 : 1;
+                reached += distance.get(v) == UNREACHED ? 0 : 1;
             }
-
-            for (int i = 0; i < modify.getSize(); i++) {
-                if (modify.get(i) == 0) {
-                    allDone = false;
-                    break;
-                }
-            }
-
-            if (allDone) {
-                done = true;
-            }
-            modify.init(1);
-            modifyJava.init(1);
-        }
-
-        if (PRINT_SOLUTION) {
-            System.out.println("Solution: " + vertices.toString());
-        }
-
-        if (VALIDATION) {
-            if (validateBFS(vertices, verticesJava) && validModifyResults) {
-                System.out.println("Validation true");
-            } else {
-                System.out.println("Validation false");
-            }
+            System.out.printf("Reached %d of %d vertices, the farthest %d edges away%n", reached, vertices, level - 1);
+            System.out.println("Validation: " + (wrong == 0 ? "passed" : "FAILED for " + wrong + " vertices"));
         }
     }
 }
-// CHECKSTYLE:ON

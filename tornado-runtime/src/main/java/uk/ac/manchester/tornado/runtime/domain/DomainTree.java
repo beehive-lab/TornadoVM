@@ -42,10 +42,10 @@ public class DomainTree {
 
     @Override
     public String toString() {
-        final StringBuilder sb = new StringBuilder();
+        final var sb = new StringBuilder();
         sb.append(String.format("num domains=%d :", domains.length));
         sb.append("{ ");
-        for (Domain dom : domains) {
+        for (var dom : domains) {
             sb.append(String.format("%s, ", dom.toString()));
         }
         sb.setLength(sb.length() - 1);

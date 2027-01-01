@@ -144,8 +144,8 @@ final class HipsparseNativeLib {
         if (CREATE == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment handle = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var handle = FFMSupport.allocatePointer(arena);
             if ((int) CREATE.invokeExact(handle) != HIPSPARSE_STATUS_SUCCESS) {
                 return 0;
             }
@@ -176,19 +176,19 @@ final class HipsparseNativeLib {
 
     /** Builds the CSR descriptor the SpMV and SpMM paths share; 0 when the library refuses it. */
     private static long createCsr(Arena arena, int rows, int cols, int nnz, long dRow, long dCol, long dVal) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_CSR.invokeExact(out, (long) rows, (long) cols, (long) nnz, dRow, dCol, dVal, HIPSPARSE_INDEX_32I, HIPSPARSE_INDEX_32I, HIPSPARSE_INDEX_BASE_ZERO, HIP_R_32F);
         return status == HIPSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
     private static long createDnVec(Arena arena, int size, long values) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_DN_VEC.invokeExact(out, (long) size, values, HIP_R_32F);
         return status == HIPSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
 
     private static long createDnMat(Arena arena, int rows, int cols, int ld, long values) throws Throwable {
-        MemorySegment out = FFMSupport.allocatePointer(arena);
+        var out = FFMSupport.allocatePointer(arena);
         int status = (int) CREATE_DN_MAT.invokeExact(out, (long) rows, (long) cols, (long) ld, values, HIP_R_32F, HIPSPARSE_ORDER_ROW);
         return status == HIPSPARSE_STATUS_SUCCESS ? out.get(C_POINTER, 0).address() : 0;
     }
@@ -205,7 +205,7 @@ final class HipsparseNativeLib {
     }
 
     private static MemorySegment scalar(Arena arena, float value) {
-        MemorySegment segment = arena.allocate(Float.BYTES, Float.BYTES);
+        var segment = arena.allocate(Float.BYTES, Float.BYTES);
         segment.set(FFMSupport.C_FLOAT, 0, value);
         return segment;
     }
@@ -221,7 +221,7 @@ final class HipsparseNativeLib {
         if (CREATE_CSR == null) {
             return null;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             long a = createCsr(arena, rows, cols, nnz, dRow, dCol, dVal);
             long x = a == 0 ? 0 : createDnVec(arena, cols, dX);
             long y = x == 0 ? 0 : createDnVec(arena, rows, dY);
@@ -240,7 +240,7 @@ final class HipsparseNativeLib {
         if (CREATE_CSR == null) {
             return null;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             long a = createCsr(arena, rows, k, nnz, dRow, dCol, dVal);
             long b = a == 0 ? 0 : createDnMat(arena, k, n, n, dB);
             long c = b == 0 ? 0 : createDnMat(arena, rows, n, n, dC);
@@ -265,8 +265,8 @@ final class HipsparseNativeLib {
 
     /** Returns the external buffer size in bytes, or -1 on error. */
     static long spmvBufferSize(long handle, long[] d, float alpha, float beta) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment bufferSize = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var bufferSize = FFMSupport.allocateLong(arena);
             int status = (int) SPMV_BUFFER_SIZE.invokeExact(handle, HIPSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), d[0], d[1], scalar(arena, beta), d[2], HIP_R_32F, HIPSPARSE_SPMV_ALG,
                     bufferSize);
             return status == HIPSPARSE_STATUS_SUCCESS ? bufferSize.get(C_LONG, 0) : -1;
@@ -276,7 +276,7 @@ final class HipsparseNativeLib {
     }
 
     static int spmv(long handle, long[] d, float alpha, float beta, long workspace) {
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             return (int) SPMV.invokeExact(handle, HIPSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), d[0], d[1], scalar(arena, beta), d[2], HIP_R_32F, HIPSPARSE_SPMV_ALG, workspace);
         } catch (Throwable t) {
             throw rethrow(t);
@@ -285,8 +285,8 @@ final class HipsparseNativeLib {
 
     /** Returns the external buffer size in bytes, or -1 on error. */
     static long spmmBufferSize(long handle, long[] d, float alpha, float beta) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment bufferSize = FFMSupport.allocateLong(arena);
+        try (var arena = Arena.ofConfined()) {
+            var bufferSize = FFMSupport.allocateLong(arena);
             int status = (int) SPMM_BUFFER_SIZE.invokeExact(handle, HIPSPARSE_OPERATION_NON_TRANSPOSE, HIPSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), d[0], d[1], scalar(arena, beta), d[2],
                     HIP_R_32F, HIPSPARSE_SPMM_ALG_DEFAULT, bufferSize);
             return status == HIPSPARSE_STATUS_SUCCESS ? bufferSize.get(C_LONG, 0) : -1;
@@ -296,7 +296,7 @@ final class HipsparseNativeLib {
     }
 
     static int spmm(long handle, long[] d, float alpha, float beta, long workspace) {
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             return (int) SPMM.invokeExact(handle, HIPSPARSE_OPERATION_NON_TRANSPOSE, HIPSPARSE_OPERATION_NON_TRANSPOSE, scalar(arena, alpha), d[0], d[1], scalar(arena, beta), d[2], HIP_R_32F,
                     HIPSPARSE_SPMM_ALG_DEFAULT, workspace);
         } catch (Throwable t) {
@@ -308,8 +308,8 @@ final class HipsparseNativeLib {
         if (HIP_MALLOC == null) {
             return 0;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pointer = FFMSupport.allocatePointer(arena);
+        try (var arena = Arena.ofConfined()) {
+            var pointer = FFMSupport.allocatePointer(arena);
             if ((int) HIP_MALLOC.invokeExact(pointer, bytes) != 0) {
                 return 0;
             }

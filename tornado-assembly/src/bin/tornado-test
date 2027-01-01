@@ -227,6 +227,13 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.mlx.TestMlxRandom"),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.mlx.TestMlxAsyncDispatch",
               testParameters=["-Dtornado.mlx.async=true"]),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreML"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLComputePlan"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLNeuralEngine"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLState"),
+    TestEntry("uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncPredict"),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.coreml.TestCoreMLAsyncDispatch",
+              testParameters=["-Dtornado.mlx.async=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.virtualization.TestsVirtualLayer"),
     TestEntry("uk.ac.manchester.tornado.unittests.tasks.TestSingleTaskSingleDevice"),
     TestEntry("uk.ac.manchester.tornado.unittests.tasks.TestMultipleTasksSingleDevice"),
@@ -247,6 +254,12 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.loops.TestGridStrideOverflow"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcCompilerBugs"),
     TestEntry("uk.ac.manchester.tornado.unittests.tc.TestNaNSignComparisons"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestTcDynamicShapes"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestConditionalArguments"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestVectorAliases"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestVectorHelpers"),
+    TestEntry("uk.ac.manchester.tornado.unittests.tc.TestBoundsChecks",
+              testParameters=["-Dtornado.tc.bounds.check=true"]),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIntegers"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsFloats"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsIterationCounts"),
@@ -255,6 +268,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsLong"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionWithGridScheduler"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsJavaArrays"),
+    TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsManyTransfers"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.InstanceReduction"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.MultipleReductions"),
     TestEntry("uk.ac.manchester.tornado.unittests.reductions.TestReductionsAutomatic"),
@@ -281,7 +295,9 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestOnDemandCopyIn"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestCopyInPipelines"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestConsumeNamedAndUnnamed"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestPersistUnusedArray"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestCudaGraphPlanTeardown"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestExecutionAllocation"),
     TestEntry("uk.ac.manchester.tornado.unittests.runtime.TestFailedCudaGraphCapture"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestPinnedTransfers"),
     TestEntry("uk.ac.manchester.tornado.unittests.executor.TestExecutor"),
@@ -404,6 +420,7 @@ __TEST_THE_WORLD__ = [
     TestEntry("uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends"),
     TestEntry("uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentCudaGraphCapture"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestDevices"),
+    TestEntry("uk.ac.manchester.tornado.unittests.api.TestErrorCodes"),
     TestEntry("uk.ac.manchester.tornado.unittests.compiler.TestCompilerFlagsAPI"),
     TestEntry("uk.ac.manchester.tornado.unittests.compiler.TestSwitchLowering"),
     TestEntry("uk.ac.manchester.tornado.unittests.api.TestMemorySegmentsAsType"),
@@ -430,6 +447,8 @@ __TEST_THE_WORLD__ = [
               testParameters=["-Dtornado.device.memory=1GB"]),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestRetryAfterOutOfMemory",
               testParameters=["-Dtornado.device.memory=1GB"]),
+    TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestMultiDimArrayMemory",
+              testParameters=["-Dtornado.device.memory=64MB"]),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestRepeatedOutOfMemory",
               testParameters=["-Dtornado.device.memory=1GB"]),
     TestEntry(testName="uk.ac.manchester.tornado.unittests.memory.TestStressDeviceMemory",
@@ -597,11 +616,11 @@ __TORNADOVM_ENABLE_PROFILER_CONSOLE__ = " -Dtornado.profiler=True "
 if (os.name == 'nt'):
     TORNADO_CMD = os.path.expandvars(r"%TORNADOVM_HOME%/bin/tornado.exe").replace("\\", "/") + " "
 else:
-    TORNADO_CMD = os.environ["TORNADOVM_HOME"] + "/bin/tornado "
+    TORNADO_CMD = shlex.quote(os.environ["TORNADOVM_HOME"] + "/bin/tornado") + " "
 
 ENABLE_ASSERTIONS = "-ea "
 
-__VERSION__ = "8.3.1-dev"
+__VERSION__ = "8.3.2-dev"
 
 try:
     javaHome = os.environ["JAVA_HOME"]
@@ -662,7 +681,7 @@ def composeAllOptions(args):
         options = options + __PRINT_OPENCL_KERNEL__
 
     if (args.device != None):
-        options = options + args.device
+        options = options + _deviceOption(args.device)
 
     if (args.printExecution):
         options = options + __PRINT_EXECUTION_TIMER__
@@ -674,7 +693,7 @@ def composeAllOptions(args):
         options = options + "-Dtornado.print.bytecodes.style=" + args.printBytecodesStyle + " "
 
     if (args.jvmFlags != None):
-        options = options + args.jvmFlags
+        options = options + args.jvmFlags + " "
 
     if (args.enable_profiler != None):
         if (args.enable_profiler == "silent"):
@@ -686,6 +705,20 @@ def composeAllOptions(args):
             sys.exit(0)
 
     return options
+
+
+def _deviceOption(device):
+    """
+    The JVM option for --device: `B:D` selects the unit tests' device (-Dtornado.unittests.device=B:D);
+    a property such as `s0.t0.device=0:1` or a full `-D...` option is passed as given. Always ends in a
+    space, so the options that follow stay separate.
+    """
+    device = device.strip()
+    if device.startswith("-D"):
+        return device + " "
+    if "=" in device:
+        return "-D" + device + " "
+    return "-Dtornado.unittests.device=" + device + " "
 
 
 def _psutil():
@@ -1089,6 +1122,8 @@ def runTestTheWorld(options, args):
             continue
         if args.mlx and ".unittests.mlx." not in t.testName:
             continue
+        if args.coreml and ".unittests.coreml." not in t.testName:
+            continue
         command = options
         if t.testParameters:
             for testParam in t.testParameters:
@@ -1212,7 +1247,9 @@ def parseArguments():
                         help="Quick pass without stress memory and output for logs in a file.")
     parser.add_argument('--mlx', action="store_true", dest="mlx", default=False,
                         help="Run only the Apple MLX library-task tests (Metal backend with MLX installed)")
-    parser.add_argument('--device', dest="device", default=None, help="Set an specific device. E.g `s0.t0.device=0:1`")
+    parser.add_argument('--coreml', action="store_true", dest="coreml", default=False,
+                        help="Run only the Apple Core ML library-task tests (Metal backend, macOS 13 or newer)")
+    parser.add_argument('--device', dest="device", default=None, help="Device for the unit tests, as `<backend>:<device>` from `tornado --devices` (e.g. `1:0`); a property such as `s0.t0.device=0:1` is passed as -Ds0.t0.device=0:1")
     parser.add_argument('--printExec', dest="printExecution", action="store_true", default=False,
                         help="Print OpenCL Kernel Execution Time")
     parser.add_argument('--jvm', "-J", dest="jvmFlags", required=False, default=None,
@@ -1237,7 +1274,7 @@ def writeStatusInFile():
 
 def getJavaVersion():
     # Get the java version
-    return subprocess.Popen(javaHome + '/bin/java -version 2>&1 | awk -F[\\\"\\.] -v OFS=. \'NR==1{print $2,$3}\'',
+    return subprocess.Popen(shlex.quote(javaHome + '/bin/java') + ' -version 2>&1 | awk -F[\\\"\\.] -v OFS=. \'NR==1{print $2,$3}\'',
                             stdout=subprocess.PIPE, shell=True).communicate()[0].decode('utf-8')[:-1]
 
 

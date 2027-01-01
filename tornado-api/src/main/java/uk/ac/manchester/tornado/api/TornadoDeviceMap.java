@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -106,27 +107,27 @@ public class TornadoDeviceMap {
      *     Stream of devices that meet the criteria. Otherwise, an empty stream.
      */
     public Stream<TornadoDevice> getDevicesByName(String deviceName) {
-        TornadoDeviceMap deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
-        List<TornadoBackend> backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
+        var deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
+        var backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
         backend.getAllDevices() //
                 .stream() //
                 .anyMatch(device -> device //
                         .getPhysicalDevice() //
                         .getDeviceName() //
-                        .toLowerCase() //
-                        .contains(deviceName.toLowerCase())));
+                        .toLowerCase(Locale.ROOT) //
+                        .contains(deviceName.toLowerCase(Locale.ROOT))));
 
         if (!backendFilter.isEmpty()) {
             Stream<TornadoDevice> deviceStream = null;
-            for (TornadoBackend backend : backendFilter) {
-                Stream<TornadoDevice> deviceStreamI = backend //
+            for (var backend : backendFilter) {
+                var deviceStreamI = backend //
                         .getAllDevices() //
                         .stream() //
                         .filter(device -> device //
                                 .getPhysicalDevice()//
                                 .getDeviceName() //
-                                .toLowerCase() //
-                                .contains(deviceName.toLowerCase())); //
+                                .toLowerCase(Locale.ROOT) //
+                                .contains(deviceName.toLowerCase(Locale.ROOT))); //
 
                 if (deviceStream == null) {
                     deviceStream = deviceStreamI;
@@ -151,16 +152,16 @@ public class TornadoDeviceMap {
      *     Stream of devices that meet the criteria. Otherwise, an empty stream.
      */
     public Stream<TornadoDevice> getDevicesByType(TornadoDeviceType deviceType) {
-        TornadoDeviceMap deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
-        List<TornadoBackend> backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
+        var deviceMap = TornadoExecutionPlan.getTornadoDeviceMap();
+        var backendFilter = deviceMap.getBackendsWithPredicate(backend -> //
         backend.getAllDevices() //
                 .stream() //
                 .anyMatch(device -> device.getDeviceType() == deviceType));
 
         if (!backendFilter.isEmpty()) {
             Stream<TornadoDevice> deviceStream = null;
-            for (TornadoBackend backend : backendFilter) {
-                Stream<TornadoDevice> deviceStreamI = backend //
+            for (var backend : backendFilter) {
+                var deviceStreamI = backend //
                         .getAllDevices() //
                         .stream() //
                         .filter(device -> device.getDeviceType() == deviceType);

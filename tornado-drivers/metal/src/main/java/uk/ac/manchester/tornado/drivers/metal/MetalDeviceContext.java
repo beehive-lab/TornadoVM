@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.options.LibraryFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.metal.ffm.MetalAPI;
@@ -46,7 +47,7 @@ import uk.ac.manchester.tornado.drivers.metal.runtime.MetalBufferProvider;
 import uk.ac.manchester.tornado.drivers.metal.runtime.MetalTornadoDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class MetalDeviceContext implements MetalDeviceContextInterface {
+public class MetalDeviceContext implements MetalDeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;
@@ -130,6 +131,14 @@ public class MetalDeviceContext implements MetalDeviceContextInterface {
     @Override
     public TornadoBufferProvider getBufferProvider() {
         return bufferProvider;
+    }
+
+    /** CPU address of the given position in the buffer, which is in shared storage. */
+    @Override
+    public long getLibraryAddress(long bufferId, long offset) {
+        // A library may read this address on the CPU: pending kernels that bind the buffer must finish first.
+        MetalObjects.awaitBuffer(bufferId);
+        return MetalAPI.bufferContents(bufferId) + offset;
     }
 
     @Override

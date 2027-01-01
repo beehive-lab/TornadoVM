@@ -165,7 +165,7 @@ public final class Short2 implements TornadoVectorsInterface<ShortBuffer> {
      * @return {@link Short2}
      */
     public Short2 duplicate() {
-        Short2 vector = new Short2();
+        var vector = new Short2();
         vector.set(this);
         return vector;
     }
