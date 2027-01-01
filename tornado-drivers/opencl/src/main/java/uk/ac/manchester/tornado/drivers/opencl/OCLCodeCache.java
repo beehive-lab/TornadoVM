@@ -211,7 +211,7 @@ public class OCLCodeCache {
                 throw e;
             }
             kernelAvailable = true;
-            if (programKey != null) {
+            if (programKey != null && !shared) {
                 programs.values().removeIf(OCLProgram::isReleased);
                 programs.put(programKey, program);
             }
