@@ -525,7 +525,13 @@ public final class TcHook {
         var compiled = MEMOIZE ? ClassKernels.of(key.method()).compilations.get(key) : null;
         if (compiled != null && (!compiled.taskInSource() || compiled.task().equals(taskId))) {
             if (MEMOIZE_VERIFY) {
-                verifyReuse(name, compiled, compileNew(name, owner, loader, key.method().getName(), descriptor, key.target(), options, key.facts()));
+                Optional<Compiled> fresh;
+                try {
+                    fresh = compileNew(name, owner, loader, key.method().getName(), descriptor, key.target(), options, key.facts());
+                } catch (RuntimeException | Error e) {
+                    throw new ReuseMismatch("[TC] " + name + ": a new compilation of the reused kernel fails (tornado.tc.memoize.verify)", e);
+                }
+                verifyReuse(name, compiled, fresh);
             }
             REUSED.incrementAndGet();
             if (VERBOSE) {
@@ -555,14 +561,14 @@ public final class TcHook {
                                                 : !reused.lengthArguments().equals(fresh.get().lengthArguments()) ? "length arguments" : null;
         if (part != null) {
             throw new ReuseMismatch("[TC] " + name + ": the " + part + " of the reused kernel differs from a new compilation (tornado.tc.memoize.verify)"
-                    + (part.equals("source") ? "\nreused:\n" + reused.source() + "\nnew:\n" + fresh.get().source() : ""));
+                    + (part.equals("source") ? "\nreused:\n" + reused.source() + "\nnew:\n" + fresh.get().source() : ""), null);
         }
     }
 
     /** A bug in TC, so it is never handled by compiling the kernel another way. */
     private static final class ReuseMismatch extends IllegalStateException {
-        private ReuseMismatch(String message) {
-            super(message);
+        private ReuseMismatch(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 
