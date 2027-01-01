@@ -717,9 +717,8 @@ public class TcCompilerTest {
         var c = review("batchShared", java.util.List.of(new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.Length(100),
                 new uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation.Fact.IndexOffset(1000)));
         assertTrue(c.succeeded(), c.diagnostics().toString());
-        // k is i + 1000 + 1, and the element is k - 1 - 1000.
-        assertTrue(c.source().matches("(?s).*(\\w+) = \\(int\\) \\(\\(unsigned int\\) i \\+ \\(unsigned int\\) 1001\\);.*"
-                + "out\\[\\(int\\) \\(\\(unsigned int\\) \\1 - \\(unsigned int\\) 1001\\)\\] = \\1;.*"), c.source());
+        // k is i + 1000 + 1, and the element is k - 1 - 1000. As i < 100, neither can overflow, and the casts to unsigned are not needed.
+        assertTrue(c.source().matches("(?s).*(\\w+) = i \\+ 1001;.*out\\[\\1 - 1001\\] = \\1;.*"), c.source());
     }
 
     /** Not reproduced as a failure: a vector setter after a branch that defined another reference compiles. */
