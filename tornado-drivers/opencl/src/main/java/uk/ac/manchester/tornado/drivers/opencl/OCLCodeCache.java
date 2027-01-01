@@ -204,7 +204,12 @@ public class OCLCodeCache {
 
         OCLKernel kernel = null;
         if (status == CL_BUILD_SUCCESS) {
-            kernel = program.clCreateKernel(entryPoint);
+            try {
+                kernel = program.clCreateKernel(entryPoint);
+            } catch (RuntimeException e) {
+                program.cleanup();
+                throw e;
+            }
             kernelAvailable = true;
             if (programKey != null) {
                 programs.values().removeIf(OCLProgram::isReleased);

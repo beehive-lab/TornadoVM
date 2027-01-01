@@ -210,6 +210,14 @@ public class OCLProgram {
         return users == 0;
     }
 
+    /** Releases {@code kernel}, and the program if no other installed kernel uses it. */
+    synchronized void release(OCLKernel kernel) {
+        if (kernels.remove(kernel)) {
+            kernel.cleanup();
+        }
+        cleanup();
+    }
+
     /** Drops one user, and releases the program and its kernels when none is left. */
     public synchronized void cleanup() {
         if (users == 0 || --users > 0) {
@@ -317,7 +325,7 @@ public class OCLProgram {
         return sb.toString();
     }
 
-    public OCLKernel clCreateKernel(String entryPoint) {
+    public synchronized OCLKernel clCreateKernel(String entryPoint) {
         OCLKernel kernel;
         try {
             kernel = new OCLKernel(clCreateKernel(programPointer, entryPoint), deviceContext);
