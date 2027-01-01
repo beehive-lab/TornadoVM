@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.codegen;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -104,6 +105,41 @@ public final class TileSpellings {
 
     private static String result(String dtype, String expression) {
         return fp8(dtype) ? "ct::element_cast<" + cpp(dtype) + ">(" + expression + ")" : expression;
+    }
+
+    private static boolean integer(String dtype) {
+        return dtype.equals("S32") || dtype.equals("S8");
+    }
+
+    /** The operations that can overflow. Signed overflow is undefined in CUDA Tile, and wraps in Java. */
+    private static final Set<String> WRAPPING = Set.of("add", "sub", "mul", "sum", "prod", "prefixSum", "prefixProduct");
+
+    private static boolean wraps(String op, String dtype) {
+        return integer(dtype) && WRAPPING.contains(op);
+    }
+
+    private static String unsignedType(String dtype) {
+        return dtype.equals("S8") ? "unsigned char" : "unsigned int";
+    }
+
+    /** An integer tile with its bits read as unsigned, so that arithmetic on it wraps. */
+    private static String bits(String dtype, String text) {
+        return "ct::element_bitcast<" + unsignedType(dtype) + ">(" + text + ")";
+    }
+
+    /** A scalar operand is a double in the API. It converts through the signed type: a negative double has no unsigned value. */
+    private static String unsignedScalar(String dtype, String text) {
+        return "(" + unsignedType(dtype) + ") (" + cpp(dtype) + ") (" + text + ")";
+    }
+
+    private static String signed(String dtype, String expression) {
+        return "ct::element_bitcast<" + cpp(dtype) + ">(" + expression + ")";
+    }
+
+    /** Math.max and Math.min return NaN if an operand is NaN; ct::max and ct::min return the other operand by default. */
+    private static String nanMode(String op, String dtype) {
+        boolean minMax = op.equals("maximum") || op.equals("minimum") || op.equals("max") || op.equals("min");
+        return minMax && !integer(dtype) ? ", ct::propagate_nan_t{}" : "";
     }
 
     private static TileType tile(Value v) {
@@ -380,7 +416,9 @@ public final class TileSpellings {
                 return "ct::store(" + pointers + ", " + stored + ")";
             }
             case "tile.iota" -> {
-                return "ct::iota<" + tileType(type) + ">()";
+                // ct::iota has integer tiles only, and requires that the element type holds the last index.
+                var indices = "ct::iota<" + tileType(new TileType("S32", type.shape(), false)) + ">()";
+                return type.dtype().equals("S32") ? indices : "ct::element_cast<" + cpp(type.dtype()) + ">(" + indices + ")";
             }
             case "tile.broadcast", "tile.reshape" -> {
                 return "ct::" + name.substring(5) + "(" + ops.get(0) + ", " + shapeType(type.shape()) + "{})";
@@ -394,6 +432,10 @@ public final class TileSpellings {
             }
             case "tile.fma" -> {
                 var d = type.dtype();
+                if (integer(d)) {
+                    // ct::fma has floating-point tiles only.
+                    return signed(d, bits(d, ops.get(0)) + " * " + bits(d, ops.get(1)) + " + " + bits(d, ops.get(2)));
+                }
                 return result(d, "ct::fma(" + operand(d, ops.get(0)) + ", " + operand(d, ops.get(1)) + ", " + operand(d, ops.get(2)) + ")");
             }
             case "tile.mma" -> {
@@ -405,6 +447,9 @@ public final class TileSpellings {
                     // The factor rounds to FP8 like any other operand, through a float tile.
                     var factor = "ct::full<" + tileType(new TileType("F32", type.shape(), false)) + ">((float) (" + ops.get(1) + "))";
                     return result(d, operand(d, ops.get(0)) + " * " + operand(d, result(d, factor)));
+                }
+                if (integer(d)) {
+                    return signed(d, bits(d, ops.get(0)) + " * " + unsignedScalar(d, ops.get(1)));
                 }
                 return ops.get(0) + " * (" + cpp(d) + ") " + ops.get(1);
             }
@@ -427,10 +472,15 @@ public final class TileSpellings {
             var op = name.substring("tile.binary.".length());
             var d = tile(values.get(0)).dtype();
             if (CALLS.containsKey(op)) {
-                var call = "ct::" + required(CALLS, op, "call") + "(" + operand(d, ops.get(0)) + ", " + operand(d, ops.get(1)) + ")";
+                var call = "ct::" + required(CALLS, op, "call") + "(" + operand(d, ops.get(0)) + ", " + operand(d, ops.get(1)) + nanMode(op, d) + ")";
                 return op.equals("matmul") ? "ct::matmul(" + ops.get(0) + ", " + ops.get(1) + ")" : result(d, call);
             }
-            var expression = operand(d, ops.get(0)) + " " + required(OPERATORS, op, "operator") + " " + operand(d, ops.get(1));
+            if (wraps(op, d)) {
+                return signed(d, bits(d, ops.get(0)) + " " + required(OPERATORS, op, "operator") + " " + bits(d, ops.get(1)));
+            }
+            // Java uses the low five bits of a shift count; a tile shift by 32 or more gives 0 or the sign.
+            var right = op.startsWith("shift") ? "(" + ops.get(1) + " & (" + cpp(d) + ") 31)" : operand(d, ops.get(1));
+            var expression = operand(d, ops.get(0)) + " " + required(OPERATORS, op, "operator") + " " + right;
             return op.startsWith("logical") ? expression : result(d, expression);
         }
         if (name.startsWith("tile.binary_scalar.")) {
@@ -440,10 +490,14 @@ public final class TileSpellings {
             var scalar = "(" + (fp8(d) ? "float" : cpp(d)) + ") (" + ops.get(1) + ")";
             boolean reversed = inst.immediates().integer("reversed").orElse(0L) == 1;
             if (CALLS.containsKey(op)) {
-                var call = "ct::" + required(CALLS, op, "call") + "(" + (reversed ? scalar + ", " + operand(d, ops.get(0)) : operand(d, ops.get(0)) + ", " + scalar) + ")";
+                var call = "ct::" + required(CALLS, op, "call") + "(" + (reversed ? scalar + ", " + operand(d, ops.get(0)) : operand(d, ops.get(0)) + ", " + scalar) + nanMode(op, d) + ")";
                 return result(d, call);
             }
             var operator = " " + required(OPERATORS, op, "operator") + " ";
+            if (wraps(op, d)) {
+                var number = unsignedScalar(d, ops.get(1));
+                return signed(d, reversed ? number + operator + bits(d, ops.get(0)) : bits(d, ops.get(0)) + operator + number);
+            }
             return result(d, reversed ? scalar + operator + operand(d, ops.get(0)) : operand(d, ops.get(0)) + operator + scalar);
         }
         if (name.startsWith("tile.compare.")) {
@@ -459,6 +513,10 @@ public final class TileSpellings {
         if (name.startsWith("tile.unary.")) {
             var op = name.substring("tile.unary.".length());
             var d = tile(values.get(0)).dtype();
+            if (op.equals("abs") && integer(d)) {
+                // ct::abs of the smallest integer is undefined; Math.abs returns it unchanged.
+                return "ct::max(" + ops.get(0) + ", " + signed(d, "(" + unsignedType(d) + ") 0 - " + bits(d, ops.get(0))) + ")";
+            }
             return switch (op) {
                 case "bitwiseNot" -> "~" + ops.get(0);
                 case "logicalNot" -> "!" + ops.get(0);
@@ -471,7 +529,10 @@ public final class TileSpellings {
         if (name.startsWith("tile.reduce.")) {
             var op = name.substring("tile.reduce.".length());
             var d = tile(values.get(0)).dtype();
-            var call = "ct::" + required(REDUCTIONS, op, "reduction") + "(" + operand(d, ops.get(0)) + ", " + intConstant(values.get(1)) + "_ic)";
+            if (wraps(op, d)) {
+                return signed(d, "ct::" + required(REDUCTIONS, op, "reduction") + "(" + bits(d, ops.get(0)) + ", " + intConstant(values.get(1)) + "_ic)");
+            }
+            var call = "ct::" + required(REDUCTIONS, op, "reduction") + "(" + operand(d, ops.get(0)) + ", " + intConstant(values.get(1)) + "_ic" + nanMode(op, d) + ")";
             return d.equals("PRED") ? call : result(d, call);
         }
         if (name.startsWith("tile.atomic.")) {

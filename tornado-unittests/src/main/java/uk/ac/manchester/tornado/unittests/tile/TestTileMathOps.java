@@ -177,6 +177,42 @@ public class TestTileMathOps extends TornadoTestBase {
         ov.atomicStore(tc.scale(iv.atomicLoad(row, 0), 2.0), row, 0);
     }
 
+    /** Maximum and minimum of two tiles, of a tile and a scalar, and along an axis. */
+    public static void maximaOfNaN(TileContext tc, FloatArray a, FloatArray b, FloatArray out, int rows) {
+        PartitionView av = tc.partition(tc.view(a, rows, WIDTH), 1, WIDTH);
+        PartitionView bv = tc.partition(tc.view(b, rows, WIDTH), 1, WIDTH);
+        PartitionView ov = tc.partition(tc.view(out, 6 * rows, WIDTH), 1, WIDTH);
+        int row = tc.bidX();
+        Tile x = av.load(row, 0);
+        Tile y = bv.load(row, 0);
+        ov.store(tc.maximum(x, y), 6 * row, 0);
+        ov.store(tc.minimum(x, y), 6 * row + 1, 0);
+        ov.store(tc.maximum(x, 0.5), 6 * row + 2, 0);
+        ov.store(tc.minimum(x, 0.5), 6 * row + 3, 0);
+        ov.store(tc.broadcast(tc.max(x, 1), 1, WIDTH), 6 * row + 4, 0);
+        ov.store(tc.broadcast(tc.min(x, 1), 1, WIDTH), 6 * row + 5, 0);
+    }
+
+    /** Integer operations whose Java meaning differs from the CUDA Tile default, or that ct:: lacks for the type. */
+    public static void javaIntegers(TileContext tc, IntArray a, IntArray b, IntArray out, FloatArray indices, int rows) {
+        PartitionView av = tc.partition(tc.view(a, rows, WIDTH), 1, WIDTH);
+        PartitionView bv = tc.partition(tc.view(b, rows, WIDTH), 1, WIDTH);
+        PartitionView ov = tc.partition(tc.view(out, 7 * rows, WIDTH), 1, WIDTH);
+        PartitionView iv = tc.partition(tc.view(indices, rows, WIDTH), 1, WIDTH);
+        int row = tc.bidX();
+        Tile x = av.load(row, 0);
+        Tile y = bv.load(row, 0);
+        ov.store(tc.shiftLeft(x, y), 7 * row, 0);
+        ov.store(tc.shiftRight(x, y), 7 * row + 1, 0);
+        ov.store(tc.fma(x, y, x), 7 * row + 2, 0);
+        // A square, an absolute value and x - 2 against x: a compiler that assumes no overflow decides each of these.
+        ov.store(tc.shiftRight(tc.mul(x, x), tc.full(DType.S32, 3, 1, WIDTH)), 7 * row + 3, 0);
+        ov.store(tc.shiftRight(tc.abs(x), tc.full(DType.S32, 1, 1, WIDTH)), 7 * row + 4, 0);
+        ov.store(tc.minimum(tc.sub(x, 2), x), 7 * row + 5, 0);
+        ov.store(tc.abs(tc.prefixSum(x, 1)), 7 * row + 6, 0);
+        iv.store(tc.iota(DType.F32, 1, WIDTH), row, 0);
+    }
+
     // -------------------------------------------------------------------------------------
     // Tests
     // -------------------------------------------------------------------------------------
@@ -223,6 +259,87 @@ public class TestTileMathOps extends TornadoTestBase {
                 assertEquals(Float.floatToRawIntBits(values.get(index)), exponent.get(index), "bitcast " + index);
                 assertEquals(in.get(index), joined.get(row * 2 * WIDTH + i), "concat left " + index);
                 assertEquals(in.get(index) + 3, joined.get(row * 2 * WIDTH + WIDTH + i), "concat right " + index);
+            }
+        }
+    }
+
+    @Test
+    public void testMaximumOfNaN() throws TornadoExecutionPlanException {
+        final int rows = 4;
+        float[] special = { 0.0f, 1.0f, -1.0f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 0.25f, 3.0f };
+        FloatArray a = new FloatArray(rows * WIDTH);
+        FloatArray b = new FloatArray(rows * WIDTH);
+        FloatArray out = new FloatArray(6 * rows * WIDTH);
+        for (int row = 0; row < rows; row++) {
+            for (int i = 0; i < WIDTH; i++) {
+                // Odd rows have no NaN in the first operand, so a reduction is a number there.
+                float x = special[i % 8];
+                a.set(row * WIDTH + i, row % 2 == 1 && Float.isNaN(x) ? 2.0f : x);
+                b.set(row * WIDTH + i, special[i / 8]);
+            }
+        }
+
+        run("nan.k", new TaskGraph("nan") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                .task("k", TestTileMathOps::maximaOfNaN, new TileContext(), a, b, out, rows) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out), rows);
+
+        for (int row = 0; row < rows; row++) {
+            float max = Float.NEGATIVE_INFINITY;
+            float min = Float.POSITIVE_INFINITY;
+            for (int i = 0; i < WIDTH; i++) {
+                max = Math.max(max, a.get(row * WIDTH + i));
+                min = Math.min(min, a.get(row * WIDTH + i));
+            }
+            for (int i = 0; i < WIDTH; i++) {
+                float x = a.get(row * WIDTH + i);
+                float y = b.get(row * WIDTH + i);
+                assertEquals(Math.max(x, y), out.get(6 * row * WIDTH + i), "maximum of " + x + " and " + y);
+                assertEquals(Math.min(x, y), out.get((6 * row + 1) * WIDTH + i), "minimum of " + x + " and " + y);
+                assertEquals(Math.max(x, 0.5f), out.get((6 * row + 2) * WIDTH + i), "maximum of " + x + " and 0.5");
+                assertEquals(Math.min(x, 0.5f), out.get((6 * row + 3) * WIDTH + i), "minimum of " + x + " and 0.5");
+                assertEquals(max, out.get((6 * row + 4) * WIDTH + i), "max of row " + row);
+                assertEquals(min, out.get((6 * row + 5) * WIDTH + i), "min of row " + row);
+            }
+        }
+    }
+
+    @Test
+    public void testJavaIntegers() throws TornadoExecutionPlanException {
+        final int rows = 8;
+        IntArray a = new IntArray(rows * WIDTH);
+        IntArray b = new IntArray(rows * WIDTH);
+        IntArray out = new IntArray(7 * rows * WIDTH);
+        FloatArray indices = new FloatArray(rows * WIDTH);
+        Random random = new Random(1623);
+        for (int i = 0; i < rows * WIDTH; i++) {
+            a.set(i, random.nextInt());
+            // Shift counts below 0 and above 31 too.
+            b.set(i, i % 2 == 0 ? random.nextInt(100) - 40 : random.nextInt());
+            if (i % 8 == 0) {
+                a.set(i, Integer.MIN_VALUE + i % 3);
+            }
+        }
+
+        run("ints.k", new TaskGraph("ints") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b) //
+                .task("k", TestTileMathOps::javaIntegers, new TileContext(), a, b, out, indices, rows) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out, indices), rows);
+
+        for (int row = 0; row < rows; row++) {
+            int prefix = 0;
+            for (int i = 0; i < WIDTH; i++) {
+                int x = a.get(row * WIDTH + i);
+                int y = b.get(row * WIDTH + i);
+                assertEquals(x << y, out.get(7 * row * WIDTH + i), x + " << " + y);
+                assertEquals(x >> y, out.get((7 * row + 1) * WIDTH + i), x + " >> " + y);
+                assertEquals(x * y + x, out.get((7 * row + 2) * WIDTH + i), "fma of " + x + " and " + y);
+                assertEquals((x * x) >> 3, out.get((7 * row + 3) * WIDTH + i), "square of " + x);
+                assertEquals(Math.abs(x) >> 1, out.get((7 * row + 4) * WIDTH + i), "absolute value of " + x);
+                assertEquals(Math.min(x - 2, x), out.get((7 * row + 5) * WIDTH + i), "minimum of " + x + " - 2 and " + x);
+                prefix += x;
+                assertEquals(Math.abs(prefix), out.get((7 * row + 6) * WIDTH + i), "absolute prefix sum " + i);
+                assertEquals(i, indices.get(row * WIDTH + i), "iota " + i);
             }
         }
     }
