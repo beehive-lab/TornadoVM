@@ -116,6 +116,39 @@ public class ReductionLoweringTest {
     }
 
     @Test
+    public void rowMathInputsSurviveLowering() {
+        for (String math : List.of("math.exp", "math.abs", "math.sqrt")) {
+            for (boolean direct : List.of(true, false)) {
+                String source = direct ? DIRECT_ROWS : ROWS.replace("array.length %out", "const 37");
+                var function = IrParser.parseFunction(source.replace("%sum = fadd %old, %x", "%term = " + math + "(%x) : f32\n  %sum = fadd %old, %term"));
+                var targets = direct ? List.of(false, true) : List.of(false, false, true);
+                var diagnostics = ReductionLowering.run(function, targets, 64);
+                assertTrue(diagnostics.isEmpty(), diagnostics.toString());
+                assertTrue(Verifier.verify(function).isEmpty());
+                assertTrue(new IrPrinter(false).printFunction(function).contains(math + "("));
+            }
+        }
+    }
+
+    @Test
+    public void rowDiagnosticsIdentifyUnsupportedInputs() {
+        assertRowRefusal(DIRECT_ROWS.replace("f32", "f64"), "only float");
+        assertRowRefusal(DIRECT_ROWS.replace("fadd %old, %x", "fsub %old, %x"), "unsupported row reduction operation");
+        assertRowRefusal(DIRECT_ROWS.replace("fadd %old, %x", "math.pow(%old, %x)"), "unsupported row reduction operation");
+        assertRowRefusal(DIRECT_ROWS.replace("%old = array.load", "tornado.barrier.local()\n  %old = array.load"), "tornado.barrier.local");
+    }
+
+    private static void assertRowRefusal(String source, String reason) {
+        var function = IrParser.parseFunction(source);
+        assertTrue(Verifier.verify(function).isEmpty(), Verifier.verify(function).toString());
+        String before = new IrPrinter(false).printFunction(function);
+        var diagnostic = ReductionLowering.run(function, List.of(false, true), 64).getFirst();
+        assertEquals("TC-E3204", diagnostic.code());
+        assertTrue(diagnostic.message().contains(reason), diagnostic.message());
+        assertEquals(before, new IrPrinter(false).printFunction(function));
+    }
+
+    @Test
     public void directRowsRequireConsistentRowIndices() {
         for (String source : List.of(DIRECT_ROWS.replace("%out[%t], %reset", "%out[%zero], %reset"),
                 DIRECT_ROWS.replace("array.load %out[%t]", "array.load %out[%zero]"),

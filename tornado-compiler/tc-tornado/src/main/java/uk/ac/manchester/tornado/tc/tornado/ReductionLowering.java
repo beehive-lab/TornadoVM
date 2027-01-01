@@ -68,9 +68,17 @@ public final class ReductionLowering {
     private ReductionLowering() {
     }
 
+    private sealed interface RowMatch permits Rows, RowRefusal {
+    }
+
+    private record RowRefusal(String reason) implements RowMatch {
+    }
+
+    private static final RowRefusal INVALID_ROW_SHAPE = new RowRefusal("a row reduction must reset and update output[row] or reset and update scratch[0] and copy it to output[row]");
+
     // A direct reduction accumulates into output[row]. The legacy form uses
     // scratch[0] and copies its value to output[row] after the inner loop.
-    private record Rows(CountedLoop outer, Block inner, Inst reset, Inst copy, Inst result) {
+    private record Rows(CountedLoop outer, Block inner, Inst reset, Inst copy, Inst result) implements RowMatch {
         boolean direct() {
             return copy == null;
         }
@@ -142,16 +150,16 @@ public final class ReductionLowering {
         return -1;
     }
 
-    private static Rows matchRows(Function f, RowLoops loops, Value target) {
+    private static RowMatch matchRows(Function f, RowLoops loops, Value target) {
         var outer = loops.outer();
         var inner = loops.inner();
         if (outer.header().args().size() != 1 || outer.latches().size() != 1) {
-            return null;
+            return INVALID_ROW_SHAPE;
         }
         var rows = CountedLoop.of(outer, 0).orElse(null);
         var cols = CountedLoop.of(inner, 0).orElse(null);
         if (!ascending(rows) || !ascending(cols)) {
-            return null;
+            return INVALID_ROW_SHAPE;
         }
         Inst reset = null;
         Inst copy = null;
@@ -159,18 +167,20 @@ public final class ReductionLowering {
         for (var block : f.blocks()) {
             for (var i : block.insts()) {
                 if (i.opcode() instanceof Opcode.CondBranch && block != outer.header() && block != inner.header()) {
-                    return null;
+                    return INVALID_ROW_SHAPE;
                 }
-                if (i.opcode() instanceof Opcode.Call || (i.opcode() instanceof Opcode.Intrinsic && operation(i) == null)
-                        || i.opcode() instanceof Opcode.Store
-                        || i.opcode() instanceof Opcode.FieldStore || i.opcode() instanceof Opcode.Switch) {
-                    return null;
+                // Pure math may transform a term. The accumulator itself still has to match spine(update).
+                if (i.opcode() instanceof Opcode.Intrinsic intrinsic && !(intrinsic.name().startsWith("math.") && intrinsic.isPure())) {
+                    return new RowRefusal("unsupported intrinsic in row reduction: " + intrinsic.name());
+                }
+                if (i.opcode() instanceof Opcode.Call || i.opcode() instanceof Opcode.Store || i.opcode() instanceof Opcode.FieldStore || i.opcode() instanceof Opcode.Switch) {
+                    return new RowRefusal("unsupported operation in row reduction: " + i.opcode().mnemonic());
                 }
                 if (!(i.opcode() instanceof Opcode.ArrayStore)) {
                     continue;
                 }
                 if (!outer.contains(block)) {
-                    return null;
+                    return INVALID_ROW_SHAPE;
                 }
                 if (i.operand(0) == target) {
                     if (inner.contains(block) && update == null) {
@@ -178,44 +188,49 @@ public final class ReductionLowering {
                     } else if (!inner.contains(block) && reset == null) {
                         reset = i;
                     } else {
-                        return null;
+                        return INVALID_ROW_SHAPE;
                     }
                 } else if (copy == null && !inner.contains(block) && i.operand(1) == rows.iv() && f.params().contains(i.operand(0))) {
                     copy = i;
                 } else {
-                    return null;
+                    return INVALID_ROW_SHAPE;
                 }
             }
         }
         if (reset == null || update == null || !sameIndex(reset.operand(1), update.operand(1))) {
-            return null;
+            return INVALID_ROW_SHAPE;
+        }
+        if (!update.operand(2).type().equals(Type.F32)) {
+            return new RowRefusal("row reductions support only float elements");
         }
         var chain = spine(update).orElse(null);
+        if (chain == null) {
+            return new RowRefusal("unsupported row reduction operation: use a single accumulator with +, *, min or max");
+        }
         var dom = Analyses.dominators(f);
-        if (chain == null || !update.operand(2).type().equals(Type.F32)
-                || !inner.contains(chain.load().block().orElseThrow()) || !dom.dominates(reset.block().orElseThrow(), inner.header())) {
-            return null;
+        if (!inner.contains(chain.load().block().orElseThrow()) || !dom.dominates(reset.block().orElseThrow(), inner.header())) {
+            return INVALID_ROW_SHAPE;
         }
         Inst result = null;
         if (copy == null) {
             if (reset.operand(1) != rows.iv()) {
-                return null;
+                return INVALID_ROW_SHAPE;
             }
         } else {
             if (!Constants.isInteger(reset.operand(1), 0) || !isRead(copy.operand(2), target, reset.operand(1))) {
-                return null;
+                return INVALID_ROW_SHAPE;
             }
             result = (Inst) copy.operand(2);
             if (result.users().size() != 1 || !dom.dominates(inner.header(), result.block().orElseThrow())
                     || !dom.dominates(copy.block().orElseThrow(), outer.latches().get(0))) {
-                return null;
+                return INVALID_ROW_SHAPE;
             }
         }
         for (var block : f.blocks()) {
             for (var i : block.insts()) {
                 if (i.opcode() instanceof Opcode.ArrayLoad && ((copy != null && i.operand(0) == copy.operand(0))
                         || (i.operand(0) == target && i != result && i != chain.load()))) {
-                    return null;
+                    return INVALID_ROW_SHAPE;
                 }
             }
         }
@@ -255,10 +270,11 @@ public final class ReductionLowering {
         for (var parameter : targets) {
             var candidate = rowCandidate(function, headers, parameter);
             if (candidate != null) {
-                rows = matchRows(function, candidate, parameter);
-                if (rows == null) {
-                    return refuse("a row reduction must reset and update output[row] or reset and update scratch[0] and copy it to output[row]");
+                var match = matchRows(function, candidate, parameter);
+                if (match instanceof RowRefusal refusal) {
+                    return refuse(refusal.reason());
                 }
+                rows = (Rows) match;
                 break;
             }
         }

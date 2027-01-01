@@ -1055,6 +1055,41 @@ reductions using the threads within the same CUDA block.
    executionPlan.execute();
 
 
+Row reductions
+~~~~~~~~~~~~~~
+
+Use two nested ``@Parallel`` loops to reduce each row of a flat, row-major
+``FloatArray`` independently. The outer loop selects a row and resets its
+accumulator. The inner loop combines the values in that row. The device
+writes one result per row to the ``@Reduce`` output array.
+
+For example, this kernel computes the L1 norm of each row. Allocate
+``rows * width`` elements for ``input`` and ``rows`` elements for ``output``.
+
+.. code:: java
+
+   private static void rowL1(FloatArray input, @Reduce FloatArray output, int width) {
+       for (@Parallel int row = 0; row < output.getSize(); row++) {
+           output.set(row, 0f);
+           for (@Parallel int col = 0; col < width; col++) {
+               output.set(row, output.get(row) + TornadoMath.abs(input.get(row * width + col)));
+           }
+       }
+   }
+
+The accumulator supports addition, multiplication, minimum and maximum.
+Use one operation throughout the update. You can apply side-effect-free
+math functions such as ``TornadoMath.abs``, ``TornadoMath.exp`` or
+``TornadoMath.sqrt`` to an input value before combining it with the accumulator.
+The initial value is applied once per row.
+
+* Row reductions support only ``float`` elements. Both loops must start at
+  zero and increment by one.
+* Both iteration counts must be positive and known after specialisation.
+  Their product must fit in a Java ``int``.
+* Use a separate output array. If you supply a custom worker grid, use a
+  one-dimensional grid.
+
 Map/Reduce
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

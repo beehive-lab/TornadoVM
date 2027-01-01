@@ -36,6 +36,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid2D;
 import uk.ac.manchester.tornado.api.WorkerGrid3D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.annotations.Reduce;
+import uk.ac.manchester.tornado.api.common.TornadoFunctions.Task3;
 import uk.ac.manchester.tornado.api.common.TornadoFunctions.Task4;
 import uk.ac.manchester.tornado.api.common.TornadoFunctions.Task7;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
@@ -122,6 +123,71 @@ public class TestReductionsFloats extends TornadoTestBase {
                 for (int row = 0; row < output.getSize(); row++) {
                     assertEquals(256f * (row + pass) + 32640f, output.get(row));
                 }
+            }
+        }
+    }
+
+    private static void sumExpRows(FloatArray input, @Reduce FloatArray output, int width) {
+        for (@Parallel int row = 0; row < output.getSize(); row++) {
+            output.set(row, 0f);
+            for (@Parallel int col = 0; col < width; col++) {
+                output.set(row, output.get(row) + TornadoMath.exp(input.get(row * width + col)));
+            }
+        }
+    }
+
+    private static void sumAbsRows(FloatArray input, @Reduce FloatArray output, int width) {
+        for (@Parallel int row = 0; row < output.getSize(); row++) {
+            output.set(row, 0f);
+            for (@Parallel int col = 0; col < width; col++) {
+                output.set(row, output.get(row) + TornadoMath.abs(input.get(row * width + col)));
+            }
+        }
+    }
+
+    private static void sumSqrtRows(FloatArray input, @Reduce FloatArray output, int width) {
+        for (@Parallel int row = 0; row < output.getSize(); row++) {
+            output.set(row, 0f);
+            for (@Parallel int col = 0; col < width; col++) {
+                output.set(row, output.get(row) + TornadoMath.sqrt(input.get(row * width + col)));
+            }
+        }
+    }
+
+    @Test
+    public void testSumExpRows() throws TornadoExecutionPlanException {
+        // OpenCL fast math can approximate exp even before the parallel sum.
+        checkMathRows(TestReductionsFloats::sumExpRows, -2f, 1e-4f);
+    }
+
+    @Test
+    public void testSumAbsRows() throws TornadoExecutionPlanException {
+        checkMathRows(TestReductionsFloats::sumAbsRows, -2f, 0f);
+    }
+
+    @Test
+    public void testSumSqrtRows() throws TornadoExecutionPlanException {
+        checkMathRows(TestReductionsFloats::sumSqrtRows, 0f, 1e-5f);
+    }
+
+    private static void checkMathRows(Task3<FloatArray, FloatArray, Integer> kernel, float offset, float relativeTolerance) throws TornadoExecutionPlanException {
+        int rows = 37;
+        int width = 257;
+        FloatArray input = new FloatArray(rows * width);
+        FloatArray output = new FloatArray(rows);
+        FloatArray expected = new FloatArray(rows);
+        for (int i = 0; i < input.getSize(); i++) {
+            input.set(i, offset + (i % 61) / 16f);
+        }
+        kernel.apply(input, expected, width);
+        TaskGraph graph = new TaskGraph("mathRows").transferToDevice(DataTransferMode.EVERY_EXECUTION, input)
+                .task("sum", kernel, input, output, width)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+        try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.execute();
+            for (int row = 0; row < rows; row++) {
+                // The device combines partial sums in a different order from the sequential loop.
+                assertEquals(expected.get(row), output.get(row), relativeTolerance * expected.get(row), "row " + row);
             }
         }
     }
