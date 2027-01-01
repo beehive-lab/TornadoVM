@@ -551,7 +551,7 @@ public final class CEmitter {
             }
             header.append(prefix).append(entry).append('(').append(dialect.abiParameters());
             int index = dialect.abiParameterCount();
-            var noAlias = tiles ? TileSpellings.noAliasParameters(f) : java.util.Set.<String>of();
+            var noAlias = dialect.restrictQualifier().isEmpty() ? java.util.Set.<String>of() : NoAliasParameters.of(f, tiles);
             // A kernel launched from the device keeps byte array parameters: its parent passes an array
             // as bytes, because a launch argument is not an element access and leaves the parent's
             // parameter untyped.
@@ -564,7 +564,7 @@ public final class CEmitter {
                     typedParameters.add(p);
                 }
                 if (noAlias.contains(p.name()) && p.type() instanceof Type.PointerType) {
-                    declaration = TileSpellings.restrict(declaration, names.get(p));
+                    declaration = NoAliasParameters.restrict(declaration, names.get(p), dialect.restrictQualifier());
                 }
                 header.append(", ").append(dialect.kernelParameter(p.type(), declaration, names.get(p), index++));
             }

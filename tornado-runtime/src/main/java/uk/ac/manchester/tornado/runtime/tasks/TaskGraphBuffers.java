@@ -28,6 +28,7 @@ import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
+import uk.ac.manchester.tornado.runtime.common.MappedDeviceMemory;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.common.XPUDeviceBufferState;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
@@ -65,6 +66,8 @@ final class TaskGraphBuffers {
 
     /** Maps the buffer of {@code destArray} onto the buffer {@code source} has for {@code srcArray}. */
     void map(long executionPlanId, Object destArray, TaskGraphBuffers source, Object srcArray, long offset) {
+        MappedDeviceMemory.add(destArray);
+        MappedDeviceMemory.add(srcArray);
         Access objectAccessSrc = source.transfers.accessOf(srcArray);
         final LocalObjectState localStateSrc = source.executionContext.getLocalStateObject(srcArray, objectAccessSrc);
         final DataObjectState dataObjectStateSrc = localStateSrc.getDataObjectState();
