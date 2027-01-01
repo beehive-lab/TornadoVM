@@ -18,7 +18,10 @@
 package uk.ac.manchester.tornado.tc.ir;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.ir.Opcode.ConvertOp;
 import uk.ac.manchester.tornado.tc.ir.Opcode.UnaryOp;
@@ -70,6 +73,8 @@ public final class Verifier {
     }
     private Function function;
     private DominatorTree dominators;
+    /** Positions of the instructions of the block being verified. */
+    private final Map<Value, Integer> positions = new IdentityHashMap<>();
 
     private Verifier(Stage stage) {
         this.stage = stage;
@@ -126,10 +131,10 @@ public final class Verifier {
                 }
             }
         }
-        verifyAttributes(f.attributes(), Attribute.Scope.FUNCTION, "function @" + f.name());
+        verifyAttributes(f.attributes(), Attribute.Scope.FUNCTION, () -> "function @" + f.name());
         for (var block : f.blocks()) {
             if (!block.attributes().isEmpty()) {
-                verifyAttributes(block.attributes(), Attribute.Scope.BLOCK, "block ^" + printer().blockName(block));
+                verifyAttributes(block.attributes(), Attribute.Scope.BLOCK, () -> "block ^" + printer().blockName(block));
             }
             for (var a : block.attributes()) {
                 if (a.name().equals("parallel") && a.values().has("iv") && a.integer("iv") >= block.args().size()) {
@@ -141,8 +146,11 @@ public final class Verifier {
     }
 
     /** Each attribute is declared for this scope and carries the values its declaration needs. */
-    private void verifyAttributes(List<Attribute> attributes, Attribute.Scope scope, String where) {
-        attributeProblems(attributes, scope, where).forEach(m -> report("TC-E2118", m, where, Loc.UNKNOWN));
+    private void verifyAttributes(List<Attribute> attributes, Attribute.Scope scope, Supplier<String> where) {
+        if (!attributeProblems(attributes, scope, "").isEmpty()) {
+            var place = where.get();
+            attributeProblems(attributes, scope, place).forEach(m -> report("TC-E2118", m, place, Loc.UNKNOWN));
+        }
     }
 
     private static List<String> attributeProblems(List<Attribute> attributes, Attribute.Scope scope, String where) {
@@ -162,6 +170,10 @@ public final class Verifier {
 
     private void verifyBlock(Block block) {
         var insts = block.insts();
+        positions.clear();
+        for (int i = 0; i < insts.size(); i++) {
+            positions.put(insts.get(i), i);
+        }
         if (block.terminator().isEmpty()) {
             report("TC-E2101", "block ^" + printer().blockName(block) + " does not end with a terminator", "^" + printer().blockName(block), Loc.UNKNOWN);
         }
@@ -203,7 +215,7 @@ public final class Verifier {
             }
             boolean dominated;
             if (defBlock == block) {
-                dominated = value instanceof BlockArg || block.insts().indexOf(value) < index;
+                dominated = value instanceof BlockArg || positions.get(value) < index;
             } else {
                 dominated = dominators.dominates(defBlock, block);
             }
@@ -458,7 +470,7 @@ public final class Verifier {
         }
     }
 
-    private void checkPostAbiType(Type type, java.util.function.Supplier<String> where, Loc loc) {
+    private void checkPostAbiType(Type type, Supplier<String> where, Loc loc) {
         if (type instanceof ArrayType || (type instanceof ObjectType && !ApiTypes.isDeviceValue(type))) {
             report("TC-E2112", "Java-level type " + type.text() + " after ABI lowering", where.get(), loc);
         }

@@ -38,6 +38,7 @@ import uk.ac.manchester.tornado.tc.ir.Loc;
 import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Successor;
 import uk.ac.manchester.tornado.tc.ir.Type;
+import uk.ac.manchester.tornado.tc.ir.UniqueNames;
 import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.Analyses;
 import uk.ac.manchester.tornado.tc.ir.analysis.DominatorTree;
@@ -82,13 +83,34 @@ public final class Structurizer {
     private final Map<Block, Set<Block>> loops = new IdentityHashMap<>();
     private final Map<Value, S.Var> vars = new IdentityHashMap<>();
     /** Names given so far; target words are the emitter's concern (codegen Naming), not this pass's. */
-    private final Set<String> usedNames = new HashSet<>();
-
+    private final UniqueNames usedNames = new UniqueNames("_");
+    private final Map<Block, Order> orders = new IdentityHashMap<>();
     private final List<S.Var> locals = new ArrayList<>();
     private final Map<Value, BlockArg> coalesced = new IdentityHashMap<>();
     private final List<S.Alloca> allocas = new ArrayList<>();
     private final Map<Inst, S.Alloca> allocaByInst = new IdentityHashMap<>();
     private int temporaries;
+
+    /** Each instruction's position in its block, and the number of side effects before each position. */
+    private record Order(Map<Inst, Integer> positions, int[] effectsBefore) {
+
+        static Order of(Block block) {
+            var insts = block.insts();
+            var positions = new IdentityHashMap<Inst, Integer>(insts.size());
+            var effectsBefore = new int[insts.size() + 1];
+            for (int i = 0; i < insts.size(); i++) {
+                var opcode = insts.get(i).opcode();
+                positions.put(insts.get(i), i);
+                effectsBefore[i + 1] = effectsBefore[i] + (opcode.isPure() || opcode instanceof Opcode.Load ? 0 : 1);
+            }
+            return new Order(positions, effectsBefore);
+        }
+    }
+
+    /** The order of {@code block}, computed once: structuring does not change the IR. */
+    private Order order(Block block) {
+        return orders.computeIfAbsent(block, Order::of);
+    }
 
     private Structurizer(Function function) {
         this.function = function;
@@ -509,14 +531,10 @@ public final class Structurizer {
         if (block == null || point == null || !point.block().equals(load.block())) {
             return false;
         }
-        var insts = block.insts();
-        for (int k = insts.indexOf(load) + 1; k < insts.indexOf(point); k++) {
-            var between = insts.get(k);
-            if (!between.opcode().isPure() && !(between.opcode() instanceof Opcode.Load)) {
-                return false;
-            }
-        }
-        return true;
+        var order = order(block);
+        int from = order.positions().get(load) + 1;
+        int to = order.positions().get(point);
+        return to <= from || order.effectsBefore()[to] == order.effectsBefore()[from];
     }
 
     /** Where an inlined value is actually evaluated: the first user up the chain that is not inlined. */
@@ -637,7 +655,7 @@ public final class Structurizer {
         // instruction, not an expression folded into one, and not another argument of the edge.
         var block = inst.block().orElseThrow();
         var insts = block.insts();
-        for (int k = insts.indexOf(inst) + 1; k < insts.size(); k++) {
+        for (int k = order(block).positions().get(inst) + 1; k < insts.size(); k++) {
             var later = insts.get(k);
             if (!isInline(later) && later.operands().stream().anyMatch(v -> readsThrough(v, arg))) {
                 return Optional.empty();
@@ -723,11 +741,7 @@ public final class Structurizer {
     }
 
     private String unique(String base) {
-        var candidate = base;
-        for (int k = 1; !usedNames.add(candidate); k++) {
-            candidate = base + "_" + k;
-        }
-        return candidate;
+        return usedNames.unique(base);
     }
 
     /** A C identifier for a TC name: dots and dollars become underscores, leading digits get a prefix. */
