@@ -17,8 +17,7 @@
  */
 package uk.ac.manchester.tornado.runtime.common;
 
-import java.util.Collections;
-import java.util.Set;
+import java.util.Map;
 import java.util.WeakHashMap;
 
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
@@ -31,8 +30,11 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
  */
 public final class MappedDeviceMemory {
 
-    /** By identity (arrays do not override {@code equals}), and without keeping the arrays alive. */
-    private static final Set<Object> MAPPED = Collections.newSetFromMap(new WeakHashMap<>());
+    /**
+     * The mapped arrays and the version in which each was first mapped. By identity (arrays do not
+     * override {@code equals}), and without keeping the arrays alive.
+     */
+    private static final Map<Object, Integer> MAPPED = new WeakHashMap<>();
 
     private static volatile int version;
 
@@ -41,18 +43,24 @@ public final class MappedDeviceMemory {
 
     public static void add(Object array) {
         synchronized (MAPPED) {
-            if (array instanceof TornadoNativeArray && MAPPED.add(array)) {
+            if (array instanceof TornadoNativeArray && !MAPPED.containsKey(array)) {
+                MAPPED.put(array, version + 1);
                 version++;
             }
         }
     }
 
     public static boolean contains(Object array) {
-        if (version == 0) {
+        return mappedSince(array, 0);
+    }
+
+    /** Whether {@code array} was first mapped after {@code seen}, an earlier {@link #version}. */
+    public static boolean mappedSince(Object array, int seen) {
+        if (version == seen) {
             return false;
         }
         synchronized (MAPPED) {
-            return MAPPED.contains(array);
+            return MAPPED.getOrDefault(array, 0) > seen;
         }
     }
 

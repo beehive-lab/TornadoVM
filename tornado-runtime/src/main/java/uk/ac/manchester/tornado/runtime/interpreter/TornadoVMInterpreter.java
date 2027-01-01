@@ -88,6 +88,7 @@ import uk.ac.manchester.tornado.runtime.interpreter.Instruction.Launch;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.LaunchGraph;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.OnDevice;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.Persist;
+import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.LibraryTask;
 import uk.ac.manchester.tornado.runtime.tasks.LocalObjectState;
@@ -1452,15 +1453,23 @@ public class TornadoVMInterpreter {
     private void recompileIfMapped(int taskIndex, SchedulableTask task) {
         int local = globalToLocalTaskIndex(taskIndex);
         int version = MappedDeviceMemory.version();
-        if (mappingVersions[local] == version) {
+        int seen = mappingVersions[local];
+        if (seen == version) {
             return;
         }
         mappingVersions[local] = version;
-        if (Arrays.stream(task.getArguments()).anyMatch(MappedDeviceMemory::contains)) {
+        var backend = interpreterDevice.getTornadoVMBackend();
+        // Only these backends declare arrays restrict, and only in the kernels TornadoVM generates.
+        if (!(task instanceof CompilableTask) || backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) {
+            return;
+        }
+        if (Arrays.stream(task.getArguments()).anyMatch(a -> MappedDeviceMemory.mappedSince(a, seen))) {
             task.forceCompilation();
-            if (installedCodes[local] != null) {
+            // A captured execution graph still launches the old kernel, so it stays loaded.
+            if (installedCodes[local] != null && !executionGraphs.hasGraphs()) {
                 installedCodes[local].invalidate();
             }
+            installedCodes[local] = null;
         }
     }
 

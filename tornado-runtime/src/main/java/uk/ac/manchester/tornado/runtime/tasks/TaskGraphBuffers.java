@@ -66,8 +66,11 @@ final class TaskGraphBuffers {
 
     /** Maps the buffer of {@code destArray} onto the buffer {@code source} has for {@code srcArray}. */
     void map(long executionPlanId, Object destArray, TaskGraphBuffers source, Object srcArray, long offset) {
-        MappedDeviceMemory.add(destArray);
-        MappedDeviceMemory.add(srcArray);
+        if (offset == 0) {
+            // With another offset the region is copied, and the buffers stay apart.
+            MappedDeviceMemory.add(destArray);
+            MappedDeviceMemory.add(srcArray);
+        }
         Access objectAccessSrc = source.transfers.accessOf(srcArray);
         final LocalObjectState localStateSrc = source.executionContext.getLocalStateObject(srcArray, objectAccessSrc);
         final DataObjectState dataObjectStateSrc = localStateSrc.getDataObjectState();

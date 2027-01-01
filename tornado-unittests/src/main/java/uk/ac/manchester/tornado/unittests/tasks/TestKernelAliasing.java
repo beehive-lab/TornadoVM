@@ -157,7 +157,7 @@ public class TestKernelAliasing extends TornadoTestBase {
         var first = new TaskGraph("first").transferToDevice(DataTransferMode.FIRST_EXECUTION, weight) //
                 .task("t0", TestKernelAliasing::increment, new KernelContext(), weight) //
                 .persistOnDevice(weight);
-        var second = new TaskGraph("second").consumeFromDevice("first", weight).transferToDevice(DataTransferMode.UNDER_DEMAND, row) //
+        var second = new TaskGraph("second").consumeFromDevice("first", weight).transferToDevice(DataTransferMode.FIRST_EXECUTION, row) //
                 .task("t0", TestKernelAliasing::addWeighted, new KernelContext(), weight, row, ROW) //
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, row);
         var grid = new GridScheduler("first.t0", new WorkerGrid1D(GROUP * ROW));
