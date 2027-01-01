@@ -46,6 +46,15 @@ This is a totally normal process, and it tries not to introduce untested code fo
 We are proud to say that TornadoVM is 10+ years of active development, with many different researchers and developers. Thus, we prioritize code maintainability and reproducibility, and we will work together to guarantee this as much as possible.
 
 
+## AI tools
+
+You may use AI tools to write a contribution. You are its author: you must understand it, be able to explain it in review, and have the right to submit it. We follow the [ASF Generative Tooling Guidance](https://www.apache.org/legal/generative-tooling.html).
+
+* **Say so in the commit message**, with a trailer that names the tool and its version, for example `Generated-by: <tool> <version>` or `Co-authored-by: <tool> <version>`. Do not remove a trailer that a tool adds.
+* **Do not give a tool code that TornadoVM may not include** and ask it to adapt or translate it. For the TC compiler this covers the sources of Graal and other compilers; see its [provenance rules](tornado-compiler/PROVENANCE.md).
+* **Credit third-party code** in the file's header and in `LICENSE`, whether you or a tool brought it in.
+
+
 ## Coding Conventions
 
 We use the auto-formatter for **Eclipse** and **IntelliJ**. You can use any IDE you like, but keep in mind the whole TornadoVM team uses IntelliJ.  Please, ensure that your code follows the formatter rules before the pull request. The auto-formatter is set automatically by running the following script:

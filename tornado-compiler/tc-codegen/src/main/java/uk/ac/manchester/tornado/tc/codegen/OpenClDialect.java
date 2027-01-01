@@ -149,6 +149,26 @@ final class OpenClDialect implements CDialect {
         return "(" + typeName + ") (" + String.join(", ", lanes) + ")";
     }
 
+    /**
+     * TornadoVM builds OpenCL with {@code -cl-fast-relaxed-math} unless the plan is strict, and that lets the
+     * compiler fold {@code x != x} and {@code isnan(x)} to false (NVIDIA's does). NaN tests are therefore
+     * spelled on the bits, which no flag can change, so they hold whatever the build options.
+     */
+    @Override
+    public boolean fastMath() {
+        return true;
+    }
+
+    @Override
+    public String isNaN(String value, Type type) {
+        if (type.equals(Type.F64)) {
+            return "((as_ulong(" + value + ") & 0x7fffffffffffffffUL) > 0x7ff0000000000000UL)";
+        }
+        // A half NaN widens to a float NaN.
+        var f = type.equals(Type.F32) ? value : "(float) (" + value + ")";
+        return "((as_uint(" + f + ") & 0x7fffffffu) > 0x7f800000u)";
+    }
+
     @Override
     public String bitcast(Type from, Type to, Set<Feature> features) {
         if (from.equals(Type.F16) || to.equals(Type.F16)) {

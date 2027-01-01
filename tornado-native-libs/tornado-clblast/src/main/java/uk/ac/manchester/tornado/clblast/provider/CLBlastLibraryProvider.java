@@ -63,7 +63,7 @@ public final class CLBlastLibraryProvider implements TornadoLibraryProvider {
     }
 
     private static CLBlastNativeLib requireLibrary() {
-        CLBlastNativeLib library = NativeLibrary.INSTANCE;
+        var library = NativeLibrary.INSTANCE;
         if (library == null || !library.isAvailable()) {
             throw new TornadoRuntimeException("Unable to load CLBlast. Install the CLBlast shared library and make it available on the native library path");
         }

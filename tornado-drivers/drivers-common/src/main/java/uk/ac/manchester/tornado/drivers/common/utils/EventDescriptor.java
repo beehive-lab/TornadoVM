@@ -24,7 +24,7 @@ public enum EventDescriptor {
     // @formatter:off
     DESC_SERIAL_KERNEL("kernel - serial"),
     DESC_PARALLEL_KERNEL("kernel - parallel"),
-    DESC_WRITE_BYTE( "writeToDevice - byte[]"),
+    DESC_WRITE_BYTE("writeToDevice - byte[]"),
     DESC_WRITE_SHORT("writeToDevice - short[]"),
     DESC_WRITE_INT("writeToDevice - int[]"),
     DESC_WRITE_LONG("writeToDevice - long[]"),

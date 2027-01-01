@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Checks Metal Shading Language from TC without a Mac: parses and type-checks it with clang as C++17
 # against the mock include/metal_stdlib. Not a substitute for the Metal compiler (that runs on the
 # Mac, see utils/metalc), but it catches syntax errors, wrong types, address-space mismatches and

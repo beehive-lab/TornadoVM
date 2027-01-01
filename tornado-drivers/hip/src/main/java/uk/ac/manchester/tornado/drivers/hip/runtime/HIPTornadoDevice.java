@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Access;
@@ -41,7 +40,9 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
 import uk.ac.manchester.tornado.api.memory.DeviceBufferState;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
@@ -50,12 +51,22 @@ import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.hip.HIPBackendImpl;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
+import uk.ac.manchester.tornado.api.types.matrix.MatrixFragmentCaps;
 import uk.ac.manchester.tornado.drivers.hip.HIPDevice;
 import uk.ac.manchester.tornado.drivers.hip.HIPProgram;
 import uk.ac.manchester.tornado.drivers.hip.HIPCommandQueue;
@@ -63,19 +74,10 @@ import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContextInterface;
 import uk.ac.manchester.tornado.drivers.hip.HIPTargetDevice;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPAtomicsBuffer;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPCharArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPDoubleArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPExternalDeviceBuffer;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPFieldBuffer;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPLongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.hip.mm.HIPMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPShortArrayWrapper;
-import uk.ac.manchester.tornado.drivers.hip.mm.HIPVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
@@ -99,8 +101,6 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     private final int deviceIndex;
     private final int platformIndex;
     private final String platformName;
-    private XPUBuffer atomicsBuffer;
-    private ConcurrentHashMap<Object, Integer> mappingAtomics;
     private TornadoLogger logger = new TornadoLogger(this.getClass());
 
     /**
@@ -117,12 +117,11 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         driver = TornadoCoreRuntime.getTornadoRuntime().getBackend(HIPBackendImpl.class);
 
         if (driver == null) {
-            throw new RuntimeException("TornadoVM HIPDriver Driver not found");
+            throw new TornadoBackendNotFound("The TornadoVM HIP backend is not installed or found no device");
         }
 
         platformName = driver.getPlatformContext(platformIndex).getPlatform().getName();
         device = driver.getPlatformContext(platformIndex).devices().get(deviceIndex);
-        mappingAtomics = new ConcurrentHashMap<>();
     }
 
     @Override
@@ -185,6 +184,18 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     }
 
     @Override
+    public void clean(long executionPlanId) {
+        final var deviceContext = device.getDeviceContext();
+        if (deviceContext.getRegisteredPlanIds().contains(executionPlanId)) {
+            deviceContext.reset(executionPlanId);
+            if (deviceContext.getRegisteredPlanIds().isEmpty()) {
+                // No plan is left that could be using the device-wide staging ring.
+                deviceContext.releaseStagedRing();
+            }
+        }
+    }
+
+    @Override
     public String toString() {
         return String.format(" [" + getPlatformName() + "] -- " + device.getDeviceName());
     }
@@ -221,12 +232,8 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     }
 
     @Override
-    public XPUBuffer createOrReuseAtomicsBuffer(int[] array, Access access) {
-        if (atomicsBuffer == null) {
-            atomicsBuffer = getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
-        }
-        atomicsBuffer.setIntBuffer(array);
-        return atomicsBuffer;
+    public XPUBuffer createAtomicsBuffer(int[] array, Access access) {
+        return getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
     }
 
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
@@ -244,6 +251,17 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     @Override
     public String getNativeArchitecture() {
         return getDeviceContext().getDevice() instanceof HIPDevice d ? d.getArchitecture() : null;
+    }
+
+    /**
+     * {@inheritDoc} Matrix fragments run on the WMMA units of RDNA3 and RDNA4 (one v_wmma_f32_16x16x16_f16 per
+     * multiply), and portably on other AMD GPUs or with {@code -Dtornado.fragment.portable=true}.
+     */
+    @Override
+    public MatrixFragmentCaps getMatrixFragmentCaps() {
+        var cores = tcTarget().matrixCores();
+        boolean wmma = cores == TargetCaps.MatrixCores.WMMA_GFX11 || cores == TargetCaps.MatrixCores.WMMA_GFX12;
+        return new MatrixFragmentCaps(32, 8, wmma && !MatrixFragmentCaps.portableForced());
     }
 
     /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
@@ -270,9 +288,8 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
             final byte[] source = Files.readAllBytes(path);
             return deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), executable.getEntryPoint(), source);
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Cannot read the prebuilt kernel file " + path.toAbsolutePath() + " of task " + task.getId(), e);
         }
-        return null;
     }
 
     private TornadoInstalledCode compileJavaToAccelerator(long executionPlanId, SchedulableTask task) {
@@ -331,10 +348,9 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     @Override
     public int[] updateAtomicRegionAndObjectState(SchedulableTask task, int[] array, int paramIndex, Object value, XPUDeviceBufferState atomicState) {
         int[] atomicsArray = checkAtomicsForTask(task, array, paramIndex, value);
-        mappingAtomics.put(value, getAtomicsGlobalIndexForTask(task, paramIndex));
-        XPUBuffer xpuBufferForAtomic = atomicState.getXPUBuffer();
+        AtomicsBuffer xpuBufferForAtomic = (AtomicsBuffer) atomicState.getXPUBuffer();
+        xpuBufferForAtomic.setIndex(getAtomicsGlobalIndexForTask(task, paramIndex));
         xpuBufferForAtomic.setIntBuffer(atomicsArray);
-        this.atomicsBuffer = xpuBufferForAtomic;
         atomicState.setAtomicRegion(xpuBufferForAtomic);
         return atomicsArray;
     }
@@ -361,19 +377,19 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     private XPUBuffer createArrayWrapper(Class<?> type, HIPDeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new HIPFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new HIPIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
-            result = new HIPDoubleArrayWrapper(device, batchSize, access);
+            result = new DoubleArrayWrapper(device, batchSize, access);
         } else if (type == short[].class) {
-            result = new HIPShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new HIPByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new HIPLongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new HIPCharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -384,19 +400,19 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPCharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPDoubleArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new DoubleArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == long[].class) {
-            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new HIPLongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new HIPMultiDimArrayWrapper<>(device, (HIPDeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -423,9 +439,9 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
                 return new HIPExternalDeviceBuffer(deviceContext, nativeArray, access);
             }
             if (object instanceof AtomicInteger) {
-                result = new HIPAtomicsBuffer(new int[] {}, deviceContext, access);
+                result = new AtomicsBuffer(new int[] {}, deviceContext, deviceContext.getMemoryManager(), access);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                result = new HIPVectorWrapper(deviceContext, object, batchSize, access);
+                result = new VectorWrapper(deviceContext, object, batchSize, access);
             } else if (object instanceof MemorySegment) {
                 result = new HIPMemorySegmentWrapper(deviceContext, batchSize, access, 0);
             } else {
@@ -548,7 +564,7 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
             buffer = newDeviceBufferAllocation(object, batchSize, state, access);
         }
 
-        if (buffer.getClass() == HIPAtomicsBuffer.class) {
+        if (buffer.getClass() == AtomicsBuffer.class) {
             state.setAtomicRegion();
         }
         if (buffer instanceof HIPExternalDeviceBuffer) {
@@ -613,10 +629,8 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
         if (state.isAtomicRegionPresent()) {
             // Read for Atomics
             int eventID = state.getXPUBuffer().enqueueRead(executionPlanId, null, 0, null, false);
-            if (object instanceof AtomicInteger) {
-                int[] arr = getAtomic().getIntBuffer();
-                int indexFromGlobalRegion = mappingAtomics.get(object);
-                ((AtomicInteger) object).set(arr[indexFromGlobalRegion]);
+            if (object instanceof AtomicInteger atomic && state.getXPUBuffer() instanceof AtomicsBuffer atomicsBuffer) {
+                atomicsBuffer.copyValueTo(atomic);
             }
             return eventID;
         } else {
@@ -774,7 +788,7 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
             case CL_DEVICE_TYPE_CUSTOM -> TornadoDeviceType.CUSTOM;
             case CL_DEVICE_TYPE_ALL -> TornadoDeviceType.ALL;
             case CL_DEVICE_TYPE_DEFAULT -> TornadoDeviceType.DEFAULT;
-            default -> throw new RuntimeException("Device not supported");
+            default -> throw new TornadoRuntimeException("Device not supported");
         };
     }
 
@@ -814,23 +828,8 @@ public class HIPTornadoDevice implements TornadoXPUDevice, TornadoNativeStreamSu
     }
 
     @Override
-    public XPUBuffer getAtomic() {
-        return atomicsBuffer;
-    }
-
-    @Override
-    public void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
-        this.mappingAtomics = mappingAtomics;
-    }
-
-    @Override
     public void enableThreadSharing() {
         // HIPDriver device context is shared by different threads, by default
-    }
-
-    @Override
-    public void setAtomicRegion(XPUBuffer bufferAtomics) {
-        atomicsBuffer = bufferAtomics;
     }
 
     @Override

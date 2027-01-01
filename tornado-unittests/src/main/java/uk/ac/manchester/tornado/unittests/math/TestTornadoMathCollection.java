@@ -24,9 +24,12 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
@@ -1330,4 +1333,40 @@ public class TestTornadoMathCollection extends TornadoTestBase {
         }
     }
 
+    public static void tanhKernel(KernelContext context, FloatArray x, FloatArray y) {
+        int i = context.globalIdx;
+        y.set(i, TornadoMath.tanh(x.get(i)));
+    }
+
+    /**
+     * {@code tanh} saturates to +/-1 for large arguments. Metal compiles with fast math on, and its fast
+     * {@code tanh} goes through {@code exp(2x)}: on an Apple M3 Pro it gave 0 at x = 44 and NaN from
+     * x = 89 upwards, where {@code exp(2x)} overflows. A tanh-form GELU reaches such arguments at x = 10.
+     */
+    @Test
+    public void testTornadoMathTanhSaturates() throws TornadoExecutionPlanException {
+        final float[] inputs = { 0f, 0.5f, -0.5f, 5f, -5f, 9f, -9f, 10f, -10f, 20f, -20f, 44f, -44f, 45f, -45f, 88f, -88f, 89f, -89f, 1e4f, -1e4f, Float.MAX_VALUE,
+                -Float.MAX_VALUE, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY };
+        final int size = inputs.length;
+        FloatArray x = FloatArray.fromArray(inputs);
+        FloatArray y = new FloatArray(size);
+
+        WorkerGrid1D worker = new WorkerGrid1D(size);
+        worker.setLocalWork(1, 1, 1);
+        GridScheduler gridScheduler = new GridScheduler("s0.t0", worker);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, x) //
+                .task("t0", TestTornadoMathCollection::tanhKernel, new KernelContext(), x, y) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, y);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(gridScheduler).execute();
+        }
+
+        for (int i = 0; i < size; i++) {
+            float expected = (float) Math.tanh(inputs[i]);
+            assertEquals(expected, y.get(i), 1e-6f, "tanh(" + inputs[i] + ")");
+        }
+    }
 }

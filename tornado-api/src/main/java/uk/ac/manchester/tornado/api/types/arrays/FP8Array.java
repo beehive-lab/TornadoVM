@@ -85,7 +85,7 @@ public final class FP8Array extends TornadoNativeArray {
 
     /** Builds an E4M3 array from float values (host-side encode). */
     public static FP8Array fromFloatsE4M3(float... values) {
-        FP8Array a = new FP8Array(values.length);
+        var a = new FP8Array(values.length);
         for (int i = 0; i < values.length; i++) {
             a.setE4M3(i, values[i]);
         }
@@ -94,7 +94,7 @@ public final class FP8Array extends TornadoNativeArray {
 
     /** Builds an E5M2 array from float values (host-side encode). */
     public static FP8Array fromFloatsE5M2(float... values) {
-        FP8Array a = new FP8Array(values.length);
+        var a = new FP8Array(values.length);
         for (int i = 0; i < values.length; i++) {
             a.setE5M2(i, values[i]);
         }

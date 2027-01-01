@@ -45,7 +45,7 @@ public final class PropertiesFileSource implements OptionSource {
      *     told when the file exists but cannot be read, in which case it configures nothing
      */
     public static PropertiesFileSource load(Path file, Consumer<String> warnings) {
-        Properties properties = new Properties();
+        var properties = new Properties();
         if (Files.isRegularFile(file)) {
             try (Reader reader = Files.newBufferedReader(file)) {
                 properties.load(reader);

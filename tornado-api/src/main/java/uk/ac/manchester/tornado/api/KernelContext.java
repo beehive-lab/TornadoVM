@@ -382,8 +382,8 @@ public class KernelContext implements ExecutionContext {
      * <p>
      * CUDA equivalent: {@code atomicMin(&array[index], value)}
      * <p>
-     * Unlike {@link #atomicAdd(IntArray, int, int)}, there is currently no global-array
-     * ({@code IntArray}) overload of this method -- local/shared memory only.
+     * {@link #atomicMin(IntArray, int, int)} and {@link #atomicMin(LongArray, int, long)} are the
+     * forms for global arrays.
      *
      * @param array
      *     local (shared) array to update
@@ -398,6 +398,52 @@ public class KernelContext implements ExecutionContext {
         if (value < previous) {
             array[index] = value;
         }
+        return previous;
+    }
+
+    /**
+     * As {@link #atomicMin(int[], int, int)}, for a global array.
+     * <p>
+     * CUDA equivalent: {@code atomicMin(&array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public int atomicMin(IntArray array, int index, int value) {
+        int previous = array.get(index);
+        if (value < previous) {
+            array.set(index, value);
+        }
+        return previous;
+    }
+
+    /**
+     * As {@link #atomicMin(int[], int, int)}, for a global array of {@code long}s. A pair packed as
+     * {@code (key << 32) | payload} is replaced as a whole when its key is smaller.
+     * <p>
+     * CUDA equivalent: {@code atomicMin((long long *) &array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public long atomicMin(LongArray array, int index, long value) {
+        long previous = array.get(index);
+        if (value < previous) {
+            array.set(index, value);
+        }
+        return previous;
+    }
+
+    /**
+     * Atomically adds {@code value} to {@code array[index]} of a global array and returns the element's
+     * value before the call: every caller gets a distinct value, so {@code out.set(ctx.atomicGetAndAdd(next, bucket, 1), x)}
+     * claims a slot of {@code out} without a lock.
+     * <p>
+     * CUDA equivalent: {@code atomicAdd(&array[index], value)}
+     *
+     * @return the element's previous value
+     */
+    public int atomicGetAndAdd(IntArray array, int index, int value) {
+        int previous = array.get(index);
+        array.set(index, previous + value);
         return previous;
     }
 
@@ -494,10 +540,10 @@ public class KernelContext implements ExecutionContext {
         // Written over the simdgroup-matrix primitives: on the JVM each call runs its
         // sequential fallback; on a matrix-unit backend each is replaced by a hardware
         // instruction and the loop/index math is compiled normally.
-        Matrix8x8Float acc = simdgroupMatrixZero();
+        var acc = simdgroupMatrixZero();
         for (int p = 0; p < k; p += 8) {
-            Matrix8x8Float af = simdgroupMatrixLoad(a, aBase + p, lda);
-            Matrix8x8Float bf = simdgroupMatrixLoad(b, bBase + p * ldb, ldb);
+            var af = simdgroupMatrixLoad(a, aBase + p, lda);
+            var bf = simdgroupMatrixLoad(b, bBase + p * ldb, ldb);
             acc = simdgroupMatrixMultiplyAccumulate(af, bf, acc);
         }
         simdgroupMatrixStore(acc, c, cBase, ldc);
@@ -528,7 +574,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_load}.
      */
     public Matrix8x8Float simdgroupMatrixLoad(FloatArray a, int base, int stride) {
-        Matrix8x8Float m = new Matrix8x8Float();
+        var m = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a.get(base + i * stride + j);
@@ -543,7 +589,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_load} from {@code threadgroup} memory.
      */
     public Matrix8x8Float simdgroupMatrixLoad(float[] a, int base, int stride) {
-        Matrix8x8Float m = new Matrix8x8Float();
+        var m = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a[base + i * stride + j];
@@ -558,7 +604,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_multiply_accumulate}.
      */
     public Matrix8x8Float simdgroupMatrixMultiplyAccumulate(Matrix8x8Float a, Matrix8x8Float b, Matrix8x8Float c) {
-        Matrix8x8Float d = new Matrix8x8Float();
+        var d = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 float acc = c.values[i * 8 + j];
@@ -645,7 +691,7 @@ public class KernelContext implements ExecutionContext {
 
     /** A 16 x 16 accumulator with every element {@code v}. Collective over the fragment group. */
     public MatrixFragmentAcc fragmentFill(float v) {
-        MatrixFragmentAcc c = new MatrixFragmentAcc();
+        var c = new MatrixFragmentAcc();
         java.util.Arrays.fill(c.values, v);
         return c;
     }
@@ -655,7 +701,7 @@ public class KernelContext implements ExecutionContext {
      * in device memory with {@code ld} elements per row. Collective over the fragment group.
      */
     public MatrixFragmentA fragmentLoadA(HalfFloatArray a, int row0, int k0, int ld) {
-        MatrixFragmentA f = new MatrixFragmentA();
+        var f = new MatrixFragmentA();
         for (int i = 0; i < FRAGMENT; i++) {
             for (int k = 0; k < FRAGMENT; k++) {
                 f.values[i * FRAGMENT + k] = a.get((row0 + i) * ld + k0 + k).getFloat32();
@@ -666,7 +712,7 @@ public class KernelContext implements ExecutionContext {
 
     /** As {@link #fragmentLoadA(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
     public MatrixFragmentA fragmentLoadA(HalfFloat[] a, int row0, int k0, int ld) {
-        MatrixFragmentA f = new MatrixFragmentA();
+        var f = new MatrixFragmentA();
         for (int i = 0; i < FRAGMENT; i++) {
             for (int k = 0; k < FRAGMENT; k++) {
                 f.values[i * FRAGMENT + k] = a[(row0 + i) * ld + k0 + k].getFloat32();
@@ -686,7 +732,7 @@ public class KernelContext implements ExecutionContext {
      * {@code k0} and {@code ld} count halves. Lets a kernel stage tiles with 4-byte (or wider) copies.
      */
     public MatrixFragmentA fragmentLoadA(int[] a, int row0, int k0, int ld) {
-        MatrixFragmentA f = new MatrixFragmentA();
+        var f = new MatrixFragmentA();
         for (int i = 0; i < FRAGMENT; i++) {
             for (int k = 0; k < FRAGMENT; k++) {
                 f.values[i * FRAGMENT + k] = packedHalf(a, (row0 + i) * ld + k0 + k);
@@ -702,7 +748,7 @@ public class KernelContext implements ExecutionContext {
      * stored. The fast path on every device. Collective over the fragment group.
      */
     public MatrixFragmentB fragmentLoadBKMajor(HalfFloatArray b, int col0, int k0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = b.get((col0 + j) * ld + k0 + k).getFloat32();
@@ -713,7 +759,7 @@ public class KernelContext implements ExecutionContext {
 
     /** As {@link #fragmentLoadBKMajor(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
     public MatrixFragmentB fragmentLoadBKMajor(HalfFloat[] b, int col0, int k0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = b[(col0 + j) * ld + k0 + k].getFloat32();
@@ -724,7 +770,7 @@ public class KernelContext implements ExecutionContext {
 
     /** As {@link #fragmentLoadBKMajor(HalfFloat[], int, int, int)}, from a local array of packed FP16 pairs; {@code k0} and {@code ld} count halves. */
     public MatrixFragmentB fragmentLoadBKMajor(int[] b, int col0, int k0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = packedHalf(b, (col0 + j) * ld + k0 + k);
@@ -738,7 +784,7 @@ public class KernelContext implements ExecutionContext {
      * {@code col0 .. col0+15}, with {@code ld} elements per row. Collective over the fragment group.
      */
     public MatrixFragmentB fragmentLoadBNMajor(HalfFloatArray b, int k0, int col0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = b.get((k0 + k) * ld + col0 + j).getFloat32();
@@ -749,7 +795,7 @@ public class KernelContext implements ExecutionContext {
 
     /** As {@link #fragmentLoadBNMajor(HalfFloatArray, int, int, int)}, from a local (work-group) array. */
     public MatrixFragmentB fragmentLoadBNMajor(HalfFloat[] b, int k0, int col0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = b[(k0 + k) * ld + col0 + j].getFloat32();
@@ -760,7 +806,7 @@ public class KernelContext implements ExecutionContext {
 
     /** As {@link #fragmentLoadBNMajor(HalfFloat[], int, int, int)}, from a local array of packed FP16 pairs; {@code col0} and {@code ld} count halves. */
     public MatrixFragmentB fragmentLoadBNMajor(int[] b, int k0, int col0, int ld) {
-        MatrixFragmentB f = new MatrixFragmentB();
+        var f = new MatrixFragmentB();
         for (int k = 0; k < FRAGMENT; k++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 f.values[k * FRAGMENT + j] = packedHalf(b, (k0 + k) * ld + col0 + j);
@@ -774,7 +820,7 @@ public class KernelContext implements ExecutionContext {
      * it ({@code c = ctx.fragmentMultiplyAccumulate(a, b, c)}). Collective over the fragment group.
      */
     public MatrixFragmentAcc fragmentMultiplyAccumulate(MatrixFragmentA a, MatrixFragmentB b, MatrixFragmentAcc c) {
-        MatrixFragmentAcc d = new MatrixFragmentAcc();
+        var d = new MatrixFragmentAcc();
         for (int i = 0; i < FRAGMENT; i++) {
             for (int j = 0; j < FRAGMENT; j++) {
                 float s = c.values[i * FRAGMENT + j];
@@ -840,7 +886,7 @@ public class KernelContext implements ExecutionContext {
 
     /** The accumulator with the calling lane's element {@code e} replaced by {@code v}; assign the result. */
     public MatrixFragmentAcc fragmentSet(MatrixFragmentAcc c, int e, float v) {
-        MatrixFragmentAcc d = new MatrixFragmentAcc();
+        var d = new MatrixFragmentAcc();
         System.arraycopy(c.values, 0, d.values, 0, d.values.length);
         d.values[e] = v;
         return d;
@@ -852,7 +898,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_load} into a {@code simdgroup_half8x8}.
      */
     public Matrix8x8Half simdgroupMatrixLoad(HalfFloatArray a, int base, int stride) {
-        Matrix8x8Half m = new Matrix8x8Half();
+        var m = new Matrix8x8Half();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a.get(base + i * stride + j).getFloat32();
@@ -867,7 +913,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_load} from {@code threadgroup half} memory.
      */
     public Matrix8x8Half simdgroupMatrixLoad(HalfFloat[] a, int base, int stride) {
-        Matrix8x8Half m = new Matrix8x8Half();
+        var m = new Matrix8x8Half();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a[base + i * stride + j].getFloat32();
@@ -884,7 +930,7 @@ public class KernelContext implements ExecutionContext {
      * <p>Metal equivalent: {@code simdgroup_load} with {@code transpose = true}.
      */
     public Matrix8x8Float simdgroupMatrixLoadTransposed(FloatArray a, int base, int stride) {
-        Matrix8x8Float m = new Matrix8x8Float();
+        var m = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a.get(base + j * stride + i);
@@ -898,7 +944,7 @@ public class KernelContext implements ExecutionContext {
      * {@link #simdgroupMatrixLoadTransposed(FloatArray, int, int)}.
      */
     public Matrix8x8Float simdgroupMatrixLoadTransposed(float[] a, int base, int stride) {
-        Matrix8x8Float m = new Matrix8x8Float();
+        var m = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a[base + j * stride + i];
@@ -912,7 +958,7 @@ public class KernelContext implements ExecutionContext {
      * {@link #simdgroupMatrixLoadTransposed(FloatArray, int, int)}.
      */
     public Matrix8x8Half simdgroupMatrixLoadTransposed(HalfFloatArray a, int base, int stride) {
-        Matrix8x8Half m = new Matrix8x8Half();
+        var m = new Matrix8x8Half();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a.get(base + j * stride + i).getFloat32();
@@ -926,7 +972,7 @@ public class KernelContext implements ExecutionContext {
      * see {@link #simdgroupMatrixLoadTransposed(FloatArray, int, int)}.
      */
     public Matrix8x8Half simdgroupMatrixLoadTransposed(HalfFloat[] a, int base, int stride) {
-        Matrix8x8Half m = new Matrix8x8Half();
+        var m = new Matrix8x8Half();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 m.values[i * 8 + j] = a[base + j * stride + i].getFloat32();
@@ -963,7 +1009,7 @@ public class KernelContext implements ExecutionContext {
     }
 
     private static Matrix8x8Float multiplyAccumulate8x8(float[] a, float[] b, Matrix8x8Float c) {
-        Matrix8x8Float d = new Matrix8x8Float();
+        var d = new Matrix8x8Float();
         for (int i = 0; i < 8; i++) {
             for (int j = 0; j < 8; j++) {
                 float acc = c.values[i * 8 + j];
@@ -985,7 +1031,7 @@ public class KernelContext implements ExecutionContext {
     @Override
     public void atomicAdd(IntArray array, int index, int val) {
         int arrayValue = array.get(index);
-        AtomicInteger atomicInteger = new AtomicInteger(arrayValue);
+        var atomicInteger = new AtomicInteger(arrayValue);
         array.set(index, atomicInteger.addAndGet(val));
     }
 
@@ -1007,7 +1053,7 @@ public class KernelContext implements ExecutionContext {
     @Override
     public void atomicAdd(int[] array, int index, int val) {
         int arrayValue = array[index];
-        AtomicInteger atomicInteger = new AtomicInteger(arrayValue);
+        var atomicInteger = new AtomicInteger(arrayValue);
         array[index] = atomicInteger.addAndGet(val);
     }
 
@@ -1020,7 +1066,7 @@ public class KernelContext implements ExecutionContext {
     @Override
     public void atomicAdd(LongArray array, int index, long val) {
         long arrayValue = array.get(index);
-        AtomicLong atomicLong = new AtomicLong(arrayValue);
+        var atomicLong = new AtomicLong(arrayValue);
         array.set(index, atomicLong.addAndGet(val));
     }
 
@@ -1740,6 +1786,30 @@ public class KernelContext implements ExecutionContext {
     }
 
     /**
+     * Builds the lane's m16n8k32 int8 A fragment from four registers the kernel computed, each four
+     * signed bytes, the lowest column in bits 0-7: the int8 counterpart of
+     * {@link #mmaFragmentA(int, int, int, int)}. For lane {@code L}, register {@code i} holds row
+     * {@code L / 4 + 8 * (i % 2)}, columns {@code (L % 4) * 4 + 16 * (i / 2)} and the next three.
+     *
+     * @return the lane's A fragment, to pass to {@link #mmaInt8(byte[], byte[], int[], MMAShape)}
+     */
+    public byte[] mmaFragmentAInt8(int a0, int a1, int a2, int a3) {
+        return new byte[16];
+    }
+
+    /**
+     * Builds the lane's m16n8k32 int8 B fragment from two registers the kernel computed, each four
+     * signed bytes, the lowest k in bits 0-7: the int8 counterpart of {@link #mmaFragmentB(int, int)}.
+     * For lane {@code L}, register {@code i} holds column {@code L / 4}, rows (k)
+     * {@code (L % 4) * 4 + 16 * i} and the next three.
+     *
+     * @return the lane's B fragment, to pass to {@link #mmaInt8(byte[], byte[], int[], MMAShape)}
+     */
+    public byte[] mmaFragmentBInt8(int b0, int b1) {
+        return new byte[8];
+    }
+
+    /**
      * Warp-collective int8 MMA: D = A*B + C.
      */
     public int[] mmaInt8(byte[] fragA, byte[] fragB, int[] fragC, MMAShape shape) {
@@ -1976,6 +2046,19 @@ public class KernelContext implements ExecutionContext {
     public void asyncCopyToLocal16(int[] dstTile, int dstIndex, ByteArray src, int srcIndex) {
         for (int i = 0; i < 4; i++) {
             asyncCopyToLocal(dstTile, dstIndex + i, src, srcIndex + 4 * i);
+        }
+    }
+
+    /**
+     * Asynchronous 16-byte global-to-shared copy of four adjacent ints, for data packed in words by the host
+     * (CUDA {@code cp.async.cg}). {@code dstIndex} and {@code srcIndex} must be multiples of four. See
+     * {@link #asyncCopyToLocal(int[], int, HalfFloatArray, int)} for the synchronization contract.
+     */
+    public void asyncCopyToLocal16(int[] dstTile, int dstIndex, IntArray src, int srcIndex) {
+        requireMultiple(dstIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 dstIndex");
+        requireMultiple(srcIndex, WORDS_PER_16_BYTES, "asyncCopyToLocal16 srcIndex");
+        for (int i = 0; i < WORDS_PER_16_BYTES; i++) {
+            dstTile[dstIndex + i] = src.get(srcIndex + i);
         }
     }
 

@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,6 +39,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLDeviceType;
@@ -49,7 +51,7 @@ import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLBufferProvider;
 import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLTornadoDevice;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class OCLDeviceContext implements OCLDeviceContextInterface {
+public class OCLDeviceContext implements OCLDeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;
@@ -93,7 +95,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
     }
 
     private boolean isDeviceContextOfNvidia() {
-        return this.getPlatformContext().getPlatform().getName().toLowerCase().contains("nvidia");
+        return this.getPlatformContext().getPlatform().getName().toLowerCase(Locale.ROOT).contains("nvidia");
     }
 
     public static String checkKernelName(String entryPoint) {
@@ -176,7 +178,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             return OCLCommandQueue.clEnqueueMarkerWithWaitList(commandQueue.getCommandQueuePtr(), null);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -188,7 +190,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLCommandQueue.clEnqueueWaitForEvents(getCommandQueue(executionPlanId).getCommandQueuePtr(), new long[] { 1, fence });
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -200,7 +202,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLEvent.clWaitForEvents(new long[] { fence });
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -212,7 +214,7 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         try {
             OCLEvent.clReleaseEvent(fence);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -239,12 +241,28 @@ public class OCLDeviceContext implements OCLDeviceContextInterface {
         return context.createProgramWithIL(spirvBinary, lengths, this);
     }
 
+    /**
+     * Launches a kernel. A loop without iterations has nothing to run, and before OpenCL 2.1 a global size of 0 is an
+     * error: a marker with the same wait list takes the place of the launch.
+     */
     public int enqueueNDRangeKernel(long executionPlanId, OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents) {
+        if (isEmptyRange(dim, globalWorkSize)) {
+            return enqueueMarker(executionPlanId, waitEvents);
+        }
         OCLCommandQueue commandQueue = getCommandQueue(executionPlanId);
         OCLEventPool eventPool = getOCLEventPool(executionPlanId);
         return eventPool.registerEvent(commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, eventPool.serialiseEvents(waitEvents, commandQueue)
                 ? eventPool.waitEventsBuffer
                 : null), EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue);
+    }
+
+    private static boolean isEmptyRange(int dim, long[] globalWorkSize) {
+        for (int i = 0; i < dim; i++) {
+            if (globalWorkSize[i] == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public long getPowerUsage() {

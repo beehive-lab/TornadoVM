@@ -1,0 +1,59 @@
+; Memory: Java arrays are bounds-checked, private allocations start zeroed every time they run,
+; and a grid runs threads one after another on shared arguments.
+; RUN: tc-ir --run --fn=scale --grid=3 --arg=[1.0,2.0,3.0] --arg=2.0 %s | FileCheck --check-prefix=SCALE %s
+; RUN: tc-ir --run --fn=outside --arg=[1,2] --arg=2 %s | FileCheck --check-prefix=OUTSIDE %s
+; RUN: tc-ir --run --fn=fresh %s | FileCheck --check-prefix=FRESH %s
+; RUN: tc-ir --run --fn=pointer --arg=[5,6,7] %s | FileCheck --check-prefix=POINTER %s
+
+; SCALE: %a = [2.0, 4.0, 6.0]
+kernel @scale(%a: array<f32>, %s: f32) -> void {
+^entry:
+  %i = tornado.thread_id.global<dim = 0>() : i32
+  %v = array.load %a[%i] : f32
+  %r = fmul %v, %s : f32
+  array.store %a[%i], %r
+  ret
+}
+
+; OUTSIDE: trapped: index 2 outside %a of length 2
+device @outside(%a: array<i32>, %i: i32) -> i32 {
+^entry:
+  %v = array.load %a[%i] : i32
+  ret %v
+}
+
+; Each iteration's `new int[1]` is a new zeroed array: the sum of the values read before writing is 0 (TC-1).
+; FRESH: returned 0
+device @fresh() -> i32 {
+^entry:
+  %zero = const 0 : i32
+  br ^head(%zero, %zero)
+^head(%i: i32, %sum: i32):
+  %three = const 3 : i32
+  %more = icmp.slt %i, %three : i1
+  cond_br %more, ^body, ^exit
+^body:
+  %p = alloca.private i32[1] : ptr<private>
+  %old = load %p : i32
+  %one = const 1 : i32
+  store %p, %one
+  %sum1 = add %sum, %old : i32
+  %i1 = add %i, %one : i32
+  br ^head(%i1, %sum1)
+^exit:
+  ret %sum
+}
+
+; After ABI lowering: element access through ptr.index.
+; POINTER: returned 7
+; POINTER: %p = [5, 6, 8]
+device @pointer(%p: ptr<global>) -> i32 {
+^entry:
+  %two = const 2 : i64
+  %q = ptr.index i32 %p[%two] : ptr<global>
+  %v = load %q : i32
+  %one = const 1 : i32
+  %w = add %v, %one : i32
+  store %q, %w
+  ret %v
+}

@@ -63,6 +63,7 @@ Most flags are read once, the first time TornadoVM needs them. Setting one after
 | TC HTML report of each compilation | `-Dtornado.tc.report=html` (written to `-Dtornado.tc.dump.dir`) |
 | TC verbose / statistics / timings | `-Dtornado.tc.verbose=true`, `-Dtornado.tc.stats=true`, `-Dtornado.tc.compile.times=true` |
 | Verify TC IR after every stage | `-Dtornado.tc.verify=each` |
+| Barrier/warp op under a thread-dependent branch (TC-W4020) | `-Dtornado.tc.divergence=warn` (default) / `error` / `off` |
 | CUDA: line info for Nsight, fast math, reproducible | `-Dtornado.cuda.compile.profile=debug` / `fast` / `repro`; extra NVRTC options: `-Dtornado.cuda.compiler.flags=...` |
 | OpenCL compiler options / generated source | `-Dtornado.opencl.compiler.flags=...`, `-Dtornado.opencl.source.dump=true` |
 | Compile without a GPU | `tc emit`, the headless compiler in the SDK's `bin/` (see `tornado-compiler/README.md`) |

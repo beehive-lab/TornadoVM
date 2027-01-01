@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.vectors.Int3.add;
 import java.lang.foreign.MemorySegment;
 import java.nio.IntBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.vectors.Int3;
 
@@ -63,7 +64,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
      * @param numElements
      */
     public VectorInt3(int numElements) {
-        this(numElements, new IntArray(numElements * ELEMENT_SIZE));
+        this(numElements, new IntArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {
@@ -86,7 +87,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     private Int3 loadFromArray(final IntArray array, int index) {
-        final Int3 result = new Int3();
+        final var result = new Int3();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -126,7 +127,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
      * @param values
      */
     public void set(IntArray values) {
-        VectorInt3 vector = new VectorInt3(values);
+        var vector = new VectorInt3(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -144,7 +145,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
      * @return
      */
     public VectorInt3 duplicate() {
-        VectorInt3 vector = new VectorInt3(numElements);
+        var vector = new VectorInt3(numElements);
         vector.set(this);
         return vector;
     }
@@ -153,7 +154,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorInt3 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -161,7 +162,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int3 sum() {
-        Int3 result = new Int3();
+        var result = new Int3();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -169,7 +170,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int3 min() {
-        Int3 result = new Int3();
+        var result = new Int3();
         for (int i = 0; i < numElements; i++) {
             result = Int3.min(result, get(i));
         }
@@ -177,7 +178,7 @@ public final class VectorInt3 implements TornadoCollectionInterface<IntBuffer> {
     }
 
     public Int3 max() {
-        Int3 result = new Int3();
+        var result = new Int3();
         for (int i = 0; i < numElements; i++) {
             result = Int3.max(result, get(i));
         }

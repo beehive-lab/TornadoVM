@@ -57,6 +57,46 @@ public final class Function {
         this.returnType = returnType;
     }
 
+    /**
+     * An independent copy of this function: blocks, arguments, instructions (with names, locations,
+     * attributes and immediates) and edges, for comparing a function with what a pass makes of it.
+     */
+    public Function copy() {
+        var copy = new Function(name, kind, returnType);
+        attributes.forEach(copy::addAttribute);
+        var blockMap = new java.util.IdentityHashMap<Block, Block>();
+        var valueMap = new java.util.IdentityHashMap<Value, Value>();
+        for (var block : blocks) {
+            var b = copy.newBlock(block.label());
+            block.attributes().forEach(b::addAttribute);
+            for (var arg : block.args()) {
+                valueMap.put(arg, b.addArg(arg.type(), arg.name()));
+            }
+            blockMap.put(block, b);
+        }
+        for (var block : blocks) {
+            var b = blockMap.get(block);
+            for (var inst : block.insts()) {
+                var shell = inst.copyShell();
+                shell.setTextLine(inst.textLine());
+                b.append(shell);
+                valueMap.put(inst, shell);
+            }
+        }
+        for (var block : blocks) {
+            for (var inst : block.insts()) {
+                var shell = (Inst) valueMap.get(inst);
+                for (var operand : inst.operands()) {
+                    shell.addOperand(valueMap.getOrDefault(operand, operand));
+                }
+                for (var successor : inst.successors()) {
+                    shell.addSuccessor(blockMap.get(successor.target()), successor.args().stream().map(v -> valueMap.getOrDefault(v, v)).toList());
+                }
+            }
+        }
+        return copy;
+    }
+
     public String name() {
         return name;
     }

@@ -52,7 +52,7 @@ One PR = one mechanism = one number. Body:
 6. **Backends/OS tested** — including the ones you *could not* test and why.
 7. **Negatives** — where it does not help, what it costs (memory, contract), what remains unproven. A PR that only lists wins reads as unmeasured.
 
-Commit messages: one line, no body, no AI attribution. Base branch `develop`.
+Commit messages: one line and a trailer that names the AI tool and version used (see `CONTRIBUTING.md`). Base branch `develop`.
 
 ## Cadence and cost (reference box: RTX 4090, JDK 21)
 

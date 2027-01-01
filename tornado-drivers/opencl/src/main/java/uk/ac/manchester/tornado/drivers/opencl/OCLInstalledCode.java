@@ -22,12 +22,6 @@ package uk.ac.manchester.tornado.drivers.opencl;
 
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.guarantee;
 import static uk.ac.manchester.tornado.api.exceptions.TornadoInternalError.shouldNotReachHere;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.COPY_IN_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TASK_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_COPY_IN_SIZE_BYTES;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_DATA_TRANSFERS_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_DISPATCH_KERNEL_TIME;
-import static uk.ac.manchester.tornado.api.profiler.ProfilerType.TOTAL_KERNEL_TIME;
 import static uk.ac.manchester.tornado.runtime.common.RuntimeUtilities.isBoxedPrimitive;
 
 import java.nio.ByteBuffer;
@@ -37,6 +31,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.drivers.common.mm.PrimitiveSerialiser;
+import uk.ac.manchester.tornado.drivers.common.KernelProfiling;
 import uk.ac.manchester.tornado.drivers.opencl.mm.OCLKernelStackFrame;
 import uk.ac.manchester.tornado.drivers.opencl.runtime.OCLTornadoDevice;
 import uk.ac.manchester.tornado.drivers.opencl.scheduler.OCLKernelScheduler;
@@ -157,22 +152,35 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     public int submitWithEvents(long executionPlanId, OCLKernelStackFrame frame, XPUBuffer atomicSpace, TaskDataContext meta, int[] events, long batchThreads) {
         guarantee(kernel != null, "kernel is null");
         logSubmission();
-        setKernelArgs(frame, meta);
-        frameWritten[0] = frame.enqueueWrite(executionPlanId, events);
-        recordFrameWrite(executionPlanId, frameWritten[0], meta, frame);
+        setKernelArgs(executionPlanId, frame, meta);
+        final int[] waitEvents = writeFrame(executionPlanId, frame, meta, events);
 
         if (meta == null) {
-            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, frameWritten);
+            return enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents);
         }
         if (meta.isParallel() || meta.isWorkerGridAvailable()) {
-            return scheduler.submit(executionPlanId, kernel, meta, frameWritten, batchThreads);
+            return scheduler.submit(executionPlanId, kernel, meta, waitEvents, batchThreads);
         }
         if (meta.isDebug()) {
             printDeviceInfo(meta);
         }
         return meta.getGlobalWork() == null //
-                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, frameWritten)
-                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), frameWritten);
+                ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, waitEvents)
+                : enqueue(executionPlanId, meta.getGlobalWork(), meta.getLocalWork(), waitEvents);
+    }
+
+    /**
+     * Enqueues the frame write after {@code events} and returns what the launch must wait on: the event of
+     * the write, or {@code events} if the device already has the frame.
+     */
+    private int[] writeFrame(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta, int[] events) {
+        int written = frame.enqueueWrite(executionPlanId, events);
+        if (written == -1) {
+            return events;
+        }
+        frameWritten[0] = written;
+        recordFrameWrite(executionPlanId, written, meta, frame);
+        return frameWritten;
     }
 
     private void submitWithoutEvents(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta, long batchThreads) {
@@ -180,8 +188,11 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             throw new TornadoRuntimeException("[ERROR] Generated Kernel is NULL. \nPlease report this issue to https://github.com/beehive-lab/TornadoVM");
         }
         logSubmission();
-        setKernelArgs(frame, meta);
-        recordFrameWrite(executionPlanId, frame.enqueueWrite(executionPlanId), meta, frame);
+        setKernelArgs(executionPlanId, frame, meta);
+        int written = frame.enqueueWrite(executionPlanId);
+        if (written != -1) {
+            recordFrameWrite(executionPlanId, written, meta, frame);
+        }
 
         if (meta == null) {
             enqueue(executionPlanId, oneWorkItem, oneWorkItem, null);
@@ -202,7 +213,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
                 ? enqueue(executionPlanId, oneWorkItem, oneWorkItem, null)
                 : enqueue(executionPlanId, global, meta.getLocalWork(), null);
         if (ProfilerActivation.isEnabled()) {
-            recordKernelTime(executionPlanId, kernelEvent, meta);
+            KernelProfiling.recordKernel(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, kernelEvent));
         }
     }
 
@@ -210,16 +221,16 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         return deviceContext.enqueueNDRangeKernel(executionPlanId, kernel, 1, null, global, local, waitEvents);
     }
 
-    private void setKernelArgs(OCLKernelStackFrame frame, TaskDataContext meta) {
+    private void setKernelArgs(long executionPlanId, OCLKernelStackFrame frame, TaskDataContext meta) {
         int index = 0;
         setAddressArg(index++, frame.toBuffer());
 
         if (isSPIRVBinary) {
             for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-                if (arg.getValue() instanceof KernelStackFrame.KernelContextArgument) {
+                if (arg.value() instanceof KernelStackFrame.KernelContextArgument) {
                     setAddressArg(index++, frame.toBuffer());
                 } else {
-                    setValueArg(index++, arg.getValue());
+                    setValueArg(index++, arg.value());
                 }
             }
             return;
@@ -238,12 +249,12 @@ public class OCLInstalledCode implements TornadoInstalledCode {
             kernel.setArgUnused(index++);
         }
 
-        setAddressArg(index++, frame.toAtomicAddress());
+        setAddressArg(index++, frame.toAtomicAddress(executionPlanId));
 
         // The KernelContext exists only on the Java side: OpenCL C kernels read work-item ids directly.
         for (KernelStackFrame.CallArgument arg : frame.getCallArguments()) {
-            if (!(arg.getValue() instanceof KernelStackFrame.KernelContextArgument)) {
-                setValueArg(index++, arg.getValue());
+            if (!(arg.value() instanceof KernelStackFrame.KernelContextArgument)) {
+                setValueArg(index++, arg.value());
             }
         }
     }
@@ -281,21 +292,6 @@ public class OCLInstalledCode implements TornadoInstalledCode {
         if (!ProfilerActivation.isEnabled()) {
             return;
         }
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        var profiler = meta.getProfiler();
-        profiler.setTimer(COPY_IN_TIME, profiler.getTimer(COPY_IN_TIME) + event.getElapsedTime());
-        profiler.addValueToMetric(TOTAL_COPY_IN_SIZE_BYTES, meta.getId(), frame.getSize());
-        profiler.setTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME, profiler.getTimer(TOTAL_DISPATCH_DATA_TRANSFERS_TIME) + event.getDriverDispatchTime());
-    }
-
-    private void recordKernelTime(long executionPlanId, int eventId, TaskDataContext meta) {
-        var event = deviceContext.resolveEvent(executionPlanId, eventId);
-        event.waitForEvents(executionPlanId);
-        long elapsed = event.getElapsedTime();
-        var profiler = meta.getProfiler();
-        profiler.setTimer(TOTAL_KERNEL_TIME, profiler.getTimer(TOTAL_KERNEL_TIME) + elapsed);
-        profiler.setTaskTimer(TASK_KERNEL_TIME, meta.getId(), elapsed);
-        profiler.setTimer(TOTAL_DISPATCH_KERNEL_TIME, profiler.getTimer(TOTAL_DISPATCH_KERNEL_TIME) + event.getDriverDispatchTime());
+        KernelProfiling.recordFrameWrite(executionPlanId, meta, deviceContext.resolveEvent(executionPlanId, eventId), frame.getSize());
     }
 }

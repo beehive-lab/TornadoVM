@@ -17,10 +17,14 @@
  */
 package uk.ac.manchester.tornado.api.exceptions;
 
-public class TornadoDeviceMMANotSupported extends RuntimeException {
+public class TornadoDeviceMMANotSupported extends RuntimeException implements TornadoError {
 
     public TornadoDeviceMMANotSupported(final String msg) {
         super(msg);
     }
 
+    @Override
+    public String getErrorCode() {
+        return TornadoErrorCode.MMA_NOT_SUPPORTED.code();
+    }
 }

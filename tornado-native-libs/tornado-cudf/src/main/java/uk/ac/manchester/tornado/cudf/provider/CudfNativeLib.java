@@ -69,7 +69,7 @@ public final class CudfNativeLib {
     private static final boolean HIPDF;
 
     static {
-        String library = LibraryFlags.CUDF_LIBRARY.get();
+        var library = LibraryFlags.CUDF_LIBRARY.get();
         SymbolLookup rapids = library.equalsIgnoreCase("hipdf") ? null : FFMSupport.loadBundledLibrary("libtornado-cudf.so", "tornado-cudf.dll", "libtornado-cudf.dylib");
         SymbolLookup hipdf = rapids != null || library.equalsIgnoreCase("cudf") ? null : FFMSupport.loadBundledLibrary("libtornado-hipdf.so");
         HIPDF = hipdf != null || library.equalsIgnoreCase("hipdf");
@@ -264,9 +264,9 @@ public final class CudfNativeLib {
      */
     public static long readParquetStrings(long stream, String path, int rowGroupStart, int rowGroupCount, int column, long rows, long outOffsets, long outChars,
             long charsCapacity) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment outBytes = FFMSupport.allocateArray(arena, C_LONG, 1);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var outBytes = FFMSupport.allocateArray(arena, C_LONG, 1);
             int status = (int) READ_PARQUET_STRINGS.invokeExact(stream, cPath, rowGroupStart, rowGroupCount, column, rows, outOffsets, outChars, charsCapacity,
                     outBytes);
             checkStatus(status, "readParquetStrings");
@@ -278,8 +278,8 @@ public final class CudfNativeLib {
 
     /** One regex over a strings column held in TornadoVM buffers; one byte of answer a row. */
     public static int containsRe(long stream, long rows, long offsets, long chars, long charsBytes, String pattern, long outMask) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPattern = FFMSupport.allocateCString(arena, pattern);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPattern = FFMSupport.allocateCString(arena, pattern);
             return (int) CONTAINS_RE.invokeExact(stream, rows, offsets, chars, charsBytes, cPattern, outMask);
         } catch (Throwable t) {
             throw asRuntime(t, "containsRe");
@@ -296,10 +296,10 @@ public final class CudfNativeLib {
      */
     public static int readParquet(long stream, String path, int rowGroupStart, int rowGroupCount, int intColumn, int[] doubleColumns, long rows, long outKeys,
             long outValues, int valueWidth) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
             int count = doubleColumns == null ? 0 : doubleColumns.length;
-            java.lang.foreign.MemorySegment columns = FFMSupport.allocateArray(arena, C_INT, Math.max(count, 1));
+            var columns = FFMSupport.allocateArray(arena, C_INT, Math.max(count, 1));
             for (int i = 0; i < count; i++) {
                 columns.setAtIndex(C_INT, i, doubleColumns[i]);
             }
@@ -320,10 +320,10 @@ public final class CudfNativeLib {
         if (columns == null || kinds == null || columns.length != kinds.length) {
             throw new TornadoRuntimeException("[ERROR] readParquetColumns: columns and kinds must be the same length");
         }
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment cColumns = FFMSupport.allocateArray(arena, C_INT, Math.max(columns.length, 1));
-            java.lang.foreign.MemorySegment cKinds = FFMSupport.allocateArray(arena, C_INT, Math.max(kinds.length, 1));
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var cColumns = FFMSupport.allocateArray(arena, C_INT, Math.max(columns.length, 1));
+            var cKinds = FFMSupport.allocateArray(arena, C_INT, Math.max(kinds.length, 1));
             for (int i = 0; i < columns.length; i++) {
                 cColumns.setAtIndex(C_INT, i, columns[i]);
                 cKinds.setAtIndex(C_INT, i, kinds[i]);
@@ -355,13 +355,13 @@ public final class CudfNativeLib {
         if (fieldIds.length != types.length || types.length != optional.length) {
             throw new TornadoRuntimeException("[ERROR] writeParquetColumns: field ids, types and optional flags must be the same length");
         }
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment cNames = FFMSupport.allocateCString(arena, names);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var cNames = FFMSupport.allocateCString(arena, names);
             int n = types.length;
-            java.lang.foreign.MemorySegment cIds = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
-            java.lang.foreign.MemorySegment cTypes = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
-            java.lang.foreign.MemorySegment cOptional = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cIds = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cTypes = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cOptional = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
             for (int i = 0; i < n; i++) {
                 cIds.setAtIndex(C_INT, i, fieldIds[i]);
                 cTypes.setAtIndex(C_INT, i, types[i]);
@@ -381,13 +381,13 @@ public final class CudfNativeLib {
         if (WRITE_PARQUET_COLUMNS_WITH_STRINGS == null) {
             throw new TornadoRuntimeException("[ERROR] the cuDF shim has no string-column write; rebuild it");
         }
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment cNames = FFMSupport.allocateCString(arena, names);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var cNames = FFMSupport.allocateCString(arena, names);
             int n = types.length;
-            java.lang.foreign.MemorySegment cIds = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
-            java.lang.foreign.MemorySegment cTypes = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
-            java.lang.foreign.MemorySegment cOptional = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cIds = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cTypes = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
+            var cOptional = FFMSupport.allocateArray(arena, C_INT, Math.max(n, 1));
             for (int i = 0; i < n; i++) {
                 cIds.setAtIndex(C_INT, i, fieldIds[i]);
                 cTypes.setAtIndex(C_INT, i, types[i]);
@@ -408,9 +408,9 @@ public final class CudfNativeLib {
     /** STRING columns of one or more files into offsets and bytes; see {@code Cudf.readParquetStringColumns}. */
     public static int readParquetStringColumns(long stream, String path, int[] columns, long rows, long stride, long outOffsets, long outChars, long charsStride,
             long outValid, int validBase) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment cColumns = FFMSupport.allocateArray(arena, C_INT, Math.max(columns.length, 1));
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var cColumns = FFMSupport.allocateArray(arena, C_INT, Math.max(columns.length, 1));
             for (int i = 0; i < columns.length; i++) {
                 cColumns.setAtIndex(C_INT, i, columns[i]);
             }
@@ -460,9 +460,9 @@ public final class CudfNativeLib {
 
     /** Total rows, row-group count and column count, read from the footer. */
     public static long[] parquetMetadata(String path) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment out = FFMSupport.allocateArray(arena, C_LONG, 3);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var out = FFMSupport.allocateArray(arena, C_LONG, 3);
             int status = (int) PARQUET_METADATA.invokeExact(cPath, out);
             checkStatus(status, "parquetMetadata");
             return new long[] { out.getAtIndex(C_LONG, 0), out.getAtIndex(C_LONG, 1), out.getAtIndex(C_LONG, 2) };
@@ -473,12 +473,12 @@ public final class CudfNativeLib {
 
     /** The rows in each row group, so a split can be turned into a row-group range. */
     public static long[] parquetRowGroupRows(String path, int rowGroups) {
-        try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
-            java.lang.foreign.MemorySegment cPath = FFMSupport.allocateCString(arena, path);
-            java.lang.foreign.MemorySegment out = FFMSupport.allocateArray(arena, C_LONG, rowGroups);
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var cPath = FFMSupport.allocateCString(arena, path);
+            var out = FFMSupport.allocateArray(arena, C_LONG, rowGroups);
             int status = (int) PARQUET_ROWGROUP_ROWS.invokeExact(cPath, rowGroups, out);
             checkStatus(status, "parquetRowGroupRows");
-            long[] rows = new long[rowGroups];
+            var rows = new long[rowGroups];
             for (int i = 0; i < rowGroups; i++) {
                 rows[i] = out.getAtIndex(C_LONG, i);
             }

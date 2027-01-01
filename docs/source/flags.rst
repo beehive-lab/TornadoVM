@@ -16,7 +16,7 @@ Example Usage
 
 .. code-block:: bash
 
-   $ tornado --jvm "-Dtornado.debug.full=true" -m tornado.examples/uk.ac.manchester.examples.compute.Montecarlo 1024
+   $ tornado --jvm "-Dtornado.debug.full=true" -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.Montecarlo 1024
 
 To list every flag with its type, its default and the value it is currently set to:
 
@@ -153,6 +153,9 @@ Debugging and logging
    * - ``-Dtornado.debug.full``
      - ``false``
      - Print detailed debug information; more verbose than ``tornado.debug``. Formerly ``-Dtornado.fullDebug`` (until 8.4.0).
+   * - ``-Dtornado.debug.plan.leaks``
+     - ``false``
+     - Report execution plans that are garbage collected without having been closed, with the stack trace of their creation.
    * - ``-Dtornado.thread.info``
      - ``false``
      - Print the thread configuration (global and local work sizes) of every kernel launch. Formerly ``-Dtornado.threadInfo`` (until 8.4.0).
@@ -345,7 +348,7 @@ HIP backend
      - Named hipRTC option bundle: ``default`` (none), ``fast`` (``-ffast-math``), ``debug`` (``-gline-tables-only``, so profilers can attribute samples to the generated HIP C++) or ``repro`` (``-ffp-contract=off``).
    * - ``-Dtornado.hip.compiler.flags``
      - *empty*
-     - Options passed to hipRTC, added to those of ``tornado.hip.compile.profile`` and a plan's ``withCompilerFlags(...)``; an option of the same name replaces the profile's.
+     - Options passed to hipRTC, added to those of ``tornado.hip.compile.profile`` and a plan's ``withCompilerFlags(...)``; an option of the same name replaces the profile's. Kernels are compiled with ``-mllvm -disable-lsr`` (no loop strength reduction); ``-mllvm -disable-lsr=false`` turns that pass back on.
    * - ``-Dtornado.hip.priority``
      - ``0``
      - Priority of the HIP backend when choosing the default backend; the highest priority comes first.
@@ -437,6 +440,9 @@ TornadoVM compiler (TC)
    * - ``-Dtornado.tc.verify``
      - ``end``
      - When the compiler verifies its IR: ``end`` of the pipeline or after ``each`` stage.
+   * - ``-Dtornado.tc.divergence``
+     - ``warn``
+     - A barrier or warp operation that only some threads reach (TC-W4020): ``warn`` prints it, ``error`` refuses the kernel, ``off`` ignores it.
    * - ``-Dtornado.tc.only``
      - *empty*
      - Dump and report only the functions whose name contains this text; empty selects every function.
@@ -455,6 +461,9 @@ TornadoVM compiler (TC)
    * - ``-Dtornado.tc.java.math``
      - ``false``
      - Java-exact math: ``Math.sin``, ``exp``, ``pow`` and the other functions ``StrictMath`` specifies are compiled from the JDK's FdLibm code instead of the device library, so their results are bit-identical to ``StrictMath``'s. Implies strict floating point (no fused multiply-adds). Formerly ``-Dtornado.tc.javaMath`` (until 8.4.0).
+   * - ``-Dtornado.tc.bounds.check``
+     - ``false``
+     - Java's array bounds checks in kernels: an index outside an array makes the task throw ``ArrayIndexOutOfBoundsException`` with Java's message after the launch, instead of reading or writing out of bounds. Indices proven in range (loop bounds, explicit guards) are not checked; only arrays passed to the kernel are. Under CUDA graphs an out-of-bounds access is skipped but not reported.
    * - ``-Dtornado.fragment.portable``
      - ``false``
      - Lower matrix fragments portably on every device, even where it has matrix units, to compare the two.
@@ -575,6 +584,12 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
      - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).
+   * - ``-Dtornado.lib.context.pool``
+     - ``true``
+     - Share library contexts (cuBLAS, cuDNN, cuFFT, ... handles and workspaces) between execution plans through a pool per library and device; ``false`` gives every plan contexts of its own.
+   * - ``-Dtornado.lib.context.pool.log``
+     - ``false``
+     - Print a line to stderr when a library context pool grows, and each pool's size and waits at shutdown.
    * - ``-Dtornado.lib.gpu.target.check``
      - ``true``
      - Use a ROCm library only on AMD GPUs it has code for; ``false`` skips the check. Formerly ``-Dtornado.lib.gpuTargetCheck`` (until 8.4.0).

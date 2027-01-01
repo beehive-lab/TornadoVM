@@ -1,0 +1,42 @@
+; Uniformity: which values can differ between the threads of a work-group, and which blocks only some
+; threads run. Uniform values are not printed.
+; RUN: tc-ir --uniformity %s | FileCheck %s
+
+; localIdx >> 5 and localIdx / 64 are warp indices; localIdx / 16 is not (two warps share no value,
+; but the lanes of one warp see two). A warp sum is the same for the lanes of a warp. A branch on a
+; warp-uniform condition limits its region to some warps, and the join argument is as divergent.
+; CHECK-LABEL: uniformity @k
+; CHECK-NEXT:    ^entry:
+; CHECK-NEXT:      %lid: divergent
+; CHECK-NEXT:      %warp: warp-uniform
+; CHECK-NEXT:      %wide: warp-uniform
+; CHECK-NEXT:      %half: divergent
+; CHECK-NEXT:      %v: divergent
+; CHECK-NEXT:      %s: warp-uniform
+; CHECK-NEXT:      %first: warp-uniform
+; CHECK-NEXT:    ^lead: control warp-uniform from ^entry
+; CHECK-NEXT:    ^join:
+; CHECK-NEXT:      %r: warp-uniform
+; CHECK-NEXT:      %m: warp-uniform
+kernel @k(%in: array<f32>, %n: i32) -> void {
+^entry:
+  %lid = tornado.thread_id.local<dim = 0>() : i32
+  %grp = tornado.group_id<dim = 0>() : i32
+  %five = const 5 : i32
+  %warp = shr %lid, %five : i32
+  %sixty4 = const 64 : i32
+  %wide = div %lid, %sixty4 : i32
+  %sixteen = const 16 : i32
+  %half = div %lid, %sixteen : i32
+  %v = array.load %in[%lid] : f32
+  %s = tornado.simd.sum(%v) : f32
+  %zero = const 0 : i32
+  %first = icmp.eq %warp, %zero : i1
+  %u = icmp.slt %grp, %n : i1
+  cond_br %first, ^lead, ^join(%zero)
+^lead:
+  br ^join(%n)
+^join(%r: i32):
+  %m = add %r, %wide : i32
+  ret
+}

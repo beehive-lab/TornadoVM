@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Disabled;
@@ -55,6 +56,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceMMANotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceViewNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoLibraryTaskNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoNoOpenCLPlatformException;
+import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.unittests.common.TornadoNotSupported;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMMultiDeviceNotSupported;
 import uk.ac.manchester.tornado.unittests.common.TornadoVMCUDANotSupported;
@@ -161,7 +163,7 @@ public class TornadoHelper {
 
     static boolean getProperty(String property) {
         if (System.getProperty(property) != null) {
-            return System.getProperty(property).toLowerCase().equals("true");
+            return System.getProperty(property).toLowerCase(Locale.ROOT).equals("true");
         }
         return false;
     }
@@ -237,12 +239,12 @@ public class TornadoHelper {
         bufferFile.append("\n");
 
         for (Method m : methodsToTest) {
-            String message = String.format("%-50s", "\tRunning test: " + ColorsTerminal.BLUE + m.getName() + ColorsTerminal.RESET);
+            String message = String.format("%-50s", "\tRunning test: " + ColoursTerminal.BLUE + m.getName() + ColoursTerminal.RESET);
             bufferConsole.append(message);
             bufferFile.append(message);
 
             if (suite != null && suite.unsupportedMethods.contains(m)) {
-                message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [NOT VALID TEST: UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [NOT VALID TEST: UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                 bufferConsole.append(message);
                 bufferFile.append(message);
                 notSupported++;
@@ -254,12 +256,12 @@ public class TornadoHelper {
             TestExecutionSummary result = run(selectMethod(klass, m.getName()));
 
             if (result.getTestsFoundCount() == 0) {
-                message = String.format("%20s", " ................ " + ColorsTerminal.RED + " [FAILED] " + ColorsTerminal.RESET + "\n") + "\t\t\\_[REASON] No test found: nothing was run\n";
+                message = String.format("%20s", " ................ " + ColoursTerminal.RED + " [FAILED] " + ColoursTerminal.RESET + "\n") + "\t\t\\_[REASON] No test found: nothing was run\n";
                 bufferConsole.append(message);
                 bufferFile.append(message);
                 failedCounter++;
             } else if (result.getFailures().isEmpty()) {
-                message = String.format("%20s", " ................ " + ColorsTerminal.GREEN + " [PASS] " + ColorsTerminal.RESET + "\n");
+                message = String.format("%20s", " ................ " + ColoursTerminal.GREEN + " [PASS] " + ColoursTerminal.RESET + "\n");
                 bufferConsole.append(message);
                 bufferFile.append(message);
                 successCounter++;
@@ -268,7 +270,7 @@ public class TornadoHelper {
                 // fail, it simply can't be run on current configuration
                 Optional<Failure> unsupportedConfiguration = result.getFailures().stream().filter(e -> (e.getException() instanceof UnsupportedConfigurationException)).findFirst();
                 if (unsupportedConfiguration.isPresent()) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [UNSUPPORTED CONFIGURATION: " + unsupportedConfiguration.get().getException().getMessage() + "] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [UNSUPPORTED CONFIGURATION: " + unsupportedConfiguration.get().getException().getMessage() + "] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -276,7 +278,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoNoOpenCLPlatformException))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [OPENCL CONFIGURATION UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [OPENCL CONFIGURATION UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -284,7 +286,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoVMMultiDeviceNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [[UNSUPPORTED] MULTI-DEVICE CONFIGURATION REQUIRED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [[UNSUPPORTED] MULTI-DEVICE CONFIGURATION REQUIRED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -292,7 +294,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoVMOpenCLNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [OPENCL CONFIGURATION UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [OPENCL CONFIGURATION UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -300,7 +302,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoVMMetalNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [METAL CONFIGURATION UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [METAL CONFIGURATION UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -308,7 +310,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoVMCUDANotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [CUDA CONFIGURATION UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [CUDA CONFIGURATION UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -316,7 +318,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoVMHIPNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.PURPLE + " [HIP CONFIGURATION UNSUPPORTED] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.PURPLE + " [HIP CONFIGURATION UNSUPPORTED] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -324,7 +326,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceFP64NotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [FP64 UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [FP64 UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -332,7 +334,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceFP16NotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [FP16 UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [FP16 UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -340,7 +342,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceMMANotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [MMA UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [MMA UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -348,7 +350,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceDynamicParallelismNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [DYNAMIC PARALLELISM UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [DYNAMIC PARALLELISM UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -356,7 +358,7 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoLibraryTaskNotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [LIBRARY TASK UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [LIBRARY TASK UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
@@ -364,14 +366,14 @@ public class TornadoHelper {
                 }
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceFP8NotSupported))) {
-                    message = String.format("%20s", " ................ " + ColorsTerminal.YELLOW + " [FP8 UNSUPPORTED FOR CURRENT DEVICE] " + ColorsTerminal.RESET + "\n");
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [FP8 UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;
                     continue;
                 }
 
-                message = String.format("%20s", " ................ " + ColorsTerminal.RED + " [FAILED] " + ColorsTerminal.RESET + "\n");
+                message = String.format("%20s", " ................ " + ColoursTerminal.RED + " [FAILED] " + ColoursTerminal.RESET + "\n");
                 bufferConsole.append(message);
                 bufferFile.append(message);
                 failedCounter++;

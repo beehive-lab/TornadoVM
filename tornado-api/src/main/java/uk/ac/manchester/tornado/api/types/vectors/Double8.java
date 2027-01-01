@@ -62,7 +62,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
      * * Operations on Double8 vectors.
      */
     public static Double8 add(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b.get(i));
         }
@@ -70,7 +70,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 add(Double8 a, double b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) + b);
         }
@@ -78,7 +78,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 sub(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b.get(i));
         }
@@ -86,7 +86,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 sub(Double8 a, double b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) - b);
         }
@@ -94,7 +94,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 div(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / b.get(i));
         }
@@ -102,7 +102,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 div(Double8 a, double value) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) / value);
         }
@@ -110,7 +110,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 mult(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * b.get(i));
         }
@@ -118,7 +118,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 mult(Double8 a, double value) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, a.get(i) * value);
         }
@@ -126,7 +126,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 min(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.min(a.get(i), b.get(i)));
         }
@@ -142,7 +142,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 max(Double8 a, Double8 b) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             result.set(i, Math.max(a.get(i), b.get(i)));
         }
@@ -158,7 +158,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
     }
 
     public static Double8 sqrt(Double8 a) {
-        final Double8 result = new Double8();
+        final var result = new Double8();
         for (int i = 0; i < NUM_ELEMENTS; i++) {
             a.set(i, TornadoMath.sqrt(a.get(i)));
         }
@@ -269,7 +269,7 @@ public final class Double8 implements TornadoVectorsInterface<DoubleBuffer> {
      * @return {@link Double8}
      */
     public Double8 duplicate() {
-        Double8 vector = new Double8();
+        var vector = new Double8();
         vector.set(this);
         return vector;
     }

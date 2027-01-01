@@ -359,7 +359,22 @@ public final class IrParser {
         var token = next();
         if (token.kind == Kind.IDENT) {
             return switch (token.text) {
-                case "nan" -> new Opcode.ConstFloat(Double.NaN);
+                case "nan" -> {
+                    // nan(0x<bits>): a NaN with its sign and payload, the raw bits of the double that carries it.
+                    if (!acceptPunct("(")) {
+                        yield new Opcode.ConstFloat(Double.NaN);
+                    }
+                    var bits = expect(Kind.NUMBER, "the bits of a NaN");
+                    if (!bits.text.startsWith("0x")) {
+                        throw error("TC-E2001", bits, "expected the bits of a NaN as 0x<hex>, found '" + bits.text + "'");
+                    }
+                    double value = Double.longBitsToDouble(Long.parseUnsignedLong(bits.text.substring(2), 16));
+                    if (!Double.isNaN(value)) {
+                        throw error("TC-E2001", bits, bits.text + " is not a NaN");
+                    }
+                    expectPunct(")");
+                    yield new Opcode.ConstFloat(value);
+                }
                 case "inf" -> new Opcode.ConstFloat(Double.POSITIVE_INFINITY);
                 case "-inf" -> new Opcode.ConstFloat(Double.NEGATIVE_INFINITY);
                 default -> throw error("TC-E2001", token, "expected a constant, found '" + token.text + "'");
@@ -628,6 +643,13 @@ public final class IrParser {
             } else if (c == '-' && source.startsWith("-inf", i)) {
                 tokens.add(new Token(Kind.IDENT, "-inf", i, line, column));
                 i += 4;
+            } else if (c == '0' && i + 1 < source.length() && source.charAt(i + 1) == 'x') {
+                int end = i + 2;
+                while (end < source.length() && Character.digit(source.charAt(end), 16) >= 0) {
+                    end++;
+                }
+                tokens.add(new Token(Kind.NUMBER, source.substring(i, end), i, line, column));
+                i = end;
             } else if (Character.isDigit(c) || (c == '-' && i + 1 < source.length() && Character.isDigit(source.charAt(i + 1)))) {
                 int end = i + 1;
                 while (end < source.length()) {

@@ -19,20 +19,24 @@ package uk.ac.manchester.tornado.tc.opt;
 
 import uk.ac.manchester.tornado.tc.ir.Attribute;
 import uk.ac.manchester.tornado.tc.ir.Function;
-import uk.ac.manchester.tornado.tc.ir.Opcode.IntPredicate;
+import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Type;
-import uk.ac.manchester.tornado.tc.ir.analysis.Analyses;
-import uk.ac.manchester.tornado.tc.ir.analysis.CountedLoop;
+import uk.ac.manchester.tornado.tc.ir.analysis.IntRanges;
 
 /**
- * Marks the increments of counted loops that cannot overflow {@code nsw}. The emitter prints int and
- * long arithmetic with Java's wrap-around unless it is marked; a wrapping loop increment keeps the
- * device compiler from computing trip counts, unrolling and strength-reducing (euler: 9.5% slower).
+ * Marks int and long additions, subtractions and multiplications that cannot overflow {@code nsw}. The
+ * emitter prints this arithmetic with Java's wrap-around unless it is marked, and arithmetic that may wrap
+ * hides from the device compiler that consecutive indices are consecutive addresses. AMD's compiler then
+ * neither combines the loads of a stencil nor strength-reduces the index of a matrix product, which made
+ * these kernels 2.4 and 1.6 times slower than signed C; a wrapping loop increment also hides the trip count
+ * (euler on CUDA: 9.5% slower).
  *
- * <p>A loop body runs only while {@code iv < bound} (javac's {@code if (iv >= bound) exit}, or an
- * {@code iv < bound} test that stays), so {@code iv + 1} is at most {@code bound <= MAX_VALUE}: no
- * overflow. A larger constant step {@code k} is safe when the bound is a constant at most
- * {@code MAX_VALUE - k + 1}; {@code iv <= last} likewise needs {@code last + k <= MAX_VALUE}.</p>
+ * <p>The proof is by {@link IntRanges}: the exact result fits the type for all operands that can reach the
+ * instruction. In {@code for (int i = 0; i < n; i++)} the index is below {@code n} in the body, so
+ * {@code i + 1} is at most {@code MAX_VALUE} for any {@code n}; {@code i * 512 + k} needs constant bounds,
+ * which most kernels have by the time TC compiles them.</p>
+ *
+ * <p>The mark holds where the instruction is. A pass that moves arithmetic has to run before this one.</p>
  */
 public final class NoWrapInference implements Pass {
 
@@ -43,58 +47,23 @@ public final class NoWrapInference implements Pass {
 
     @Override
     public boolean run(Function function) {
+        IntRanges ranges = null;
         boolean changed = false;
-        for (var loop : Analyses.loops(function).loops()) {
-            var header = loop.header();
-            for (int a = 0; a < header.args().size(); a++) {
-                var counted = CountedLoop.of(loop, a);
-                if (counted.isEmpty() || counted.get().increment().hasAttribute("nsw")) {
+        for (var block : function.blocks()) {
+            for (var inst : block.insts()) {
+                if (!(inst.opcode() instanceof Opcode.Binary(var op)) || op != Opcode.BinaryOp.ADD && op != Opcode.BinaryOp.SUB && op != Opcode.BinaryOp.MUL
+                        || !inst.type().equals(Type.I32) && !inst.type().equals(Type.I64) || inst.hasAttribute("nsw")) {
                     continue;
                 }
-                var c = counted.get();
-                if (safe(c)) {
-                    c.increment().addAttribute(Attribute.of("nsw"));
+                if (ranges == null) {
+                    ranges = new IntRanges(function);
+                }
+                if (ranges.cannotOverflow(inst)) {
+                    inst.addAttribute(Attribute.of("nsw"));
                     changed = true;
                 }
             }
         }
         return changed;
-    }
-
-    private static boolean safe(CountedLoop c) {
-        var type = c.iv().type();
-        if (!type.equals(Type.I32) && !type.equals(Type.I64) || c.exit().isEmpty() || c.exit().get().compare().operand(0) != c.iv()) {
-            return false;
-        }
-        var step = c.constantStep();
-        if (step.isEmpty() || step.getAsLong() < 1) {
-            return false;
-        }
-        long k = step.getAsLong();
-        long max = type.equals(Type.I32) ? Integer.MAX_VALUE : Long.MAX_VALUE;
-        var exit = c.exit().get();
-        // The predicate under which the body runs.
-        var stays = exit.stay() == 0 ? exit.predicate() : negate(exit.predicate());
-        var bound = c.constantBound();
-        return switch (stays) {
-            case SLT -> k == 1 || bound.isPresent() && bound.getAsLong() <= max - k + 1;
-            case SLE -> bound.isPresent() && bound.getAsLong() <= max - k;
-            default -> false;
-        };
-    }
-
-    private static IntPredicate negate(IntPredicate p) {
-        return switch (p) {
-            case EQ -> IntPredicate.NE;
-            case NE -> IntPredicate.EQ;
-            case SLT -> IntPredicate.SGE;
-            case SGE -> IntPredicate.SLT;
-            case SLE -> IntPredicate.SGT;
-            case SGT -> IntPredicate.SLE;
-            case ULT -> IntPredicate.UGE;
-            case UGE -> IntPredicate.ULT;
-            case ULE -> IntPredicate.UGT;
-            case UGT -> IntPredicate.ULE;
-        };
     }
 }

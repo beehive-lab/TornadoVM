@@ -29,19 +29,21 @@ import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
 import uk.ac.manchester.tornado.api.memory.XPUBuffer;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsRegion;
+import uk.ac.manchester.tornado.drivers.common.mm.PlanAtomicsRegions;
 import uk.ac.manchester.tornado.drivers.hip.HIPContext;
 import uk.ac.manchester.tornado.drivers.hip.HIPDeviceContext;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPMemFlags;
 
-public class HIPMemoryManager implements TornadoMemoryProvider {
+public class HIPMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
 
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final HIPDeviceContext deviceContext;
     private Map<Long, HIPKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
-    private long NON_EXISTING_ADDRESS = -1;
-    private long atomicsRegionPointer = -1;
+    private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
     public HIPMemoryManager(final HIPDeviceContext deviceContext) {
         this.deviceContext = deviceContext;
@@ -66,10 +68,11 @@ public class HIPMemoryManager implements TornadoMemoryProvider {
         if (stackFrame != null) {
             stackFrame.invalidate();
         }
+        atomicsRegions.release(executionPlanId);
     }
 
     public XPUBuffer createAtomicsBuffer(final int[] array, Access access) {
-        return new HIPAtomicsBuffer(array, deviceContext, access);
+        return new AtomicsBuffer(array, deviceContext, this, access);
     }
 
     /**
@@ -77,7 +80,7 @@ public class HIPMemoryManager implements TornadoMemoryProvider {
      */
     public void allocateDeviceMemoryRegions() {
         this.constantMemoryPointer = createBuffer(4, HIPMemFlags.CL_MEM_READ_ONLY | HIPMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
-        allocateAtomicRegion();
+        atomicsRegions.allocateUnusedRegion();
     }
 
     public HIPContext.HIPBufferResult createBuffer(long size, long flags) {
@@ -92,14 +95,18 @@ public class HIPMemoryManager implements TornadoMemoryProvider {
         return constantMemoryPointer;
     }
 
-    long toAtomicAddress() {
-        return atomicsRegionPointer;
+    @Override
+    public long toAtomicAddress(long executionPlanId) {
+        return atomicsRegions.toAtomicAddress(executionPlanId);
     }
 
-    void allocateAtomicRegion() {
-        if (this.atomicsRegionPointer == NON_EXISTING_ADDRESS) {
-            this.atomicsRegionPointer = createBuffer(atomicRegionSize(), HIPMemFlags.CL_MEM_READ_WRITE | HIPMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
-        }
+    @Override
+    public long acquireAtomicRegion(long executionPlanId) {
+        return atomicsRegions.acquireAtomicRegion(executionPlanId);
+    }
+
+    private long allocateAtomicRegion() {
+        return createBuffer(atomicRegionSize(), HIPMemFlags.CL_MEM_READ_WRITE | HIPMemFlags.CL_MEM_ALLOC_HOST_PTR).getBuffer();
     }
 
     public static long atomicRegionSize() {

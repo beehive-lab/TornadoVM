@@ -22,6 +22,7 @@ import static uk.ac.manchester.tornado.api.types.vectors.Double2.add;
 import java.lang.foreign.MemorySegment;
 import java.nio.DoubleBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.vectors.Double2;
 
@@ -64,7 +65,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
      * @param numElements
      */
     public VectorDouble2(int numElements) {
-        this(numElements, new DoubleArray(numElements * ELEMENT_SIZE));
+        this(numElements, new DoubleArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {
@@ -86,7 +87,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
     }
 
     private Double2 loadFromArray(final DoubleArray array, int index) {
-        final Double2 result = new Double2();
+        final var result = new Double2();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         return result;
@@ -124,7 +125,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
      * @param values
      */
     public void set(DoubleArray values) {
-        VectorDouble2 vector = new VectorDouble2(values);
+        var vector = new VectorDouble2(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -142,7 +143,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
      * @return
      */
     public VectorDouble2 duplicate() {
-        VectorDouble2 vector = new VectorDouble2(numElements);
+        var vector = new VectorDouble2(numElements);
         vector.set(this);
         return vector;
     }
@@ -151,7 +152,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorDouble2 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -159,7 +160,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double2 sum() {
-        Double2 result = new Double2();
+        var result = new Double2();
         for (int i = 0; i < numElements; i++) {
             result = add(result, get(i));
         }
@@ -167,7 +168,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double2 min() {
-        Double2 result = new Double2();
+        var result = new Double2();
         for (int i = 0; i < numElements; i++) {
             result = Double2.min(result, get(i));
         }
@@ -175,7 +176,7 @@ public final class VectorDouble2 implements TornadoCollectionInterface<DoubleBuf
     }
 
     public Double2 max() {
-        Double2 result = new Double2();
+        var result = new Double2();
         for (int i = 0; i < numElements; i++) {
             result = Double2.max(result, get(i));
         }

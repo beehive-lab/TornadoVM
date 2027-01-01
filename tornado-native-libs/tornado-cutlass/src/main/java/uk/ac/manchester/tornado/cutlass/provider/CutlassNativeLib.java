@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.cutlass.provider;
 
+import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryCallException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 
@@ -105,7 +106,7 @@ final class CutlassNativeLib {
 
     static void checkStatus(int status, String function) {
         if (status != 0) {
-            throw new TornadoRuntimeException("[ERROR] " + function + " failed with CUTLASS status: " + statusString(status));
+            throw new TornadoLibraryCallException("[ERROR] " + function + " failed with CUTLASS status: " + statusString(status));
         }
     }
 }

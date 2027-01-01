@@ -27,10 +27,12 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
 import uk.ac.manchester.tornado.drivers.opencl.enums.OCLKernelInfo;
 import uk.ac.manchester.tornado.drivers.opencl.exceptions.OCLException;
 import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLAPI;
+import uk.ac.manchester.tornado.drivers.opencl.ffm.OpenCLStatus;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
 
 public class OCLKernel {
@@ -68,10 +70,10 @@ public class OCLKernel {
     static void clSetKernelArg(long kernelId, int index, long size, byte[] buffer) throws OCLException {
         MemorySegment value = MemorySegment.NULL;
         if (buffer != null) {
-            value = ARG_STAGING.forBytes(buffer.length);
+            value = ARG_STAGING.forOverwrite(buffer.length);
             MemorySegment.copy(buffer, 0, value, FFMSupport.C_CHAR, 0, buffer.length);
         }
-        OpenCLAPI.clSetKernelArg(kernelId, index, size, value);
+        OpenCLStatus.check(OpenCLAPI.clSetKernelArg(kernelId, index, size, value), "clSetKernelArg");
     }
 
     /**
@@ -82,9 +84,9 @@ public class OCLKernel {
      * {@code UnsatisfiedLinkError} if it was ever reached. It has a working implementation here.
      */
     static void clSetKernelArgRef(long kernelId, int index, long buffer) throws OCLException {
-        MemorySegment value = ARG_STAGING.forBytes(Long.BYTES);
+        MemorySegment value = ARG_STAGING.forOverwrite(Long.BYTES);
         value.set(FFMSupport.C_LONG, 0, buffer);
-        OpenCLAPI.clSetKernelArg(kernelId, index, Long.BYTES, value);
+        OpenCLStatus.check(OpenCLAPI.clSetKernelArg(kernelId, index, Long.BYTES, value), "clSetKernelArg");
     }
 
     static void clGetKernelInfo(long kernelId, int info, byte[] buffer) throws OCLException {
@@ -100,16 +102,15 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, buffer.position(), buffer.array());
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
     public void setArgRef(int index, long devicePtr) {
-        System.out.println("Calling the new function");
         try {
             clSetKernelArgRef(oclKernelID, index, devicePtr);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -117,7 +118,7 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, 8, null);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -133,7 +134,7 @@ public class OCLKernel {
         try {
             clSetKernelArg(oclKernelID, index, size, null);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set local memory argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -141,7 +142,7 @@ public class OCLKernel {
         try {
             clReleaseKernel(oclKernelID);
         } catch (OCLException e) {
-            e.printStackTrace();
+            logger.warn("Cannot release kernel: %s", e.getMessage());
         }
     }
 
@@ -156,7 +157,7 @@ public class OCLKernel {
             clGetKernelInfo(oclKernelID, OCLKernelInfo.CL_KERNEL_FUNCTION_NAME.getValue(), buffer.array());
             kernelName = new String(buffer.array(), StandardCharsets.US_ASCII);
         } catch (OCLException e) {
-            e.printStackTrace();
+            logger.warn("Cannot query the name of a kernel: %s", e.getMessage());
         }
     }
 

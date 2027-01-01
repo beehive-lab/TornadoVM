@@ -17,6 +17,7 @@
  */
 package uk.ac.manchester.tornado.api.types.matrix;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.utils.DoubleOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -46,7 +47,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     public Matrix3DDouble(int rows, int columns, int depth, DoubleArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -56,7 +57,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
      * @param columns number of columns
      */
     public Matrix3DDouble(int rows, int columns, int depth) {
-        this(rows, columns, depth, new DoubleArray(rows * columns * depth));
+        this(rows, columns, depth, new DoubleArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DDouble(double[][][] matrix) {
@@ -87,7 +88,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     }
 
     public Matrix3DDouble duplicate() {
-        Matrix3DDouble matrix = new Matrix3DDouble(ROWS, COLUMNS, DEPTH);
+        var matrix = new Matrix3DDouble(ROWS, COLUMNS, DEPTH);
         matrix.set(this);
         return matrix;
     }
@@ -99,7 +100,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 for (int k = 0; k < DEPTH; k++) {
@@ -113,7 +114,7 @@ public final class Matrix3DDouble extends Matrix3DType implements TornadoMatrixI
 
     @Override
     public String toString() {
-        String result = String.format("Matrix3DDouble <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
+        var result = String.format("Matrix3DDouble <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
         if (ROWS < 16 && COLUMNS < 16 && DEPTH < 16) {
             result += "\n" + toString(DoubleOps.FMT);
         }

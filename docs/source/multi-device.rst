@@ -62,7 +62,7 @@ By running the following command you can obtain the list of the available device
 Sequential Execution on Multiple Devices
 ----------------------------------------------
 
-In the following example we are going to use the `blur filter <https://github.com/beehive-lab/TornadoVM/blob/master/tornado-examples/src/main/java/uk/ac/manchester/tornado/examples/compute/BlurFilter.java>`__
+In the following example we are going to use the `blur filter <https://github.com/beehive-lab/TornadoVM/blob/master/tornado-examples/src/main/java/uk/ac/manchester/tornado/examples/kernelcontext/compute/BlurFilter.java>`__
 application that operates on three different color channels (e.g., red, blue, and green). Each colour channel is processed by a separate TornadoVM task, resulting in a TaskGraph (named `blur`) composed of three tasks (named `red`, `green` and `blue`).
 Also, from the devices shown above we going to use devices 0:0 (NVIDIA GeForce RTX 3070) and 0:1 (13th Gen Intel(R) Core(TM) i7-13700).
 
@@ -70,7 +70,7 @@ Also, from the devices shown above we going to use devices 0:0 (NVIDIA GeForce R
 
     $ tornado --threadInfo  \
             --jvm=" -Dblur.red.device=0:0 -Dblur.green.device=0:1 -Dblur.blue.device=0:0" \
-            -m  tornado.examples/uk.ac.manchester.tornado.examples.compute.BlurFilter
+            -m  tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlurFilter
 
 TornadoVM requires the user to explicitly define on which device each task will run; otherwise, TornadoVM will use its default device for the selected backend.
 In the given example, we have specified the device assignments for each task of the TaskGraph blur.
@@ -124,7 +124,7 @@ To improve performance and run tasks concurrently on multiple devices, use the `
     $ tornado --threadInfo \
         --enableConcurrentDevices \
         --jvm=" -Dblur.red.device=0:0 -Dblur.green.device=0:1 -Dblur.blue.device=0:0" \
-        -m  tornado.examples/uk.ac.manchester.tornado.examples.compute.BlurFilter
+        -m  tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlurFilter
 
 By adding the --enableConcurrentDevices flag, one instance of the TornadoVM Interpreter per device will be spawned through a Java thread-pool, allowing all devices to run concurrently.
 

@@ -24,7 +24,6 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.stream.Collectors;
 
-import uk.ac.manchester.tornado.runtime.graph.nodes.AbstractNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.ContextOpNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.DependentReadNode;
 import uk.ac.manchester.tornado.runtime.graph.nodes.TaskNode;
@@ -94,9 +93,9 @@ public class IntermediateTornadoGraph {
     }
 
     private BitSet calculateDependencies(TornadoGraph graph, int i) {
-        final BitSet dependencies = new BitSet(graph.getValid().length());
-        final AbstractNode node = graph.getNode(i);
-        for (AbstractNode input : node.getInputs()) {
+        final var dependencies = new BitSet(graph.getValid().length());
+        final var node = graph.getNode(i);
+        for (var input : node.getInputs()) {
             if (input instanceof ContextOpNode) {
                 if (input instanceof DependentReadNode dependentReadNode) {
                     dependencies.set((dependentReadNode).getDependent().getId());
@@ -120,9 +119,9 @@ public class IntermediateTornadoGraph {
         // Transitive closure of the dependency relation, indexed by node id. Node ids are
         // assigned in construction order and dependency edges point at earlier nodes, so one
         // ascending pass folds each dependency's already-computed closure.
-        final BitSet[] reachable = new BitSet[graph.getValid().length()];
+        final var reachable = new BitSet[graph.getValid().length()];
         for (int i = 0; i < index; i++) {
-            final BitSet reach = new BitSet(reachable.length);
+            final var reach = new BitSet(reachable.length);
             reach.or(dependencies[i]);
             for (int dep = dependencies[i].nextSetBit(0); dep != -1; dep = dependencies[i].nextSetBit(dep + 1)) {
                 if (dep < reachable.length && reachable[dep] != null) {
@@ -144,7 +143,7 @@ public class IntermediateTornadoGraph {
     }
 
     public void printDependencyMatrix() {
-        StringBuilder output = new StringBuilder();
+        var output = new StringBuilder();
         output.append("TornadoGraph dependency matrix...\n");
 
         int maxNodeId = Arrays.stream(nodeIds).max().getAsInt();
@@ -156,7 +155,7 @@ public class IntermediateTornadoGraph {
 
         for (int i = 0; i < nodeIds.length; i++) {
             final int nodeId = nodeIds[i];
-            final String label = String.format("%" + maxLabelLength + "d", nodeId);
+            final var label = String.format("%" + maxLabelLength + "d", nodeId);
             final String type = (tasks.get(i)) ? "task" : "data";
 
             output.append("| ").append(String.format("%-" + maxLabelLength + "s", label));

@@ -26,7 +26,6 @@ import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 
 public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStackFrame {
@@ -43,6 +42,14 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
         this.callArguments = new ArrayList<>(numArgs);
         buffer.clear();
         this.isValid = true;
+    }
+
+    /**
+     * The region that holds the atomic integers of an execution plan. Plans made from the same task-graph share the
+     * frame, so it is asked for with each launch.
+     */
+    public long toAtomicAddress(long executionPlanId) {
+        return deviceContext.getMemoryManager().toAtomicAddress(executionPlanId);
     }
 
     @Override
@@ -76,20 +83,16 @@ public class MetalKernelStackFrame extends MetalByteBuffer implements KernelStac
      * bound to this copy reads the values it was launched with, whatever the frame holds later.
      */
     public ByteBuffer contents() {
-        ByteBuffer copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
+        var copy = ByteBuffer.wrap(Arrays.copyOf(buffer.array(), RESERVED_SLOTS << 3)).order(buffer.order());
         copy.position(RESERVED_SLOTS << 3);
         return copy;
     }
 
     @Override
-    public void setKernelContext(HashMap<Integer, Integer> map) {
+    public void setKernelContext(long[] globalWork) {
         buffer.clear();
         for (int i = 0; i < RESERVED_SLOTS; i++) {
-            if (map.containsKey(i)) {
-                buffer.putLong(map.get(i));
-            } else {
-                buffer.putLong(0);
-            }
+            buffer.putLong(globalWork != null && i < globalWork.length ? globalWork[i] : 0);
         }
     }
 }

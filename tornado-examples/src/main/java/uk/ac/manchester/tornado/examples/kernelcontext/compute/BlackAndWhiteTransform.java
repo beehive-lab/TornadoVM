@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013-2023, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,234 +17,65 @@
  */
 package uk.ac.manchester.tornado.examples.kernelcontext.compute;
 
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.Graphics;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
-import java.io.File;
 import java.io.IOException;
 
-import javax.imageio.ImageIO;
-import javax.swing.JFrame;
-
 import uk.ac.manchester.tornado.api.GridScheduler;
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.WorkerGrid;
-import uk.ac.manchester.tornado.api.WorkerGrid2D;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
- * Program taken from the Marawacc parallel programming framework with the
- * permission from the author.
- *
+ * Turns a colour picture into shades of grey. Each thread converts one pixel to its luma, as
+ * defined by ITU-R BT.601 (0.299 red, 0.587 green, 0.114 blue), in 8-bit fixed point.
  * <p>
- * It takes an input coloured input image and transforms it into a grey-scale
- * image.
+ * How to run? Without arguments it converts a drawn test picture.
  * </p>
- *
- * <p>
- * How to run?
- * </p>
- *
  * <code>
- * $ tornado -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlackAndWhiteTransform
+ * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.kernelcontext.compute.BlackAndWhiteTransform [input] [output.png]
  * </code>
  */
 public class BlackAndWhiteTransform {
-    // CHECKSTYLE:OFF
 
-    public static void main(String[] args) {
-        JFrame frame = new JFrame("Image Grey-scale conversion example with TornadoVM");
-
-        frame.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent event) {
-                System.exit(0);
-            }
-        });
-
-        frame.add(new LoadImage());
-        frame.pack();
-        frame.setVisible(true);
+    private static int toGrey(int pixel) {
+        int luma = (77 * (pixel >> 16 & 0xFF) + 150 * (pixel >> 8 & 0xFF) + 29 * (pixel & 0xFF)) >> 8;
+        return pixel & 0xFF000000 | luma * 0x010101;
     }
 
-    public static class LoadImage extends Component {
+    private static void greyKernel(KernelContext context, IntArray colour, IntArray grey) {
+        grey.set(context.globalIdx, toGrey(colour.get(context.globalIdx)));
+    }
 
-        private static final int WARMING_UP_ITERATIONS = 15;
+    public static void main(String[] args) throws IOException, TornadoExecutionPlanException {
+        BufferedImage picture = ExampleImages.open(args);
+        IntArray colour = ExampleImages.pixels(picture);
+        IntArray grey = new IntArray(colour.getSize());
 
-        private static final long serialVersionUID = 1L;
-        private static final boolean PARALLEL_COMPUTATION = Boolean.parseBoolean(System.getProperty("run::parallel", "False"));
-        private static final String IMAGE_FILE = "/tmp/image.jpg";
-        private static TornadoExecutionPlan executor;
-        private static WorkerGrid workerGrid;
-        private static GridScheduler gridScheduler;
-        private BufferedImage image;
+        TaskGraph graph = new TaskGraph("image") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, colour) //
+                .task("grey", BlackAndWhiteTransform::greyKernel, new KernelContext(), colour, grey) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, grey);
+        WorkerGrid1D worker = new WorkerGrid1D(colour.getSize());
+        worker.setLocalWork(WorkGroups.sizeFor(colour.getSize(), 256), 1, 1);
+        GridScheduler grid = new GridScheduler("image.grey", worker);
 
-        LoadImage() {
-            try {
-                image = ImageIO.read(new File(IMAGE_FILE));
-            } catch (IOException e) {
-                throw new RuntimeException("Input file not found: " + IMAGE_FILE);
-            }
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid).withPreCompilation();
+            long start = System.nanoTime();
+            plan.execute();
+            System.out.printf("TornadoVM : %.3f ms%n", (System.nanoTime() - start) / 1e6);
         }
 
-        private static void compute2D(KernelContext context, IntArray image, final int w, final int s) {
-            int idx = context.globalIdy;
-            int jdx = context.globalIdx;
-
-            int rgb = image.get(idx * s + jdx);
-            int alpha = (rgb >> 24) & 0xff;
-            int red = (rgb >> 16) & 0xFF;
-            int green = (rgb >> 8) & 0xFF;
-            int blue = (rgb & 0xFF);
-
-            int grayLevel = (red + green + blue) / 3;
-            int gray = (alpha << 24) | (grayLevel << 16) | (grayLevel << 8) | grayLevel;
-
-            image.set(idx * s + jdx, gray);
-
+        int wrong = 0;
+        for (int i = 0; i < colour.getSize(); i++) {
+            wrong += grey.get(i) == toGrey(colour.get(i)) ? 0 : 1;
         }
-
-        private static void compute1D(KernelContext context, IntArray image, final int w, final int s) {
-            int idx = context.globalIdx;
-
-            int rgb = image.get(idx);
-            int alpha = (rgb >> 24) & 0xff;
-            int red = (rgb >> 16) & 0xFF;
-            int green = (rgb >> 8) & 0xFF;
-            int blue = (rgb & 0xFF);
-
-            int grayLevel = (red + green + blue) / 3;
-            int gray = (alpha << 24) | (grayLevel << 16) | (grayLevel << 8) | grayLevel;
-
-            image.set(idx, gray);
-
-        }
-
-        private void writeImage(String fileName) {
-            try {
-                ImageIO.write(image, "jpg", new File("/tmp/" + fileName));
-            } catch (IOException e) {
-                throw new RuntimeException("Input file not found: " + IMAGE_FILE);
-            }
-        }
-
-        private void parallelComputation(Graphics g) {
-            int w = image.getWidth();
-            int s = image.getHeight();
-            int size = w * s;
-
-            IntArray imageRGB = new IntArray(w * s);
-
-            long start = 0, end = 0;
-            long taskStart = 0, taskEnd = 0;
-            for (int z = 0; z < WARMING_UP_ITERATIONS; z++) {
-                start = System.nanoTime();
-                for (int i = 0; i < w; i++) {
-                    for (int j = 0; j < s; j++) {
-                        int rgb = image.getRGB(i, j);
-                        imageRGB.set(i * s + j, rgb);
-                    }
-                }
-
-                if (executor == null) {
-                    workerGrid = new WorkerGrid2D(w, s);
-                    gridScheduler = new GridScheduler("s0.t0", workerGrid);
-                    KernelContext context = new KernelContext();
-
-                    TaskGraph taskGraph = new TaskGraph("s0") //
-                            .transferToDevice(DataTransferMode.EVERY_EXECUTION, imageRGB) //
-                            .task("t0", LoadImage::compute2D, context, imageRGB, w, s) //
-                            .transferToHost(DataTransferMode.EVERY_EXECUTION, imageRGB);
-
-                    ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-                    executor = new TornadoExecutionPlan(immutableTaskGraph);
-
-                }
-                // [Optional] Set the global work group
-                workerGrid.setGlobalWork(w, s, 1);
-
-                taskStart = System.nanoTime();
-                executor.withGridScheduler(gridScheduler) //
-                        .execute();
-                taskEnd = System.nanoTime();
-
-                // unmarshall
-                for (int i = 0; i < w; i++) {
-                    for (int j = 0; j < s; j++) {
-                        image.setRGB(i, j, imageRGB.get(i * s + j));
-                    }
-                }
-
-                end = System.nanoTime();
-            }
-            System.out.println("Total TornadoVM time: " + (end - start) + " (ns)");
-            System.out.println("Task TornadoVM time: " + (taskEnd - taskStart) + " (ns)");
-
-            // draw the image
-            g.drawImage(this.image, 0, 0, null);
-
-            writeImage("parallel.jpg");
-
-        }
-
-        private void sequentialComputation(Graphics g) {
-
-            int w = image.getWidth();
-            int s = image.getHeight();
-
-            long start = 0, end = 0;
-            for (int z = 0; z < WARMING_UP_ITERATIONS; z++) {
-                start = System.nanoTime();
-                for (int i = 0; i < w; i++) {
-                    for (int j = 0; j < s; j++) {
-
-                        int rgb = image.getRGB(i, j);
-
-                        int alpha = (rgb >> 24) & 0xff;
-                        int red = (rgb >> 16) & 0xFF;
-                        int green = (rgb >> 8) & 0xFF;
-                        int blue = (rgb & 0xFF);
-
-                        int grayLevel = (red + green + blue) / 3;
-                        int gray = (alpha << 24) | (grayLevel << 16) | (grayLevel << 8) | grayLevel;
-
-                        image.setRGB(i, j, gray);
-                    }
-                }
-                end = System.nanoTime();
-            }
-            System.out.println("Total sequential time: " + (end - start) + " (ns)");
-
-            // draw the image
-            g.drawImage(this.image, 0, 0, null);
-
-            writeImage("sequential.jpg");
-        }
-
-        @Override
-        public void paint(Graphics g) {
-            if (PARALLEL_COMPUTATION) {
-                parallelComputation(g);
-            } else {
-                sequentialComputation(g);
-            }
-        }
-
-        @Override
-        public Dimension getPreferredSize() {
-            if (image == null) {
-                return new Dimension(100, 100);
-            } else {
-                return new Dimension(image.getWidth(), image.getHeight());
-            }
-        }
+        System.out.println("Validation: " + (wrong == 0 ? "passed" : "FAILED for " + wrong + " pixels"));
+        ExampleImages.save(grey, picture.getWidth(), picture.getHeight(), args, "tornadovm-grey.png");
     }
 }
-// CHECKSTYLE:ON

@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.EnumMap;
@@ -39,6 +40,7 @@ import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.DeviceBufferOperations;
 import uk.ac.manchester.tornado.drivers.common.power.PowerMetric;
 import uk.ac.manchester.tornado.drivers.common.utils.EventDescriptor;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMemoryManager;
@@ -51,7 +53,7 @@ import uk.ac.manchester.tornado.drivers.cuda.ffm.CUDADriverAPI;
 import uk.ac.manchester.tornado.runtime.common.ProfilerActivation;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
-public class CUDADeviceContext implements CUDADeviceContextInterface {
+public class CUDADeviceContext implements CUDADeviceContextInterface, DeviceBufferOperations {
 
     /** Events kept per command queue before the oldest are reused. */
     private static final int EVENT_WINDOW = 1024;
@@ -143,7 +145,7 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
     }
 
     private boolean isDeviceContextOfNvidia() {
-        return this.getPlatformContext().getPlatform().getName().toLowerCase().contains("nvidia");
+        return this.getPlatformContext().getPlatform().getName().toLowerCase(Locale.ROOT).contains("nvidia");
     }
 
     public static String checkKernelName(String entryPoint) {
@@ -244,6 +246,11 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
     /** Blocks the calling thread until a fence recorded by {@link #recordFence} has completed. */
     public static void awaitFence(long fence) {
         CUDACommandQueue.awaitFenceEvent(fence);
+    }
+
+    /** Whether a fence recorded by {@link #recordFence} has completed, without blocking. */
+    public static boolean isFenceComplete(long fence) {
+        return CUDACommandQueue.isFenceEventComplete(fence);
     }
 
     /** Releases a fence recorded by {@link #recordFence}. */
@@ -1049,6 +1056,8 @@ public class CUDADeviceContext implements CUDADeviceContextInterface {
      * launches and device-to-host copies are recorded as graph nodes.
      */
     public void beginExecutionGraphCapture(long executionPlanId) {
+        // Memory cannot be allocated during a capture, so the region for atomics is allocated before it.
+        getMemoryManager().acquireAtomicRegion(executionPlanId);
         getCommandQueue(executionPlanId).beginGraphCapture();
     }
 

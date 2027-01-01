@@ -274,7 +274,12 @@ Math
        runs agree
    * - ``bitwiseAnd`` ``bitwiseOr`` ``bitwiseXor`` ``bitwiseNot`` ``shiftLeft`` ``shiftRight``
      - ``& | ^ ~ << >>``
-     - integer tiles
+     - integer tiles. A shift uses the low five bits of its count, like Java's ``<<`` and ``>>``
+
+Integer ``add``, ``sub``, ``mul``, ``scale``, ``abs``, ``fma``, ``sum``, ``prod`` and the prefix scans wrap on
+overflow, as in Java. Signed overflow is undefined in CUDA Tile C++, so the generated code computes them on
+unsigned tiles. ``maximum``, ``minimum`` and the ``max`` and ``min`` reductions return NaN when an operand is
+NaN, like ``Math.max``.
 
 Reductions
 ==========
@@ -707,7 +712,7 @@ order of how much it costs:
      - ``loadMasked`` zero-pads (``gatherMasked`` takes an explicit padding value). A softmax over a ragged tail therefore needs a comparison and
        a ``select`` to keep the padding out of the denominator, as
        ``TestTileMasking#raggedKeyTail`` shows.
-   * - rounding and NaN-propagation modes
+   * - rounding modes
      - CUDA Tile takes per-operation rounding tags; the generated code uses the defaults.
 
 Beyond the operation set:

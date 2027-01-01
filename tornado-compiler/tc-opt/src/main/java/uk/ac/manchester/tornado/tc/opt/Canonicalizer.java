@@ -60,7 +60,7 @@ public final class Canonicalizer implements Pass {
                     if (inst.block().isEmpty() || !inst.producesValue()) {
                         continue;
                     }
-                    var replacement = simplify(inst);
+                    var replacement = simplify(inst).or(() -> IntegerIdentities.simplify(inst));
                     if (replacement.isPresent() && replacement.get() != inst) {
                         inst.replaceAllUsesWith(replacement.get());
                         inst.erase();
@@ -466,7 +466,7 @@ public final class Canonicalizer implements Pass {
     }
 
     /** Wraps {@code v} to the width of {@code type} with sign extension (two's complement). */
-    private static long wrap(long v, Type type) {
+    static long wrap(long v, Type type) {
         return switch (type.text()) {
             case "i1" -> v & 1;
             case "i8" -> (byte) v;

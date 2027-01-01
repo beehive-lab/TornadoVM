@@ -24,7 +24,6 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 
 import uk.ac.manchester.tornado.api.TornadoTargetDevice;
@@ -40,12 +39,6 @@ import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.meta.TaskDataContext;
 
 public class HIPDriver {
-
-    /**
-     * HIP exposes a single (driver) platform, addressed by this fixed handle: the OpenCL clone
-     * enumerates one platform and then asks it for its devices.
-     */
-    public static final long HIP_PLATFORM_HANDLE = 0x1L;
 
     private static boolean initialised = false;
 
@@ -80,33 +73,22 @@ public class HIPDriver {
 
     }
 
-    /**
-     * Initialises the HIP runtime API. The OpenCL clone calls this to install an error callback;
-     * HIP has no such callback, so this is where {@code hipInit} runs instead.
-     */
-    static boolean registerCallback() {
+    private static boolean initialiseDriverAPI() {
         return HIPDriverAPI.isAvailable() && HIPDriverAPI.hipInit(0) == HIPDriverAPI.HIP_SUCCESS;
     }
 
-    static int clGetPlatformCount() {
-        if (!registerCallback()) {
-            return 0;
+    /** The driver has no notion of a platform: all its devices together form one. */
+    private static boolean hasDevices() {
+        if (!initialiseDriverAPI()) {
+            return false;
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = FFMSupport.allocateInt(arena);
             if (HIPDriverAPI.hipGetDeviceCount(count) != HIPDriverAPI.HIP_SUCCESS) {
-                return 0;
+                return false;
             }
-            return count.get(FFMSupport.C_INT, 0) > 0 ? 1 : 0;
+            return count.get(FFMSupport.C_INT, 0) > 0;
         }
-    }
-
-    static int clGetPlatformIDs(long[] platformIds) {
-        if (platformIds.length == 0) {
-            return 0;
-        }
-        platformIds[0] = HIP_PLATFORM_HANDLE;
-        return 1;
     }
 
     public static void cleanup() {
@@ -126,15 +108,9 @@ public class HIPDriver {
     public static void initialise() {
         if (!initialised) {
             try {
-                int numPlatforms = clGetPlatformCount();
-                long[] platformPointers = new long[numPlatforms];
-                clGetPlatformIDs(platformPointers);
-
-                for (int i = 0; i < platformPointers.length; i++) {
-                    HIPPlatform platform = new HIPPlatform(i, platformPointers[i]);
-                    platforms.add(platform);
+                if (hasDevices()) {
+                    platforms.add(new HIPPlatform(0));
                 }
-
                 initialised = true;
             } catch (final Exception e) {
                 throw new TornadoRuntimeException("[ERROR] Problem with HIPDriver bindings");
@@ -193,7 +169,7 @@ public class HIPDriver {
         callWrapper.reset();
 
         // Fill header of call callWrapper with empty values
-        callWrapper.setKernelContext(new HashMap<>());
+        callWrapper.setKernelContext(null);
 
         // Pass arguments to the call callWrapper
         for (int i = 0; i < numArgs; i++) {
