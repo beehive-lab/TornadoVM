@@ -1763,6 +1763,7 @@ final class Translator {
                 var vec = (Type.VectorType) vector.type();
                 switch (op) {
                     case "set" -> rebind(vector, vectors.copy(builder, args.get(1))); // its own object from here on
+                    case "duplicate" -> push(vectors.copy(builder, vector)); // a new object, which setters on the other do not change
                     case "fill" -> rebind(vector, builder.intrinsic("tornado.vector.make", vec, java.util.Collections.nCopies(vec.length(), narrow(args.get(1), vec.element()))));
                     default -> push(builder.constInt(Type.I32, vec.length()));
                 }

@@ -258,7 +258,7 @@ final class Bindings {
                 METHODS.put(owner + ".set(L" + owner + ";)V", new VectorWhole("set"));
                 METHODS.put(owner + ".fill(" + d + ")V", new VectorWhole("fill"));
                 METHODS.put(owner + ".size()I", new VectorWhole("size"));
-                METHODS.put(owner + ".duplicate()L" + owner + ";", new Identity());
+                METHODS.put(owner + ".duplicate()L" + owner + ";", new VectorWhole("duplicate"));
                 // The leading lanes (asFloat2, asFloat3) and the halves (getLow, getHigh), where the API has them.
                 boolean slices = !e.getKey().equals("Short") && !e.getKey().equals("Byte");
                 for (int k = 2; slices && k < lanes && lanes <= 4; k++) {
@@ -305,7 +305,7 @@ final class Bindings {
                 METHODS.put(owner + ".size()I", new VectorWhole("size"));
             }
             if (lanes < 16) {
-                METHODS.put(owner + ".duplicate()L" + owner + ";", new Identity());
+                METHODS.put(owner + ".duplicate()L" + owner + ";", new VectorWhole("duplicate"));
             }
         }
         // java.util.concurrent.atomic.AtomicInteger: counters in the kernel's atomics region; the JDK's
