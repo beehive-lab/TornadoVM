@@ -31,6 +31,7 @@ import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.HalfFloat;
 import uk.ac.manchester.tornado.api.types.arrays.HalfFloatArray;
 import uk.ac.manchester.tornado.api.types.collections.VectorHalf;
@@ -61,6 +62,13 @@ public class TestHalfFloats extends TornadoTestBase {
     public static void testVectorDot(VectorHalf a, VectorHalf b, VectorHalf c) {
         HalfFloat h = VectorHalf.dot(a, b);
         c.set(0, h);
+    }
+
+    private static void minMax(HalfFloatArray a, HalfFloatArray b, HalfFloatArray min, HalfFloatArray max) {
+        for (@Parallel int i = 0; i < a.getSize(); i++) {
+            min.set(i, TornadoMath.min(a.get(i), b.get(i)));
+            max.set(i, TornadoMath.max(a.get(i), b.get(i)));
+        }
     }
 
     private static void dotMethodHalf2(Half2 a, Half2 b, VectorHalf result) {
@@ -247,6 +255,36 @@ public class TestHalfFloats extends TornadoTestBase {
             half2.setX(HalfFloat.add(value.get(i).getS0(), value.get(i).getS1()));
             half2.setY(value.get(i).getS1());
             output.set(i, half2);
+        }
+    }
+
+    /** Two negative values are ordered by value, and not by their bits. */
+    @Test
+    public void testMinMax() throws TornadoExecutionPlanException {
+        float[] values = { 1f, -1f, 2f, -2f, 0.5f, -0.25f, 0f, -100f };
+        int n = values.length * values.length;
+        HalfFloatArray a = new HalfFloatArray(n);
+        HalfFloatArray b = new HalfFloatArray(n);
+        HalfFloatArray min = new HalfFloatArray(n);
+        HalfFloatArray max = new HalfFloatArray(n);
+        for (int i = 0; i < n; i++) {
+            a.set(i, new HalfFloat(values[i / values.length]));
+            b.set(i, new HalfFloat(values[i % values.length]));
+        }
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b) //
+                .task("t0", TestHalfFloats::minMax, a, b, min, max) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, min, max);
+
+        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
+            executionPlan.execute();
+        }
+
+        for (int i = 0; i < n; i++) {
+            assertEquals(Math.min(a.get(i).getFloat32(), b.get(i).getFloat32()), min.get(i).getFloat32());
+            assertEquals(Math.max(a.get(i).getFloat32(), b.get(i).getFloat32()), max.get(i).getFloat32());
         }
     }
 
