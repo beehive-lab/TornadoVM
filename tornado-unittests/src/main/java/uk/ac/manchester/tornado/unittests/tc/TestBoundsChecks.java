@@ -231,4 +231,32 @@ public class TestBoundsChecks extends TornadoTestBase {
             }
         }
     }
+
+    private static void guardedByConstant(KernelContext context, IntArray a) {
+        int i = context.globalIdx;
+        if (i < 128) {
+            a.set(i, i);
+        }
+    }
+
+    /** The guard proves the index in range for an array of 128 elements, but not for a smaller one. */
+    @Test
+    public void testDynamicShapesWithConstantGuard() throws Exception {
+        for (int size : new int[] { 128, 61 }) {
+            IntArray a = new IntArray(size);
+            WorkerGrid1D grid = new WorkerGrid1D(128);
+            grid.setLocalWork(64, 1, 1);
+            TaskGraph graph = new TaskGraph("s0").task("t0", TestBoundsChecks::guardedByConstant, new KernelContext(), a).transferToHost(DataTransferMode.EVERY_EXECUTION, a);
+            try (var plan = new TornadoExecutionPlan(graph.snapshot())) {
+                plan.withDynamicShapes().withGridScheduler(new GridScheduler("s0.t0", grid));
+                if (size < 128) {
+                    var e = expectOutOfBounds(plan);
+                    assertTrue(e.getMessage().contains("out of bounds for length " + size), e.getMessage());
+                } else {
+                    plan.execute();
+                    assertEquals(127, a.get(127));
+                }
+            }
+        }
+    }
 }
