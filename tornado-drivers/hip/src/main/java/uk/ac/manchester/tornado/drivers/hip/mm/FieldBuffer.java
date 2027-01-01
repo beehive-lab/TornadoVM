@@ -54,7 +54,7 @@ public class FieldBuffer {
         if (DebugFlags.DEBUG.get()) {
             logger.trace("fieldBuffer: enqueueWrite* - field=%s, parent=0x%x, child=0x%x", field, ref.hashCode(), getFieldValue(ref).hashCode());
         }
-        List<Integer> fieldEvents = objectBuffer.enqueueWrite(executionPlanId, getFieldValue(ref), 0, 0, (useDeps) ? events : null, useDeps);
+        var fieldEvents = objectBuffer.enqueueWrite(executionPlanId, getFieldValue(ref), 0, 0, (useDeps) ? events : null, useDeps);
         return fieldEvents == null ? Collections.emptyList() : fieldEvents;
     }
 

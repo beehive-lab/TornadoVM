@@ -23,7 +23,6 @@ import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 
@@ -56,8 +55,8 @@ final class GpuDecompress {
     private final MethodHandle snappyAsync;
 
     private GpuDecompress(SymbolLookup lib) {
-        FunctionDescriptor temp = FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_POINTER);
-        FunctionDescriptor async = FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG);
+        var temp = FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_POINTER);
+        var async = FunctionDescriptor.of(C_INT, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG, C_LONG);
         zstdTemp = FFMSupport.downcall(lib, temp, "hipcompBatchedZstdDecompressGetTempSize");
         zstdAsync = FFMSupport.downcall(lib, async, "hipcompBatchedZstdDecompressAsync");
         snappyTemp = FFMSupport.downcall(lib, temp, "hipcompBatchedSnappyDecompressGetTempSize");
@@ -66,13 +65,13 @@ final class GpuDecompress {
 
     private static GpuDecompress load() {
         try {
-            String configured = LibraryFlags.HIPCOMP_LIBRARY.find().orElse("");
+            var configured = LibraryFlags.HIPCOMP_LIBRARY.find().orElse("");
             // through tornado.runtime, which has native access: this module may not
             SymbolLookup lib = !configured.isEmpty() ? FFMSupport.loadLibrary(configured) : FFMSupport.loadBundledLibrary("libhipcomp.so", "libhipcomp.so.0");
             if (lib == null) {
                 return null;
             }
-            GpuDecompress d = new GpuDecompress(lib);
+            var d = new GpuDecompress(lib);
             return d.zstdAsync != null && d.snappyAsync != null && d.zstdTemp != null && d.snappyTemp != null ? d : null;
         } catch (RuntimeException | LinkageError e) {
             if (GpuParquetReader.VERBOSE) {
@@ -95,8 +94,8 @@ final class GpuDecompress {
     }
 
     long tempBytes(CompressionCodecName codec, long chunks, long maxUncompressed) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(C_LONG);
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(C_LONG);
             int status = (int) (codec == CompressionCodecName.ZSTD ? zstdTemp : snappyTemp).invokeExact(chunks, maxUncompressed, out);
             if (status != 0) {
                 throw new GpuParquetReader.Fallback("hipCOMP temp size status " + status);

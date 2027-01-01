@@ -101,6 +101,12 @@ public final class CuBlasLtLibraryProvider implements TornadoLibraryProvider {
         return device.getTornadoVMBackend() == TornadoVMBackendType.CUDA && device instanceof TornadoNativeStreamSupport;
     }
 
+    /** Pooled across execution plans: every call takes the stream explicitly, the workspace has a fixed size. */
+    @Override
+    public boolean poolable() {
+        return true;
+    }
+
     @Override
     public LibraryContext createContext(TornadoXPUDevice device, long executionPlanId) {
         CuBlasNativeLib.load();
@@ -118,7 +124,7 @@ public final class CuBlasLtLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void dispatch(String functionName, LibraryInvocation invocation) {
-        LtCall call = FUNCTIONS.get(functionName);
+        var call = FUNCTIONS.get(functionName);
         if (call == null) {
             throw new TornadoRuntimeException("[ERROR] cuBLASLt function not supported: " + functionName);
         }
@@ -175,8 +181,8 @@ public final class CuBlasLtLibraryProvider implements TornadoLibraryProvider {
         final int ldc = (int) invocation.getArg(12);
         final long biasPtr = call.hasBias() ? invocation.getDevicePointer(13) : 0;
 
-        String planKey = functionName + ":" + transa + ":" + transb + ":" + m + ":" + n + ":" + k + ":" + lda + ":" + ldb + ":" + ldc;
-        Long plan = context.planCache.get(planKey);
+        var planKey = functionName + ":" + transa + ":" + transb + ":" + m + ":" + n + ":" + k + ":" + lda + ":" + ldb + ":" + ldc;
+        var plan = context.planCache.get(planKey);
         if (plan == null) {
             plan = CuBlasLtNativeLib.ltCreatePlan(context.handle, transa, transb, m, n, k, lda, ldb, ldc, //
                     call.inputType().value(), call.inputType().value(), call.outputType().value(), //
@@ -205,8 +211,8 @@ public final class CuBlasLtLibraryProvider implements TornadoLibraryProvider {
 
     @Override
     public void destroyContext(LibraryContext context) {
-        CuBlasLtContext ltContext = (CuBlasLtContext) context;
-        for (Long plan : ltContext.planCache.values()) {
+        var ltContext = (CuBlasLtContext) context;
+        for (var plan : ltContext.planCache.values()) {
             CuBlasLtNativeLib.ltDestroyPlan(plan);
         }
         ltContext.planCache.clear();

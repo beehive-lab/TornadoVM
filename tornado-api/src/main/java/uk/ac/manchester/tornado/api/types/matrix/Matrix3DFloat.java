@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.matrix;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
 import uk.ac.manchester.tornado.api.types.utils.StorageFormats;
@@ -49,7 +50,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
     public Matrix3DFloat(int rows, int columns, int depth, FloatArray array) {
         super(rows, columns, depth);
         storage = array;
-        numElements = rows * columns * depth;
+        numElements = ElementCount.of(rows, columns, depth);
     }
 
     /**
@@ -61,7 +62,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
      *     number of columns
      */
     public Matrix3DFloat(int rows, int columns, int depth) {
-        this(rows, columns, depth, new FloatArray(rows * columns * depth));
+        this(rows, columns, depth, new FloatArray(ElementCount.of(rows, columns, depth)));
     }
 
     public Matrix3DFloat(float[][][] matrix) {
@@ -92,7 +93,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
     }
 
     public Matrix3DFloat duplicate() {
-        Matrix3DFloat matrix = new Matrix3DFloat(ROWS, COLUMNS, DEPTH);
+        var matrix = new Matrix3DFloat(ROWS, COLUMNS, DEPTH);
         matrix.set(this);
         return matrix;
     }
@@ -104,7 +105,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
         for (int i = 0; i < ROWS; i++) {
             for (int j = 0; j < COLUMNS; j++) {
                 for (int k = 0; k < DEPTH; k++) {
@@ -118,7 +119,7 @@ public final class Matrix3DFloat extends Matrix3DType implements TornadoMatrixIn
 
     @Override
     public String toString() {
-        String result = String.format("Matrix3DFloat <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
+        var result = String.format("Matrix3DFloat <%d x %d x %d>", ROWS, COLUMNS, DEPTH);
         if (ROWS < 16 && COLUMNS < 16 && DEPTH < 16) {
             result += "\n" + toString(FloatOps.FMT);
         }

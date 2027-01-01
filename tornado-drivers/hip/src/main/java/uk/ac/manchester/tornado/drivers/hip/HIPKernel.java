@@ -28,6 +28,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPKernelInfo;
 import uk.ac.manchester.tornado.drivers.hip.exceptions.HIPException;
 import uk.ac.manchester.tornado.drivers.hip.ffm.HIPDriverAPI;
@@ -144,16 +145,15 @@ public class HIPKernel {
         try {
             clSetKernelArg(oclKernelID, index, buffer.position(), buffer.array());
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
     public void setArgRef(int index, long devicePtr) {
-        System.out.println("Calling the new function");
         try {
             clSetKernelArgRef(oclKernelID, index, devicePtr);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -161,7 +161,7 @@ public class HIPKernel {
         try {
             clSetKernelArg(oclKernelID, index, 8, null);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -177,7 +177,7 @@ public class HIPKernel {
         try {
             clSetKernelArg(oclKernelID, index, size, null);
         } catch (HIPException e) {
-            logger.error(e.getMessage());
+            throw new TornadoRuntimeException("Cannot set local memory argument " + index + " of kernel " + kernelName + ": " + e.getMessage(), e);
         }
     }
 
@@ -185,7 +185,7 @@ public class HIPKernel {
         try {
             clReleaseKernel(oclKernelID);
         } catch (HIPException e) {
-            e.printStackTrace();
+            logger.warn("Cannot release kernel: %s", e.getMessage());
         }
     }
 
@@ -200,7 +200,7 @@ public class HIPKernel {
             clGetKernelInfo(oclKernelID, HIPKernelInfo.CL_KERNEL_FUNCTION_NAME.getValue(), buffer.array());
             kernelName = new String(buffer.array(), StandardCharsets.US_ASCII);
         } catch (HIPException e) {
-            e.printStackTrace();
+            logger.warn("Cannot query the name of a kernel: %s", e.getMessage());
         }
     }
 

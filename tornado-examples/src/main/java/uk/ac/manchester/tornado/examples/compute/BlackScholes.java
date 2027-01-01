@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013-2023, APT Group, Department of Computer Science,
+ * Copyright (c) 2026, APT Group, Department of Computer Science,
  * The University of Manchester.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,145 +15,125 @@
  * limitations under the License.
  *
  */
-
 package uk.ac.manchester.tornado.examples.compute;
 
 import java.util.Random;
 
-import uk.ac.manchester.tornado.api.ImmutableTaskGraph;
+import uk.ac.manchester.tornado.api.GridScheduler;
+import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
-import uk.ac.manchester.tornado.api.annotations.Parallel;
+import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.examples.utils.WorkGroups;
 
 /**
- * Black-Scholes implementation adapted from AMD-OpenCL examples and Marawacc
- * compiler framework.
+ * Prices European call and put options with the closed-form solution of F. Black and M. Scholes,
+ * "The Pricing of Options and Corporate Liabilities", Journal of Political Economy, 1973.
  * <p>
- * How to run:
+ * Each thread prices one option. The normal distribution function is computed from the error
+ * function, with formula 7.1.26 of Abramowitz and Stegun, "Handbook of Mathematical Functions".
+ * The put price follows from the call price by put-call parity.
+ * </p>
+ * <p>
+ * How to run?
  * </p>
  * <code>
- * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.compute.BlackScholes
+ * tornado -m tornado.examples/uk.ac.manchester.tornado.examples.compute.BlackScholes [options]
  * </code>
- *
  */
 public class BlackScholes {
-    // CHECKSTYLE:OFF
-    private static final int WARM_UP_ITERATIONS = 1000;
 
-    private static void blackScholesKernel(FloatArray input, FloatArray callResult, FloatArray putResult) {
-        for (@Parallel int idx = 0; idx < callResult.getSize(); idx++) {
-            float rand = input.get(idx);
-            final float S_LOWER_LIMIT = 10.0f;
-            final float S_UPPER_LIMIT = 100.0f;
-            final float K_LOWER_LIMIT = 10.0f;
-            final float K_UPPER_LIMIT = 100.0f;
-            final float T_LOWER_LIMIT = 1.0f;
-            final float T_UPPER_LIMIT = 10.0f;
-            final float R_LOWER_LIMIT = 0.01f;
-            final float R_UPPER_LIMIT = 0.05f;
-            final float SIGMA_LOWER_LIMIT = 0.01f;
-            final float SIGMA_UPPER_LIMIT = 0.10f;
-            final float S = S_LOWER_LIMIT * rand + S_UPPER_LIMIT * (1.0f - rand);
-            final float K = K_LOWER_LIMIT * rand + K_UPPER_LIMIT * (1.0f - rand);
-            final float T = T_LOWER_LIMIT * rand + T_UPPER_LIMIT * (1.0f - rand);
-            final float r = R_LOWER_LIMIT * rand + R_UPPER_LIMIT * (1.0f - rand);
-            final float v = SIGMA_LOWER_LIMIT * rand + SIGMA_UPPER_LIMIT * (1.0f - rand);
+    private static final float RATE = 0.03f;
+    private static final float VOLATILITY = 0.25f;
+    private static final int RUNS = 100;
 
-            float d1 = (TornadoMath.log(S / K) + ((r + (v * v / 2)) * T)) / v * TornadoMath.sqrt(T);
-            float d2 = d1 - (v * TornadoMath.sqrt(T));
-            callResult.set(idx, S * cnd(d1) - K * TornadoMath.exp(T * (-1) * r) * cnd(d2));
-            putResult.set(idx, K * TornadoMath.exp(T * -r) * cnd(-d2) - S * cnd(-d1));
+    private static float normalCdf(float x) {
+        float z = TornadoMath.abs(x) * 0.70710678f;
+        float t = 1.0f / (1.0f + 0.3275911f * z);
+        float series = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
+        float upperTail = 0.5f * series * TornadoMath.exp(-z * z);
+        return x < 0 ? upperTail : 1.0f - upperTail;
+    }
+
+    private static float callPrice(float spot, float discountedStrike, float years) {
+        float deviation = VOLATILITY * TornadoMath.sqrt(years);
+        float d1 = TornadoMath.log(spot / discountedStrike) / deviation + 0.5f * deviation;
+        return spot * normalCdf(d1) - discountedStrike * normalCdf(d1 - deviation);
+    }
+
+    private static void priceOption(int i, FloatArray spot, FloatArray strike, FloatArray years, FloatArray call, FloatArray put) {
+        float discountedStrike = strike.get(i) * TornadoMath.exp(-RATE * years.get(i));
+        float price = callPrice(spot.get(i), discountedStrike, years.get(i));
+        call.set(i, price);
+        put.set(i, price - spot.get(i) + discountedStrike);
+    }
+
+    private static void priceKernel(KernelContext context, FloatArray spot, FloatArray strike, FloatArray years, FloatArray call, FloatArray put) {
+        priceOption(context.globalIdx, spot, strike, years, call, put);
+    }
+
+    private static void priceSequential(FloatArray spot, FloatArray strike, FloatArray years, FloatArray call, FloatArray put) {
+        for (int i = 0; i < spot.getSize(); i++) {
+            priceOption(i, spot, strike, years, call, put);
         }
     }
 
-    private static float cnd(float X) {
-        final float c1 = 0.319381530f;
-        final float c2 = -0.356563782f;
-        final float c3 = 1.781477937f;
-        final float c4 = -1.821255978f;
-        final float c5 = 1.330274429f;
-        final float zero = 0.0f;
-        final float one = 1.0f;
-        final float two = 2.0f;
-        final float temp4 = 0.2316419f;
-        final float oneBySqrt2pi = 0.398942280f;
-        float absX = TornadoMath.abs(X);
-        float t = one / (one + temp4 * absX);
-        float y = one - oneBySqrt2pi * TornadoMath.exp(-X * X / two) * t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * c5))));
-        return ((X < zero) ? (one - y) : y);
-    }
-
-    private static boolean checkResult(FloatArray call, FloatArray put, FloatArray callPrice, FloatArray putPrice) {
-        double delta = 1.8;
-        for (int i = 0; i < call.getSize(); i++) {
-            if (Math.abs(call.get(i) - callPrice.get(i)) > delta) {
-                System.out.println("call: " + call.get(i) + " vs gpu " + callPrice.get(i));
-                return false;
-            }
-            if (Math.abs(put.get(i) - putPrice.get(i)) > delta) {
-                System.out.println("put: " + put.get(i) + " vs gpu " + putPrice.get(i));
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public static void blackScholes(int size) {
-        Random random = new Random();
-        FloatArray input = new FloatArray(size);
-        FloatArray callPrice = new FloatArray(size);
-        FloatArray putPrice = new FloatArray(size);
-        FloatArray seqCall = new FloatArray(size);
-        FloatArray seqPut = new FloatArray(size);
+    private static FloatArray randomArray(Random random, int size, float low, float high) {
+        FloatArray array = new FloatArray(size);
         for (int i = 0; i < size; i++) {
-            input.set(i, random.nextFloat());
+            array.set(i, random.nextFloat(low, high));
         }
-
-        TaskGraph taskGraph = new TaskGraph("s0") //
-                .transferToDevice(DataTransferMode.EVERY_EXECUTION, input) //
-                .task("t0", BlackScholes::blackScholesKernel, input, callPrice, putPrice) //
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, callPrice, putPrice);
-
-        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
-        TornadoExecutionPlan executor = new TornadoExecutionPlan(immutableTaskGraph);
-        executor.execute();
-
-        for (int i = 0; i < WARM_UP_ITERATIONS; i++) {
-            executor.execute();
-        }
-        long start = System.nanoTime();
-        executor.execute();
-        long end = System.nanoTime();
-
-        for (int i = 0; i < WARM_UP_ITERATIONS; i++) {
-            blackScholesKernel(input, seqCall, seqPut);
-        }
-        long start2 = System.nanoTime();
-        blackScholesKernel(input, seqCall, seqPut);
-        long end2 = System.nanoTime();
-
-        boolean results = checkResult(seqCall, seqPut, callPrice, putPrice);
-
-        System.out.println("Validation " + results + " \n");
-        System.out.println("Seq     : " + (end2 - start2) + " (ns)");
-        System.out.println("Parallel: " + (end - start) + " (ns)");
-        System.out.println("Speedup : " + ((end2 - start2) / (end - start)) + "x");
+        return array;
     }
 
-    public static void main(String[] args) {
-        System.out.println("BlackScholes TornadoVM");
-        int size = 1024;
-        if (args.length > 0) {
-            try {
-                size = Integer.parseInt(args[0]);
-            } catch (NumberFormatException ignored) {
-            }
+    private static float largestDifference(FloatArray a, FloatArray b) {
+        float largest = 0;
+        for (int i = 0; i < a.getSize(); i++) {
+            largest = Math.max(largest, Math.abs(a.get(i) - b.get(i)));
         }
-        System.out.println("Input size: " + size + " \n");
-        blackScholes(size);
+        return largest;
+    }
+
+    public static void main(String[] args) throws TornadoExecutionPlanException {
+        int options = args.length > 0 ? Integer.parseInt(args[0]) : 1 << 20;
+        Random random = new Random(1973);
+        FloatArray spot = randomArray(random, options, 20, 120);
+        FloatArray strike = randomArray(random, options, 20, 120);
+        FloatArray years = randomArray(random, options, 0.25f, 5);
+        FloatArray call = new FloatArray(options);
+        FloatArray put = new FloatArray(options);
+        FloatArray expectedCall = new FloatArray(options);
+        FloatArray expectedPut = new FloatArray(options);
+
+        TaskGraph graph = new TaskGraph("options") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, spot, strike, years) //
+                .task("price", BlackScholes::priceKernel, new KernelContext(), spot, strike, years, call, put) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, call, put);
+        WorkerGrid1D worker = new WorkerGrid1D(options);
+        worker.setLocalWork(WorkGroups.sizeFor(options, 256), 1, 1);
+        GridScheduler grid = new GridScheduler("options.price", worker);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+            plan.withGridScheduler(grid);
+            long deviceTime = Long.MAX_VALUE;
+            long hostTime = Long.MAX_VALUE;
+            for (int run = 0; run < RUNS; run++) {
+                long start = System.nanoTime();
+                plan.execute();
+                deviceTime = Math.min(deviceTime, System.nanoTime() - start);
+                start = System.nanoTime();
+                priceSequential(spot, strike, years, expectedCall, expectedPut);
+                hostTime = Math.min(hostTime, System.nanoTime() - start);
+            }
+            float difference = Math.max(largestDifference(call, expectedCall), largestDifference(put, expectedPut));
+            System.out.printf("Options   : %d%n", options);
+            System.out.printf("TornadoVM : %.3f ms (best of %d)%n", deviceTime / 1e6, RUNS);
+            System.out.printf("Sequential: %.3f ms (best of %d)%n", hostTime / 1e6, RUNS);
+            System.out.printf("Validation: %s (largest price difference %.5f)%n", difference < 0.01f ? "passed" : "FAILED", difference);
+        }
     }
 }
-// CHECKSTYLE:ON

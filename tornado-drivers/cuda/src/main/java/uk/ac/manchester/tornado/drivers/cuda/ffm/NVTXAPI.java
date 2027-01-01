@@ -20,11 +20,11 @@
  */
 package uk.ac.manchester.tornado.drivers.cuda.ffm;
 
+import uk.ac.manchester.tornado.runtime.ffm.DowncallHandles;
 import uk.ac.manchester.tornado.runtime.ffm.FFMSupport;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_INT;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_LONG;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.C_POINTER;
-import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.downcall;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_LONG;
+import static uk.ac.manchester.tornado.runtime.ffm.DowncallHandles.C_POINTER;
+import static uk.ac.manchester.tornado.runtime.ffm.FFMSupport.findSymbol;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -48,9 +48,9 @@ public final class NVTXAPI {
 
     private static final SymbolLookup LIBNVTX = FFMSupport.loadLibrary("libnvToolsExt.so.1", "libnvToolsExt.so", "nvToolsExt64_1.dll", "libnvToolsExt.dylib");
 
-    private static final MethodHandle NVTX_RANGE_PUSH_A;
-    private static final MethodHandle NVTX_RANGE_POP;
-    private static final MethodHandle NVTX_NAME_CU_STREAM_A;
+    private static final MemorySegment NVTX_RANGE_PUSH_A;
+    private static final MemorySegment NVTX_RANGE_POP;
+    private static final MemorySegment NVTX_NAME_CU_STREAM_A;
 
     static {
         if (LIBNVTX == null) {
@@ -58,13 +58,27 @@ public final class NVTXAPI {
             NVTX_RANGE_POP = null;
             NVTX_NAME_CU_STREAM_A = null;
         } else {
-            NVTX_RANGE_PUSH_A = downcall(LIBNVTX, FunctionDescriptor.of(C_INT, C_POINTER), "nvtxRangePushA");
-            NVTX_RANGE_POP = downcall(LIBNVTX, FunctionDescriptor.of(C_INT), "nvtxRangePop");
-            NVTX_NAME_CU_STREAM_A = downcall(LIBNVTX, FunctionDescriptor.ofVoid(C_LONG, C_POINTER), "nvtxNameCuStreamA");
+            NVTX_RANGE_PUSH_A = findSymbol(LIBNVTX, "nvtxRangePushA");
+            NVTX_RANGE_POP = findSymbol(LIBNVTX, "nvtxRangePop");
+            NVTX_NAME_CU_STREAM_A = findSymbol(LIBNVTX, "nvtxNameCuStreamA");
         }
     }
 
     private NVTXAPI() {
+    }
+
+    /**
+     * The handles of the functions above, which take the address as their first argument. Initialised
+     * when a native image is built, so nothing here may depend on the machine it runs on; see
+     * {@link DowncallHandles}.
+     */
+    private static final class Handles {
+        static final MethodHandle NVTX_RANGE_PUSH_A = DowncallHandles.ofInt(C_POINTER);
+        static final MethodHandle NVTX_RANGE_POP = DowncallHandles.ofInt();
+        static final MethodHandle NVTX_NAME_CU_STREAM_A = DowncallHandles.of(FunctionDescriptor.ofVoid(C_LONG, C_POINTER));
+
+        private Handles() {
+        }
     }
 
     /** Whether NVTX is present; when false all the calls below do nothing. */
@@ -88,7 +102,7 @@ public final class NVTXAPI {
         if (NVTX_RANGE_PUSH_A == null || name == null) {
             return;
         }
-        MemorySegment label = LABELS.get(name);
+        var label = LABELS.get(name);
         if (label != null) {
             push(label);
             return;
@@ -98,14 +112,14 @@ public final class NVTXAPI {
             push(label);
             return;
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (var arena = Arena.ofConfined()) {
             push(FFMSupport.allocateCString(arena, name));
         }
     }
 
     private static void push(MemorySegment label) {
         try {
-            int ignored = (int) NVTX_RANGE_PUSH_A.invokeExact(label);
+            int ignored = (int) Handles.NVTX_RANGE_PUSH_A.invokeExact(NVTX_RANGE_PUSH_A, label);
         } catch (Throwable t) {
             throw new IllegalStateException(t);
         }
@@ -116,7 +130,7 @@ public final class NVTXAPI {
             return;
         }
         try {
-            int ignored = (int) NVTX_RANGE_POP.invokeExact();
+            int ignored = (int) Handles.NVTX_RANGE_POP.invokeExact(NVTX_RANGE_POP);
         } catch (Throwable t) {
             throw new IllegalStateException(t);
         }
@@ -126,9 +140,9 @@ public final class NVTXAPI {
         if (NVTX_NAME_CU_STREAM_A == null || name == null || stream == 0) {
             return;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment text = FFMSupport.allocateCString(arena, name);
-            NVTX_NAME_CU_STREAM_A.invokeExact(stream, text);
+        try (var arena = Arena.ofConfined()) {
+            var text = FFMSupport.allocateCString(arena, name);
+            Handles.NVTX_NAME_CU_STREAM_A.invokeExact(NVTX_NAME_CU_STREAM_A, stream, text);
         } catch (Throwable t) {
             throw new IllegalStateException(t);
         }

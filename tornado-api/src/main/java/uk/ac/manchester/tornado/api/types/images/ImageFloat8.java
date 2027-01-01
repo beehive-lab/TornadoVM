@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.images;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.utils.FloatOps;
 import uk.ac.manchester.tornado.api.types.utils.FloatingPointError;
@@ -61,7 +62,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
         storage = array;
         X = width;
         Y = height;
-        numElements = X * Y * ELEMENT_SIZE;
+        numElements = ElementCount.of(X, Y, ELEMENT_SIZE);
     }
 
     /**
@@ -73,7 +74,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
      *     number of columns
      */
     public ImageFloat8(int width, int height) {
-        this(width, height, new FloatArray(width * height * ELEMENT_SIZE));
+        this(width, height, new FloatArray(ElementCount.of(width, height, ELEMENT_SIZE)));
     }
 
     public FloatArray getArray() {
@@ -109,7 +110,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     private Float8 loadFromArray(final FloatArray array, int index) {
-        final Float8 result = new Float8();
+        final var result = new Float8();
         result.setS0(array.get(index));
         result.setS1(array.get(index + 1));
         result.setS2(array.get(index + 2));
@@ -141,7 +142,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public ImageFloat8 duplicate() {
-        ImageFloat8 image = new ImageFloat8(X, Y);
+        var image = new ImageFloat8(X, Y);
         image.set(this);
         return image;
     }
@@ -153,7 +154,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public String toString(String fmt) {
-        StringBuilder str = new StringBuilder("");
+        var str = new StringBuilder("");
 
         for (int i = 0; i < Y; i++) {
             for (int j = 0; j < X; j++) {
@@ -166,7 +167,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
 
     @Override
     public String toString() {
-        String result = String.format("ImageFloat8 <%d x %d>", X, Y);
+        var result = String.format("ImageFloat8 <%d x %d>", X, Y);
         if (X <= 4 && Y <= 4) {
             result += "\n" + toString(FloatOps.FMT_8);
         }
@@ -174,7 +175,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float8 mean() {
-        Float8 result = new Float8();
+        var result = new Float8();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
                 result = Float8.add(result, get(col, row));
@@ -185,7 +186,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float8 min() {
-        Float8 result = new Float8(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
+        var result = new Float8(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -197,7 +198,7 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float8 max() {
-        Float8 result = new Float8(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
+        var result = new Float8(Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE, Float.MIN_VALUE);
 
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
@@ -209,11 +210,11 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
     }
 
     public Float8 stdDev() {
-        final Float8 mean = mean();
-        Float8 varience = new Float8();
+        final var mean = mean();
+        var varience = new Float8();
         for (int row = 0; row < Y; row++) {
             for (int col = 0; col < X; col++) {
-                Float8 v = Float8.sub(mean, get(col, row));
+                var v = Float8.sub(mean, get(col, row));
                 v = Float8.mult(v, v);
                 v = Float8.div(v, X);
                 varience = Float8.add(v, varience);
@@ -252,8 +253,8 @@ public final class ImageFloat8 implements TornadoImagesInterface<FloatBuffer> {
 
         for (int j = 0; j < Y; j++) {
             for (int i = 0; i < X; i++) {
-                final Float8 v = get(i, j);
-                final Float8 r = ref.get(i, j);
+                final var v = get(i, j);
+                final var r = ref.get(i, j);
 
                 final float ulpFactor = Float8.findULPDistance(v, r);
                 averageULP += ulpFactor;

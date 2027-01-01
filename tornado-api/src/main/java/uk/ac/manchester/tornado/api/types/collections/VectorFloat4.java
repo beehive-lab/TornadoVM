@@ -20,6 +20,7 @@ package uk.ac.manchester.tornado.api.types.collections;
 import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 
+import uk.ac.manchester.tornado.api.internal.ElementCount;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.vectors.Float4;
 
@@ -64,7 +65,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
      *     Number of elements
      */
     public VectorFloat4(int numElements) {
-        this(numElements, new FloatArray(numElements * ELEMENT_SIZE));
+        this(numElements, new FloatArray(ElementCount.of(numElements, ELEMENT_SIZE)));
     }
 
     public int vectorWidth() {
@@ -91,7 +92,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
     }
 
     private Float4 loadFromArray(final FloatArray array, int index) {
-        final Float4 result = new Float4();
+        final var result = new Float4();
         result.setX(array.get(index));
         result.setY(array.get(index + 1));
         result.setZ(array.get(index + 2));
@@ -137,7 +138,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
      *     set an input array into the internal array
      */
     public void set(FloatArray values) {
-        VectorFloat4 vector = new VectorFloat4(values);
+        var vector = new VectorFloat4(values);
         for (int i = 0; i < numElements; i++) {
             set(i, vector.get(i));
         }
@@ -153,7 +154,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
      * @return {@link VectorFloat4}
      */
     public VectorFloat4 duplicate() {
-        VectorFloat4 vector = new VectorFloat4(numElements);
+        var vector = new VectorFloat4(numElements);
         vector.set(this);
         return vector;
     }
@@ -162,7 +163,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
         if (this.numElements > ELEMENT_SIZE) {
             return String.format("VectorFloat4 <%d>", this.numElements);
         }
-        StringBuilder tempString = new StringBuilder();
+        var tempString = new StringBuilder();
         for (int i = 0; i < numElements; i++) {
             tempString.append(" ").append(this.get(i).toString());
         }
@@ -170,7 +171,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float4 sum() {
-        Float4 result = new Float4();
+        var result = new Float4();
         for (int i = 0; i < numElements; i++) {
             result = Float4.add(result, get(i));
         }
@@ -178,7 +179,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float4 min() {
-        Float4 result = new Float4();
+        var result = new Float4();
         for (int i = 0; i < numElements; i++) {
             result = Float4.min(result, get(i));
         }
@@ -186,7 +187,7 @@ public final class VectorFloat4 implements TornadoCollectionInterface<FloatBuffe
     }
 
     public Float4 max() {
-        Float4 result = new Float4();
+        var result = new Float4();
         for (int i = 0; i < numElements; i++) {
             result = Float4.max(result, get(i));
         }

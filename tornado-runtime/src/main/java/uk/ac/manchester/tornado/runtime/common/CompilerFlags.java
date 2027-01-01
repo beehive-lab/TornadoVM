@@ -27,6 +27,8 @@ import java.util.Map;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.HipFlags;
+import uk.ac.manchester.tornado.api.options.MetalFlags;
+import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 
 /**
@@ -108,16 +110,16 @@ public final class CompilerFlags {
      * @return the merged options, single-space separated, never null
      */
     public static String merge(String base, String overrides) {
-        List<String> overriding = options(overrides);
+        var overriding = options(overrides);
         List<String> overriddenNames = new ArrayList<>();
-        for (String option : overriding) {
-            String name = name(option);
+        for (var option : overriding) {
+            var name = name(option);
             if (!REPEATABLE.contains(name)) {
                 overriddenNames.add(name);
             }
         }
         List<String> merged = new ArrayList<>();
-        for (String option : options(base)) {
+        for (var option : options(base)) {
             if (!overriddenNames.contains(name(option))) {
                 merged.add(option);
             }
@@ -143,7 +145,7 @@ public final class CompilerFlags {
      * @return the merged options, never null
      */
     public static String forPlan(TornadoVMBackendType backend, String defaults, String explicit, boolean strictFloatingPoint) {
-        String merged = merge(defaults, explicit);
+        var merged = merge(defaults, explicit);
         if (strictFloatingPoint && backend == TornadoVMBackendType.CUDA) {
             // NVRTC must not contract the multiply and add the compiler kept apart. An explicit
             // --fmad wins, as it does in withStrictFloatingPoint().
@@ -156,6 +158,54 @@ public final class CompilerFlags {
         return merged;
     }
 
+    /** The JVM-wide default options of a backend, to which a plan's own options are added. */
+    public static String defaults(TornadoVMBackendType backend) {
+        return switch (backend) {
+            case OPENCL -> OpenCLFlags.COMPILER_FLAGS.get();
+            case CUDA -> cudaDefaults();
+            case HIP -> hipDefaults();
+            case METAL -> MetalFlags.COMPILER_FLAGS.get();
+            default -> "";
+        };
+    }
+
+    /**
+     * {@code flags} with what strict floating point needs of a backend's compiler. An explicit choice already in
+     * {@code flags} wins.
+     *
+     * @param flags
+     *     the options set so far; may be null
+     * @return the options, or null if there were none and the backend needs none
+     */
+    public static String strict(TornadoVMBackendType backend, String flags) {
+        return switch (backend) {
+            case CUDA -> withDefault(flags, "-fmad", "--fmad=false");
+            case HIP -> withDefault(flags, "-ffp-contract", "-ffp-contract=off");
+            // The default options relax IEEE semantics (-cl-fast-relaxed-math lets the compiler
+            // reassociate, so (2^52 + x) - 2^52 folds to x) and fuse (-cl-mad-enable). Strict drops both and
+            // asks for correctly rounded float division and sqrt (OpenCL allows 2.5 and 3 ulp: x / x is then
+            // not always 1).
+            case OPENCL -> flags == null ? null : strictOpenCL(flags);
+            default -> flags;
+        };
+    }
+
+    private static String withDefault(String flags, String name, String option) {
+        if (flags == null || flags.isBlank()) {
+            return option;
+        }
+        return flags.contains(name) ? flags : flags + " " + option;
+    }
+
+    /** OpenCL build options without the IEEE relaxations, with correctly rounded float division and sqrt. */
+    public static String strictOpenCL(String flags) {
+        String strict = flags.replace("-cl-fast-relaxed-math", "").replace("-cl-mad-enable", "").replaceAll("\\s+", " ").trim();
+        if (!strict.contains("-cl-fp32-correctly-rounded-divide-sqrt")) {
+            strict = (strict + " -cl-fp32-correctly-rounded-divide-sqrt").trim();
+        }
+        return strict;
+    }
+
     /**
      * Splits an option string into options, keeping a value given as a separate word ({@code -I
      * /usr/include}) with the option it belongs to.
@@ -165,7 +215,7 @@ public final class CompilerFlags {
         if (flags == null || flags.isBlank()) {
             return result;
         }
-        for (String word : flags.trim().split("\\s+")) {
+        for (var word : flags.trim().split("\\s+")) {
             if (!word.startsWith("-") && !result.isEmpty()) {
                 result.set(result.size() - 1, result.getLast() + " " + word);
             } else {
@@ -176,9 +226,9 @@ public final class CompilerFlags {
     }
 
     private static String name(String option) {
-        String name = option.split("[=\\s]", 2)[0].replaceFirst("^-+", "");
+        var name = option.split("[=\\s]", 2)[0].replaceFirst("^-+", "");
         // -I/usr/include and -DNAME=1 carry their value without a separator.
-        for (String attached : List.of("I", "D", "U")) {
+        for (var attached : List.of("I", "D", "U")) {
             if (name.length() > 1 && name.startsWith(attached) && !option.startsWith("--")) {
                 return attached;
             }
@@ -192,7 +242,7 @@ public final class CompilerFlags {
         private static final String VALUE = compute();
 
         private static String compute() {
-            String stated = merge(CudaCompileProfile.parse(CudaFlags.COMPILE_PROFILE.get()).getFlags(), CudaFlags.COMPILER_FLAGS.get());
+            var stated = merge(CudaCompileProfile.parse(CudaFlags.COMPILE_PROFILE.get()).getFlags(), CudaFlags.COMPILER_FLAGS.get());
             String fmaContraction = TcFlags.ENABLE_FMA.get() || stated.contains("-fmad") ? "" : "--fmad=false";
             return (stated + " " + fmaContraction).trim().replaceAll("\\s+", " ");
         }
@@ -204,7 +254,7 @@ public final class CompilerFlags {
         private static final String VALUE = compute();
 
         private static String compute() {
-            String stated = merge(HipCompileProfile.parse(HipFlags.COMPILE_PROFILE.get()).getFlags(), HipFlags.COMPILER_FLAGS.get());
+            var stated = merge(HipCompileProfile.parse(HipFlags.COMPILE_PROFILE.get()).getFlags(), HipFlags.COMPILER_FLAGS.get());
             String contraction = TcFlags.ENABLE_FMA.get() || stated.contains("-ffp-contract") ? "" : "-ffp-contract=off";
             return (stated + " " + contraction).trim().replaceAll("\\s+", " ");
         }

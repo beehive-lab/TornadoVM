@@ -19,6 +19,7 @@ package uk.ac.manchester.tornado.tc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -47,6 +49,7 @@ import uk.ac.manchester.tornado.tc.ir.interp.Interpreter;
 import uk.ac.manchester.tornado.tc.ir.interp.Memory;
 import uk.ac.manchester.tornado.tc.ir.interp.Values;
 import uk.ac.manchester.tornado.tc.opt.Inliner;
+import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
 
 /**
@@ -62,6 +65,8 @@ public class JvmEquivalenceTest {
     private static final Path CLASSES = Path.of("../tc-frontend/target/test-classes");
     private static final String PACKAGE = "uk.ac.manchester.tornado.tc.frontend.kernels.";
     private static final Set<String> EXACT_MATH = Set.of("abs", "min", "max", "sqrt", "fma", "floor", "ceil", "rint");
+    /** Kernels that TC refuses after the frontend on purpose: this one writes to a fragment it was passed. */
+    private static final Set<String> REFUSED = Set.of("RegressionKernels.fragmentWrittenInHelper");
     private static final int INPUTS = 24;
     private static final int LENGTH = 16;
 
@@ -100,7 +105,7 @@ public class JvmEquivalenceTest {
             for (var f : files.filter(p -> p.toString().endsWith(".class") && !p.toString().contains("$") && !p.toString().endsWith("module-info.class")).sorted().toList()) {
                 Class<?> cls;
                 try {
-                    cls = Class.forName(classes.relativize(f).toString().replace(".class", "").replace('/', '.'), false, loader);
+                    cls = Class.forName(classes.relativize(f).toString().replace(".class", "").replace(File.separatorChar, '.'), false, loader);
                 } catch (Throwable e) {
                     continue;
                 }
@@ -138,7 +143,7 @@ public class JvmEquivalenceTest {
                         continue;
                     }
                     methods++;
-                    var optimised = optimised(module);
+                    var optimised = optimised(module, cls.getSimpleName() + "." + m.getName(), mismatches);
                     int threads = usesContext(m) ? THREADS : 1;
                     if (threads > 1 && sharedOrCollective(module)) {
                         skipped.merge("KernelContext with local memory, barriers or atomics", 1, Integer::sum);
@@ -275,8 +280,8 @@ public class JvmEquivalenceTest {
         }
     }
 
-    /** Inlined and optimised as TcCompiler does before ABI lowering; null when a pass refuses it. */
-    private static Function optimised(IrModule module) {
+    /** Inlined and optimised as TcCompiler does before ABI lowering; null when a pass throws or the verifier rejects the result, which is a mismatch. */
+    private static Function optimised(IrModule module, String where, List<String> mismatches) {
         try {
             var copy = new IrModule();
             for (var fn : module.functions()) {
@@ -287,8 +292,13 @@ public class JvmEquivalenceTest {
                 Inliner.run(copy, kernel);
             }
             PassManager.standard(Verifier.Stage.PRE_ABI).run(kernel);
+            // The interpreter traps if arithmetic marked nsw overflows.
+            new NoWrapInference().run(kernel);
             return kernel;
         } catch (RuntimeException e) {
+            if (!REFUSED.contains(where)) {
+                mismatches.add(where + " optimised: " + String.valueOf(e.getMessage()).lines().limit(2).collect(Collectors.joining(" ")));
+            }
             return null;
         }
     }

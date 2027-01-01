@@ -23,6 +23,7 @@ Generate tornado-argfile from tornado --printJavaFlags and export lists
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -81,7 +82,8 @@ def get_tornado_flags():
 
         # Split flags by whitespace and drop the leading java-binary token. --printJavaFlags emits
         # the full launcher command, so the first token is the (possibly absolute) path to java.
-        flags = flags_output.split()
+        # The launcher quotes paths with spaces for the shell (not on Windows, where \ is no escape character).
+        flags = flags_output.split() if os.name == "nt" else shlex.split(flags_output)
         if flags and (flags[0].endswith("java") or flags[0].endswith("java.exe")):
             flags = flags[1:]
         return flags

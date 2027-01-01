@@ -66,7 +66,7 @@ public final class OptionResolver {
      *     standard error
      */
     public static OptionResolver global() {
-        OptionResolver resolver = global;
+        var resolver = global;
         if (resolver == null) {
             synchronized (OptionResolver.class) {
                 resolver = global;
@@ -85,7 +85,7 @@ public final class OptionResolver {
      * @return the resolver it replaces
      */
     public static synchronized OptionResolver install(OptionResolver resolver) {
-        OptionResolver previous = global();
+        var previous = global();
         global = Objects.requireNonNull(resolver);
         return previous;
     }
@@ -96,9 +96,9 @@ public final class OptionResolver {
     public static OptionResolver createDefault() {
         List<OptionSource> layers = new ArrayList<>();
         layers.add(new SystemPropertySource());
-        String optionsFile = System.getProperty(RuntimeFlags.OPTIONS_FILE.key());
+        var optionsFile = System.getProperty(RuntimeFlags.OPTIONS_FILE.key());
         if (optionsFile != null && !optionsFile.isBlank()) {
-            Path file = Path.of(optionsFile);
+            var file = Path.of(optionsFile);
             if (!file.toFile().isFile()) {
                 warn("-D" + RuntimeFlags.OPTIONS_FILE.key() + "=" + optionsFile + " is not a file; it is ignored.");
             }
@@ -115,7 +115,7 @@ public final class OptionResolver {
      * system properties only: the settings file it locates cannot set it.
      */
     public static String tornadoHome() {
-        String home = System.getProperty(RuntimeFlags.HOME.key());
+        var home = System.getProperty(RuntimeFlags.HOME.key());
         if (home == null || home.isBlank()) {
             home = System.getenv(TORNADOVM_HOME);
         }
@@ -142,8 +142,8 @@ public final class OptionResolver {
      * properties file.
      */
     private Optional<String> text(String key, List<DeprecatedKey> deprecations) {
-        for (OptionSource layer : source.layers()) {
-            Optional<String> text = text(layer, key, deprecations);
+        for (var layer : source.layers()) {
+            var text = text(layer, key, deprecations);
             if (text.isPresent()) {
                 return text;
             }
@@ -152,9 +152,9 @@ public final class OptionResolver {
     }
 
     private Optional<String> text(OptionSource layer, String key, List<DeprecatedKey> deprecations) {
-        Optional<String> text = layer.lookup(key);
-        for (DeprecatedKey deprecated : deprecations) {
-            Optional<String> old = layer.lookup(deprecated.key());
+        var text = layer.lookup(key);
+        for (var deprecated : deprecations) {
+            var old = layer.lookup(deprecated.key());
             if (old.isEmpty()) {
                 continue;
             }
@@ -239,7 +239,7 @@ public final class OptionResolver {
 
     private <T> Optional<T> globalFallback(TaskOption<T> option) {
         return option.globalFallbackKey().flatMap(key -> {
-            List<DeprecatedKey> deprecated = option.deprecations().stream().map(d -> new DeprecatedKey("tornado." + d.key(), d.dropIn())).toList();
+            var deprecated = option.deprecations().stream().map(d -> new DeprecatedKey("tornado." + d.key(), d.dropIn())).toList();
             return text(key, deprecated).flatMap(text -> parse(key, option.parser(), text));
         });
     }
@@ -258,8 +258,8 @@ public final class OptionResolver {
     }
 
     private <T> Optional<T> resolveTask(TaskOption<T> option, String id) {
-        String key = option.taskKey(id);
-        List<DeprecatedKey> deprecated = option.deprecations().stream().map(d -> new DeprecatedKey(id + "." + d.key(), d.dropIn())).toList();
+        var key = option.taskKey(id);
+        var deprecated = option.deprecations().stream().map(d -> new DeprecatedKey(id + "." + d.key(), d.dropIn())).toList();
         return text(key, deprecated).flatMap(text -> parse(key, option.parser(), text));
     }
 

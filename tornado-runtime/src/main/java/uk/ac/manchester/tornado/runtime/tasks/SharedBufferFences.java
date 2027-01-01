@@ -88,8 +88,8 @@ final class SharedBufferFences {
         List<Fence> pending = new ArrayList<>();
         synchronized (LAST_USE) {
             Set<Fence> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-            for (XPUBuffer buffer : buffers) {
-                Fence fence = LAST_USE.get(buffer);
+            for (var buffer : buffers) {
+                var fence = LAST_USE.get(buffer);
                 if (!LAST_USE.containsKey(buffer)) {
                     LAST_USE.put(buffer, null);
                 }
@@ -106,7 +106,7 @@ final class SharedBufferFences {
         // Wait outside the lock: a backend may wait on the host, and other plans must still be
         // able to record their fences meanwhile. The references keep the fences alive.
         try {
-            for (Fence fence : pending) {
+            for (var fence : pending) {
                 if (onHost) {
                     fence.device.awaitFence(fence.handle);
                 } else {
@@ -115,7 +115,7 @@ final class SharedBufferFences {
             }
         } finally {
             synchronized (LAST_USE) {
-                for (Fence fence : pending) {
+                for (var fence : pending) {
                     dropReference(fence);
                 }
             }
@@ -130,14 +130,14 @@ final class SharedBufferFences {
         if (buffers.isEmpty()) {
             return;
         }
-        Object handle = device.recordFence(executionPlanId);
+        var handle = device.recordFence(executionPlanId);
         Fence fence = handle == null ? null : new Fence(device, executionPlanId, Thread.currentThread().threadId(), handle);
         synchronized (LAST_USE) {
-            for (XPUBuffer buffer : buffers) {
+            for (var buffer : buffers) {
                 if (fence != null) {
                     fence.references++;
                 }
-                Fence previous = LAST_USE.put(buffer, fence);
+                var previous = LAST_USE.put(buffer, fence);
                 if (previous != null) {
                     dropReference(previous);
                 }
@@ -155,8 +155,8 @@ final class SharedBufferFences {
         }
         List<Fence> pending = new ArrayList<>();
         synchronized (LAST_USE) {
-            for (XPUBuffer buffer : buffers) {
-                Fence fence = LAST_USE.remove(buffer);
+            for (var buffer : buffers) {
+                var fence = LAST_USE.remove(buffer);
                 if (fence != null) {
                     // the reference the buffer held now belongs to this wait
                     pending.add(fence);
@@ -164,12 +164,12 @@ final class SharedBufferFences {
             }
         }
         try {
-            for (Fence fence : pending) {
+            for (var fence : pending) {
                 fence.device.awaitFence(fence.handle);
             }
         } finally {
             synchronized (LAST_USE) {
-                for (Fence fence : pending) {
+                for (var fence : pending) {
                     dropReference(fence);
                 }
             }

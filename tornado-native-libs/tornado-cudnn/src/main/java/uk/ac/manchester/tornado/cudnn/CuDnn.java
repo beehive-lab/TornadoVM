@@ -63,7 +63,7 @@ public final class CuDnn {
     }
 
     private static Access[] accessInOut(int numArgs) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[1] = Access.WRITE_ONLY;
         return accesses;
@@ -127,7 +127,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor sdpaForward(HalfFloatArray q, HalfFloatArray k, HalfFloatArray v, HalfFloatArray o, //
             int b, int h, int sQ, int sKv, int d, float scale, boolean causal) {
-        Access[] accesses = new Access[11];
+        var accesses = new Access[11];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[3] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -144,7 +144,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2d(FloatArray input, FloatArray filter, FloatArray output, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -160,7 +160,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dFP16(HalfFloatArray input, HalfFloatArray filter, HalfFloatArray output, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -177,7 +177,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dNHWC(FloatArray input, FloatArray filter, FloatArray output, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -194,7 +194,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dNHWCFP16(HalfFloatArray input, HalfFloatArray filter, HalfFloatArray output, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -244,7 +244,7 @@ public final class CuDnn {
 
     private static LibraryTaskDescriptor convFused(String function, Object input, Object filter, FloatArray bias, Object residual, Object output, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride, int epilogue, int plans) {
-        Access[] accesses = new Access[16];
+        var accesses = new Access[16];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[4] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -261,7 +261,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dBackwardData(FloatArray filter, FloatArray dOutput, FloatArray dInput, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -278,7 +278,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dBackwardFilter(FloatArray input, FloatArray dOutput, FloatArray dFilter, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -295,7 +295,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dBackwardDataFP16(HalfFloatArray filter, HalfFloatArray dOutput, HalfFloatArray dInput, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -312,7 +312,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor cudnnConv2dBackwardFilterFP16(HalfFloatArray input, HalfFloatArray dOutput, HalfFloatArray dFilter, //
             int n, int c, int h, int w, int k, int r, int s, int pad, int stride) {
-        Access[] accesses = new Access[12];
+        var accesses = new Access[12];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[2] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //
@@ -331,7 +331,7 @@ public final class CuDnn {
      */
     public static LibraryTaskDescriptor sdpaForwardPackedQkv(HalfFloatArray qkv, HalfFloatArray o, //
             int b, int h, int s, int d, float scale, boolean causal) {
-        Access[] accesses = new Access[8];
+        var accesses = new Access[8];
         java.util.Arrays.fill(accesses, Access.READ_ONLY);
         accesses[1] = Access.WRITE_ONLY;
         return new LibraryTaskDescriptor() //

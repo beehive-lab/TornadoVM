@@ -20,14 +20,12 @@
  */
 package uk.ac.manchester.tornado.runtime.interpreter;
 
-import uk.ac.manchester.tornado.api.common.LibraryTaskDescriptor;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.TornadoXPUDevice;
 import uk.ac.manchester.tornado.runtime.graph.TornadoExecutionContext;
 import uk.ac.manchester.tornado.runtime.library.LibraryRegistry;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryContext;
 import uk.ac.manchester.tornado.runtime.library.spi.LibraryInvocation;
-import uk.ac.manchester.tornado.runtime.library.spi.TornadoLibraryProvider;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
 import uk.ac.manchester.tornado.runtime.tasks.LibraryTask;
 
@@ -67,9 +65,23 @@ final class LibraryTaskLauncher {
      * a capture starts.
      */
     void prepare(LibraryTask task) {
-        final LibraryTaskDescriptor descriptor = task.getDescriptor();
-        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
-        provider.prepare(descriptor, LibraryRegistry.getOrCreateContext(provider, device, context.getExecutionPlanId()));
+        final var descriptor = task.getDescriptor();
+        final var provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
+        final long planId = context.getExecutionPlanId();
+        final boolean capturing = executionGraphs.isCapturing();
+        final LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device, planId, context.isExecutionGraphEnabled(), capturing);
+        Throwable failed = null;
+        try {
+            if (lease.pooled()) {
+                provider.bindStream(lease.context(), device, planId);
+            }
+            provider.prepare(descriptor, lease.context());
+        } catch (RuntimeException | Error failure) {
+            failed = failure;
+            throw failure;
+        } finally {
+            LibraryRegistry.giveBack(lease, device, planId, capturing, failed);
+        }
         profiler.registerTask(task);
     }
 
@@ -93,9 +105,8 @@ final class LibraryTaskLauncher {
             device.enqueueMarker(planId, waitList);
         }
 
-        final LibraryTaskDescriptor descriptor = task.getDescriptor();
-        final TornadoLibraryProvider provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
-        final LibraryContext libraryContext = LibraryRegistry.getOrCreateContext(provider, device, planId);
+        final var descriptor = task.getDescriptor();
+        final var provider = LibraryRegistry.findProvider(descriptor.getLibraryName(), descriptor.getFunctionName(), device);
 
         if (log != null) {
             log.launch(task, batchThreads, 0, dependencySlot);
@@ -113,15 +124,31 @@ final class LibraryTaskLauncher {
         // An NVTX range names the call (e.g. "cutlassHgemm") on the Nsight Systems timeline,
         // next to the backend's own kernel and transfer ranges. A no-op without a profiler.
         final TornadoNativeStreamSupport nvtx = device instanceof TornadoNativeStreamSupport streamSupport ? streamSupport : null;
-        if (nvtx != null) {
-            nvtx.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
-        }
+        // a pooled context is this call's alone from here until it is given back after the call
+        final LibraryRegistry.Lease lease = LibraryRegistry.borrow(provider, device, planId, context.isExecutionGraphEnabled(), capturing);
+        final LibraryContext libraryContext = lease.context();
+        boolean pushed = false;
+        Throwable failed = null;
         try {
+            if (nvtx != null) {
+                nvtx.nvtxRangePush(descriptor.getLibraryName() + "/" + descriptor.getFunctionName());
+                pushed = true;
+            }
+            if (lease.pooled()) {
+                provider.bindStream(libraryContext, device, planId);
+            }
             provider.dispatch(descriptor.getFunctionName(), new LibraryInvocation(arguments.callArgs(), arguments.devicePointers(), arguments.nativeBuffers(), arguments.nativeOffsets(),
                     arguments.isReference(), device, planId, libraryContext, descriptor.getTuning(), capturing));
+        } catch (RuntimeException | Error failure) {
+            failed = failure;
+            throw failure;
         } finally {
-            if (nvtx != null) {
-                nvtx.nvtxRangePop();
+            try {
+                LibraryRegistry.giveBack(lease, device, planId, capturing, failed);
+            } finally {
+                if (pushed) {
+                    nvtx.nvtxRangePop();
+                }
             }
         }
 

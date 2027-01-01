@@ -44,6 +44,7 @@ import uk.ac.manchester.tornado.api.options.HipFlags;
 import uk.ac.manchester.tornado.api.options.OpenCLFlags;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPBuildStatus;
 import uk.ac.manchester.tornado.drivers.hip.enums.HIPDeviceType;
+import uk.ac.manchester.tornado.drivers.hip.ffm.HIPCompiler;
 import uk.ac.manchester.tornado.runtime.common.RuntimeUtilities;
 import uk.ac.manchester.tornado.runtime.common.Tornado;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
@@ -110,8 +111,8 @@ public class HIPCodeCache {
 
     /**
      * Identity of everything that can change the compiled image: the kernel source, the device, its
-     * driver, and the compiler flags. A code object is architecture-specific, so a cache hit on a
-     * different GPU or after a ROCm upgrade must be impossible.
+     * driver, and the compiler options, defaults included. A code object is architecture-specific, so
+     * a cache hit on a different GPU or after a ROCm upgrade must be impossible.
      */
     private String moduleCacheKey(byte[] source, String compilerFlags) {
         try {
@@ -124,7 +125,7 @@ public class HIPCodeCache {
                     .append(device.getDriverVersion()).append('|') //
                     .append(device.getArchitecture()).append('|') //
                     .append(HIPProgram.getHiprtcVersion()).append('|') //
-                    .append(compilerFlags == null ? "" : compilerFlags);
+                    .append(String.join(" ", HIPCompiler.compileOptions(compilerFlags)));
             digest.update(identity.toString().getBytes(StandardCharsets.UTF_8));
             final byte[] hash = digest.digest();
             final StringBuilder hex = new StringBuilder(32);
@@ -206,13 +207,13 @@ public class HIPCodeCache {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(log.getBytes());
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
         file = new File(outDir + "/" + identifier + OPENCL_SOURCE_SUFFIX);
         try (FileOutputStream fos = new FileOutputStream(file)) {
             fos.write(source);
         } catch (IOException e) {
-            logger.error("unable to write error log: ", e.getMessage());
+            logger.error("unable to write error log: %s", e.getMessage());
         }
 
     }
@@ -267,7 +268,7 @@ public class HIPCodeCache {
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(source);
             } catch (IOException e) {
-                logger.error("unable to dump source: ", e.getMessage());
+                logger.error("unable to dump source: %s", e.getMessage());
             }
         }
 
@@ -284,6 +285,7 @@ public class HIPCodeCache {
             final String log = program.getBuildLog(deviceContext.getDeviceId());
             System.err.println("\n[ERROR] TornadoVM JIT Compiler - HIPDriver Build Error Log:\n\n" + log + "\n");
             dumpKernelSource(id, entryPoint, log, source);
+            program.cleanup();
             throw new TornadoBailoutRuntimeException("Error during code compilation with the HIPDriver driver:\n" + log);
         }
 

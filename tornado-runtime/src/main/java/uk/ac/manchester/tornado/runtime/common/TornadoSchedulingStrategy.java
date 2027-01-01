@@ -23,6 +23,6 @@ package uk.ac.manchester.tornado.runtime.common;
 public enum TornadoSchedulingStrategy {
     // @formatter:off
     PER_CPU_BLOCK,
-	PER_ACCELERATOR_ITERATION
-	// @formatter:on
+    PER_ACCELERATOR_ITERATION
+    // @formatter:on
 }

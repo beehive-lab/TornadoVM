@@ -52,11 +52,11 @@ public class TaskNode extends ContextOpNode {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         sb.append("[").append(id).append("]: ");
         sb.append("task=").append(taskIndex);
         sb.append(", args=[ ");
-        for (AbstractNode arg : arguments) {
+        for (var arg : arguments) {
             sb.append("" + arg.getId() + " ");
         }
         sb.append("]");

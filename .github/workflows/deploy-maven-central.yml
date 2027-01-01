@@ -1,3 +1,18 @@
+# Copyright (c) 2025-2026, APT Group, Department of Computer Science,
+# The University of Manchester.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 name: 4 - Deploy Maven Central [auto]
 
 # Dispatched explicitly by build-release-sdks.yml's mark-version-built job
@@ -109,7 +124,8 @@ jobs:
           fi
           DEPLOY_VERSION="${BASE_VERSION}-${{ matrix.jdk }}"
           echo "Setting Maven version to ${DEPLOY_VERSION} for this deploy only (not committed/pushed)."
-          ./mvnw versions:set -DnewVersion="${DEPLOY_VERSION}" -DgenerateBackupPoms=false
+          # The time stamp in the jars stays the one of the release commit, so that they can be rebuilt from the tag.
+          ./mvnw versions:set -DnewVersion="${DEPLOY_VERSION}" -DgenerateBackupPoms=false -DupdateBuildOutputTimestamp=false
 
       - name: Configure Maven settings
         run: |
@@ -174,7 +190,7 @@ jobs:
           sed -i '/^-T/d' .mvn/maven.config
           mvn clean deploy \
             -P${{ matrix.jdk }},cuda-backend,opencl-backend,metal-backend,hip-backend,release \
-            -pl tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-drivers/opencl,tornado-drivers/metal,tornado-drivers/hip,tornado-native-libs/tornado-cublas,tornado-native-libs/tornado-clblast,tornado-native-libs/tornado-cudnn,tornado-native-libs/tornado-cufft,tornado-native-libs/tornado-curand,tornado-native-libs/tornado-cusparse,tornado-native-libs/tornado-cudf,tornado-native-libs/tornado-cutlass,tornado-native-libs/tornado-cuvs,tornado-native-libs/tornado-nccl,tornado-native-libs/tornado-mlx \
+            -pl tornado-bom,tornado-api,tornado-runtime,tornado-matrices,tornado-drivers/cuda,tornado-drivers/opencl,tornado-drivers/metal,tornado-drivers/hip,tornado-native-libs/tornado-cublas,tornado-native-libs/tornado-clblast,tornado-native-libs/tornado-cudnn,tornado-native-libs/tornado-cufft,tornado-native-libs/tornado-curand,tornado-native-libs/tornado-cusparse,tornado-native-libs/tornado-cudf,tornado-native-libs/tornado-cutlass,tornado-native-libs/tornado-cuvs,tornado-native-libs/tornado-nccl,tornado-native-libs/tornado-mlx \
             -am \
             -DskipTests \
             --batch-mode

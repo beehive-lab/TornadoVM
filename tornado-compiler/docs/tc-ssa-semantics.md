@@ -30,7 +30,7 @@ There is no poison and no undef value. Every instruction that does not trap prod
 - `i8` and `i16` operations compute as Java `int` operations on the sign-extended operands, then wrap to the width. This is the same as the constant folder (`Canonicalizer.fold`).
 - `icmp` predicates `slt` and the other `s*` predicates compare as signed numbers. The `u*` predicates compare the zero-extended bits.
 - `sext` and `trunc` wrap the value to the target width. `sext` of an `i1` gives 0 or 1, not 0 or −1, because TC's `boolean` is Java's. `zext` takes the source's bits as unsigned.
-- **`nsw`** (the attribute `NoWrapInference` puts on loop increments) is a promise that the signed result does not overflow. Emitters may use it, for example as C's signed-overflow assumption. If the promise is broken, the result is undefined, and the interpreter traps.
+- **`nsw`** (the attribute `NoWrapInference` puts on arithmetic whose operand ranges exclude overflow) is a promise that the signed result does not overflow. Emitters may use it, for example as C's signed-overflow assumption. If the promise is broken, the result is undefined, and the interpreter traps.
 
 ## Floating point
 

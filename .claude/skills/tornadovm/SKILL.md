@@ -11,6 +11,7 @@ TornadoVM JIT-compiles Java bytecode to GPU code (OpenCL C, CUDA/NVRTC, Apple Me
 
 For backend internals (where codegen lives, how to add a node/intrinsic), see `references/codegen-map.md`.
 For profiling and optimisation work on the runtime, see the `tornadovm-perf-campaign` skill.
+For a public demo application built with TornadoVM, see the `tornadovm-demo` skill.
 
 ## Build
 
@@ -53,11 +54,11 @@ Useful flags: `-qp/--quickPass`, `-V/--verbose`, `--printExec` (execution times 
 make checkstyle          # = ./mvnw checkstyle:check
 ```
 
-Config: `tornado-assembly/src/etc/checkstyle.xml` (severity = error, derived from GraalVM's rules). Suppress a block with `// CHECKSTYLE.OFF: <Rule>` … `// CHECKSTYLE.ON: <Rule>`. Most common failure after edits: `UnusedImports` (remove imports orphaned by deleted code). A green checkstyle is required — CI enforces it.
+Config: `tornado-assembly/src/etc/checkstyle.xml` (severity = error; written for TornadoVM, each group of rules says why it is there). Suppress a block with `// CHECKSTYLE:OFF` … `// CHECKSTYLE:ON`. Most common failure after edits: `UnusedImports` (remove imports orphaned by deleted code). A green checkstyle is required — CI enforces it.
 
 ## Commit & PR conventions
 
-- **Commit message: a single line, no body, and NO `Co-Authored-By` / AI-attribution trailer.** The project keeps a clean human-authored history.
+- **Commit message:** a short summary line, and a trailer that names the AI tool and version used (`Generated-by:` or `Co-authored-by:`), as `CONTRIBUTING.md` asks. Never leave it out.
 - **Branch from and PR into `develop`** (not `master`/`main`). Open with `gh pr create --base develop`. A signed CLA is required — see `CONTRIBUTING.md`.
 - Auto-format with the project's Eclipse/IntelliJ config before committing (`CONTRIBUTING.md`; `make intellijinit` after `source setvars.sh`).
 

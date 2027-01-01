@@ -143,9 +143,9 @@ public final class CuVS {
         if (nRows <= 0 || dim <= 0 || k <= 0 || k > nRows) {
             throw new IllegalArgumentException("Expected positive nRows, dim and k, with k <= nRows");
         }
-        MemorySegment input = hostMatrix(dataset, nRows, dim, Float.BYTES, "dataset");
-        MemorySegment ids = hostMatrix(neighbors, nRows, k, Long.BYTES, "neighbors");
-        MemorySegment scores = hostMatrix(distances, nRows, k, Float.BYTES, "distances");
+        var input = hostMatrix(dataset, nRows, dim, Float.BYTES, "dataset");
+        var ids = hostMatrix(neighbors, nRows, k, Long.BYTES, "neighbors");
+        var scores = hostMatrix(distances, nRows, k, Float.BYTES, "distances");
         if (ids.isReadOnly() || scores.isReadOnly()) {
             throw new IllegalArgumentException("cuVS needs writable neighbors and distances");
         }
@@ -212,7 +212,7 @@ public final class CuVS {
 
     /** All arguments read-only except the given outputs, which are write-only. */
     private static Access[] access(int numArgs, int... outputs) {
-        Access[] accesses = new Access[numArgs];
+        var accesses = new Access[numArgs];
         Arrays.fill(accesses, Access.READ_ONLY);
         for (int output : outputs) {
             accesses[output] = Access.WRITE_ONLY;

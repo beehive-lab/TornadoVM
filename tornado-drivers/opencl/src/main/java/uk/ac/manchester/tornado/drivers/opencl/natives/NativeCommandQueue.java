@@ -46,8 +46,8 @@ public class NativeCommandQueue {
      * mappings hold.
      */
     public static long mapOnDeviceMemoryNDRegion(long commandQueuePtr, long destDevicePtr, long srcDevicePtr, long offset, int sizeDataType, long sizeSource, long sizeDest) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment status = FFMSupport.allocateInt(arena);
+        try (var arena = Arena.ofConfined()) {
+            var status = FFMSupport.allocateInt(arena);
             long source = OpenCLAPI.clEnqueueMapBuffer(commandQueuePtr, srcDevicePtr, OpenCLAPI.CL_TRUE, CL_MAP_READ, 0, sizeSource, 0, MemorySegment.NULL, MemorySegment.NULL, status);
             long destination = OpenCLAPI.clEnqueueMapBuffer(commandQueuePtr, destDevicePtr, OpenCLAPI.CL_TRUE, CL_MAP_WRITE, 0, sizeDest, 0, MemorySegment.NULL, MemorySegment.NULL, status);
             if (source == 0 || destination == 0) {
@@ -56,8 +56,8 @@ public class NativeCommandQueue {
             long sourceOffset = offset * sizeDataType;
             long payloadBytes = Math.min(sizeDest, sizeSource - sourceOffset);
             if (payloadBytes > 0) {
-                MemorySegment from = FFMSupport.asSegment(source, sizeSource).asSlice(sourceOffset, payloadBytes);
-                MemorySegment to = FFMSupport.asSegment(destination, sizeDest).asSlice(0, payloadBytes);
+                var from = FFMSupport.asSegment(source, sizeSource).asSlice(sourceOffset, payloadBytes);
+                var to = FFMSupport.asSegment(destination, sizeDest).asSlice(0, payloadBytes);
                 MemorySegment.copy(from, 0, to, 0, payloadBytes);
             }
             OpenCLAPI.clEnqueueUnmapMemObject(commandQueuePtr, destDevicePtr, destination, 0, MemorySegment.NULL, MemorySegment.NULL);

@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.common.Access;
@@ -41,6 +40,7 @@ import uk.ac.manchester.tornado.api.common.Event;
 import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.exceptions.TornadoBackendNotFound;
 import uk.ac.manchester.tornado.api.exceptions.TornadoInternalError;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.internal.annotations.Vector;
@@ -51,6 +51,15 @@ import uk.ac.manchester.tornado.api.memory.NativeArrayLayouts;
 import uk.ac.manchester.tornado.api.options.RuntimeFlags;
 import uk.ac.manchester.tornado.api.options.TaskFlags;
 import uk.ac.manchester.tornado.drivers.common.TornadoBufferProvider;
+import uk.ac.manchester.tornado.drivers.common.mm.AtomicsBuffer;
+import uk.ac.manchester.tornado.drivers.common.mm.ByteArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.CharArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.DoubleArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.FloatArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.IntArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.LongArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.ShortArrayWrapper;
+import uk.ac.manchester.tornado.drivers.common.mm.VectorWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.CUDABackendImpl;
 import uk.ac.manchester.tornado.drivers.common.tc.TcKernels;
 import uk.ac.manchester.tornado.drivers.common.tc.TcTargetDevice;
@@ -65,19 +74,10 @@ import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContext;
 import uk.ac.manchester.tornado.drivers.cuda.CUDADeviceContextInterface;
 import uk.ac.manchester.tornado.drivers.cuda.CUDATargetDevice;
 import uk.ac.manchester.tornado.drivers.cuda.enums.CUDADeviceType;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAAtomicsBuffer;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAExternalDeviceBuffer;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAByteArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDACharArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDADoubleArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAFieldBuffer;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAFloatArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAIntArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDALongArrayWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMemorySegmentWrapper;
 import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAMultiDimArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAShortArrayWrapper;
-import uk.ac.manchester.tornado.drivers.cuda.mm.CUDAVectorWrapper;
 import uk.ac.manchester.tornado.runtime.TornadoCoreRuntime;
 import uk.ac.manchester.tornado.runtime.common.KernelStackFrame;
 import uk.ac.manchester.tornado.runtime.library.spi.TornadoNativeStreamSupport;
@@ -101,8 +101,6 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     private final int deviceIndex;
     private final int platformIndex;
     private final String platformName;
-    private XPUBuffer atomicsBuffer;
-    private ConcurrentHashMap<Object, Integer> mappingAtomics;
     private TornadoLogger logger = new TornadoLogger(this.getClass());
 
     /**
@@ -119,12 +117,11 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         driver = TornadoCoreRuntime.getTornadoRuntime().getBackend(CUDABackendImpl.class);
 
         if (driver == null) {
-            throw new RuntimeException("TornadoVM CUDADriver Driver not found");
+            throw new TornadoBackendNotFound("The TornadoVM CUDA backend is not installed or found no device");
         }
 
         platformName = driver.getPlatformContext(platformIndex).getPlatform().getName();
         device = driver.getPlatformContext(platformIndex).devices().get(deviceIndex);
-        mappingAtomics = new ConcurrentHashMap<>();
     }
 
     @Override
@@ -196,6 +193,18 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
+    public void clean(long executionPlanId) {
+        final var deviceContext = device.getDeviceContext();
+        if (deviceContext.getRegisteredPlanIds().contains(executionPlanId)) {
+            deviceContext.reset(executionPlanId);
+            if (deviceContext.getRegisteredPlanIds().isEmpty()) {
+                // No plan is left that could be using the device-wide staging ring.
+                deviceContext.releaseStagedRing();
+            }
+        }
+    }
+
+    @Override
     public String toString() {
         return String.format(" [" + getPlatformName() + "] -- " + device.getDeviceName());
     }
@@ -232,12 +241,8 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
-    public XPUBuffer createOrReuseAtomicsBuffer(int[] array, Access access) {
-        if (atomicsBuffer == null) {
-            atomicsBuffer = getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
-        }
-        atomicsBuffer.setIntBuffer(array);
-        return atomicsBuffer;
+    public XPUBuffer createAtomicsBuffer(int[] array, Access access) {
+        return getDeviceContext().getMemoryManager().createAtomicsBuffer(array, access);
     }
 
     private TornadoInstalledCode compileTask(long executionPlanId, SchedulableTask task) {
@@ -286,9 +291,8 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             final byte[] source = Files.readAllBytes(path);
             return deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), executable.getEntryPoint(), source);
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new TornadoRuntimeException("Cannot read the prebuilt kernel file " + path.toAbsolutePath() + " of task " + task.getId(), e);
         }
-        return null;
     }
 
     private TornadoInstalledCode compileJavaToAccelerator(long executionPlanId, SchedulableTask task) {
@@ -347,10 +351,9 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     @Override
     public int[] updateAtomicRegionAndObjectState(SchedulableTask task, int[] array, int paramIndex, Object value, XPUDeviceBufferState atomicState) {
         int[] atomicsArray = checkAtomicsForTask(task, array, paramIndex, value);
-        mappingAtomics.put(value, getAtomicsGlobalIndexForTask(task, paramIndex));
-        XPUBuffer xpuBufferForAtomic = atomicState.getXPUBuffer();
+        AtomicsBuffer xpuBufferForAtomic = (AtomicsBuffer) atomicState.getXPUBuffer();
+        xpuBufferForAtomic.setIndex(getAtomicsGlobalIndexForTask(task, paramIndex));
         xpuBufferForAtomic.setIntBuffer(atomicsArray);
-        this.atomicsBuffer = xpuBufferForAtomic;
         atomicState.setAtomicRegion(xpuBufferForAtomic);
         return atomicsArray;
     }
@@ -377,19 +380,19 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     private XPUBuffer createArrayWrapper(Class<?> type, CUDADeviceContext device, long batchSize, Access access) {
         XPUBuffer result = null;
         if (type == float[].class) {
-            result = new CUDAFloatArrayWrapper(device, batchSize, access);
+            result = new FloatArrayWrapper(device, batchSize, access);
         } else if (type == int[].class) {
-            result = new CUDAIntArrayWrapper(device, batchSize, access);
+            result = new IntArrayWrapper(device, batchSize, access);
         } else if (type == double[].class) {
-            result = new CUDADoubleArrayWrapper(device, batchSize, access);
+            result = new DoubleArrayWrapper(device, batchSize, access);
         } else if (type == short[].class) {
-            result = new CUDAShortArrayWrapper(device, batchSize, access);
+            result = new ShortArrayWrapper(device, batchSize, access);
         } else if (type == byte[].class) {
-            result = new CUDAByteArrayWrapper(device, batchSize, access);
+            result = new ByteArrayWrapper(device, batchSize, access);
         } else if (type == long[].class) {
-            result = new CUDALongArrayWrapper(device, batchSize, access);
+            result = new LongArrayWrapper(device, batchSize, access);
         } else if (type == char[].class) {
-            result = new CUDACharArrayWrapper(device, batchSize, access);
+            result = new CharArrayWrapper(device, batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -400,19 +403,19 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         XPUBuffer result = null;
 
         if (componentType == int[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAIntArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new IntArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == short[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAShortArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new ShortArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == char[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDACharArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CharArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == byte[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAByteArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new ByteArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == float[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDAFloatArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new FloatArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == double[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDADoubleArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new DoubleArrayWrapper(context, batchSize, access), batchSize, access);
         } else if (componentType == long[].class) {
-            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new CUDALongArrayWrapper(context, batchSize, access), batchSize, access);
+            result = new CUDAMultiDimArrayWrapper<>(device, (CUDADeviceContext context) -> new LongArrayWrapper(context, batchSize, access), batchSize, access);
         } else {
             TornadoInternalError.unimplemented("array of type %s", type.getName());
         }
@@ -439,9 +442,9 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
                 return new CUDAExternalDeviceBuffer(deviceContext, nativeArray, access);
             }
             if (object instanceof AtomicInteger) {
-                result = new CUDAAtomicsBuffer(new int[] {}, deviceContext, access);
+                result = new AtomicsBuffer(new int[] {}, deviceContext, deviceContext.getMemoryManager(), access);
             } else if (object.getClass().getAnnotation(Vector.class) != null) {
-                result = new CUDAVectorWrapper(deviceContext, object, batchSize, access);
+                result = new VectorWrapper(deviceContext, object, batchSize, access);
             } else if (object instanceof MemorySegment) {
                 result = new CUDAMemorySegmentWrapper(deviceContext, batchSize, access, 0);
             } else {
@@ -575,7 +578,7 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             buffer = newDeviceBufferAllocation(object, batchSize, state, access);
         }
 
-        if (buffer.getClass() == CUDAAtomicsBuffer.class) {
+        if (buffer.getClass() == AtomicsBuffer.class) {
             state.setAtomicRegion();
         }
         return state.getXPUBuffer().getAllocatedSize();
@@ -636,10 +639,8 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         if (state.isAtomicRegionPresent()) {
             // Read for Atomics
             int eventID = state.getXPUBuffer().enqueueRead(executionPlanId, null, 0, null, false);
-            if (object instanceof AtomicInteger) {
-                int[] arr = getAtomic().getIntBuffer();
-                int indexFromGlobalRegion = mappingAtomics.get(object);
-                ((AtomicInteger) object).set(arr[indexFromGlobalRegion]);
+            if (object instanceof AtomicInteger atomic && state.getXPUBuffer() instanceof AtomicsBuffer atomicsBuffer) {
+                atomicsBuffer.copyValueTo(atomic);
             }
             return eventID;
         } else {
@@ -705,6 +706,14 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
         if (fence instanceof Long handle) {
             CUDADeviceContext.awaitFence(handle);
         }
+    }
+
+    @Override
+    public boolean isFenceComplete(Object fence) {
+        if (fence instanceof Long handle) {
+            return CUDADeviceContext.isFenceComplete(handle);
+        }
+        return fence == null;
     }
 
     @Override
@@ -831,7 +840,7 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
             case CL_DEVICE_TYPE_CUSTOM -> TornadoDeviceType.CUSTOM;
             case CL_DEVICE_TYPE_ALL -> TornadoDeviceType.ALL;
             case CL_DEVICE_TYPE_DEFAULT -> TornadoDeviceType.DEFAULT;
-            default -> throw new RuntimeException("Device not supported");
+            default -> throw new TornadoRuntimeException("Device not supported");
         };
     }
 
@@ -871,23 +880,8 @@ public class CUDATornadoDevice implements TornadoXPUDevice, TornadoNativeStreamS
     }
 
     @Override
-    public XPUBuffer getAtomic() {
-        return atomicsBuffer;
-    }
-
-    @Override
-    public void setAtomicsMapping(ConcurrentHashMap<Object, Integer> mappingAtomics) {
-        this.mappingAtomics = mappingAtomics;
-    }
-
-    @Override
     public void enableThreadSharing() {
         // CUDADriver device context is shared by different threads, by default
-    }
-
-    @Override
-    public void setAtomicRegion(XPUBuffer bufferAtomics) {
-        atomicsBuffer = bufferAtomics;
     }
 
     @Override

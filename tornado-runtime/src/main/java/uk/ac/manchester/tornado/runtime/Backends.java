@@ -65,7 +65,7 @@ final class Backends {
         // default to priority 0, and without the second key their order -- and so every device index
         // after OpenCL -- would follow ServiceLoader discovery, which differs between a named main
         // module (tornado-test) and the class path (tornado --devices).
-        List<TornadoBackendProvider> ordered = installed.stream().sorted(Comparator.<TornadoBackendProvider> naturalOrder().thenComparing(p -> p.getDevicePriority().name()))
+        var ordered = installed.stream().sorted(Comparator.<TornadoBackendProvider> naturalOrder().thenComparing(p -> p.getDevicePriority().name()))
                 .toList();
         Set<String> names = enabled == null || enabled.isBlank() ? null : Arrays.stream(enabled.split(",")).map(n -> n.trim().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
         slots = ordered.stream().filter(provider -> names == null || names.contains(name(provider))).map(Slot::new).toArray(Slot[]::new);
@@ -123,7 +123,7 @@ final class Backends {
      */
     synchronized void makeDefault(int index) {
         get(index); // a backend that does not exist cannot become the default
-        Slot first = slots[0];
+        var first = slots[0];
         slots[0] = slots[index];
         slots[index] = first;
     }
@@ -144,7 +144,7 @@ final class Backends {
          */
         private TornadoAcceleratorBackend unavailable(String reason) {
             // Every TornadoBackends constant names a TornadoVMBackendType (OpenCL, Metal, CUDA, HIP).
-            TornadoVMBackendType type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
+            var type = TornadoVMBackendType.valueOf(provider.getDevicePriority().name().toUpperCase(Locale.ROOT));
             if (DebugFlags.FULL_DEBUG.get()) {
                 System.out.println("[INFO] TornadoVM backend " + provider.getName() + " unavailable: " + reason);
             }
@@ -152,7 +152,7 @@ final class Backends {
         }
 
         TornadoAcceleratorBackend backend(Function<TornadoBackendProvider, TornadoAcceleratorBackend> factory) {
-            TornadoAcceleratorBackend backend = created;
+            var backend = created;
             if (backend != null) {
                 return backend;
             }

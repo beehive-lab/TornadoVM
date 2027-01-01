@@ -167,8 +167,7 @@ public class OCLProgram {
             clGetProgramBuildInfo(programPointer, deviceId, CL_PROGRAM_BUILD_STATUS.getValue(), buffer.array());
             result = OCLBuildStatus.toEnum(buffer.getInt());
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -181,7 +180,7 @@ public class OCLProgram {
             result = new String(buffer.array(), "ASCII");
         } catch (OCLException | UnsupportedEncodingException e) {
             logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         result = result.substring(0, result.indexOf('\0'));
         return result;
@@ -192,8 +191,7 @@ public class OCLProgram {
         try {
             clBuildProgram(programPointer, devices, options);
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -202,7 +200,7 @@ public class OCLProgram {
             kernels.forEach(OCLKernel::cleanup);
             clReleaseProgram(programPointer);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
     }
 
@@ -213,8 +211,7 @@ public class OCLProgram {
             clGetProgramInfo(programPointer, CL_PROGRAM_NUM_DEVICES.getValue(), buffer.array());
             result = buffer.getInt();
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -229,8 +226,7 @@ public class OCLProgram {
                 result[i] = buffer.getLong();
             }
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -245,8 +241,7 @@ public class OCLProgram {
                 result[i] = buffer.getLong();
             }
         } catch (OCLException e) {
-            logger.error(e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
         return result;
     }
@@ -286,7 +281,7 @@ public class OCLProgram {
 
         } catch (OCLException e) {
             logger.error("unable to retrieve binary from OpenCL driver: %s", e.getMessage());
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
     }
@@ -309,7 +304,7 @@ public class OCLProgram {
             kernel = new OCLKernel(clCreateKernel(programPointer, entryPoint), deviceContext);
             kernels.add(kernel);
         } catch (OCLException e) {
-            throw new TornadoBailoutRuntimeException(e.getMessage());
+            throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }
 
         return kernel;

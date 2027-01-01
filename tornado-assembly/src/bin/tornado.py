@@ -73,6 +73,7 @@ __CUDF_MODULE__ = "tornado.cudf"
 __CUVS_MODULE__ = "tornado.cuvs"
 __CUTLASS_MODULE__ = "tornado.cutlass"
 __MLX_MODULE__ = "tornado.mlx"
+__COREML_MODULE__ = "tornado.coreml"
 __NCCL_MODULE__ = "tornado.nccl"
 
 # ########################################################
@@ -397,6 +398,11 @@ def validate_windows_dependencies(sdk_path):
 # ########################################################
 # TornadoVM Runner Tool
 # ########################################################
+def shellPath(path):
+    """ The path as one word of the shell command that starts the JVM. (Windows: only the java command is quoted.) """
+    return path if os.name == 'nt' else shlex.quote(path)
+
+
 class TornadoVMRunnerTool():
 
     def __init__(self):
@@ -458,7 +464,7 @@ class TornadoVMRunnerTool():
                                                   stdout=subprocess.PIPE,
                                                   stderr=subprocess.PIPE)
             else:
-                versionCommand = subprocess.Popen(shlex.split(self.cmd + " -version"), stdout=subprocess.PIPE,
+                versionCommand = subprocess.Popen([self.cmd, "-version"], stdout=subprocess.PIPE,
                                                   stderr=subprocess.PIPE)
             stdout, stderr = versionCommand.communicate()
         except FileNotFoundError:
@@ -1051,9 +1057,9 @@ class TornadoVMRunnerTool():
             tornadoFlags = tornadoFlags + " -Djava.ext.dirs=" + self.sdk + "/share/java/tornado "
         else:
             # An AOT cache (--aotCache) accepts no non-empty directory on its paths, so "." is left out.
-            tornadoFlags = tornadoFlags + " --module-path " + ("" if args.aot_cache != None else "." + os.pathsep) + self.sdk + "/share/java/tornado"
+            tornadoFlags = tornadoFlags + " --module-path " + ("" if args.aot_cache != None else "." + os.pathsep) + shellPath(self.sdk + "/share/java/tornado")
             if self.usesMiscModules(args):
-                tornadoFlags = tornadoFlags + os.pathsep + self.sdk + __MISC_DIR__
+                tornadoFlags = tornadoFlags + os.pathsep + shellPath(self.sdk + __MISC_DIR__)
             # The caller's --module-path EXTENDS the module path built above, and it may carry
             # further JVM options packed into the same argument (the TornadoVM-Ray-Tracer launcher
             # passes its whole JFLAGS this way), so nothing may be glued onto its tail.
@@ -1068,6 +1074,37 @@ class TornadoVMRunnerTool():
     def printVersion(self):
         self.printRelease()
         self.getInstalledBackends(True)
+
+    def expandArgfileTemplate(self, content):
+        """
+        The template with the path of this SDK. Paths with spaces are quoted, as java @argfile requires.
+        """
+        # On Windows, convert forward slashes to backslashes in the SDK path
+        sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
+        lines = content.split('\n')
+        for i, line in enumerate(lines):
+            if line.startswith('--module-path '):
+                option, path = line.split(' ', 1)
+                if os.name == 'nt':
+                    # The template uses : (Unix) but Windows needs ; (before the path adds its drive letter)
+                    path = path.replace(':', ';')
+                path = path.replace('${TORNADOVM_HOME}', sdk_path)
+                if ' ' in path:
+                    # A backslash escapes the next character inside quotes.
+                    path = '"' + path.replace('\\', '\\\\') + '"'
+                lines[i] = option + ' ' + path
+            else:
+                lines[i] = line.replace('${TORNADOVM_HOME}', sdk_path)
+        return '\n'.join(lines)
+
+    def argfileOfMovedSDK(self, argfile_path):
+        """ True if the argfile names an SDK directory that no longer exists. """
+        with open(argfile_path, 'r') as f:
+            for line in f:
+                if line.startswith('--module-path '):
+                    path = line.split(' ', 1)[1].strip().strip('"').replace('\\\\', '\\')
+                    return not any(os.path.isdir(entry) for entry in path.split(os.pathsep))
+        return False
 
     def ensureArgfileExists(self):
         """
@@ -1086,28 +1123,15 @@ class TornadoVMRunnerTool():
         if not os.path.exists(template_path):
             return
 
-        # If argfile doesn't exist or template is newer, expand it
+        # If argfile doesn't exist, template is newer, or the SDK has been moved, expand it
         if not os.path.exists(argfile_path) or \
-           os.path.getmtime(template_path) > os.path.getmtime(argfile_path):
+           os.path.getmtime(template_path) > os.path.getmtime(argfile_path) or \
+           self.argfileOfMovedSDK(argfile_path):
             try:
                 with open(template_path, 'r') as f:
                     content = f.read()
 
-                # Expand ${TORNADOVM_HOME} to actual path
-                # On Windows, convert forward slashes to backslashes in the SDK path
-                sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
-                expanded = content.replace('${TORNADOVM_HOME}', sdk_path)
-
-                # Fix module path separator for current platform
-                # Template uses : (Unix) but Windows needs ;
-                if os.name == 'nt':
-                    # Only replace : in module-path lines (not in all --add-exports)
-                    lines = expanded.split('\n')
-                    for i, line in enumerate(lines):
-                        if line.startswith('--module-path '):
-                            # Replace : with ; in module paths only
-                            lines[i] = line.replace(':', ';')
-                    expanded = '\n'.join(lines)
+                expanded = self.expandArgfileTemplate(content)
 
                 with open(argfile_path, 'w') as f:
                     f.write(expanded)
@@ -1157,21 +1181,7 @@ class TornadoVMRunnerTool():
             with open(template_file, 'r') as f:
                 content = f.read()
 
-            # Expand ${TORNADOVM_HOME} to actual SDK path
-            # On Windows, ensure backslashes are used
-            sdk_path = self.sdk.replace('/', '\\') if os.name == 'nt' else self.sdk
-            expanded = content.replace('${TORNADOVM_HOME}', sdk_path)
-
-            # Fix module path separator for current platform
-            # Template uses OS-specific separator, but ensure consistency
-            if os.name == 'nt':
-                # Only replace : with ; in module-path lines (not in all --add-exports)
-                lines = expanded.split('\n')
-                for i, line in enumerate(lines):
-                    if line.startswith('--module-path '):
-                        # Replace : with ; in module paths only
-                        lines[i] = line.replace(':', ';')
-                expanded = '\n'.join(lines)
+            expanded = self.expandArgfileTemplate(content)
 
             header = f"# Generated by 'tornado --generate-argfile'.\n"
 
@@ -1260,11 +1270,11 @@ class TornadoVMRunnerTool():
 
         javaFlags = javaFlags + tornadoFlags + " "
 
-        common = self.sdk + __COMMON_EXPORTS__
-        opencl = self.sdk + __OPENCL_EXPORTS__
-        metal = self.sdk + __METAL_EXPORTS__
-        cuda = self.sdk + __CUDA_EXPORTS__
-        hip = self.sdk + __HIP_EXPORTS__
+        common = shellPath(self.sdk + __COMMON_EXPORTS__)
+        opencl = shellPath(self.sdk + __OPENCL_EXPORTS__)
+        metal = shellPath(self.sdk + __METAL_EXPORTS__)
+        cuda = shellPath(self.sdk + __CUDA_EXPORTS__)
+        hip = shellPath(self.sdk + __HIP_EXPORTS__)
 
         javaFlags = javaFlags + " @" + common + " "
         # The backends and the library-task providers reach their native libraries through
@@ -1277,7 +1287,7 @@ class TornadoVMRunnerTool():
             tornadoAddModules = tornadoAddModules + "," + __OPENCL_MODULE__ + "," + __CLBLAST_MODULE__
         if ("metal-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + metal + " "
-            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__
+            tornadoAddModules = tornadoAddModules + "," + __METAL_MODULE__ + "," + __MLX_MODULE__ + "," + __COREML_MODULE__
         if ("cuda-backend" in self.listOfBackends):
             javaFlags = javaFlags + "@" + cuda + " "
             tornadoAddModules = tornadoAddModules + "," + __CUDA_MODULE__ + "," + __CUBLAS_MODULE__ + "," + __CURAND_MODULE__ + "," + __CUFFT_MODULE__ + "," + __CUDNN_MODULE__ + "," + __CUSPARSE_MODULE__ + "," + __CUTLASS_MODULE__ + "," + __CUDF_MODULE__ + "," + __CUVS_MODULE__ + "," + __NCCL_MODULE__
@@ -1327,7 +1337,7 @@ class TornadoVMRunnerTool():
                 return self.cmd + " " + executionFlags
             return 'chcp 65001 >nul && "' + self.cmd + '" ' + executionFlags
         else:
-            return self.cmd + " " + executionFlags
+            return shellPath(self.cmd) + " " + executionFlags
 
     def findTcIrViz(self):
         """The tcirviz jar: $TCIRVIZ_JAR, the SDK's share/java/tcirviz, or $TCIRVIZ_HOME/build."""

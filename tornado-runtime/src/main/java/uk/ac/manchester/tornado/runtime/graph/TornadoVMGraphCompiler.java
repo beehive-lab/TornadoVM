@@ -26,7 +26,6 @@ import java.util.BitSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
-import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.TornadoLogger;
@@ -63,11 +62,11 @@ public class TornadoVMGraphCompiler {
 
         final int numContexts = isSingleContextCompilation ? 1 : executionContext.getValidContextSize();
 
-        final BitSet asyncNodes = graph.filter(ContextOpNode.class::isInstance);
+        final var asyncNodes = graph.filter(ContextOpNode.class::isInstance);
 
-        final IntermediateTornadoGraph intermediateTornadoGraph = new IntermediateTornadoGraph(asyncNodes, graph);
+        final var intermediateTornadoGraph = new IntermediateTornadoGraph(asyncNodes, graph);
 
-        TornadoVMBytecodeResult[] tornadoVMBytecodeResults = new TornadoVMBytecodeResult[numContexts];
+        var tornadoVMBytecodeResults = new TornadoVMBytecodeResult[numContexts];
 
         intermediateTornadoGraph.analyzeDependencies();
 
@@ -82,7 +81,7 @@ public class TornadoVMGraphCompiler {
         int graphId = nextGraphId.getAndIncrement();
         for (int i = 0; i < tornadoVMBytecodeResults.length; i++) {
 
-            TornadoVMBytecodeBuilder tornadoVMBytecodeBuilder = new TornadoVMBytecodeBuilder(isSingleContextCompilation, //
+            var tornadoVMBytecodeBuilder = new TornadoVMBytecodeBuilder(isSingleContextCompilation, //
                     TornadoVMBytecodeBuilder.estimateBytecodeSize(executionContext.getTaskCount(), executionContext.getObjects().size()));
 
             try {
@@ -117,9 +116,9 @@ public class TornadoVMGraphCompiler {
                     tornadoVMBytecodeBuilder.barrier(intermediateTornadoGraph.getNumberOfDependencies());
 
                     // Phase 3: Emit deallocation nodes after the graph has completed.
-                    final int[] nodeIds = intermediateTornadoGraph.getNodeIds();
+                    final var nodeIds = intermediateTornadoGraph.getNodeIds();
                     for (int j = 0; j < nodeIds.length; j++) {
-                        AbstractNode node = graph.getNode(nodeIds[j]);
+                        var node = graph.getNode(nodeIds[j]);
                         if (node instanceof DeallocateNode deallocNode) {
                             if (shouldEmitAsyncNodeForTheCurrentContext(i, (ContextOpNode) deallocNode,
                                     tornadoVMBytecodeBuilder.isSingleContext(), executionContext)) {
@@ -168,18 +167,18 @@ public class TornadoVMGraphCompiler {
             TornadoExecutionContext executionContext,
             Predicate<AbstractNode> nodeFilter) {
 
-        final int[] nodeIds = intermediateTornadoGraph.getNodeIds();
-        final BitSet[] dependencies = intermediateTornadoGraph.getDependencies();
+        final var nodeIds = intermediateTornadoGraph.getNodeIds();
+        final var dependencies = intermediateTornadoGraph.getDependencies();
 
-        final BitSet scheduled = new BitSet(dependencies.length);
+        final var scheduled = new BitSet(dependencies.length);
         scheduled.clear();
-        final BitSet nodes = new BitSet(graph.getValid().length());
-        final int[] depLists = new int[dependencies.length];
+        final var nodes = new BitSet(graph.getValid().length());
+        final var depLists = new int[dependencies.length];
         Arrays.fill(depLists, -1);
         int index = 0;
         for (int i = 0; i < dependencies.length; i++) {
             if (!dependencies[i].isEmpty()) {
-                final AbstractNode current = graph.getNode(nodeIds[i]);
+                final var current = graph.getNode(nodeIds[i]);
                 if (current instanceof DependentReadNode) {
                     continue;
                 }
@@ -192,12 +191,12 @@ public class TornadoVMGraphCompiler {
             final int scheduledBefore = scheduled.cardinality();
             for (int i = 0; i < dependencies.length; i++) {
                 if (!scheduled.get(i)) {
-                    final BitSet outstandingDeps = new BitSet(nodes.length());
+                    final var outstandingDeps = new BitSet(nodes.length());
                     outstandingDeps.or(dependencies[i]);
                     outstandingDeps.andNot(nodes);
 
                     if (outstandingDeps.isEmpty()) {
-                        final ContextOpNode asyncNode = (ContextOpNode) graph.getNode(nodeIds[i]);
+                        final var asyncNode = (ContextOpNode) graph.getNode(nodeIds[i]);
 
                         // Only emit bytecodes for nodes that match the filter
                         if (nodeFilter.test(asyncNode)
@@ -240,9 +239,9 @@ public class TornadoVMGraphCompiler {
      * dependency that can never be scheduled (a cycle, or a node missing from the graph).
      */
     private static String unschedulableNodesMessage(TornadoGraph graph, int[] nodeIds, BitSet[] dependencies, BitSet scheduled, BitSet nodes) {
-        StringBuilder message = new StringBuilder("[ERROR] Unable to schedule the task graph: the following nodes wait on dependencies that can never be satisfied:");
+        var message = new StringBuilder("[ERROR] Unable to schedule the task graph: the following nodes wait on dependencies that can never be satisfied:");
         for (int i = scheduled.nextClearBit(0); i < dependencies.length; i = scheduled.nextClearBit(i + 1)) {
-            BitSet outstanding = (BitSet) dependencies[i].clone();
+            var outstanding = (BitSet) dependencies[i].clone();
             outstanding.andNot(nodes);
             message.append("\n  node ").append(nodeIds[i]).append(" (").append(graph.getNode(nodeIds[i])).append(") waits on ").append(outstanding);
         }
@@ -264,7 +263,7 @@ public class TornadoVMGraphCompiler {
             IntermediateTornadoGraph intermediateTornadoGraph) {
         final long batchSize = executionContext.getBatchSize();
 
-        BatchConfiguration batchConfiguration = BatchConfiguration.computeChunkSizes(executionContext, batchSize);
+        var batchConfiguration = BatchConfiguration.computeChunkSizes(executionContext, batchSize);
 
         long offset = 0;
         long numberOfThreads = batchSize / batchConfiguration.getNumBytesType();
@@ -287,14 +286,14 @@ public class TornadoVMGraphCompiler {
      * raises the limit and a value that would.
      */
     private static TornadoRuntimeException bytecodeOverflow(TornadoVMBytecodeBuilder builder, BufferOverflowException cause) {
-        TornadoRuntimeException error = new TornadoRuntimeException("[ERROR] The TornadoVM bytecode for this task graph does not fit its " + builder.getCapacity()
+        var error = new TornadoRuntimeException("[ERROR] The TornadoVM bytecode for this task graph does not fit its " + builder.getCapacity()
                 + "-byte buffer. Increase the buffer size with -Dtornado.tvm.max.bytecode.size=<bytes>, e.g. -Dtornado.tvm.max.bytecode.size=" + 2 * builder.getCapacity());
         error.initCause(cause);
         return error;
     }
 
     private static void synchronizeOperationLastByteCode(TornadoVMBytecodeBuilder result, int numDepLists) {
-        final byte[] code = result.getCode();
+        final var code = result.getCode();
         int position = result.getLastCopyOutPosition();
         if (code[position] == TornadoVMBytecodes.TRANSFER_DEVICE_TO_HOST_ALWAYS.value()) {
             code[position] = TornadoVMBytecodes.TRANSFER_DEVICE_TO_HOST_ALWAYS_BLOCKING.value();
@@ -305,18 +304,18 @@ public class TornadoVMGraphCompiler {
 
     private static void scheduleAndEmitTornadoVMBytecodes(TornadoVMBytecodeBuilder tornadoVMBytecodeBuilder, TornadoGraph graph, IntermediateTornadoGraph intermediateTornadoGraph, long offset,
             long bufferBatchSize, long nThreads, int id, TornadoExecutionContext executionContext) {
-        final int[] nodeIds = intermediateTornadoGraph.getNodeIds();
-        final BitSet[] dependencies = intermediateTornadoGraph.getDependencies();
+        final var nodeIds = intermediateTornadoGraph.getNodeIds();
+        final var dependencies = intermediateTornadoGraph.getDependencies();
 
-        final BitSet scheduled = new BitSet(dependencies.length);
+        final var scheduled = new BitSet(dependencies.length);
         scheduled.clear();
-        final BitSet nodes = new BitSet(graph.getValid().length());
-        final int[] depLists = new int[dependencies.length];
+        final var nodes = new BitSet(graph.getValid().length());
+        final var depLists = new int[dependencies.length];
         Arrays.fill(depLists, -1);
         int index = 0;
         for (int i = 0; i < dependencies.length; i++) {
             if (!dependencies[i].isEmpty()) {
-                final AbstractNode current = graph.getNode(nodeIds[i]);
+                final var current = graph.getNode(nodeIds[i]);
                 if (current instanceof DependentReadNode) {
                     continue;
                 }
@@ -329,12 +328,12 @@ public class TornadoVMGraphCompiler {
             final int scheduledBefore = scheduled.cardinality();
             for (int i = 0; i < dependencies.length; i++) {
                 if (!scheduled.get(i)) {
-                    final BitSet outstandingDeps = new BitSet(nodes.length());
+                    final var outstandingDeps = new BitSet(nodes.length());
                     outstandingDeps.or(dependencies[i]);
                     outstandingDeps.andNot(nodes);
 
                     if (outstandingDeps.isEmpty()) {
-                        final ContextOpNode asyncNode = (ContextOpNode) graph.getNode(nodeIds[i]);
+                        final var asyncNode = (ContextOpNode) graph.getNode(nodeIds[i]);
 
                         if (shouldEmitAsyncNodeForTheCurrentContext(id, asyncNode, tornadoVMBytecodeBuilder.isSingleContext(), executionContext)) {
                             try {
@@ -388,7 +387,7 @@ public class TornadoVMGraphCompiler {
 
     private static boolean shouldEmitExecutionGraphBytecodes(TornadoExecutionContext executionContext) {
         // Check if the first device supports execution graphs.
-        TornadoDevice device = executionContext.getDeviceOfFirstTask();
+        var device = executionContext.getDeviceOfFirstTask();
         if (device instanceof TornadoXPUDevice xpuDevice) {
             return xpuDevice.supportsExecutionGraphs();
         }

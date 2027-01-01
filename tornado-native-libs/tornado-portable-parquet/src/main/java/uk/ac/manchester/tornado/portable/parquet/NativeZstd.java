@@ -83,8 +83,8 @@ final class NativeZstd {
         /** A source buffer of at least {@code length} bytes; a grown buffer replaces and frees the old one. */
         MemorySegment buffer(long length) {
             if (buffer.byteSize() < length) {
-                Arena grown = FFMSupport.sharedArena();
-                MemorySegment next = grown.allocate(Math.max(length, buffer.byteSize() * 2), 64);
+                var grown = FFMSupport.sharedArena();
+                var next = grown.allocate(Math.max(length, buffer.byteSize() * 2), 64);
                 arena.close();
                 arena = grown;
                 buffer = next;
@@ -108,7 +108,7 @@ final class NativeZstd {
     private static final int POOL = Math.max(2, Runtime.getRuntime().availableProcessors());
 
     private static State borrow() {
-        State state = IDLE.poll();
+        var state = IDLE.poll();
         if (state != null) {
             IDLE_COUNT.decrementAndGet();
             return state;
@@ -134,7 +134,7 @@ final class NativeZstd {
 
     /** Decompresses {@code src} (native memory, a mapped file for instance) straight into {@code dst}. */
     static void decompress(MemorySegment src, MemorySegment dst) {
-        State state = borrow();
+        var state = borrow();
         long expected = dst.byteSize();
         try {
             long n = (long) DECOMPRESS.invokeExact(state.ctx, dst, expected, src, src.byteSize());
@@ -155,9 +155,9 @@ final class NativeZstd {
      * which has room for {@code expected} bytes; a different size is a {@link GpuParquetReader.Fallback}.
      */
     static void decompress(byte[] src, int offset, int length, MemorySegment dst, long dstOffset, int expected) {
-        State state = borrow();
+        var state = borrow();
         try {
-            MemorySegment in = state.buffer(length);
+            var in = state.buffer(length);
             MemorySegment.copy(src, offset, in, ValueLayout.JAVA_BYTE, 0, length);
             long n = (long) DECOMPRESS.invokeExact(state.ctx, dst.asSlice(dstOffset, expected), (long) expected, in, (long) length);
             if ((int) IS_ERROR.invokeExact(n) != 0 || n != expected) {
