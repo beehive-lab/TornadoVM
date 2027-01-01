@@ -542,8 +542,9 @@ public final class TcHook {
 
     /**
      * Checks that {@code reused}, remembered from an earlier task, is what the compiler produces for this
-     * one ({@code fresh}). A difference means that the code depends on something {@link Key} leaves out,
-     * or that compilation is not deterministic.
+     * one ({@code fresh}). A difference means that compilation is not deterministic, that it depends on
+     * state outside {@link Key}, or that a kernel shared across array lengths does read one. A fact that
+     * {@link TcArguments} never derived is in neither compilation, so this cannot find it.
      */
     private static void verifyReuse(String name, Compiled reused, Optional<Compiled> fresh) {
         var part = fresh.isEmpty() ? "compilation"
