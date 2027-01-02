@@ -76,6 +76,11 @@ final class CudaDialect implements CDialect {
     }
 
     @Override
+    public String restrictQualifier() {
+        return "__restrict__";
+    }
+
+    @Override
     public String abiParameters() {
         return ABI_PARAMETERS;
     }

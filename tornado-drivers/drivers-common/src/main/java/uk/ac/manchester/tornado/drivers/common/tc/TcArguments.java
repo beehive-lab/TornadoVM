@@ -29,6 +29,7 @@ import uk.ac.manchester.tornado.api.exceptions.TornadoRuntimeException;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.common.FieldLayout;
 import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
+import uk.ac.manchester.tornado.runtime.common.MappedDeviceMemory;
 import uk.ac.manchester.tornado.tc.tornado.ObjectLayout;
 import uk.ac.manchester.tornado.tc.tornado.ValueSpecialisation;
 
@@ -217,12 +218,14 @@ final class TcArguments {
      * The TornadoVM-array arguments whose memory overlaps no other array argument's (two arrays, or one
      * array passed twice, or two views of one allocation, overlap): empty when fewer than two arrays
      * qualify, since a single array cannot alias another. Also empty when any argument is a device view:
-     * a view wraps another array's device buffer, which host addresses cannot see.
+     * a view wraps another array's device buffer, which host addresses cannot see. The same goes for an
+     * object with references: a matrix, for example, may hold an array that is also an argument. Arrays
+     * mapped onto each other on the device are left out.
      */
-    private static java.util.Optional<ValueSpecialisation.Fact> noAlias(Object[] arguments) {
+    static java.util.Optional<ValueSpecialisation.Fact> noAlias(Object[] arguments) {
         var ranges = new java.util.ArrayList<long[]>();
         for (int i = 0; i < arguments.length; i++) {
-            if (arguments[i] instanceof TornadoNativeArray array && array.isDeviceView()) {
+            if (arguments[i] instanceof TornadoNativeArray array && array.isDeviceView() || isInstance(arguments[i]) && !(arguments[i] instanceof TornadoNativeArray) && hasReferences(arguments[i].getClass())) {
                 return java.util.Optional.empty();
             }
             if (arguments[i] instanceof TornadoNativeArray array) {
@@ -232,11 +235,23 @@ final class TcArguments {
         }
         var disjoint = new java.util.ArrayList<Integer>();
         for (var r : ranges) {
-            boolean overlaps = ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
+            boolean overlaps = MappedDeviceMemory.contains(arguments[(int) r[0]]) || ranges.stream().anyMatch(o -> o != r && o[1] < r[2] && r[1] < o[2]);
             if (!overlaps) {
                 disjoint.add((int) r[0]);
             }
         }
         return disjoint.size() >= 2 ? java.util.Optional.of(new ValueSpecialisation.Fact.NoAlias(java.util.List.copyOf(disjoint))) : java.util.Optional.empty();
+    }
+
+    /** Whether objects of {@code cls} have a field that refers to another object. */
+    private static boolean hasReferences(Class<?> cls) {
+        for (var c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (var field : c.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) && !field.getType().isPrimitive()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

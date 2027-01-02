@@ -161,17 +161,6 @@ public final class TileSpellings {
         throw new CEmitter.EmitException("TC-E3401", "a tile fill value must be a compile-time constant");
     }
 
-    /** The kernel parameters (by name) the runtime found non-aliasing (attribute {@code noalias}). */
-    static java.util.Set<String> noAliasParameters(uk.ac.manchester.tornado.tc.ir.Function f) {
-        return f.attributes().stream().filter(a -> a.name().equals("noalias")).flatMap(a -> a.values().string("params").stream())
-                .flatMap(text -> java.util.Arrays.stream(text.split(","))).map(String::trim).filter(t -> !t.isEmpty()).collect(Collectors.toSet());
-    }
-
-    /** {@code unsigned char *a} as {@code unsigned char *__restrict__ a}. */
-    static String restrict(String declaration, String name) {
-        return declaration.endsWith(name) ? declaration.substring(0, declaration.length() - name.length()) + "__restrict__ " + name : declaration;
-    }
-
     private static volatile java.util.function.Supplier<String> rangeLoops = () -> "auto";
 
     private static volatile java.util.function.Supplier<String> globalHints = () -> "";

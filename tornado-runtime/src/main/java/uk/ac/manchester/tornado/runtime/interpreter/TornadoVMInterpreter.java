@@ -56,6 +56,7 @@ import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
 import uk.ac.manchester.tornado.api.runtime.TaskContextInterface;
 import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 import uk.ac.manchester.tornado.runtime.EmptyEvent;
+import uk.ac.manchester.tornado.runtime.common.MappedDeviceMemory;
 import uk.ac.manchester.tornado.runtime.common.BatchConfiguration;
 import uk.ac.manchester.tornado.runtime.common.ColoursTerminal;
 import uk.ac.manchester.tornado.runtime.common.KernelArrayLength;
@@ -87,6 +88,7 @@ import uk.ac.manchester.tornado.runtime.interpreter.Instruction.Launch;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.LaunchGraph;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.OnDevice;
 import uk.ac.manchester.tornado.runtime.interpreter.Instruction.Persist;
+import uk.ac.manchester.tornado.runtime.tasks.CompilableTask;
 import uk.ac.manchester.tornado.runtime.tasks.DataObjectState;
 import uk.ac.manchester.tornado.runtime.tasks.LibraryTask;
 import uk.ac.manchester.tornado.runtime.tasks.LocalObjectState;
@@ -124,6 +126,8 @@ public class TornadoVMInterpreter {
     private final EventLists eventLists;
     private final TornadoXPUDevice interpreterDevice;
     private final TornadoInstalledCode[] installedCodes;
+    /** The {@link MappedDeviceMemory#version} each task was last checked against. */
+    private final int[] mappingVersions;
 
     private final List<Object> constants;
     private final List<SchedulableTask> taskExecutionContexts;
@@ -203,6 +207,7 @@ public class TornadoVMInterpreter {
         localTaskList = graphExecutionContext.getTasksForDevice(interpreterDevice.getDeviceContext());
 
         installedCodes = new TornadoInstalledCode[localTaskList.size()];
+        mappingVersions = new int[localTaskList.size()];
 
         logger.debug("created %d kernelStackFrame", kernelStackFrame.length);
         logger.debug("created %d event lists", eventLists.slots());
@@ -1066,6 +1071,8 @@ public class TornadoVMInterpreter {
             installedCodes[globalToLocalTaskIndex(taskIndex)].invalidate();
         }
 
+        recompileIfMapped(taskIndex, task);
+
         updateBatchThreads(task, batchThreads, indexInWrite, currentBatch);
 
         task.enableDefaultThreadScheduler(graphExecutionContext.useDefaultThreadScheduler());
@@ -1436,6 +1443,33 @@ public class TornadoVMInterpreter {
             execute(false);
         } finally {
             transfersOnly = false;
+        }
+    }
+
+    /**
+     * Compiles a task again after one of its arrays has been mapped onto another on the device: its
+     * kernel may have been compiled as if they did not overlap.
+     */
+    private void recompileIfMapped(int taskIndex, SchedulableTask task) {
+        int local = globalToLocalTaskIndex(taskIndex);
+        int version = MappedDeviceMemory.version();
+        int seen = mappingVersions[local];
+        if (seen == version) {
+            return;
+        }
+        mappingVersions[local] = version;
+        var backend = interpreterDevice.getTornadoVMBackend();
+        // Only these backends declare arrays restrict, and only in the kernels TornadoVM generates.
+        if (!(task instanceof CompilableTask) || backend != TornadoVMBackendType.CUDA && backend != TornadoVMBackendType.HIP) {
+            return;
+        }
+        if (Arrays.stream(task.getArguments()).anyMatch(a -> MappedDeviceMemory.mappedSince(a, seen))) {
+            task.forceCompilation();
+            // A captured execution graph still launches the old kernel, so it stays loaded.
+            if (installedCodes[local] != null && !executionGraphs.hasGraphs()) {
+                installedCodes[local].invalidate();
+            }
+            installedCodes[local] = null;
         }
     }
 

@@ -534,6 +534,7 @@ public final class TcCompiler {
                     ? List.of(new Diagnostic("TC-E3501", "device-function output compiles a Java method, not IR text", "@" + c.function.name(), Loc.UNKNOWN))
                     : DeviceFunctionCheck.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("specialise", c -> !c.facts.isEmpty(), TcCompiler::specialise, Verifier.Stage.PRE_ABI),
+            new Step("noalias", c -> c.facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.NoAlias), TcCompiler::noAlias, Verifier.Stage.PRE_ABI),
             new Step("tiles", c -> TileTyping.usesTiles(c.function), TcCompiler::tiles, Verifier.Stage.PRE_ABI),
             new Step("atomics", c -> c.usesIntrinsic("tornado.atomic_int."), c -> AtomicSlots.run(c.function), Verifier.Stage.PRE_ABI),
             new Step("reduce", c -> c.facts.stream().anyMatch(f -> f instanceof ValueSpecialisation.Fact.Reduce),
@@ -626,9 +627,10 @@ public final class TcCompiler {
         return result.diagnostics();
     }
 
-    private List<Diagnostic> tiles() {
-        // Tile kernels declare non-aliasing arrays __restrict__ (the tile compiler then pipelines their
-        // loads as it does for Babylon HAT's kernels, whose parameters are always __restrict__).
+    private List<Diagnostic> noAlias() {
+        // Kernels declare non-aliasing arrays __restrict__. The device compiler can then keep an element
+        // in a register while the kernel stores to another array, and the tile compiler pipelines the
+        // loads as it does for Babylon HAT's kernels, whose parameters are always __restrict__.
         // The fact counts the task's arguments; the attribute names the parameters, which survive the
         // removal of host-only ones (TileContext) before emission.
         facts.stream().filter(f -> f instanceof ValueSpecialisation.Fact.NoAlias).findFirst().ifPresent(f -> {
@@ -639,6 +641,10 @@ public final class TcCompiler {
                 function.addAttribute(new uk.ac.manchester.tornado.tc.ir.Attribute("noalias", uk.ac.manchester.tornado.tc.ir.Immediates.of("params", String.join(",", names))));
             }
         });
+        return List.of();
+    }
+
+    private List<Diagnostic> tiles() {
         return TileTyping.run(function);
     }
 
