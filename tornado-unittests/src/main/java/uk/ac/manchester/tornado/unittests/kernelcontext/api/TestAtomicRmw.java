@@ -32,15 +32,13 @@ import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
-import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
  * Read-modify-write atomics on {@link KernelContext} over a local (shared) array: {@code atomicMax},
- * {@code atomicMin}, {@code atomicExchange} and {@code atomicCAS}, lowered on the CUDA backend to
- * {@code atomicMax} / {@code atomicMin} / {@code atomicExch} / {@code atomicCAS}.
+ * {@code atomicMin}, {@code atomicExchange} and {@code atomicCAS}. Every backend has them.
  *
  * <p>Every test puts a whole block of threads on one shared element, so a non-atomic
  * read-modify-write loses updates and the assertion fails. Before these intrinsics existed
@@ -145,12 +143,6 @@ public class TestAtomicRmw extends TornadoTestBase {
         }
     }
 
-    private void skipUnsupportedBackends() {
-        // These intrinsics are CUDA-only. SPIRV and PTX are no longer TornadoVMBackendType constants.
-        assertNotBackend(TornadoVMBackendType.OPENCL);
-        assertNotBackend(TornadoVMBackendType.METAL);
-    }
-
     private static IntArray input() {
         IntArray in = new IntArray(SIZE);
         for (int i = 0; i < SIZE; i++) {
@@ -189,7 +181,6 @@ public class TestAtomicRmw extends TornadoTestBase {
 
     @Test
     public void testAtomicMax() throws TornadoExecutionPlanException {
-        skipUnsupportedBackends();
         IntArray in = input();
         IntArray out = new IntArray(BLOCKS);
         run("max", in, out, null);
@@ -204,7 +195,6 @@ public class TestAtomicRmw extends TornadoTestBase {
 
     @Test
     public void testAtomicMin() throws TornadoExecutionPlanException {
-        skipUnsupportedBackends();
         IntArray in = input();
         IntArray out = new IntArray(BLOCKS);
         run("min", in, out, null);
@@ -219,7 +209,6 @@ public class TestAtomicRmw extends TornadoTestBase {
 
     @Test
     public void testAtomicCASClaimsSlotExactlyOnce() throws TornadoExecutionPlanException {
-        skipUnsupportedBackends();
         IntArray out = new IntArray(BLOCKS);
         IntArray seen = new IntArray(SIZE);
         seen.init(-2);
@@ -239,7 +228,6 @@ public class TestAtomicRmw extends TornadoTestBase {
 
     @Test
     public void testAtomicCASRetryLoopMatchesAtomicMax() throws TornadoExecutionPlanException {
-        skipUnsupportedBackends();
         IntArray in = input();
         IntArray viaLoop = new IntArray(BLOCKS);
         IntArray viaMax = new IntArray(BLOCKS);
@@ -252,7 +240,6 @@ public class TestAtomicRmw extends TornadoTestBase {
 
     @Test
     public void testAtomicExchange() throws TornadoExecutionPlanException {
-        skipUnsupportedBackends();
         IntArray out = new IntArray(BLOCKS);
         IntArray seen = new IntArray(SIZE);
         seen.init(-2);

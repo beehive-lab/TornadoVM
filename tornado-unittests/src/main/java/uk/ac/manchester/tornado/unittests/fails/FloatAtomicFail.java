@@ -34,14 +34,9 @@ import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
 /**
- * {@code KernelContext.atomicAdd(FloatArray, ...)} is intentionally NOT supported on the OpenCL
- * backend -- OpenCL's {@code atom_add} builtin has no floating-point overload, so
- * {@code OCLGraphBuilderPlugins} rejects it at graph-build time
- * ("In OpenCL, the atom_add function does not support floating point operations."). The CUDA
- * backend, by contrast, has a native {@code atomicAdd(float*, float)} and the javadoc on
- * {@link KernelContext#atomicAdd(FloatArray, int, float)} documents that CUDA equivalence
- * directly, so this is verified as a genuine CORRECTNESS test on CUDA/whatever backend is built,
- * with OpenCL explicitly excluded to document the restriction.
+ * {@code KernelContext.atomicAdd(FloatArray, ...)} from many threads into one element. OpenCL C 1.2
+ * has no atomic addition for floating-point values, so the compiler emits a compare-and-swap loop
+ * there, while CUDA has a native {@code atomicAdd(float*, float)}.
  * <p>
  * How to run?
  * </p>
@@ -57,7 +52,6 @@ public class FloatAtomicFail extends TornadoTestBase {
 
     @Test
     public void testFloatAtomicAddOpenCL() throws TornadoExecutionPlanException {
-        assertNotBackend(TornadoVMBackendType.OPENCL, "OpenCL's atom_add has no floating-point overload -- KernelContext.atomicAdd(FloatArray, ...) is rejected at graph-build time on that backend.");
         assertNotBackend(TornadoVMBackendType.CUDA, "Intermittently fails on the CUDA backend in CI (test-jdk22plus-on-jdk27-cuda) with a null-message exception.");
 
         final int numThreads = 256;
