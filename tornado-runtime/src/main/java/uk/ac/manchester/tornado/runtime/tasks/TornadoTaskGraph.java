@@ -695,6 +695,8 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
             updateDeviceContext();
         }
 
+        loadDevice();
+
         // TornadoVM byte-code generation
         TornadoVM tornadoVM = new TornadoVM(executionContext, tornadoGraph, profiler.current());
 
@@ -704,6 +706,44 @@ public class TornadoTaskGraph implements TornadoTaskGraphInterface {
         }
 
         return tornadoVM;
+    }
+
+    /** Loads the device of this graph if this is its first use, and compiles kernels of the plan meanwhile. */
+    private void loadDevice() {
+        if (executionContext.getValidContextSize() != 1 || ProfilerActivation.isEnabled()) {
+            return; // the profiler reports how long each launch took to compile
+        }
+        TornadoXPUDevice device = meta().getXPUDevice();
+        if (device.isLoaded()) {
+            return;
+        }
+        List<SchedulableTask> tasks = new ArrayList<>();
+        addTasksToCompile(device, tasks);
+        if (planTaskGraphs != null) {
+            for (TornadoTaskGraphInterface graph : planTaskGraphs) {
+                if (graph != this && graph instanceof TornadoTaskGraph other) {
+                    other.addTasksToCompile(device, tasks);
+                }
+            }
+        }
+        DeviceStart.load(device, executionPlanId, tasks);
+    }
+
+    /** Adds the tasks that run on {@code device}. Those of a batched graph depend on the size of the batch. */
+    private void addTasksToCompile(TornadoXPUDevice device, List<SchedulableTask> tasks) {
+        if (executionContext.getBatchSize() != TornadoExecutionContext.INIT_VALUE) {
+            return;
+        }
+        for (SchedulableTask task : executionContext.getTasks()) {
+            if (device.equals(task.getDevice())) {
+                if (gridScheduler != null && gridScheduler.get(task.getId()) != null) {
+                    // as at its launch: the compiler asks whether there is a grid
+                    task.setUseGridScheduler(true);
+                    task.setGridScheduler(gridScheduler);
+                }
+                tasks.add(task);
+            }
+        }
     }
 
     /**

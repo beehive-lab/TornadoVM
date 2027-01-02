@@ -238,6 +238,26 @@ public interface TornadoXPUDevice extends TornadoDevice {
     }
 
     /**
+     * Whether the device is ready for use: its context, queues and memory. A backend that cannot tell
+     * says yes, and is then loaded as the first execution needs it.
+     */
+    default boolean isLoaded() {
+        return true;
+    }
+
+    /**
+     * Compiles {@code task} as far as it goes without the device, so that its first launch finds the
+     * result. Called while the device is still loading. It reports nothing: a task that does not
+     * compile fails at its launch, as without this call.
+     *
+     * @param task
+     *     {@link SchedulableTask}
+     */
+    default void compileAhead(SchedulableTask task) {
+        // no-op by default
+    }
+
+    /**
      * Informs the backend whether the given execution plan should run with intra-plan
      * concurrency (DAG-independent ops routed to separate role streams). Called by the
      * interpreter before issuing a plan's bytecodes. Per-plan (keyed by executionPlanId),

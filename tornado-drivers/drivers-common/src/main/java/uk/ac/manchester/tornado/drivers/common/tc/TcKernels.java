@@ -20,8 +20,10 @@ package uk.ac.manchester.tornado.drivers.common.tc;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Optional;
 
 import uk.ac.manchester.tornado.api.common.Access;
+import uk.ac.manchester.tornado.api.common.SchedulableTask;
 import uk.ac.manchester.tornado.api.options.TcFlags;
 import uk.ac.manchester.tornado.api.profiler.ProfilerType;
 import uk.ac.manchester.tornado.api.profiler.TornadoProfiler;
@@ -98,9 +100,7 @@ public final class TcKernels {
 
         TornadoProfiler profiler = executable.getProfiler();
         profiler.start(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
-        var kernel = TcHook.compile(method, executable.getArguments(), target, executable.getBatchThreads(), taskMeta.getNumThreads(),
-                (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable(),
-                taskMeta.isDynamicShapes()).orElseThrow();
+        var kernel = compile(executable, target).orElseThrow();
         profiler.stop(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId());
         profiler.sum(ProfilerType.TOTAL_TC_COMPILE_TIME, profiler.getTaskTimer(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId()));
 
@@ -173,6 +173,27 @@ public final class TcKernels {
                     profiler.getTaskTimer(ProfilerType.TASK_COMPILE_TC_TIME, taskMeta.getId()), profiler.getTaskTimer(ProfilerType.TASK_COMPILE_DRIVER_TIME, taskMeta.getId()));
         }
         return installed;
+    }
+
+    private static Optional<TcHook.Kernel> compile(CompilableTask executable, TargetCaps target) {
+        final var taskMeta = executable.meta();
+        return TcHook.compile(executable.getMethod(), executable.getArguments(), target, executable.getBatchThreads(), taskMeta.getNumThreads(),
+                (long) executable.getBatchNumber() * executable.getBatchSize(), taskMeta.getId(), taskMeta.isStrictFloatingPoint(), taskMeta.isWorkerGridAvailable(),
+                taskMeta.isDynamicShapes());
+    }
+
+    /**
+     * Compiles a task's source for {@code target} before its device can install it. {@link TcHook} keeps
+     * the result, and {@link #compile(CompilableTask, TargetCaps, Installer)} finds it there.
+     */
+    public static void compileAhead(SchedulableTask task, TargetCaps target) {
+        if (task instanceof CompilableTask executable) {
+            try {
+                compile(executable, target);
+            } catch (RuntimeException | Error e) {
+                // not kept: the launch compiles again, and reports it
+            }
+        }
     }
 
     /** Installs {@code kernel} and tells the installed code which hidden length arguments it takes. */

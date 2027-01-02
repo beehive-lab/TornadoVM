@@ -222,6 +222,16 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     }
 
     @Override
+    public boolean isLoaded() {
+        return driver.isDeviceInitialised(platformIndex, deviceIndex);
+    }
+
+    @Override
+    public void compileAhead(SchedulableTask task) {
+        TcKernels.compileAhead(task, tcTarget());
+    }
+
+    @Override
     public KernelStackFrame createKernelStackFrame(long executionPlanId, int numArgs, Access access) {
         return getDeviceContext().getMemoryManager().createKernelStackFrame(executionPlanId, numArgs);
     }
@@ -252,10 +262,13 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
         });
     }
 
-    /** What TC may use on this device, from the device's own queries (TC never queries devices itself). */
+    /**
+     * What TC may use on this device, from the device's own queries (TC never queries devices itself).
+     * It does not wait for the device to load.
+     */
     @Override
     public TargetCaps tcTarget() {
-        var d = getDeviceContext().getDevice();
+        var d = device;
         boolean fp16 = d.getDeviceExtensions().contains("cl_khr_fp16");
         boolean atomic64 = d.getDeviceExtensions().contains("cl_khr_int64_base_atomics");
         // No warp width is assumed (sub-group sizes vary by vendor) and OpenCL 1.2 has no device-side enqueue.

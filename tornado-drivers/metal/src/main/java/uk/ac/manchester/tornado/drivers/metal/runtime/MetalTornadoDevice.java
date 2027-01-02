@@ -268,6 +268,16 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
     }
 
     @Override
+    public boolean isLoaded() {
+        return driver.isDeviceInitialised(platformIndex, deviceIndex);
+    }
+
+    @Override
+    public void compileAhead(SchedulableTask task) {
+        TcKernels.compileAhead(task, tcTarget());
+    }
+
+    @Override
     public KernelStackFrame createKernelStackFrame(long executionPlanId, int numArgs, Access access) {
         return getDeviceContext().getMemoryManager().createKernelStackFrame(executionPlanId, numArgs);
     }
@@ -288,10 +298,13 @@ public class MetalTornadoDevice implements TornadoXPUDevice, TornadoNativeStream
         return TcKernels.compile(executable, tcTarget(), (entry, source) -> deviceContext.installCode(executionPlanId, executable.meta(), task.getId(), entry, source));
     }
 
-    /** What TC may assume about this GPU: Apple GPUs have no double precision and 32-wide SIMD groups. */
+    /**
+     * What TC may assume about this GPU: Apple GPUs have no double precision and 32-wide SIMD groups.
+     * It does not wait for the device to load.
+     */
     @Override
     public TargetCaps tcTarget() {
-        var d = getDeviceContext().getDevice();
+        var d = device;
         return new TargetCaps(TargetCaps.Dialect.METAL, 0, d.isDeviceDoubleFPSupported(), true, d.getMaxThreadsPerBlock(),
                 (int) d.getDeviceLocalMemorySize(), 32, false, 0);
     }
