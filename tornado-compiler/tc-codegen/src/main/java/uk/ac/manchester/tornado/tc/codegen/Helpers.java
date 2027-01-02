@@ -119,6 +119,20 @@ final class Helpers {
                       return a < b ? a : b;
                     }
                     """),
+            // For a = 1 or -1 the result r is 1 or -1, so b * 0 + r is r, or NaN when b is not finite. Without
+            // a branch: an early return made a kernel of powf calls a third slower.
+            Map.entry("java_powf", """
+                    __device__ static inline float java_powf(float a, float b) {
+                      float r = powf(a, b);
+                      return fabsf(a) == 1.0f ? fmaf(b, 0.0f, r) : r;
+                    }
+                    """),
+            Map.entry("java_pow", """
+                    __device__ static inline double java_pow(double a, double b) {
+                      double r = pow(a, b);
+                      return fabs(a) == 1.0 ? fma(b, 0.0, r) : r;
+                    }
+                    """),
             // A vector value with one lane replaced (Java vector types are values here; setX makes a new one).
             Map.entry("tc_with", """
                     template <typename V, typename S> __device__ static inline V tc_with_x(V v, S s) { v.x = s; return v; }
@@ -1062,6 +1076,20 @@ final class Helpers {
                       return a > b ? a : b;
                     }
                     """),
+            // The exponent is tested on its bits, as NaN is above, and without a branch: with an early return
+            // NVIDIA's OpenCL could not launch a kernel of 64 pow calls (CL_OUT_OF_RESOURCES).
+            Map.entry("java_powf", """
+                    static inline float java_powf(float a, float b) {
+                      float r = pow(a, b);
+                      return fabs(a) == 1.0f && (as_uint(b) & 0x7f800000u) == 0x7f800000u ? as_float(0x7fc00000) : r;
+                    }
+                    """),
+            Map.entry("java_pow", """
+                    static inline double java_pow(double a, double b) {
+                      double r = pow(a, b);
+                      return fabs(a) == 1.0 && (as_ulong(b) & 0x7ff0000000000000UL) == 0x7ff0000000000000UL ? as_double(0x7ff8000000000000L) : r;
+                    }
+                    """),
             Map.entry("tc_atomic_add_f32", """
                     static inline float tc_atomic_add_f32(volatile __global float *p, float v) {
                       uint old = as_uint(*p), seen;
@@ -1124,6 +1152,12 @@ final class Helpers {
                       if (isnan(a) || isnan(b)) return as_type<float>(0x7fc00000);
                       if (a == 0.0f && b == 0.0f) return as_type<float>(as_type<int>(a) & as_type<int>(b));
                       return a > b ? a : b;
+                    }
+                    """),
+            Map.entry("java_powf", """
+                    static inline float java_powf(float a, float b) {
+                      float r = pow(a, b);
+                      return fabs(a) == 1.0f && (as_type<uint>(b) & 0x7f800000u) == 0x7f800000u ? as_type<float>(0x7fc00000) : r;
                     }
                     """),
             Map.entry("tc_atomic_add_i32", atomicOverloads("int", "add", "int v", "atomic_fetch_add_explicit(a, v, memory_order_relaxed)")),
