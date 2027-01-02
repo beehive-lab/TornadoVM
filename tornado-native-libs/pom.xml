@@ -28,6 +28,7 @@
         <module>tornado-cublas</module>
         <module>tornado-clblast</module>
         <module>tornado-curand</module>
+        <module>tornado-nvcomp</module>
         <module>tornado-cufft</module>
         <module>tornado-cudnn</module>
         <module>tornado-cusparse</module>
