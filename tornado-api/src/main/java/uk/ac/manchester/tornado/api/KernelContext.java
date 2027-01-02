@@ -1078,6 +1078,7 @@ public class KernelContext implements ExecutionContext {
      */
     @Override
     public void atomicAdd(FloatArray array, int index, float val) {
+        array.set(index, array.get(index) + val);
     }
 
     /**
@@ -1088,6 +1089,7 @@ public class KernelContext implements ExecutionContext {
      */
     @Override
     public void atomicAdd(DoubleArray array, int index, double val) {
+        array.set(index, array.get(index) + val);
     }
 
     /**
