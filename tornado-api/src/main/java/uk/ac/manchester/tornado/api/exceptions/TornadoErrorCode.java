@@ -60,6 +60,8 @@ public enum TornadoErrorCode {
     LIBRARY_TASK_NOT_SUPPORTED("TVM-2108", "The native library of a library task is not available on the device."),
     /** The device cannot use the memory as unified memory. */
     UNIFIED_MEMORY_NOT_SUPPORTED("TVM-2109", "The device cannot use the memory as unified memory."),
+    /** The device has no atomic operations on 64-bit values. */
+    ATOMIC64_NOT_SUPPORTED("TVM-2110", "The device has no atomic operations on 64-bit values."),
     /** A task could not be compiled. Errors of the TC compiler carry their own TC-E code instead. */
     COMPILATION_FAILED("TVM-3001", "A task could not be compiled. Errors of the TC compiler carry their own TC-E code instead."),
     /** A method called by a kernel could not be inlined. */

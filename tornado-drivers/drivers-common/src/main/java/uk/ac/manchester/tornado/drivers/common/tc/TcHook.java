@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import uk.ac.manchester.tornado.api.exceptions.TornadoBailoutRuntimeException;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
+import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceAtomic64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceMMANotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoErrorContext;
@@ -666,6 +667,10 @@ public final class TcHook {
         if (d.code().equals("TC-E4017") || d.code().equals("TC-E4018")) {
             // Tensor cores the device (or its NVRTC) lacks: what KernelContext.mma* document.
             return new TornadoDeviceMMANotSupported(text);
+        }
+        if (d.code().equals("TC-E4021")) {
+            // OpenCL without cl_khr_int64_base_atomics.
+            return new TornadoDeviceAtomic64NotSupported(text);
         }
         if (d.code().equals("TC-E4016") && target != null && target.dialect() == TargetCaps.Dialect.HIP) {
             // KernelContext.launch on a HIP device: HIP kernels cannot launch kernels. Other targets keep the bailout.

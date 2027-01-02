@@ -257,9 +257,10 @@ public class OCLTornadoDevice implements TornadoXPUDevice, TcTargetDevice, Torna
     public TargetCaps tcTarget() {
         var d = getDeviceContext().getDevice();
         boolean fp16 = d.getDeviceExtensions().contains("cl_khr_fp16");
+        boolean atomic64 = d.getDeviceExtensions().contains("cl_khr_int64_base_atomics");
         // No warp width is assumed (sub-group sizes vary by vendor) and OpenCL 1.2 has no device-side enqueue.
         return new TargetCaps(TargetCaps.Dialect.OPENCL, 0, d.isDeviceDoubleFPSupported(), fp16, d.getMaxThreadsPerBlock(),
-                (int) d.getDeviceLocalMemorySize(), 0, false, 0);
+                (int) d.getDeviceLocalMemorySize(), 0, false, 0, "", atomic64);
     }
 
     private TornadoInstalledCode compilePreBuiltTask(long executionPlanId, SchedulableTask task) {

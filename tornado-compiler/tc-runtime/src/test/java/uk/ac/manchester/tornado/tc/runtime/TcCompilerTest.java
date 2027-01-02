@@ -102,6 +102,27 @@ public class TcCompilerTest {
         assertTrue(uk.ac.manchester.tornado.tc.tornado.Legality.run(withShared, smallShared).isEmpty());
     }
 
+    /** TC-E4021: an OpenCL device without cl_khr_int64_base_atomics (Apple's) used to fail in its own compiler, which declares atom_add for 32 bits only. */
+    @Test
+    public void atomicsOn64BitsNeedTheOpenClExtension() {
+        var generic = TargetCaps.OPENCL_GENERIC;
+        var without = new TargetCaps(generic.dialect(), 0, true, true, generic.maxWorkGroupSize(), generic.localMemoryBytes(), generic.warpSize(), false, 0, "", false);
+        for (var array : List.of("LongArray", "DoubleArray")) {
+            assertEquals(List.of("TC-E4021"), atomicAdd(array, without));
+            assertEquals(List.of(), atomicAdd(array, generic));
+        }
+        for (var array : List.of("IntArray", "FloatArray")) {
+            assertEquals(List.of(), atomicAdd(array, without));
+        }
+    }
+
+    private static List<String> atomicAdd(String array, TargetCaps target) {
+        var source = uk.ac.manchester.tornado.tc.frontend.Frontend.BytecodeSource.classpath("../tc-frontend/target/test-classes");
+        var c = TcCompiler.compileJava(source, "uk.ac.manchester.tornado.tc.frontend.kernels.AtomicKernels", "add" + array, target, TcOptions.DEFAULTS, List.of());
+        assertEquals(c.succeeded(), c.diagnostics().isEmpty());
+        return c.diagnostics().stream().map(d -> d.code()).toList();
+    }
+
     private static TargetCaps cuda(int cc, int nvrtc) {
         return new TargetCaps(TargetCaps.Dialect.CUDA, cc, true, true, 1024, 48 * 1024, 32, true, nvrtc);
     }

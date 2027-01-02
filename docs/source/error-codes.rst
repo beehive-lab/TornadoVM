@@ -88,6 +88,9 @@ The other codes are:
    * - TVM-2109
      - ``UNIFIED_MEMORY_NOT_SUPPORTED``
      - The device cannot use the memory as unified memory.
+   * - TVM-2110
+     - ``ATOMIC64_NOT_SUPPORTED``
+     - The device has no atomic operations on 64-bit values.
    * - TVM-3001
      - ``COMPILATION_FAILED``
      - A task could not be compiled. Errors of the TC compiler carry their own TC-E code instead.
