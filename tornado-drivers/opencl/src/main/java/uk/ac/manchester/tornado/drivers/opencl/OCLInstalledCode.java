@@ -127,7 +127,7 @@ public class OCLInstalledCode implements TornadoInstalledCode {
     @Override
     public void invalidate() {
         if (valid) {
-            program.cleanup();
+            program.release(kernel);
             valid = false;
         }
     }
