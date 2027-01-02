@@ -62,18 +62,16 @@ There is no poison and no undef value. Every instruction that does not trap prod
 ## Threads
 
 - `tornado.thread_id.global`/`.local`, `group_id`, `group_size.local`, `global_size` and `group_count` give the thread's position in the launch, per dimension (`dim` 0 to 2).
-- `tornado.barrier.*` waits until every thread of the work-group has arrived. If only some threads reach it, the behaviour is undefined, typically a hang; the divergence check reports it as TC-W4020. Warp operations (`tornado.simd.*`) and tensor-core and fragment operations need every lane of their warp. The interpreter runs one thread at a time, so it supports barriers only in one-thread work-groups.
+- `tornado.barrier.*` waits until every thread of the work-group has arrived. If only some threads reach it, the behaviour is undefined, typically a hang; the divergence check reports it as TC-W4020. Warp operations (`tornado.simd.*`) and tensor-core and fragment operations need every lane of their warp. `Interpreter.runGroup` runs the threads of one work-group: one at a time, each until it reaches a barrier or returns, in the order of their local index. This is one of the orders a device may choose, and it is the same in every run. A barrier that only some threads reach ends the run as trapped.
 
 ## What the interpreter does not model yet
 
 These end a run as *unsupported* and are skipped by comparisons:
 
 - object fields
-- atomics
-- barriers in work-groups of more than one thread
+- `AtomicInteger` counters (`tornado.atomic_int.*`)
+- barriers in work-groups of more than one thread when a thread runs alone (`Interpreter.run`)
 - warp, tensor-core, fragment, tile and dp4a operations
-- pending local arrays (`tornado.local_array`)
-- asynchronous copies
 - device launches
 - calls outside the module
 

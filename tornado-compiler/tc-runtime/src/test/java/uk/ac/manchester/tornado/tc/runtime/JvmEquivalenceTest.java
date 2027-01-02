@@ -32,6 +32,10 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.Callable;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -48,6 +52,7 @@ import uk.ac.manchester.tornado.tc.ir.interp.Bits;
 import uk.ac.manchester.tornado.tc.ir.interp.Interpreter;
 import uk.ac.manchester.tornado.tc.ir.interp.Memory;
 import uk.ac.manchester.tornado.tc.ir.interp.Values;
+import uk.ac.manchester.tornado.tc.ir.interp.WorkGroup;
 import uk.ac.manchester.tornado.tc.opt.Inliner;
 import uk.ac.manchester.tornado.tc.opt.NoWrapInference;
 import uk.ac.manchester.tornado.tc.opt.PassManager;
@@ -58,7 +63,9 @@ import uk.ac.manchester.tornado.tc.opt.PassManager;
  * from the frontend and again after inlining and the standard pipeline. Results and arrays are compared
  * bit for bit (NaNs as a class). Inputs on which Java throws (an index out of bounds, a division by
  * zero) are skipped: TC leaves those undefined. Functions that call math other than the correctly
- * rounded ones are skipped too: TC uses the device's library there, not StrictMath. Needs no GPU.
+ * rounded ones are skipped too: TC uses the device's library there, not StrictMath. Kernels with a
+ * KernelContext run as one work-group, in the order of {@link WorkGroup} on both sides, so that barriers,
+ * shared arrays and atomics are covered. Needs no GPU.
  */
 public class JvmEquivalenceTest {
 
@@ -95,11 +102,15 @@ public class JvmEquivalenceTest {
     }
 
     private static Report compareAll(Path classes, String pkg) throws Exception {
-        var urls = new URL[] { classes.toUri().toURL(), Path.of("../../tornado-api/target/classes").toUri().toURL() };
+        var urls = new URL[] { classes.toUri().toURL(), Path.of("../../tornado-api/target/classes").toUri().toURL(), CLASSES.toUri().toURL() };
         var mismatches = new ArrayList<String>();
         var skipped = new TreeMap<String, Integer>();
+        var divergent = new TreeSet<String>();
         int methods = 0;
         int runs = 0;
+        int synchronising = 0;
+        int synchronisingRuns = 0;
+        var noRun = new TreeSet<String>();
         try (var loader = new URLClassLoader(urls, JvmEquivalenceTest.class.getClassLoader()); var files = Files.walk(classes.resolve(pkg.replace('.', '/')))) {
             var source = Frontend.BytecodeSource.classLoader(loader);
             for (var f : files.filter(p -> p.toString().endsWith(".class") && !p.toString().contains("$") && !p.toString().endsWith("module-info.class")).sorted().toList()) {
@@ -145,28 +156,29 @@ public class JvmEquivalenceTest {
                     methods++;
                     var optimised = optimised(module, cls.getSimpleName() + "." + m.getName(), mismatches);
                     int threads = usesContext(m) ? THREADS : 1;
-                    if (threads > 1 && sharedOrCollective(module)) {
-                        skipped.merge("KernelContext with local memory, barriers or atomics", 1, Integer::sum);
+                    if (threads > 1 && collective(module)) {
+                        skipped.merge("KernelContext with warp, tensor-core or AtomicInteger operations", 1, Integer::sum);
                         methods--;
                         continue;
                     }
+                    int runsBefore = runs;
                     for (int input = 0; input < INPUTS; input++) {
                         var random = new Random(31L * input + m.getName().hashCode());
                         var javaArgs = javaArguments(m, random, input);
                         var irArgsFrontend = irArguments(m, javaArgs, kernel);
                         var irArgsOptimised = irArguments(m, javaArgs, kernel);
                         // The interpreter first: its fuel bounds a loop that runs ~2^31 times on an edge value.
-                        var frontendOutcome = runAll(new Interpreter(module), kernel, irArgsFrontend, threads);
+                        var frontendOutcome = runAll(module, kernel, irArgsFrontend, threads);
                         if (frontendOutcome instanceof Interpreter.Outcome.OutOfFuel || frontendOutcome instanceof Interpreter.Outcome.Unsupported) {
                             continue;
                         }
                         Object expected = null;
                         try {
-                            for (int t = 0; t < threads; t++) {
-                                setThread(javaArgs, t, threads);
-                                expected = invoke(m, javaArgs);
-                            }
+                            expected = threads == 1 ? within(() -> m.invoke(null, javaArgs.toArray())) : within(() -> invokeGroup(m, javaArgs, threads, loader));
                         } catch (InvocationTargetException e) {
+                            if (e.getCause() instanceof WorkGroup.DivergentBarrierException) {
+                                divergent.add(cls.getSimpleName() + "." + m.getName());
+                            }
                             continue; // Java throws: TC leaves this input undefined
                         } catch (java.util.concurrent.TimeoutException e) {
                             continue;
@@ -175,29 +187,33 @@ public class JvmEquivalenceTest {
                         var where = cls.getSimpleName() + "." + m.getName() + " (input " + input + (threads > 1 ? ", " + threads + " threads" : "") + ")";
                         compare("frontend", where, m, kernel, frontendOutcome, expected, javaArgs, irArgsFrontend, mismatches);
                         if (optimised != null) {
-                            compare("optimised", where, m, optimised, runAll(new Interpreter(), optimised, irArgsOptimised, threads), expected, javaArgs, irArgsOptimised, mismatches);
+                            compare("optimised", where, m, optimised, runAll(null, optimised, irArgsOptimised, threads), expected, javaArgs, irArgsOptimised, mismatches);
+                        }
+                    }
+                    if (threads > 1 && synchronises(module)) {
+                        synchronising++;
+                        synchronisingRuns += runs - runsBefore;
+                        if (runs == runsBefore) {
+                            noRun.add(cls.getSimpleName() + "." + m.getName());
                         }
                     }
                 }
             }
         }
-        System.out.println("[JvmEquivalenceTest] " + classes + ": " + methods + " kernels, " + runs + " runs compared with the JVM, " + mismatches.size() + " mismatches; skipped " + skipped);
+        System.out.println("[JvmEquivalenceTest] " + classes + ": " + methods + " kernels, " + runs + " runs compared with the JVM, " + mismatches.size() + " mismatches; " + synchronising + " of the kernels (" + synchronisingRuns + " runs) use barriers, shared arrays or atomics"
+                + (noRun.isEmpty() ? "" : ", of which no input ends normally for " + noRun) + "; skipped " + skipped
+                + (divergent.isEmpty() ? "" : "; with a barrier that some threads miss " + divergent));
         return new Report(methods, mismatches);
     }
 
     private static final int THREADS = 16;
 
-    /** Threads 0 to n-1 of one work-group of n, one after another: the first that does not return, else the last. */
-    private static Interpreter.Outcome runAll(Interpreter interpreter, Function fn, List<Object> args, int n) {
-        Interpreter.Outcome last = null;
-        for (int t = 0; t < n; t++) {
-            last = interpreter.run(fn, args, Interpreter.Thread.of(new long[] { t, 0, 0 }, new long[] { n, 1, 1 }, new long[] { n, 1, 1 }), 5_000_000);
-            if (!(last instanceof Interpreter.Outcome.Returned)) {
-                return last;
-            }
-        }
-        return last;
+    /** One thread, or one work-group of {@code n} threads. */
+    private static Interpreter.Outcome runAll(IrModule module, Function fn, List<Object> args, int n) {
+        return n == 1 ? new Interpreter(module).run(fn, args, Interpreter.Thread.single(), FUEL) : Interpreter.runGroup(module, fn, args, new long[] { n, 1, 1 }, FUEL);
     }
+
+    private static final long FUEL = 5_000_000;
 
     private static boolean usesContext(Method m) {
         for (var p : m.getParameterTypes()) {
@@ -208,16 +224,13 @@ public class JvmEquivalenceTest {
         return false;
     }
 
-    /** Shared memory, barriers, warp or tensor-core operations and atomics need the threads to run together. */
-    private static boolean sharedOrCollective(IrModule module) {
+    /** The threads of the kernel communicate: through barriers, shared memory or atomic operations. */
+    private static boolean synchronises(IrModule module) {
         for (var fn : module.functions()) {
             for (var b : fn.blocks()) {
                 for (Inst inst : b.insts()) {
-                    if (inst.opcode() instanceof Opcode.Alloca(var space, var e, var c) && space == AddressSpace.SHARED) {
-                        return true;
-                    }
-                    if (inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.barrier") || name.startsWith("tornado.atomic") || name.startsWith("tornado.local_array")
-                            || name.startsWith("tornado.simd") || name.startsWith("tornado.mma") || name.startsWith("tornado.fragment") || name.startsWith("tornado.simdgroup"))) {
+                    if (inst.opcode() instanceof Opcode.Alloca(var space, var elem, var count) && space == AddressSpace.SHARED || inst.opcode() instanceof Opcode.Intrinsic(var name)
+                            && (name.startsWith("tornado.barrier") || name.startsWith("tornado.atomic.") || name.equals("tornado.local_array"))) {
                         return true;
                     }
                 }
@@ -226,10 +239,46 @@ public class JvmEquivalenceTest {
         return false;
     }
 
+    /** Warp and tensor-core operations have no definition in Java, and AtomicInteger counters are not interpreted. */
+    private static boolean collective(IrModule module) {
+        for (var fn : module.functions()) {
+            for (var b : fn.blocks()) {
+                for (Inst inst : b.insts()) {
+                    if (inst.opcode() instanceof Opcode.Intrinsic(var name) && (name.startsWith("tornado.atomic_int") || name.startsWith("tornado.simd") || name.startsWith("tornado.mma")
+                            || name.startsWith("tornado.fragment"))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Calls the kernel once per thread of one work-group of {@code n}, each with a context of its own. */
+    private static Object invokeGroup(Method m, List<Object> args, int n, ClassLoader loader) throws Exception {
+        var context = Class.forName(GROUP_CONTEXT, true, loader).getConstructor(Runnable.class, BiFunction.class);
+        var group = new WorkGroup(n);
+        BiFunction<Object, Supplier<Object>, Object> shared = group::shared;
+        var result = new Object[1];
+        group.run(t -> {
+            var own = new ArrayList<>(args);
+            for (int i = 0; i < own.size(); i++) {
+                if (m.getParameterTypes()[i].getName().equals(KERNEL_CONTEXT)) {
+                    own.set(i, context.newInstance((Runnable) group::barrier, shared));
+                }
+            }
+            setThread(own, t, n);
+            result[0] = m.invoke(null, own.toArray());
+        });
+        return result[0];
+    }
+
+    private static final String GROUP_CONTEXT = PACKAGE + "GroupContext";
+
     /** Sets a KernelContext argument's indices to thread {@code t} of one work-group of {@code n} (x only). */
     private static void setThread(List<Object> javaArgs, int t, int n) throws Exception {
         for (var a : javaArgs) {
-            if (a != null && a.getClass().getName().equals(KERNEL_CONTEXT)) {
+            if (a != null && a.getClass().getName().equals(GROUP_CONTEXT)) {
                 set(a, "globalIdx", t);
                 set(a, "localIdx", t);
                 set(a, "groupIdx", 0);
@@ -258,12 +307,12 @@ public class JvmEquivalenceTest {
 
     private static final String KERNEL_CONTEXT = "uk.ac.manchester.tornado.api.KernelContext";
 
-    /** Calls the kernel on the JVM, giving up after a few seconds (the thread is a daemon and is abandoned). */
-    private static Object invoke(Method m, List<Object> args) throws Exception {
+    /** Runs the kernel on the JVM, giving up after a few seconds (the thread is a daemon and is abandoned). */
+    private static Object within(Callable<Object> kernel) throws Exception {
         var result = new java.util.concurrent.CompletableFuture<Object>();
         var thread = new Thread(() -> {
             try {
-                result.complete(m.invoke(null, args.toArray()));
+                result.complete(kernel.call());
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }

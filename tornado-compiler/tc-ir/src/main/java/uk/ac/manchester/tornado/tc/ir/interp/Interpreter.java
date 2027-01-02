@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
 import uk.ac.manchester.tornado.tc.ir.Block;
@@ -34,8 +35,8 @@ import uk.ac.manchester.tornado.tc.ir.Value;
 
 /**
  * A reference interpreter for TC-SSA, following the semantics in {@code tornado-compiler/docs/tc-ssa-semantics.md}.
- * It runs one thread of a launch on the host, with no GPU: a reference to compare a function with
- * itself before and after a pass, bit for bit.
+ * It runs one thread of a launch, or the threads of one work-group, on the host, with no GPU: a reference
+ * to compare a function with itself before and after a pass, bit for bit.
  *
  * <p>Values: integers are {@link Long}s sign-extended from their width ({@code i1} is 0 or 1); floats
  * are {@link Long}s holding their raw bits, so NaN payloads survive every move; vectors are
@@ -43,8 +44,9 @@ import uk.ac.manchester.tornado.tc.ir.Value;
  * widens to float, computes and rounds back, as Java does for the types it emulates.</p>
  *
  * <p>Not interpreted ({@link Outcome.Unsupported}): calls to functions the module does not hold,
- * object fields, atomics, barriers in a work-group of more than one thread, warp, tensor-core, fragment
- * and tile operations, and math functions outside a fixed list. Errors the IR's semantics leave
+ * object fields, AtomicInteger counters, warp, tensor-core, fragment and tile operations, and math
+ * functions outside a fixed list. Barriers and shared memory need {@link #runGroup} if the work-group has
+ * more than one thread. Errors the IR's semantics leave
  * undefined end the run as {@link Outcome.Trapped}: an access outside a block, a store to constant
  * memory, a division by zero, {@code unreachable}, or a signed overflow of an {@code nsw} operation.</p>
  */
@@ -116,6 +118,8 @@ public final class Interpreter {
     private long fuel;
     private int depth;
     private Inst current;
+    /** The work-group this thread belongs to, or null if it runs alone. */
+    private WorkGroup group;
 
     /** Calls deeper than this end the run as unsupported (TC rejects recursion; the interpreter must not overflow). */
     private static final int MAX_DEPTH = 64;
@@ -148,6 +152,51 @@ public final class Interpreter {
         } catch (ArithmeticException e) {
             return new Outcome.Trapped(e.getMessage(), where());
         }
+    }
+
+    /**
+     * Runs {@code function} once for each thread of one work-group of {@code localSize} threads, in the order
+     * of {@link WorkGroup}. The threads share the arrays of {@code args} and the memory in the shared space.
+     * Returns how the last thread ended, or the first one that did not return. Each thread may execute
+     * {@code fuel} instructions. Barriers that only some threads reach end the run as trapped.
+     */
+    public static Outcome runGroup(IrModule module, Function function, List<Object> args, long[] localSize, long fuel) {
+        int size = Math.toIntExact(localSize[0] * localSize[1] * localSize[2]);
+        var group = new WorkGroup(size);
+        var last = new Outcome[1];
+        try {
+            group.run(t -> {
+                var id = new long[] { t % localSize[0], t / localSize[0] % localSize[1], t / (localSize[0] * localSize[1]) };
+                var interpreter = new Interpreter(module);
+                interpreter.group = group;
+                var outcome = interpreter.run(function, args, Thread.of(id, localSize, localSize), fuel);
+                if (!(outcome instanceof Outcome.Returned)) {
+                    throw new StoppedException(outcome);
+                }
+                last[0] = outcome;
+            });
+        } catch (StoppedException e) {
+            return e.outcome;
+        } catch (WorkGroup.DivergentBarrierException e) {
+            return new Outcome.Trapped(e.getMessage(), "@" + function.name());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return last[0];
+    }
+
+    /** A thread of a group did not return. */
+    private static final class StoppedException extends Exception {
+        private final transient Outcome outcome;
+
+        StoppedException(Outcome outcome) {
+            super(null, null, false, false);
+            this.outcome = outcome;
+        }
+    }
+
+    WorkGroup group() {
+        return group;
     }
 
     private String where() {
@@ -262,7 +311,10 @@ public final class Interpreter {
                 store(ref(env.get(inst.operand(0))), inst.operand(1).type(), env.get(inst.operand(1)));
                 yield null;
             }
-            case Opcode.Alloca(var space, var element, var count) -> new Memory.Ref(new Memory.Block("alloca." + space.text(), space, element, count * Memory.size(element)), 0);
+            case Opcode.Alloca(var space, var element, var count) -> {
+                Supplier<Memory.Block> make = () -> new Memory.Block("alloca." + space.text(), space, element, count * Memory.size(element));
+                yield new Memory.Ref(space == AddressSpace.SHARED && group != null ? group.shared(inst, make) : make.get(), 0);
+            }
             case Opcode.Call(var callee) -> {
                 var target = module == null ? null : module.functions().stream().filter(f -> f.name().equals(callee)).findFirst().orElse(null);
                 if (target == null) {
@@ -288,7 +340,7 @@ public final class Interpreter {
         };
     }
 
-    Memory.Block table(Inst inst, java.util.function.Supplier<Memory.Block> make) {
+    Memory.Block table(Inst inst, Supplier<Memory.Block> make) {
         return tables.computeIfAbsent(inst, i -> make.get());
     }
 
@@ -346,7 +398,7 @@ public final class Interpreter {
     }
 
     /** The address of element {@code index} of the Java array {@code ref}, checked against its length. */
-    private static Memory.Ref element(Memory.Ref ref, Type arrayType, long index) {
+    static Memory.Ref element(Memory.Ref ref, Type arrayType, long index) {
         var element = arrayType instanceof Type.ArrayType(var e) ? e : ref.block().element();
         long length = ref.block().length();
         if (index < 0 || index >= length) {

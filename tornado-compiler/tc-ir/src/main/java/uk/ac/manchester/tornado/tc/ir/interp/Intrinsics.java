@@ -18,16 +18,18 @@
 package uk.ac.manchester.tornado.tc.ir.interp;
 
 import java.util.Map;
+import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.ir.AddressSpace;
 import uk.ac.manchester.tornado.tc.ir.Inst;
+import uk.ac.manchester.tornado.tc.ir.Opcode;
 import uk.ac.manchester.tornado.tc.ir.Type;
 import uk.ac.manchester.tornado.tc.ir.Value;
 
 /**
  * The intrinsics the interpreter models: launch geometry, math (computed with {@code StrictMath}
  * in double and rounded to the result type: a reference, not the device's library), vector lanes,
- * constant tables, and barriers and fences in one-thread work-groups (where they do nothing).
+ * constant tables, atomics on arrays, asynchronous copies, and barriers and shared arrays of a {@link WorkGroup}.
  */
 final class Intrinsics {
 
@@ -51,11 +53,24 @@ final class Intrinsics {
                 int d = dim(inst);
                 return Bits.wrap((thread.globalSize()[d] + thread.localSize()[d] - 1) / thread.localSize()[d], type);
             }
-            case "tornado.barrier.local", "tornado.barrier.global", "tornado.sched_barrier":
-                if (!thread.singleThreadGroups()) {
+            case "tornado.barrier.local", "tornado.barrier.global":
+                if (interpreter.group() != null) {
+                    interpreter.group().barrier();
+                } else if (!thread.singleThreadGroups()) {
                     throw new Interpreter.UnsupportedException(name + " in a work-group of more than one thread");
                 }
                 return null;
+            case "tornado.sched_barrier":
+                return null; // for the instruction scheduler only
+            case "tornado.async_copy":
+                asyncCopy(inst, env);
+                return null;
+            case "tornado.async_copy.commit", "tornado.async_copy.wait":
+                return null; // the copy is complete when it starts
+            case "tornado.local_array":
+                return localArray(interpreter, inst, Interpreter.asLong(env.get(inst.operand(0))));
+            case "tornado.local_array.length":
+                return Bits.wrap(Interpreter.ref(env.get(inst.operand(0))).block().length(), type);
             case "tornado.printf":
                 return null;
             case "tornado.vector.make": {
@@ -86,11 +101,71 @@ final class Intrinsics {
             case "tc.table":
                 return new Memory.Ref(interpreter.table(inst, () -> table(inst)), 0);
             default:
+                if (name.startsWith("tornado.atomic.")) {
+                    return atomic(inst, name.substring("tornado.atomic.".length()), env);
+                }
                 if (name.startsWith("math.")) {
                     return math(inst, name.substring(5), env);
                 }
                 throw new Interpreter.UnsupportedException("intrinsic " + name);
         }
+    }
+
+    /** A local array whose length is a value: shared by the work-group if it is in the shared space. */
+    private static Memory.Ref localArray(Interpreter interpreter, Inst inst, long count) {
+        var element = scalar(inst.immediates().requireString("elem"));
+        boolean shared = inst.immediates().requireString("space").equals(AddressSpace.SHARED.text());
+        if (count < 0) {
+            throw new Interpreter.TrapException("a local array of " + count + " elements");
+        }
+        if (count > MAX_LOCAL_BYTES / Memory.size(element)) {
+            throw new Interpreter.UnsupportedException("a local array of " + count + " elements");
+        }
+        Supplier<Memory.Block> make = () -> new Memory.Block("local_array", shared ? AddressSpace.SHARED : AddressSpace.PRIVATE, element, (int) count * Memory.size(element));
+        return new Memory.Ref(shared && interpreter.group() != null ? interpreter.group().shared(inst, make) : make.get(), 0);
+    }
+
+    private static final int MAX_LOCAL_BYTES = 1 << 24;
+
+    /** Copies {@code bytes} bytes from an element of a global array to a 4-byte slot of a shared one. */
+    private static void asyncCopy(Inst inst, Map<Value, Object> env) {
+        int bytes = Math.toIntExact(inst.immediates().requireInt("bytes"));
+        var target = Interpreter.ref(env.get(inst.operand(0)));
+        var source = Interpreter.ref(env.get(inst.operand(2)));
+        long to = target.offset() + Interpreter.asLong(env.get(inst.operand(1))) * Integer.BYTES;
+        long from = source.offset() + Interpreter.asLong(env.get(inst.operand(3))) * inst.immediates().requireInt("elem_bytes");
+        if (to % bytes != 0 || from % bytes != 0) {
+            throw new Interpreter.TrapException("an asynchronous copy to byte " + to + " from byte " + from + ", which are not multiples of " + bytes);
+        }
+        for (int i = 0; i < bytes; i += Integer.BYTES) {
+            Interpreter.store(new Memory.Ref(target.block(), to + i), Type.I32, Interpreter.load(new Memory.Ref(source.block(), from + i), Type.I32));
+        }
+    }
+
+    /**
+     * An atomic operation on an element, given as (array, index) before ABI lowering or as its address. Only
+     * one thread runs at a time, so a load and a store are enough. Returns the previous value.
+     */
+    private static Object atomic(Inst inst, String op, Map<Value, Object> env) {
+        int values = op.equals("cas") ? 2 : 1;
+        int first = inst.operandCount() - values;
+        var ref = Interpreter.ref(env.get(inst.operand(0)));
+        if (first == 2) {
+            ref = Interpreter.element(ref, inst.operand(0).type(), Interpreter.asLong(env.get(inst.operand(1))));
+        }
+        var type = inst.operand(first).type();
+        long previous = Interpreter.asLong(Interpreter.load(ref, type));
+        long value = Interpreter.asLong(env.get(inst.operand(first)));
+        long next = switch (op) {
+            case "add" -> type instanceof Type.FloatType f ? Bits.floatBinary(Opcode.BinaryOp.FADD, previous, value, f) : Bits.wrap(previous + value, type);
+            case "min" -> Math.min(previous, value);
+            case "max" -> Math.max(previous, value);
+            case "exchange" -> value;
+            case "cas" -> previous == value ? Interpreter.asLong(env.get(inst.operand(first + 1))) : previous;
+            default -> throw new Interpreter.UnsupportedException("tornado.atomic." + op);
+        };
+        Interpreter.store(ref, type, next);
+        return previous;
     }
 
     private static int dim(Inst inst) {
