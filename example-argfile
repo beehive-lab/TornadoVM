@@ -18,7 +18,7 @@
 --module-path ${TORNADOVM_HOME}/share/java/tornado
 # --- inlined common-exports ---
 
---enable-native-access=tornado.runtime
+--enable-native-access=tornado.runtime,tornado.api
 # --- inlined opencl-exports ---
 
 # --- inlined cuda-exports ---
