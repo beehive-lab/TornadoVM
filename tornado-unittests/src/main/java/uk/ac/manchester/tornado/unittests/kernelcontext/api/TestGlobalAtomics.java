@@ -32,6 +32,7 @@ import uk.ac.manchester.tornado.api.WorkerGrid1D;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
+import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
@@ -64,6 +65,10 @@ public class TestGlobalAtomics extends TornadoTestBase {
 
     private static void globalFloatSumKernel(KernelContext ctx, FloatArray accumulator) {
         ctx.atomicAdd(accumulator, 0, 1.5f);
+    }
+
+    private static void globalDoubleSumKernel(KernelContext ctx, DoubleArray accumulator) {
+        ctx.atomicAdd(accumulator, 0, 1.5);
     }
 
     private static void bucketMinKernel(KernelContext ctx, IntArray in, IntArray buckets) {
@@ -206,13 +211,7 @@ public class TestGlobalAtomics extends TornadoTestBase {
 
     @Test
     public void testGlobalAtomicAddFloatAcrossGrid() throws TornadoExecutionPlanException {
-        // OpenCL's atom_add has no floating-point overload, so the OpenCL backend rejects this at
-        // sketch time with "In OpenCL, the atom_add function does not support floating point
-        // operations" (see OCLGraphBuilderPlugins#registerUnsupportedAtomicAddPlugin). The
-        // int-based sibling test above runs on every backend. CUDA has a native
-        // atomicAdd(float*, float); Metal emulates it with a CAS-loop helper.
-        assertNotBackend(TornadoVMBackendType.OPENCL, "OpenCL's atom_add has no floating-point overload");
-
+        // CUDA has a native atomicAdd(float*, float). OpenCL and Metal use a compare-and-swap loop.
         FloatArray accumulator = new FloatArray(1);
         accumulator.init(0.0f);
         KernelContext context = new KernelContext();
@@ -232,6 +231,30 @@ public class TestGlobalAtomics extends TornadoTestBase {
         }
 
         assertEquals(TOTAL * 1.5f, accumulator.get(0), 1.0f);
+    }
+
+    @Test
+    public void testGlobalAtomicAddDoubleAcrossGrid() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.METAL, "no double precision");
+        DoubleArray accumulator = new DoubleArray(1);
+        accumulator.init(0.0);
+        KernelContext context = new KernelContext();
+
+        WorkerGrid worker = new WorkerGrid1D(TOTAL);
+        worker.setLocalWork(THREADS, 1, 1);
+        GridScheduler grid = new GridScheduler("s0.t0", worker);
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, accumulator) //
+                .task("t0", TestGlobalAtomics::globalDoubleSumKernel, context, accumulator) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, accumulator);
+
+        ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
+            executionPlan.withGridScheduler(grid).execute();
+        }
+
+        assertEquals(TOTAL * 1.5, accumulator.get(0), 0.0);
     }
 
 }

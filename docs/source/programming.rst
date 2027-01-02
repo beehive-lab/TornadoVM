@@ -217,9 +217,13 @@ fallback, which would run without complaint and produce a wrong result.
 +=================================================================+============+========+=======+
 | ``atomicAdd`` (IntArray, int[], LongArray)                      | yes        | yes    | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
-| ``atomicAdd`` (FloatArray, DoubleArray)                         | yes        | no     | yes   |
+| ``atomicAdd`` (FloatArray)                                      | yes        | yes    | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
-| ``atomicCAS``, ``atomicExchange``, ``atomicMin``, ``atomicMax`` | local only | no     | no    |
+| ``atomicAdd`` (DoubleArray)                                     | yes        | yes    | no    |
++-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicCAS``, ``atomicExchange`` (int[])                       | yes        | yes    | yes   |
++-----------------------------------------------------------------+------------+--------+-------+
+| ``atomicMin``, ``atomicMax`` (int[])                            | yes        | yes    | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
 | ``atomicGetAndAdd`` (IntArray), ``atomicMin`` (IntArray)        | yes        | yes    | yes   |
 +-----------------------------------------------------------------+------------+--------+-------+
