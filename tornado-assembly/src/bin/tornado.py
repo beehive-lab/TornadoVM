@@ -23,6 +23,7 @@ import os
 import platform
 import re
 import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -1208,39 +1209,14 @@ class TornadoVMRunnerTool():
             print(f"[ERROR] Unexpected error: {e}")
             sys.exit(1)
 
-    def buildOptionalParameters(self, args):
-        params = ""
-        if (args.param1 != None):
-            params += args.param1 + " "
-        if (args.param2 != None):
-            params += args.param2 + " "
-        if (args.param3 != None):
-            params += args.param3 + " "
-        if (args.param4 != None):
-            params += args.param4 + " "
-        if (args.param5 != None):
-            params += args.param5 + " "
-        if (args.param6 != None):
-            params += args.param6 + " "
-        if (args.param7 != None):
-            params += args.param7 + " "
-        if (args.param8 != None):
-            params += args.param8 + " "
-        if (args.param9 != None):
-            params += args.param9 + " "
-        if (args.param10 != None):
-            params += args.param10 + " "
-        if (args.param11 != None):
-            params += args.param11 + " "
-        if (args.param12 != None):
-            params += args.param12 + " "
-        if (args.param13 != None):
-            params += args.param13 + " "
-        if (args.param14 != None):
-            params += args.param14 + " "
-        if (args.param15 != None):
-            params += args.param15 + " "
-        return params
+    def buildApplicationParameters(self, args):
+        """ What the application receives: --params as written, split by the shell (by java on Windows), then its arguments, one word each. """
+        params = [args.application_parameters] if args.application_parameters else []
+        if os.name == 'nt':
+            params.append(subprocess.list2cmdline(args.application_arguments))
+        else:
+            params += [shlex.quote(argument) for argument in args.application_arguments]
+        return " ".join(params)
 
     def aotCacheFlags(self, args):
         """Project Leyden (JDK 25+): the first run with --aotCache FILE trains and writes the cache,
@@ -1312,32 +1288,31 @@ class TornadoVMRunnerTool():
 
         executionFlags = javaFlags
 
+        # raw=True leaves the path of java unquoted, for --printJavaFlags: its readers strip the java
+        # binary by checking flags[0].endswith("java"), e.g. get_tornado_flags() in
+        # gen-tornado-argfile-template.py. A path left there would become the main class of the argfile.
         if os.name == 'nt':
-            # -Dstdout.encoding=UTF-8 (see the generated argfile) makes the JVM
-            # write correct UTF-8 bytes, but os.system() below runs this command
-            # through cmd.exe, which decodes child-process output using the
-            # console's own active code page - normally a legacy OEM page (437/
-            # 850), not UTF-8. Without switching the console to code page 65001
-            # first, those UTF-8 bytes get misread back as the wrong single-byte
-            # characters (e.g. the checkmark in "Validation PASSED" renders as
-            # mojibake instead of a '?' substitution or the correct glyph).
-            # Properly quote the command path if it contains spaces.
-            # raw=True skips the chcp/quoting wrapper: --printJavaFlags (and any other
-            # caller that wants a plain "<java> <flags...>" listing rather than an
-            # os.system()-ready shell command) needs self.cmd's bare "...\\bin\\java"
-            # token so consumers that strip the leading java binary by checking
-            # flags[0].endswith("java"/"java.exe") - e.g.
-            # gen-tornado-argfile-template.py's get_tornado_flags() - actually match it.
-            # Otherwise the printed string starts with "chcp 65001 >nul && \"<path>\"
-            # <flags>", and since "chcp" isn't stripped, it ends up as the first token
-            # of the generated tornado-argfile - which `java @argfile` then treats as
-            # the main class name (ClassNotFoundException: chcp) once it hits it before
-            # any following -cp/main-class arguments on the actual command line.
-            if raw:
-                return self.cmd + " " + executionFlags
-            return 'chcp 65001 >nul && "' + self.cmd + '" ' + executionFlags
-        else:
-            return shellPath(self.cmd) + " " + executionFlags
+            return (self.cmd if raw else '"' + self.cmd + '"') + " " + executionFlags
+        return shellPath(self.cmd) + " " + executionFlags
+
+    def runJavaCommand(self, command):
+        """ Runs a command of buildJavaCommand and returns the exit code of the JVM. """
+        if os.name == 'nt':
+            # The JVM writes UTF-8 (-Dstdout.encoding=UTF-8, see the generated argfile), but the console
+            # decodes it with its own code page, normally a legacy one (437/850), unless it is set to 65001.
+            os.system("chcp 65001 >nul")
+            # Ctrl+C is for the JVM, which may have shutdown hooks to run: subprocess.call would kill it.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            # No shell: cmd.exe would act on the &, | and %NAME% of the arguments, which list2cmdline
+            # quotes only for the program that receives them.
+            return subprocess.call(command)
+        status = os.system(command)
+        ## os.system() returns a wait-status, not a plain exit code: on POSIX the exit code
+        ## sits in the high byte, so a JVM exit of 1 becomes 256 and sys.exit() truncates it
+        ## to 0, masking failures from CI. Decode it back to the real exit code / signal.
+        if os.WIFSIGNALED(status):
+            return 128 + os.WTERMSIG(status)
+        return os.WEXITSTATUS(status)
 
     def findTcIrViz(self):
         """The tcirviz jar: $TCIRVIZ_JAR, the SDK's share/java/tcirviz, or $TCIRVIZ_HOME/build."""
@@ -1364,11 +1339,11 @@ class TornadoVMRunnerTool():
         if args.jvm_options:
             command += shlex.split(args.jvm_options)
         command.append("io.github.mikepapadim.tcirviz.TcIrViz")
-        for value in [args.application, args.param1, args.param2, args.param3, args.param4]:
-            if value is not None:
-                command.append(value)
+        if args.application is not None:
+            command.append(args.application)
         if args.application_parameters:
             command += shlex.split(args.application_parameters)
+        command += args.application_arguments
         try:
             sys.exit(subprocess.call(command))
         except KeyboardInterrupt:
@@ -1379,7 +1354,7 @@ class TornadoVMRunnerTool():
 
         if (args.versionJVM):
             command = javaFlags + " -version"
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
         if (args.printFlags):
@@ -1395,40 +1370,23 @@ class TornadoVMRunnerTool():
 
         if (args.showDevices):
             command = javaFlags + "uk.ac.manchester.tornado.drivers.TornadoDeviceQuery verbose"
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
         if (args.listFlags):
             command = javaFlags + "uk.ac.manchester.tornado.api.options.OptionsDocTool --list" + (" --all" if args.listAllFlags else "")
-            os.system(command)
+            self.runJavaCommand(command)
             sys.exit(0)
 
-        params = ""
-        if (args.application_parameters != None):
-            params = args.application_parameters
-        else:
-            params = self.buildOptionalParameters(args)
-            if (args.module_application and args.application != None):
-                params = args.application + " " + params
-
+        params = self.buildApplicationParameters(args)
         if (args.module_application != None):
             command = javaFlags + " -m " + str(args.module_application) + " " + params
         elif (args.jar_file != None):
-            if (args.application != None):
-                params = args.application + " " + params
             command = javaFlags + " -jar " + str(args.jar_file) + " " + params
         else:
             command = javaFlags + " " + str(args.application) + " " + params
         ## Execute the command
-        status = os.system(command)
-        ## os.system() returns a wait-status, not a plain exit code: on POSIX the exit code
-        ## sits in the high byte, so a JVM exit of 1 becomes 256 and sys.exit() truncates it
-        ## to 0, masking failures from CI. Decode it back to the real exit code / signal.
-        if os.name == 'posix':
-            if os.WIFSIGNALED(status):
-                sys.exit(128 + os.WTERMSIG(status))
-            status = os.WEXITSTATUS(status)
-        sys.exit(status)
+        sys.exit(self.runJavaCommand(command))
 
 
 def exportTerminalWidth():
@@ -1452,6 +1410,42 @@ def splitPrintBytecodesStyle(argv):
         else:
             out.append(arg)
     return out
+
+
+def findOption(parser, arg):
+    """ The option of the launcher that arg names, or None, and whether arg also carries its value (--jvm=X, -JX). """
+    options = parser._option_string_actions
+    name, sep, _ = arg.partition("=")
+    if name in options:
+        return options[name], bool(sep)
+    if not arg.startswith("--") and arg[:2] in options:
+        return options[arg[:2]], True
+    abbreviated = {id(action): action for option, action in options.items() if option.startswith(name)}
+    return (abbreviated.popitem()[1] if len(abbreviated) == 1 else None), bool(sep)
+
+
+def splitApplicationArguments(parser, argv):
+    """ Splits the command line as java does: what follows the main class, -m MODULE or -jar FILE belongs to the
+    application. Only --params and --jvm are still options of the launcher when they come right after it. """
+    end = 0
+    while end < len(argv):
+        arg = argv[end]
+        end += 1
+        if arg == "--":
+            end += 1
+            break
+        if arg == "-" or not arg.startswith("-"):
+            break
+        option, hasValue = findOption(parser, arg)
+        if option is None:
+            continue
+        if option.nargs is None and not hasValue:
+            end += 1
+        if option.dest in ("module_application", "jar_file"):
+            break
+    while end < len(argv) and argv[end].partition("=")[0] in ("--params", "--jvm"):
+        end += 1 if "=" in argv[end] else 2
+    return argv[:end], argv[end:]
 
 
 def parseArguments():
@@ -1504,32 +1498,21 @@ def parseArguments():
                         help="Main Java application in a JAR File")
     parser.add_argument('--params', action="store", dest="application_parameters", default=None,
                         help="Command-line parameters for the host-application. Example: --params=\"param1 param2...\"")
-    parser.add_argument("application", nargs="?")
+    parser.add_argument("application", nargs="?", help="Main class, unless -m or -jar is used")
+    parser.add_argument("application_arguments", nargs="*", metavar="arguments",
+                        help="Arguments of the application: everything after the main class, -m MODULE or -jar FILE, options included")
     parser.add_argument('--dumpBC', action="store", dest="dump_bytecodes_dir", default=None,
                         help="Dump the TornadoVM bytecodes to a directory")
     parser.add_argument('--generate-argfile', action="store_true", dest="generate_argfile", default=False,
                         help="Generate tornado-argfile template and expanded argfile in current directory")
-    parser.add_argument("param1", nargs="?")
-    parser.add_argument("param2", nargs="?")
-    parser.add_argument("param3", nargs="?")
-    parser.add_argument("param4", nargs="?")
-    parser.add_argument("param5", nargs="?")
-    parser.add_argument("param6", nargs="?")
-    parser.add_argument("param7", nargs="?")
-    parser.add_argument("param8", nargs="?")
-    parser.add_argument("param9", nargs="?")
-    parser.add_argument("param10", nargs="?")
-    parser.add_argument("param11", nargs="?")
-    parser.add_argument("param12", nargs="?")
-    parser.add_argument("param13", nargs="?")
-    parser.add_argument("param14", nargs="?")
-    parser.add_argument("param15", nargs="?")
 
     if len(sys.argv) == 1:
         parser.print_help()
         sys.exit(0)
 
-    args = parser.parse_args(splitPrintBytecodesStyle(sys.argv[1:]))
+    launcherArguments, applicationArguments = splitApplicationArguments(parser, sys.argv[1:])
+    args = parser.parse_args(splitPrintBytecodesStyle(launcherArguments))
+    args.application_arguments = applicationArguments
     exportTerminalWidth()
     return args
 

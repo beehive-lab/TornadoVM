@@ -26,12 +26,13 @@ This is equivalent to:
   $ tornado --help
   usage: tornado [-h] [--version] [-version] [--debug] [--threadInfo] [--printKernel] [--printBytecodes] [--enableProfiler ENABLE_PROFILER] [--dumpProfiler DUMP_PROFILER] [--printJavaFlags] [--devices] [--ea]
                [--module-path MODULE_PATH] [--classpath CLASSPATH] [--jvm JVM_OPTIONS] [-m MODULE_APPLICATION] [-jar JAR_FILE] [--params APPLICATION_PARAMETERS]
-               [application]
+               [application] [arguments ...]
 
   Tool for running TornadoVM Applications. This tool sets all Java options for enabling TornadoVM.
 
   positional arguments:
-    application
+    application           Main class, unless -m or -jar is used
+    arguments             Arguments of the application: everything after the main class, -m MODULE or -jar FILE, options included
 
   optional arguments:
     -h, --help            show this help message and exit
@@ -44,7 +45,7 @@ This is equivalent to:
                           Print the generated TornadoVM bytecodes
     --enableProfiler ENABLE_PROFILER
                           Enable the profiler {silent|console}
-    --dumpProfiler DUMP_PROFILER  
+    --dumpProfiler DUMP_PROFILER
                           Dump the profiler to a file
     --printJavaFlags      Print all the Java flags to enable the execution with TornadoVM
     --devices             Print information about the accelerators available
@@ -62,17 +63,29 @@ This is equivalent to:
                         Command-line parameters for the host-application. Example: --params="param1 param2..."
 
 
-Some examples: 
+Some examples:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixMultiplication1D
 
 
+As with ``java``, the options of ``tornado`` go before the application, and everything after it is passed to the application:
+
+
+.. code-block:: bash
+
+  $ tornado --printKernel -cp app.jar my.Main --size 1024 "two words"
+
+
+The exceptions are ``--jvm`` and ``--params`` right after the application, which are still options of ``tornado``.
+If the first option of the application itself has one of these names, pass it inside ``--params``, for example ``--params="--params x"``.
+
+
 Use the following command to identify the ``ids`` of the devices that are being discovered by TornadoVM:
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado --devices
 
@@ -80,7 +93,7 @@ Use the following command to identify the ``ids`` of the devices that are being 
 Every device discovered by TornadoVM is associated with a pair of ``id`` numbers that correspond to the type of driver and the specific device, as follows:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   Tornado device=<driverNumber>:<deviceNumber>
 
@@ -88,7 +101,7 @@ Every device discovered by TornadoVM is associated with a pair of ``id`` numbers
 Example output:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   Number of Tornado drivers: 2
   Total number of CUDA devices  : 1
@@ -138,7 +151,7 @@ Example output:
 
 To run on a specific device use the following option:
 
-.. code-block:: bash 
+.. code-block:: bash
 
   -D<g>.<t>.device=<driverNumber>:<deviceNumber>
 
@@ -146,8 +159,8 @@ Where ``g`` is the *TaskGraph name* and ``t`` is the *task name*.
 
 For example running on ``driver:device`` ``1:1`` (Intel HD Graphics in our example) will look like this:
 
-.. code-block:: bash 
-  
+.. code-block:: bash
+
   $ tornado --jvm="-Ds0.t0.device=1:1" -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixMultiplication1D
 
 
@@ -166,14 +179,14 @@ Unittests
 
 To run all unittests in Tornado:
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ make tests
 
 
 To run an individual unittest:
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $  tornado-test uk.ac.manchester.tornado.unittests.TestHello
 
@@ -181,7 +194,7 @@ To run an individual unittest:
 Also, it can be executed in verbose mode:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado-test --verbose uk.ac.manchester.tornado.unittests.TestHello
 
@@ -190,7 +203,7 @@ Also, it can be executed in verbose mode:
 To test just a method of a unittest class:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado-test --verbose uk.ac.manchester.tornado.unittests.TestHello#testHello
 
@@ -198,7 +211,7 @@ To test just a method of a unittest class:
 To see the OpenCL/CUDA generated kernel for a unittest:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado-test --verbose -pk uk.ac.manchester.tornado.unittests.TestHello#testHello
 
@@ -207,7 +220,7 @@ To see the OpenCL/CUDA generated kernel for a unittest:
 To execute in debug mode:
 
 
-.. code-block:: bash 
+.. code-block:: bash
 
   $ tornado-test --verbose --debug uk.ac.manchester.tornado.unittests.TestHello#testHello
   task info: s0.t0

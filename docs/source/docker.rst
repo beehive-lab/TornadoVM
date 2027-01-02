@@ -114,7 +114,7 @@ Here's an example:
    $ cd docker-tornado
 
    ## Run Matrix Multiplication - provided in the docker-tornado repository
-   $ ./run_intel_openjdk.sh tornado -cp example/target/example-1.0-SNAPSHOT.jar example.MatrixMultiplication --parms="256"
+   $ ./run_intel_openjdk.sh tornado -cp example/target/example-1.0-SNAPSHOT.jar example.MatrixMultiplication --params="256"
 
    Computing MxM of 256x256
        CPU Execution: 1.53 GFlops, Total time = 22 ms
