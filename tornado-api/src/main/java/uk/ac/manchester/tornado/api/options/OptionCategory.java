@@ -32,6 +32,7 @@ public enum OptionCategory {
     HIP("HIP backend"),
     METAL("Metal backend"),
     COMPILER("TornadoVM compiler (TC)"),
+    BABYLON("Babylon code models and HAT"),
     LIBRARIES("Native libraries");
 
     private final String title;

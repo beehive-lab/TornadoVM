@@ -30,11 +30,14 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
 import uk.ac.manchester.tornado.tc.tornado.AbiLowering;
 import uk.ac.manchester.tornado.tc.tornado.BoundsChecks;
 import uk.ac.manchester.tornado.tc.tornado.ParallelLoopLowering;
+import uk.ac.manchester.tornado.tc.tornado.VectorMemory;
 
 /**
  * The {@code tc-tornado} tool: runs TornadoVM lowerings on TC-SSA and prints the result, verified at
- * the post-ABI stage. {@code tc-tornado [--parallel] [--bounds] [--abi] <file | ->}. {@code --bounds} adds Java's
- * array bounds checks ({@link BoundsChecks}) and prints how many accesses were guarded and how many proven in range.
+ * the post-ABI stage. {@code tc-tornado [--parallel] [--bounds] [--abi] [--split-vectors] <file | ->}. {@code --bounds}
+ * adds Java's array bounds checks ({@link BoundsChecks}) and prints how many accesses were guarded and how many proven
+ * in range; {@code --split-vectors} splits vector loads and stores into lane accesses after the ABI lowering, as for
+ * targets without wide accesses.
  */
 public final class TornadoTool {
 
@@ -56,6 +59,7 @@ public final class TornadoTool {
     public static Result run(List<String> args, String stdin) {
         boolean abi = false;
         boolean parallel = false;
+        boolean splitVectors = false;
         boolean bounds = false;
         String file = null;
         for (var arg : args) {
@@ -63,6 +67,8 @@ public final class TornadoTool {
                 abi = true;
             } else if (arg.equals("--parallel")) {
                 parallel = true;
+            } else if (arg.equals("--split-vectors")) {
+                splitVectors = true;
             } else if (arg.equals("--bounds")) {
                 bounds = true;
             } else if (arg.startsWith("-") && !arg.equals("-")) {
@@ -104,6 +110,9 @@ public final class TornadoTool {
                 }
                 if (!err.isEmpty()) {
                     return new Result(1, "", err.toString());
+                }
+                if (splitVectors) {
+                    module.functions().forEach(VectorMemory::split);
                 }
                 Verifier.verify(module, Verifier.Stage.POST_ABI).forEach(d -> err.append(d.render()).append('\n'));
                 if (!err.isEmpty()) {

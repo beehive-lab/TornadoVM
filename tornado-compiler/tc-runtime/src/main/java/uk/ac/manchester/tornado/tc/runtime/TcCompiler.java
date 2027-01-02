@@ -366,7 +366,7 @@ public final class TcCompiler {
             }
         }
         var modes = options.deviceFunction() ? options.deviceFunctionModes() : Frontend.DeviceFunctionModes.NONE;
-        var translated = Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor));
+        var translated = Frontend.withTargetDialect(target.dialect(), () -> Frontend.withDeviceFunctionModes(modes, () -> Frontend.translateWithCallees(bytecodeSource, className, methodName, descriptor)));
         java.util.Optional<Function> kernel = translated.module().map(m -> m.functions().get(0));
         if (launchedAs != null) {
             kernel.ifPresent(k -> CEmitter.markDeviceLaunched(k, launchedAs));
@@ -562,6 +562,12 @@ public final class TcCompiler {
             }, Verifier.Stage.PRE_ABI),
             new Step("legality", c -> true, c -> Legality.run(c.function, c.target), Verifier.Stage.PRE_ABI),
             new Step("abi", c -> true, TcCompiler::abi, Verifier.Stage.POST_ABI),
+            new Step("vector-memory", c -> c.target.dialect() != TargetCaps.Dialect.CUDA && c.target.dialect() != TargetCaps.Dialect.OPENCL
+                    && (c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.LOAD) || c.usesIntrinsic(uk.ac.manchester.tornado.tc.tornado.VectorMemory.STORE)),
+                    c -> {
+                        uk.ac.manchester.tornado.tc.tornado.VectorMemory.split(c.function);
+                        return List.of();
+                    }, Verifier.Stage.POST_ABI),
             new Step("optimize.post-abi", c -> true, c -> {
                 PassManager.standard(Verifier.Stage.POST_ABI).verifyEach(c.options.verifyEach())
                         .observe((run, fn) -> TcTrace.current().ir("optimize.post-abi", run.pass(), run.changed(), run.nanos(), fn)).run(c.function);

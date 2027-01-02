@@ -581,6 +581,39 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.cuda.tile.hints``
      - *empty*
      - CUDA Tile compiler hints for every tile kernel, as ``key=value`` pairs separated by commas (for example ``occupancy=2,num_worker_warps_per_cta=4``), for the keys a kernel does not set with ``TileContext.hintWorkerWarps`` or ``hintOccupancy``. Emitted as one ``[[using cutile : hint(0, ...)]]`` attribute; the tile compiler does not validate the keys.
+   * - ``-Dtornado.tc.frontend``
+     - ``auto``
+     - What TC reads kernels from: ``auto`` takes code models for HAT kernels only, ``babylon`` for every kernel that has one, ``bytecode`` for none.
+   * - ``-Dtornado.babylon.dump.models``
+     - ``false``
+     - Print each lowered code model as TC reads it.
+   * - ``-Dtornado.hat.strict.fp``
+     - ``false``
+     - Run HAT kernels with strict floating point: IEEE division and square root, and no contraction.
+   * - ``-Dtornado.hat.cuda.graph``
+     - ``false``
+     - Launch the plan of each HAT kernel through a CUDA graph.
+   * - ``-Dtornado.hat.resident``
+     - ``true``
+     - Keep HAT buffers on the device across compute calls; ``false`` copies every buffer on every dispatch.
+   * - ``-Dtornado.hat.warm.up``
+     - ``true``
+     - Initialise the device in the background when the HAT backend is created; ``false`` does it on the first dispatch.
+   * - ``-Dtornado.hat.zero.copy``
+     - ``true``
+     - Wrap the memory of HAT buffers in place; ``false`` copies them into TornadoVM arrays on every dispatch.
+   * - ``-Dtornado.hat.trace.residency``
+     - ``false``
+     - Print every upload, copy back and host write of HAT buffers.
+   * - ``-Dtornado.hat.member.copies``
+     - ``true``
+     - Copy back only the member the host reads when it is a scalar; ``false`` copies the whole buffer.
+   * - ``-Dtornado.hat.shared``
+     - ``true``
+     - Use one plan for all HAT kernels, so that they share device memory; ``false`` makes a plan per kernel.
+   * - ``-Dtornado.hat.plans``
+     - ``64``
+     - The most plans kept for HAT kernels; the least recently used one is closed first.
    * - ``-Dtornado.nccl.spin.wait.micros``
      - ``1000``
      - Microseconds NCCL rank threads and the caller spin before parking; 0 parks at once. Formerly ``-Dtornado.nccl.spinWaitMicros`` (until 8.4.0).

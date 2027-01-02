@@ -125,6 +125,17 @@ public class OptionDefaultsTest {
         // drivers-common
         DEFAULTS.put("tornado.tc.compileTimes", "false");
         DEFAULTS.put("tornado.tc.verbose", "false");
+        DEFAULTS.put("tornado.tc.frontend", "auto");
+        DEFAULTS.put("tornado.babylon.dump.models", "false");
+        DEFAULTS.put("tornado.hat.strict.fp", "false");
+        DEFAULTS.put("tornado.hat.cuda.graph", "false");
+        DEFAULTS.put("tornado.hat.resident", "true");
+        DEFAULTS.put("tornado.hat.warm.up", "true");
+        DEFAULTS.put("tornado.hat.zero.copy", "true");
+        DEFAULTS.put("tornado.hat.trace.residency", "false");
+        DEFAULTS.put("tornado.hat.member.copies", "true");
+        DEFAULTS.put("tornado.hat.shared", "true");
+        DEFAULTS.put("tornado.hat.plans", "64");
         DEFAULTS.put("tornado.tc.stats", "false");
         DEFAULTS.put("tornado.tc.memoize", "true");
         DEFAULTS.put("tornado.tc.varyingScalars", "3");

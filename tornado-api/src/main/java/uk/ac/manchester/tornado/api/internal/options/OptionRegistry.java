@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 
+import uk.ac.manchester.tornado.api.options.BabylonFlags;
 import uk.ac.manchester.tornado.api.options.CudaFlags;
 import uk.ac.manchester.tornado.api.options.DebugFlags;
 import uk.ac.manchester.tornado.api.options.DeprecatedKey;
@@ -58,6 +59,7 @@ public final class OptionRegistry {
             HipFlags.class, //
             MetalFlags.class, //
             TcFlags.class, //
+            BabylonFlags.class, //
             LibraryFlags.class);
 
     private static final String TORNADO_PREFIX = "tornado.";
