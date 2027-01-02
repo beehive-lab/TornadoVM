@@ -468,76 +468,22 @@ __TEST_THE_WORLD__ = [
 #  Format: class#testMethod
 __TORNADO_TESTS_WHITE_LIST__ = [
 
-    ## The CUDA backend does not support mathTanh
-    "uk.ac.manchester.tornado.unittests.math.TestMath#testMathTanh",
-    "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanh",
-    "uk.ac.manchester.tornado.unittests.math.TestTornadoMathCollection#testTornadoMathTanhDouble",
-
-    ## Atomics are only available for OpenCL
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic12",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic15",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic13_getAndDecrement",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic13_decrementAndGet",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic17_getAndIncrement_kernel_api",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic17_getAndIncrement_parallel_api",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic17_incrementAndGet_kernel_api",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic17_incrementAndGet_parallel_api",
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic18_parallel_api_LongArray",
-
-    ## Precision errors
-    "uk.ac.manchester.tornado.unittests.compute.ComputeTests#testNBodyBigNoWorker",
-    "uk.ac.manchester.tornado.unittests.compute.ComputeTests#testEuler",
-    "uk.ac.manchester.tornado.unittests.codegen.CodeGenTest#test02",
-    "uk.ac.manchester.tornado.unittests.reductions.TestReductionsFloats#testComputePi",
-    "uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationKernelContext#mxm1DKernelContext",
-    "uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationKernelContext#mxm2DKernelContext01",
-    "uk.ac.manchester.tornado.unittests.kernelcontext.matrices.TestMatrixMultiplicationKernelContext#mxm2DKernelContext02",
-    "uk.ac.manchester.tornado.unittests.compute.TransformerKernelsTest#testReductionOneBlockWithLayer",
-
     ## Inconsistent timing metrics for data Transfers, triggering difference in copy once vs copy always
     "uk.ac.manchester.tornado.unittests.api.TestIO#testCopyInWithDevice",
     "uk.ac.manchester.tornado.unittests.warmup.TestWarmUp#test01",
 
+    ## Apple's OpenCL has no 64-bit atomics (cl_khr_int64_base_atomics), so its compiler rejects atom_add on a long
+    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic18_parallel_api_LongArray",
+
     ## Intermittent race on the CUDA backend: 512 plans built concurrently from a parallel stream
     ## occasionally fail with "Index 1 out of bounds for length 1"
     "uk.ac.manchester.tornado.unittests.functional.TestStreams#testParallelStreams",
-
-    # It might have errors during type casting and type conversion. However, the fractals images look correct.
-    # This errors might be related to error precision when running many threads in parallel.
-    "uk.ac.manchester.tornado.unittests.compute.ComputeTests#testMandelbrot",
-    "uk.ac.manchester.tornado.unittests.compute.ComputeTests#testJuliaSets",
-
-    ## Inconsistent results that occur in some NVIDIA drivers
-    "uk.ac.manchester.tornado.unittests.branching.TestLoopConditions#testConditionBeforeSingleLoopReturn",
-    "uk.ac.manchester.tornado.unittests.quantization.QuantizationTests#testDP4A",
-    "uk.ac.manchester.tornado.unittests.quantization.QuantizationTests#testMatrixVectorDP4AKernelContext",
-    "uk.ac.manchester.tornado.unittests.quantization.QuantizationTests#testMatrixVectorDP4AKernelLocalMemory",
-    "uk.ac.manchester.tornado.unittests.quantization.QuantizationTests#testMatrixVectorDP4AKernelPacked",
-    "uk.ac.manchester.tornado.unittests.quantization.QuantizationTests#testMatrixVector4WayDP4AKernel",
-
-    ## For the OpenCL Backend
-    "uk.ac.manchester.tornado.unittests.foundation.TestIf#test06",
-
-    ## Atomics
-    "uk.ac.manchester.tornado.unittests.atomics.TestAtomics#testAtomic12",
-    "uk.ac.manchester.tornado.unittests.fields.TestInheritedFields",
 
     ## Multi-backend
     "uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends#testTwoBackendsSerial",
     "uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends#testTwoBackendsConcurrent",
     "uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends#testThreeBackendsSerial",
     "uk.ac.manchester.tornado.unittests.vm.concurrency.TestConcurrentBackends#testThreeBackendsConcurrent",
-
-    ## Half-float
-    'uk.ac.manchester.tornado.unittests.arrays.TestArrays#testVectorAdditionHalfFloat',
-    'uk.ac.manchester.tornado.unittests.arrays.TestArrays#testVectorSubtractionHalfFloat',
-    'uk.ac.manchester.tornado.unittests.arrays.TestArrays#testVectorMultiplicationHalfFloat',
-    'uk.ac.manchester.tornado.unittests.arrays.TestArrays#testVectorDivisionHalfFloat',
-    ## Half-float Built-in functions
-    'uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestLocalMemoryReductionsHalfFloats#testHalfFloatReductionsMaxLocalMemory',
-    'uk.ac.manchester.tornado.unittests.kernelcontext.reductions.TestLocalMemoryReductionsHalfFloats#testHalfFloatReductionsMinLocalMemory',
-
-    'uk.ac.manchester.tornado.unittests.pointers.TestCopyDevicePointers#testCopyDevicePointersMatrix',
 
     ## NCCL tests that need two GPUs; the CI machines have one.
     "uk.ac.manchester.tornado.unittests.nccl.TestNccl#testPipelineSendThenRecv",

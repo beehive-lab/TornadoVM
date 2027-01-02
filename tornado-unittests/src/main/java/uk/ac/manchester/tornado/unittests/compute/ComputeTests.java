@@ -840,15 +840,11 @@ public class ComputeTests extends TornadoTestBase {
         // Run sequential
         mandelbrotFractal(size, result);
 
-        // Mandelbrot is pure multiply/add, so the only source of divergence from the
-        // sequential reference is floating-point contraction (e.g. fused multiply-add)
-        // on the accelerator, which rounds differently than Java's strict IEEE
-        // semantics. At escape-boundary pixels this can shift the iteration count by
-        // one, i.e. ±1 greylevel. A small tolerance matches how the other compute
-        // tests in this class validate (NBody, DFT, BlackScholes, Hilbert, ...).
+        // Mandelbrot is pure multiply/add, and the plan does not allow the device to fuse
+        // them (see testMandelbrot), so every pixel is the one that Java computes.
         for (int i = 0; i < size; i++)
             for (int j = 0; j < size; j++)
-                assertEquals(result.get(i * size + j), output.get(i * size + j), 0.1);
+                assertEquals(result.get(i * size + j), output.get(i * size + j));
     }
 
     @Test
@@ -862,7 +858,9 @@ public class ComputeTests extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.execute();
+            // A fused multiply-add rounds once where Java rounds twice, which changes the number
+            // of iterations of the pixels at the border of the set.
+            executionPlan.withStrictFloatingPoint().execute();
         }
 
         validateMandelbrot(size, output);
@@ -962,7 +960,8 @@ public class ComputeTests extends TornadoTestBase {
 
         ImmutableTaskGraph immutableTaskGraph = taskGraph.snapshot();
         try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(immutableTaskGraph)) {
-            executionPlan.execute();
+            // See testMandelbrot: with fused operations, the iteration counts differ from Java's.
+            executionPlan.withStrictFloatingPoint().execute();
         }
 
         for (int i = 0; i < size; i++) {
@@ -976,10 +975,11 @@ public class ComputeTests extends TornadoTestBase {
         FloatArray brightnessSeq = new FloatArray(size * size);
         juliaSetTornado(size, hueSeq, brightnessSeq);
 
-        float delta = 0.01f;
+        // The hue is MAX_ITERATIONS / k. One iteration more or less changes it by at least 1/1000
+        // of its value, and the division of a device may be off by a few units in the last place.
         for (int i = 0; i < hueSeq.getSize(); i++) {
-            assertEquals(hueSeq.get(i), hue.get(i), delta);
-            assertEquals(brightnessSeq.get(i), brightness.get(i), delta);
+            assertEquals(hueSeq.get(i), hue.get(i), Math.abs(hueSeq.get(i)) * 1e-5f);
+            assertEquals(brightnessSeq.get(i), brightness.get(i), 0.0f);
         }
     }
 
