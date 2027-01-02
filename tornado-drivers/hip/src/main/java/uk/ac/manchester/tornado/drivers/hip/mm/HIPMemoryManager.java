@@ -22,8 +22,10 @@ package uk.ac.manchester.tornado.drivers.hip.mm;
 
 import static uk.ac.manchester.tornado.drivers.hip.mm.HIPKernelStackFrame.RESERVED_SLOTS;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.memory.TornadoMemoryProvider;
@@ -41,7 +43,7 @@ public class HIPMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
     private static final int MAX_NUMBER_OF_ATOMICS_PER_KERNEL = 32;
     private static final int INTEGER_BYTES_SIZE = 4;
     private final HIPDeviceContext deviceContext;
-    private Map<Long, HIPKernelStackFrame> oclKernelStackFrame = new ConcurrentHashMap<>();
+    private final Map<Long, List<HIPKernelStackFrame>> kernelStackFrames = new ConcurrentHashMap<>();
     private long constantMemoryPointer;
     private final PlanAtomicsRegions atomicsRegions = new PlanAtomicsRegions(this::allocateAtomicRegion, this::releaseBuffer);
 
@@ -54,19 +56,22 @@ public class HIPMemoryManager implements TornadoMemoryProvider, AtomicsRegion {
         return RuntimeFlags.DEVICE_MEMORY.get();
     }
 
+    /**
+     * Creates a new stack frame on each call. The interpreter keeps one frame per task: tasks with different grids
+     * would overwrite each other's slots in a shared frame, and each launch would write it to the device again. All
+     * frames of a plan are released together by {@link #releaseKernelStackFrame(long)}.
+     */
     public HIPKernelStackFrame createKernelStackFrame(long executionPlanId, final int numberOfArguments) {
-        if (!oclKernelStackFrame.containsKey(executionPlanId)) {
-            // Create one stack frame per execution plan ID 
-            long kernelStackFramePtr = createBuffer(RESERVED_SLOTS * Long.BYTES, HIPMemFlags.CL_MEM_READ_ONLY).getBuffer();
-            oclKernelStackFrame.put(executionPlanId, new HIPKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext));
-        }
-        return oclKernelStackFrame.get(executionPlanId);
+        long kernelStackFramePtr = createBuffer(RESERVED_SLOTS * Long.BYTES, HIPMemFlags.CL_MEM_READ_ONLY).getBuffer();
+        var stackFrame = new HIPKernelStackFrame(kernelStackFramePtr, numberOfArguments, deviceContext);
+        kernelStackFrames.computeIfAbsent(executionPlanId, id -> new CopyOnWriteArrayList<>()).add(stackFrame);
+        return stackFrame;
     }
 
     public void releaseKernelStackFrame(long executionPlanId) {
-        HIPKernelStackFrame stackFrame = oclKernelStackFrame.remove(executionPlanId);
-        if (stackFrame != null) {
-            stackFrame.invalidate();
+        List<HIPKernelStackFrame> stackFrames = kernelStackFrames.remove(executionPlanId);
+        if (stackFrames != null) {
+            stackFrames.forEach(HIPKernelStackFrame::invalidate);
         }
         atomicsRegions.release(executionPlanId);
     }

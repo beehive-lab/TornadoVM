@@ -32,6 +32,7 @@ import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
 import uk.ac.manchester.tornado.api.WorkerGrid;
 import uk.ac.manchester.tornado.api.WorkerGrid1D;
+import uk.ac.manchester.tornado.api.annotations.Parallel;
 import uk.ac.manchester.tornado.api.common.Access;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
 import uk.ac.manchester.tornado.api.enums.DataTransferMode;
@@ -39,6 +40,7 @@ import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.exceptions.TornadoExecutionPlanException;
 import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
+import uk.ac.manchester.tornado.api.types.arrays.LongArray;
 import uk.ac.manchester.tornado.unittests.common.PrebuiltKernels;
 import uk.ac.manchester.tornado.unittests.common.TornadoTestBase;
 
@@ -202,4 +204,63 @@ public class PrebuiltTests extends TornadoTestBase {
 
     }
 
+    /**
+     * Two tasks of a plan read the global size from their stack frames, while the grids change with each execution
+     * and are never equal. A frame that both tasks share can hold the size of the other task by the time a kernel
+     * reads it.
+     */
+    @Test
+    public void testEachTaskReadsItsOwnFrame() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.CUDA);
+        assertNotBackend(TornadoVMBackendType.METAL);
+
+        final int local = 64;
+        IntArray busy = new IntArray(1 << 20);
+        LongArray first = new LongArray(2);
+        LongArray second = new LongArray(2);
+        String kernelFile = getPrebuiltKernelPath("frameRead");
+
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, busy) //
+                .task("busy", PrebuiltTests::triple, busy) // keeps the device busy while the others are launched
+                .prebuiltTask("t0", "frameRead", kernelFile, writeOnly(first)) //
+                .prebuiltTask("t1", "frameRead", kernelFile, writeOnly(second)) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, busy, first, second);
+
+        WorkerGrid1D firstGrid = new WorkerGrid1D(local);
+        WorkerGrid1D secondGrid = new WorkerGrid1D(local);
+        firstGrid.setLocalWork(local, 1, 1);
+        secondGrid.setLocalWork(local, 1, 1);
+        GridScheduler gridScheduler = new GridScheduler("s0.t0", firstGrid);
+        gridScheduler.addWorkerGrid("s0.t1", secondGrid);
+
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.withGridScheduler(gridScheduler).withDevice(defaultDevice);
+            for (int i = 0; i < 30; i++) {
+                long firstSize = local * (1 + i % 7);
+                long secondSize = local * (8 + i % 5);
+                firstGrid.setGlobalWork(firstSize, 1, 1);
+                secondGrid.setGlobalWork(secondSize, 1, 1);
+                busy.init(1);
+                executionPlan.execute();
+                assertEquals(3, busy.get(busy.getSize() - 1));
+                assertEquals(firstSize, first.get(1), "launch size of t0");
+                assertEquals(firstSize, first.get(0), "frame of t0");
+                assertEquals(secondSize, second.get(1), "launch size of t1");
+                assertEquals(secondSize, second.get(0), "frame of t1");
+            }
+        }
+    }
+
+    private static void triple(IntArray array) {
+        for (@Parallel int i = 0; i < array.getSize(); i++) {
+            array.set(i, array.get(i) * 3);
+        }
+    }
+
+    private static AccessorParameters writeOnly(LongArray array) {
+        AccessorParameters accessors = new AccessorParameters(1);
+        accessors.set(0, array, Access.WRITE_ONLY);
+        return accessors;
+    }
 }
