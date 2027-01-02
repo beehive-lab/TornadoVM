@@ -52,6 +52,36 @@ public class TcCompilerTest {
         assertTrue(c.source().contains("extern \"C\" __global__ void K_scale("), c.source());
     }
 
+    private static final String RECIPROCAL_SQRT = """
+            kernel @K.inv(%a: array<f32>) -> void {
+            ^entry:
+              %i = tornado.thread_id.global<dim = 0>() : i32
+              %x = array.load %a[%i] : f32
+              %one = const 1.0 : f32
+              %s = math.sqrt(%x) : f32
+              %r = fdiv %one, %s : f32
+              array.store %a[%i], %r
+              ret
+            }
+            """;
+
+    /**
+     * 1 / sqrt(x) becomes rsqrt(x) under the math optimisations, but not in a strict or Java-exact
+     * compilation: rsqrt is a few ulps off the IEEE result the host computes.
+     */
+    @Test
+    public void strictFloatingPointKeepsTheReciprocalSquareRootExact() {
+        var relaxed = TcCompiler.compile(IrParser.parseFunction(RECIPROCAL_SQRT), TargetCaps.CUDA_SM89, TcOptions.DEFAULTS);
+        assertTrue(relaxed.succeeded(), relaxed.diagnostics().toString());
+        assertTrue(relaxed.source().contains("rsqrt"), relaxed.source());
+        for (var options : java.util.List.of(TcOptions.DEFAULTS.withStrictFloatingPoint(true), TcOptions.DEFAULTS.withJavaMath(true))) {
+            var c = TcCompiler.compile(IrParser.parseFunction(RECIPROCAL_SQRT), TargetCaps.CUDA_SM89, options);
+            assertTrue(c.succeeded(), c.diagnostics().toString());
+            assertFalse(c.source().contains("rsqrt"), c.source());
+            assertTrue(c.source().contains("sqrt"), c.source());
+        }
+    }
+
     /** verify=end still verifies, once, before structuring. */
     @Test
     public void verifyAtTheEndRunsOnce() {

@@ -40,7 +40,8 @@ import uk.ac.manchester.tornado.tc.frontend.Frontend;
  * @param htmlReport
  *     write a self-contained HTML report per compilation
  * @param mathOptimizations
- *     rewrite math calls into faster equivalents (rsqrt)
+ *     rewrite math calls into faster equivalents (rsqrt); off under strict floating point and Java-exact math,
+ *     whose results must be the host's
  * @param task
  *     the runtime's task id, printed by reports
  * @param fuseMultiplyAdd
@@ -121,9 +122,13 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
         return new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, id, fuseMultiplyAdd, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, javaMath);
     }
 
-    /** A plan with strict floating point: the multiply and the add round separately, as on the host. */
+    /**
+     * A plan with strict floating point: the multiply and the add round separately, as on the host, and
+     * {@code 1 / sqrt(x)} stays a square root and a division (the rsqrt rewrite of the math optimisations
+     * is a few ulps off the host's result).
+     */
     public TcOptions withStrictFloatingPoint(boolean strict) {
-        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction,
+        return strict ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, false, task, false, nativeHalf, signedOverflowUndefined, deviceFunction,
                 deviceFunctionModes, javaMath) : this;
     }
 
@@ -145,11 +150,11 @@ public record TcOptions(Set<String> dump, Path dumpDir, boolean verifyEach, Opti
      * or {@code StrictMath}, are compiled from the JDK's FdLibm code rather than mapped to the device
      * library, so each result is bit-identical to {@code StrictMath}'s. The FdLibm code is exact only
      * when every multiply and add rounds separately, so this also turns fused multiply-adds off, as
-     * {@link #withStrictFloatingPoint} does. {@code sqrt} stays the device's, which is correctly
-     * rounded as Java's is.
+     * {@link #withStrictFloatingPoint} does, and the math optimisations off. {@code sqrt} stays the
+     * device's, which is correctly rounded as Java's is.
      */
     public TcOptions withJavaMath(boolean on) {
-        return on ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, mathOptimizations, task, false, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, true) : this;
+        return on ? new TcOptions(dump, dumpDir, verifyEach, only, htmlReport, false, task, false, nativeHalf, signedOverflowUndefined, deviceFunction, deviceFunctionModes, true) : this;
     }
 
     /** Fused multiply-adds on or off, whatever was chosen before (the opposite of {@link #withStrictFloatingPoint}). */
