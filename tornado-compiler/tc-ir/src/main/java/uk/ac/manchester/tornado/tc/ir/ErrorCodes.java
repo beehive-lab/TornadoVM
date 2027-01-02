@@ -58,6 +58,7 @@ public final class ErrorCodes {
             Map.entry("TC-E1014", new Entry(Category.INVALID_KERNEL, "shared memory belongs to the launching work-group; pass a global array to the child kernel")),
             Map.entry("TC-E1015", new Entry(Category.INVALID_KERNEL, "loadLocalFloat4 reads a local array: allocate the tile with KernelContext.allocateFloatLocalArray")),
             Map.entry("TC-E1016", new Entry(Category.INVALID_KERNEL, "pass the MMAShape the MMA method computes (MMAShape.M16N8K8 for mmaTF32)")),
+            Map.entry("TC-E1019", new Entry(Category.UNSUPPORTED, "use a mapped view only as the receiver of its accessors (b.x(), u.body(i).x()); do not store, return, pass or merge views")),
             Map.entry("TC-E1017", new Entry(Category.INVALID_KERNEL, "give mmaLoadBPairSwizzled a tileN that is a power of two of at least 64 (rows of at least 128 bytes)")),
             Map.entry("TC-E1018", new Entry(Category.UNSUPPORTED, "a vector is changed through a variable that refers to one of several vectors (w = c ? a : b; w.setX(..)), and another "
                     + "one is read afterwards; give the variable its own copy (w.set(a)) or change a and b directly")),
