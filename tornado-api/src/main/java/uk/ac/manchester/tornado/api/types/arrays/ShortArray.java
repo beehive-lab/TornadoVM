@@ -57,7 +57,7 @@ public final class ShortArray extends TornadoNativeArray {
      */
     public ShortArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * SHORT_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, SHORT_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -186,7 +186,7 @@ public final class ShortArray extends TornadoNativeArray {
      * @return A new {@link ShortArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static ShortArray concat(ShortArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(ShortArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(ShortArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new ShortArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

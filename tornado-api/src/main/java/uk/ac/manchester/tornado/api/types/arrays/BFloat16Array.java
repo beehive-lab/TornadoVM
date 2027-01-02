@@ -63,7 +63,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      */
     public BFloat16Array(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * BF16_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, BF16_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -157,7 +157,7 @@ public final class BFloat16Array extends TornadoNativeArray {
      * @return A new {@link BFloat16Array} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static BFloat16Array concat(BFloat16Array... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(BFloat16Array::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(BFloat16Array::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new BFloat16Array(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

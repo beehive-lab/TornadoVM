@@ -61,7 +61,7 @@ public final class LongArray extends TornadoNativeArray {
     public LongArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
 
-        segmentByteSize = (long) numberOfElements * LONG_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, LONG_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
 
     }
@@ -190,7 +190,7 @@ public final class LongArray extends TornadoNativeArray {
      * @return A new {@link LongArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static LongArray concat(LongArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(LongArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(LongArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new LongArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {

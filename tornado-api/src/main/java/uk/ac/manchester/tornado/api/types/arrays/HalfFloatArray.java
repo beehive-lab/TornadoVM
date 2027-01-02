@@ -59,7 +59,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      */
     public HalfFloatArray(long numberOfElements) {
         this.numberOfElements = checkNumElements(numberOfElements);
-        segmentByteSize = (long) numberOfElements * HALF_FLOAT_BYTES;
+        segmentByteSize = Math.multiplyExact(numberOfElements, HALF_FLOAT_BYTES);
         segment = new TornadoMemorySegment(segmentByteSize);
     }
 
@@ -174,7 +174,7 @@ public final class HalfFloatArray extends TornadoNativeArray {
      * @return A new {@link HalfFloatArray} instance containing all the elements of the input arrays, concatenated in the order they were provided.
      */
     public static HalfFloatArray concat(HalfFloatArray... arrays) {
-        long newSize = checkNumElements(Arrays.stream(arrays).mapToLong(HalfFloatArray::getSizeLong).sum());
+        long newSize = Arrays.stream(arrays).mapToLong(HalfFloatArray::getSizeLong).reduce(0, Math::addExact);
         var concatArray = new HalfFloatArray(newSize);
         long currentPositionBytes = 0;
         for (var array : arrays) {
