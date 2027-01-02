@@ -17,11 +17,9 @@
  */
 package uk.ac.manchester.tornado.tc.ir;
 
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -192,12 +190,15 @@ public final class IrPrinter {
     private void assignNames(Function function) {
         valueNames.clear();
         blockNames.clear();
-        Set<String> usedValues = new HashSet<>();
-        Set<String> usedBlocks = new HashSet<>();
+        var usedValues = new UniqueNames(".");
+        var usedBlocks = new UniqueNames(".");
         var counter = new int[] { 0 };
+        int index = 0;
         for (var block : function.blocks()) {
-            var defaultLabel = block == function.entry() ? "entry" : "bb" + function.blocks().indexOf(block);
-            blockNames.put(block, unique(sanitize(block.label()).isEmpty() ? defaultLabel : sanitize(block.label()), usedBlocks));
+            var defaultLabel = index == 0 ? "entry" : "bb" + index;
+            index++;
+            var label = sanitize(block.label());
+            blockNames.put(block, usedBlocks.unique(label.isEmpty() ? defaultLabel : label));
             for (var arg : block.args()) {
                 valueNames.put(arg, valueName(arg, usedValues, counter));
             }
@@ -209,26 +210,16 @@ public final class IrPrinter {
         }
     }
 
-    private static String valueName(Value value, Set<String> used, int[] counter) {
+    private static String valueName(Value value, UniqueNames used, int[] counter) {
         var hint = sanitize(value.name());
         if (hint.isEmpty() || isNumber(hint)) {
             String candidate;
             do {
                 candidate = Integer.toString(counter[0]++);
-            } while (used.contains(candidate));
-            used.add(candidate);
+            } while (!used.add(candidate));
             return candidate;
         }
-        return unique(hint, used);
-    }
-
-    private static String unique(String base, Set<String> used) {
-        var candidate = base;
-        for (int k = 1; used.contains(candidate); k++) {
-            candidate = base + "." + k;
-        }
-        used.add(candidate);
-        return candidate;
+        return used.unique(hint);
     }
 
     static String sanitize(String name) {

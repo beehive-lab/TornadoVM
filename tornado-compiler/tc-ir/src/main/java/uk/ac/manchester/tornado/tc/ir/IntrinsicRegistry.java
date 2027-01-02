@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The one description of every intrinsic TC can produce: its effects, and the immediates it
@@ -175,8 +177,26 @@ public final class IntrinsicRegistry {
     private IntrinsicRegistry() {
     }
 
+    /** More than the names TC's own frontend produces; IR text can contain any name. */
+    private static final int MAX_FOUND = 4096;
+
+    /** Lookups already made: every pass asks for the effects of every intrinsic it meets. */
+    private static final Map<String, Optional<Def>> FOUND = new ConcurrentHashMap<>();
+
     /** The entry describing {@code intrinsic} (an exact entry wins over the longest family). */
     public static Optional<Def> lookup(String intrinsic) {
+        var known = FOUND.get(intrinsic);
+        if (known != null) {
+            return known;
+        }
+        var found = scan(intrinsic);
+        if (FOUND.size() < MAX_FOUND) {
+            FOUND.put(intrinsic, found);
+        }
+        return found;
+    }
+
+    private static Optional<Def> scan(String intrinsic) {
         for (var def : DEFS) {
             if (def.covers(intrinsic)) {
                 return Optional.of(def);
