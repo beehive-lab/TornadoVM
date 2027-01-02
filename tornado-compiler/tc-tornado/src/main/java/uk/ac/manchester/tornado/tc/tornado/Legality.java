@@ -50,6 +50,7 @@ import uk.ac.manchester.tornado.tc.ir.target.TargetCaps;
  * <li>TC-E4018: FP8 tensor-core MMA below sm_89, or with an NVRTC older than 12.4 (PTX ISA 8.4);</li>
  * <li>TC-E4019: on a 64-lane HIP wavefront, a loop that waits for a local-memory write from its own
  * wavefront ({@link #localWait});</li>
+ * <li>TC-E4021: an atomic operation on a 64-bit value on an OpenCL device without {@code cl_khr_int64_base_atomics};</li>
  * <li>TC-E1015: {@code loadLocalFloat4} on an array that is not a KernelContext local array;</li>
  * <li>TC-E4010, TC-E4011: CUDA Tile kernels ({@link TileTyping#checkTarget}).</li>
  * </ul>
@@ -79,6 +80,11 @@ public final class Legality {
         if (!target.deviceLaunch()) {
             insts(function).filter(i -> intrinsic(i, "tornado.device_launch")).findFirst()
                     .ifPresent(i -> problems.add(at(function, i, "TC-E4016", "KernelContext.launch needs kernels that launch kernels (CUDA dynamic parallelism), which this target lacks")));
+        }
+        // A double is added through a 64-bit compare-and-exchange.
+        if (target.dialect() == TargetCaps.Dialect.OPENCL && !target.atomic64()) {
+            insts(function).filter(i -> intrinsic(i, "tornado.atomic.") && (uses(i.operands().getLast().type(), Type.I64) || uses(i.operands().getLast().type(), Type.F64))).findFirst()
+                    .ifPresent(i -> problems.add(at(function, i, "TC-E4021", "atomic operations on 64-bit values need the OpenCL extension cl_khr_int64_base_atomics, which the device does not support")));
         }
         if (target.dialect() == TargetCaps.Dialect.CUDA) {
             var mma = insts(function).filter(i -> intrinsic(i, "tornado.mma.") || intrinsic(i, "tornado.async_copy")).findFirst();

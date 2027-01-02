@@ -51,6 +51,7 @@ import org.junit.platform.launcher.listeners.TestExecutionSummary.Failure;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP16NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceFP8NotSupported;
+import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceAtomic64NotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceDynamicParallelismNotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceMMANotSupported;
 import uk.ac.manchester.tornado.api.exceptions.TornadoDeviceViewNotSupported;
@@ -72,7 +73,7 @@ public class TornadoHelper {
     // Kept in sync with the per-method classification in the verbose runner below.
     private static final List<Class<? extends Throwable>> UNSUPPORTED_EXCEPTIONS = List.of(UnsupportedConfigurationException.class, TornadoNoOpenCLPlatformException.class,
             TornadoVMMultiDeviceNotSupported.class, TornadoVMOpenCLNotSupported.class, TornadoVMMetalNotSupported.class, TornadoVMCUDANotSupported.class, TornadoVMHIPNotSupported.class,
-            TornadoDeviceFP64NotSupported.class, TornadoDeviceFP16NotSupported.class, TornadoDeviceMMANotSupported.class,
+            TornadoDeviceFP64NotSupported.class, TornadoDeviceFP16NotSupported.class, TornadoDeviceMMANotSupported.class, TornadoDeviceAtomic64NotSupported.class,
             TornadoDeviceDynamicParallelismNotSupported.class, TornadoDeviceViewNotSupported.class, TornadoLibraryTaskNotSupported.class);
 
     private static boolean isUnsupported(Throwable exception) {
@@ -343,6 +344,14 @@ public class TornadoHelper {
 
                 if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceMMANotSupported))) {
                     message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [MMA UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
+                    bufferConsole.append(message);
+                    bufferFile.append(message);
+                    notSupported++;
+                    continue;
+                }
+
+                if (result.getFailures().stream().anyMatch(e -> (e.getException() instanceof TornadoDeviceAtomic64NotSupported))) {
+                    message = String.format("%20s", " ................ " + ColoursTerminal.YELLOW + " [64-BIT ATOMICS UNSUPPORTED FOR CURRENT DEVICE] " + ColoursTerminal.RESET + "\n");
                     bufferConsole.append(message);
                     bufferFile.append(message);
                     notSupported++;

@@ -35,9 +35,10 @@ package uk.ac.manchester.tornado.tc.ir.target;
  *                            instruction newer than the toolkit cannot be expressed on any GPU.
  * @param arch                the AMD GPU architecture a HIP kernel is compiled for ({@code gfx942}), without
  *                            feature suffixes; empty elsewhere
+ * @param atomic64            atomic operations on 64-bit values supported (OpenCL: {@code cl_khr_int64_base_atomics})
  */
 public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, boolean fp16, int maxWorkGroupSize, int localMemoryBytes, int warpSize,
-        boolean deviceLaunch, int nvrtcVersion, String arch) {
+        boolean deviceLaunch, int nvrtcVersion, String arch, boolean atomic64) {
 
     public enum Dialect {
         CUDA, OPENCL, METAL, HIP
@@ -45,6 +46,12 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
 
     public TargetCaps {
         arch = arch == null ? "" : arch;
+    }
+
+    /** A target with 64-bit atomics. */
+    public TargetCaps(Dialect dialect, int computeCapability, boolean fp64, boolean fp16, int maxWorkGroupSize, int localMemoryBytes, int warpSize, boolean deviceLaunch,
+            int nvrtcVersion, String arch) {
+        this(dialect, computeCapability, fp64, fp16, maxWorkGroupSize, localMemoryBytes, warpSize, deviceLaunch, nvrtcVersion, arch, true);
     }
 
     public TargetCaps(Dialect dialect, int computeCapability, boolean fp64, boolean fp16, int maxWorkGroupSize, int localMemoryBytes, int warpSize, boolean deviceLaunch,
