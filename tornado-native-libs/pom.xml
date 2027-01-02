@@ -36,6 +36,7 @@
         <module>tornado-cuvs</module>
         <module>tornado-mlx</module>
         <module>tornado-coreml</module>
+        <module>tornado-coreai</module>
         <module>tornado-nccl</module>
         <module>tornado-portable</module>
         <module>tornado-portable-parquet</module>
@@ -63,6 +64,16 @@
             <modules>
                 <module>ck-hip</module>
                 <module>cudf-hip</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>metal-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <modules>
+                <!-- libtornado-coreai for tornado-coreai; skipped with a warning without the macOS 27 SDK -->
+                <module>coreai-swift</module>
             </modules>
         </profile>
     </profiles>

@@ -72,6 +72,8 @@ public final class LibraryInvocation {
      * The address of the first data element of
      * a reference argument: a device pointer on CUDA, and a CPU address of the
      * shared-storage buffer on Metal. See {@code XPUBuffer.libraryAddress()}.
+     * 0 for a task whose provider only encodes work
+     * ({@link TornadoLibraryProvider#encodesOnStream}).
      */
     public long getDevicePointer(int index) {
         return devicePointers[index];

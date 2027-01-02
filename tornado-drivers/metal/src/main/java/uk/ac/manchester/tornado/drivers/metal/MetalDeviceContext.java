@@ -707,6 +707,20 @@ public class MetalDeviceContext implements MetalDeviceContextInterface, DeviceBu
     }
 
     @Override
+    public long getNativeStreamForEncoding(long executionPlanId) {
+        long queue = getCommandQueue(executionPlanId).getCommandQueuePtr();
+        MetalObjects.flush(queue);
+        return queue;
+    }
+
+    @Override
+    public void nativeWorkEncoded(long executionPlanId) {
+        // After the library's command buffers are committed, not before: a host read on another thread
+        // may answer this record right away with a command buffer that signals their completion.
+        MetalObjects.markForeignWork(getCommandQueue(executionPlanId).getCommandQueuePtr());
+    }
+
+    @Override
     public long getNativeContext(long executionPlanId) {
         // Taken from the queue itself so the two handles always belong together.
         return MetalAPI.queueDevice(getNativeStream(executionPlanId));
