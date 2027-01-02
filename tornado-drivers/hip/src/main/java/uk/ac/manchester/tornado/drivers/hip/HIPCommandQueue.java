@@ -412,11 +412,13 @@ public class HIPCommandQueue extends CommandQueue {
      *     local work group size
      * @param events
      *     wait list, laid out as {@code [count, e0, e1, ...]}
-     * @return the launch event's handle
+     * @param withEvent
+     *     whether to create an event for the launch
+     * @return the launch event's handle, or 0 without one
      * @throws HIPException
      *     if the launch fails
      */
-    static long clEnqueueNDRangeKernel(long queueId, long kernelId, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] events) throws HIPException {
+    static long clEnqueueNDRangeKernel(long queueId, long kernelId, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] events, boolean withEvent) throws HIPException {
         HIPHandles.Queue queue = HIPHandles.resolve(queueId, HIPHandles.Queue.class);
         HIPHandles.Kernel kernel = HIPHandles.resolve(kernelId, HIPHandles.Kernel.class);
         if (queue == null || kernel == null) {
@@ -455,12 +457,12 @@ public class HIPCommandQueue extends CommandQueue {
         try (Arena arena = Arena.ofConfined()) {
             HIPDriverAPI.hipCtxSetCurrent(queue.context());
             waitEvents(queue, events);
-            long start = beginEvent(queue);
+            long start = withEvent ? beginEvent(queue) : 0;
             queue.markPending();
             long dispatchStart = System.nanoTime();
             int result = HIPDriverAPI.hipModuleLaunchKernel(kernel.function, grid[0], grid[1], grid[2], block[0], block[1], block[2], 0, queue.stream(), kernelParameters(arena, kernel),
                     MemorySegment.NULL);
-            long launchEvent = endEvent(start, queue, dispatchStart);
+            long launchEvent = withEvent ? endEvent(start, queue, dispatchStart) : 0;
             // A failed launch leaves the kernel's outputs untouched. Surfacing it makes the caller
             // bail out instead of returning stale buffers as a valid result.
             if (result != HIPDriverAPI.HIP_SUCCESS) {
@@ -1084,9 +1086,9 @@ public class HIPCommandQueue extends CommandQueue {
         return String.format("Queue: context=0x%x, device=0x%x", getContextId(), getDeviceId());
     }
 
-    public long enqueueNDRangeKernel(HIPKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] waitEvents) {
+    public long enqueueNDRangeKernel(HIPKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, long[] waitEvents, boolean withEvent) {
         try {
-            return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents);
+            return clEnqueueNDRangeKernel(commandQueuePtr, kernel.getOclKernelID(), dim, (openclVersion > 100) ? globalWorkOffset : null, globalWorkSize, localWorkSize, waitEvents, withEvent);
         } catch (HIPException e) {
             throw new TornadoBailoutRuntimeException(e.getMessage(), e);
         }

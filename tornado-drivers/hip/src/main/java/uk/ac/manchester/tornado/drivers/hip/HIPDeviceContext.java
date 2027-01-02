@@ -239,12 +239,19 @@ public class HIPDeviceContext implements HIPDeviceContextInterface, DeviceBuffer
         return context.createProgramWithIL(spirvBinary, lengths, this);
     }
 
-    public int enqueueNDRangeKernel(long executionPlanId, HIPKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents) {
+    /**
+     * Launches a kernel.
+     *
+     * @param withEvent
+     *     whether something will use the event of the launch. An event nobody uses still costs more than the launch.
+     * @return the event, or -1 without one
+     */
+    public int enqueueNDRangeKernel(long executionPlanId, HIPKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents, boolean withEvent) {
         HIPCommandQueue commandQueue = getComputeQueue(executionPlanId);
         HIPEventPool eventPool = getHIPEventPool(executionPlanId);
-        return eventPool.registerEvent(commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, eventPool.serialiseEvents(waitEvents, commandQueue, isMultiStreamEnabled(executionPlanId))
-                ? eventPool.waitEventsBuffer
-                : null), EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue);
+        long[] waitList = eventPool.serialiseEvents(waitEvents, commandQueue, isMultiStreamEnabled(executionPlanId)) ? eventPool.waitEventsBuffer : null;
+        long event = commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, waitList, withEvent);
+        return withEvent ? eventPool.registerEvent(event, EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue) : -1;
     }
 
     public long getPowerUsage() {

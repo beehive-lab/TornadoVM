@@ -244,16 +244,20 @@ public class OCLDeviceContext implements OCLDeviceContextInterface, DeviceBuffer
     /**
      * Launches a kernel. A loop without iterations has nothing to run, and before OpenCL 2.1 a global size of 0 is an
      * error: a marker with the same wait list takes the place of the launch.
+     *
+     * @param withEvent
+     *     whether something will use the event of the launch. An event nobody uses still costs more than the launch.
+     * @return the event, or -1 without one
      */
-    public int enqueueNDRangeKernel(long executionPlanId, OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents) {
+    public int enqueueNDRangeKernel(long executionPlanId, OCLKernel kernel, int dim, long[] globalWorkOffset, long[] globalWorkSize, long[] localWorkSize, int[] waitEvents, boolean withEvent) {
         if (isEmptyRange(dim, globalWorkSize)) {
             return enqueueMarker(executionPlanId, waitEvents);
         }
         OCLCommandQueue commandQueue = getCommandQueue(executionPlanId);
         OCLEventPool eventPool = getOCLEventPool(executionPlanId);
-        return eventPool.registerEvent(commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, eventPool.serialiseEvents(waitEvents, commandQueue)
-                ? eventPool.waitEventsBuffer
-                : null), EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue);
+        long[] waitList = eventPool.serialiseEvents(waitEvents, commandQueue) ? eventPool.waitEventsBuffer : null;
+        long event = commandQueue.enqueueNDRangeKernel(kernel, dim, globalWorkOffset, globalWorkSize, localWorkSize, waitList, withEvent);
+        return withEvent ? eventPool.registerEvent(event, EventDescriptor.DESC_PARALLEL_KERNEL, commandQueue) : -1;
     }
 
     private static boolean isEmptyRange(int dim, long[] globalWorkSize) {
