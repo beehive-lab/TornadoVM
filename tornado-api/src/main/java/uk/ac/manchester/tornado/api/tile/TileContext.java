@@ -487,13 +487,13 @@ public class TileContext {
 
     public Tile full(DType dtype, double value, int extent) {
         Tile tile = zeros(dtype, extent);
-        java.util.Arrays.fill(tile.getData(), value);
+        java.util.Arrays.fill(tile.getData(), Tile.round(dtype, value));
         return tile;
     }
 
     public Tile full(DType dtype, double value, int rows, int columns) {
         Tile tile = zeros(dtype, rows, columns);
-        java.util.Arrays.fill(tile.getData(), value);
+        java.util.Arrays.fill(tile.getData(), Tile.round(dtype, value));
         return tile;
     }
 
@@ -509,7 +509,7 @@ public class TileContext {
     public Tile iota(DType dtype, int extent) {
         Tile tile = zeros(dtype, extent);
         for (int i = 0; i < extent; i++) {
-            tile.getData()[i] = i;
+            tile.getData()[i] = Tile.round(dtype, i);
         }
         return tile;
     }
@@ -522,7 +522,7 @@ public class TileContext {
     public Tile iota(DType dtype, int rows, int columns) {
         Tile tile = zeros(dtype, rows, columns);
         for (int i = 0; i < rows * columns; i++) {
-            tile.getData()[i] = i % columns;
+            tile.getData()[i] = Tile.round(dtype, i);
         }
         return tile;
     }
@@ -667,9 +667,15 @@ public class TileContext {
     }
 
     private Tile compareScalar(Tile a, double scalar, String operator) {
+        // The device converts the scalar before it compares: to an int for an integer tile, and to the element type for most others.
+        double converted = switch (a.getDType()) {
+            case S32, S8 -> (int) scalar;
+            case FP8_E4M3, FP8_E5M2 -> (float) scalar;
+            default -> Tile.round(a.getDType(), scalar);
+        };
         Tile result = Tile.allocate(DType.PRED, a.getShape());
         for (int i = 0; i < a.getElementCount(); i++) {
-            result.getData()[i] = holds(a.getData()[i], scalar, operator) ? 1.0 : 0.0;
+            result.getData()[i] = holds(a.getData()[i], converted, operator) ? 1.0 : 0.0;
         }
         return result;
     }
@@ -692,8 +698,9 @@ public class TileContext {
 
     public Tile scale(Tile a, double scalar) {
         Tile result = Tile.allocate(a.getDType(), a.getShape());
+        double factor = Tile.round(a.getDType(), scalar);
         for (int i = 0; i < a.getElementCount(); i++) {
-            result.getData()[i] = a.getData()[i] * scalar;
+            result.getData()[i] = Tile.multiply(a.getDType(), a.getData()[i], factor);
         }
         return result;
     }
@@ -736,7 +743,7 @@ public class TileContext {
                 for (int inner = 0; inner < k; inner++) {
                     sum += a.getData()[row * k + inner] * b.getData()[inner * n + column];
                 }
-                result.getData()[row * n + column] = sum;
+                result.getData()[row * n + column] = Tile.round(result.getDType(), sum);
             }
         }
         return result;
@@ -784,7 +791,7 @@ public class TileContext {
                 for (int inner = 0; inner < k; inner++) {
                     sum += a.getData()[row * k + inner] * b.getData()[inner * n + column];
                 }
-                result.getData()[row * n + column] = sum;
+                result.getData()[row * n + column] = Tile.round(result.getDType(), sum);
             }
         }
         return result;
@@ -842,7 +849,7 @@ public class TileContext {
                     case SUM -> accumulated + value;
                     case MAXIMUM -> Math.max(accumulated, value);
                     case MINIMUM -> Math.min(accumulated, value);
-                    case PRODUCT -> accumulated * value;
+                    case PRODUCT -> isInteger(a.getDType()) ? Tile.multiply(a.getDType(), accumulated, value) : accumulated * value;
                     case ALL -> accumulated != 0.0 && value != 0.0 ? 1.0 : 0.0;
                     case ANY -> accumulated != 0.0 || value != 0.0 ? 1.0 : 0.0;
                     case BIT_AND -> (int) accumulated & (int) value;
@@ -851,7 +858,19 @@ public class TileContext {
                 };
             }
         }
+        // Rounded once: the order in which a device adds the elements is not specified.
+        roundAll(result);
         return result;
+    }
+
+    private static void roundAll(Tile tile) {
+        for (int i = 0; i < tile.getElementCount(); i++) {
+            tile.getData()[i] = Tile.round(tile.getDType(), tile.getData()[i]);
+        }
+    }
+
+    private static boolean isInteger(DType dtype) {
+        return dtype == DType.S32 || dtype == DType.S8;
     }
 
     /**
@@ -912,8 +931,26 @@ public class TileContext {
      * elementwise and never touches a tensor core.
      */
     public Tile fma(Tile a, Tile b, Tile c) {
-        Tile product = mul(a, b);
-        return add(product, c);
+        DType dtype = a.getDType();
+        int[] shape = broadcastShape(mul(a, b), c);
+        Tile result = Tile.allocate(dtype, shape);
+        int rows = shape.length == 2 ? shape[0] : 1;
+        int columns = shape.length == 2 ? shape[1] : shape[0];
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                double x = broadcastRead(a, row, column);
+                double y = broadcastRead(b, row, column);
+                double z = broadcastRead(c, row, column);
+                result.getData()[row * columns + column] = switch (dtype) {
+                    case F32 -> Math.fma((float) x, (float) y, (float) z);
+                    case F64 -> Math.fma(x, y, z);
+                    case S32 -> (int) x * (int) y + (int) z;
+                    case F16, BF16 -> Tile.fusedMultiplyAdd16(dtype, x, y, z);
+                    default -> Tile.round(dtype, x * y + z);
+                };
+            }
+        }
+        return result;
     }
 
     public Tile exp(Tile a) {
@@ -1004,17 +1041,17 @@ public class TileContext {
 
     /** Remainder, {@code ct::remainder}. */
     public Tile remainder(Tile a, Tile b) {
-        return zip(a, b, (left, right) -> left % right);
+        return zip(a, b, isInteger(a.getDType()) ? (left, right) -> (int) left % (int) right : (left, right) -> left % right);
     }
 
     /** Division rounding towards negative infinity, {@code ct::floordiv}. */
     public Tile floorDiv(Tile a, Tile b) {
-        return zip(a, b, (left, right) -> Math.floor(left / right));
+        return zip(a, b, isInteger(a.getDType()) ? (left, right) -> Math.floorDiv((int) left, (int) right) : (left, right) -> Math.floor(left / right));
     }
 
     /** Division rounding towards positive infinity, {@code ct::ceildiv}. */
     public Tile ceilDiv(Tile a, Tile b) {
-        return zip(a, b, (left, right) -> Math.ceil(left / right));
+        return zip(a, b, isInteger(a.getDType()) ? (left, right) -> Math.ceilDiv((int) left, (int) right) : (left, right) -> Math.ceil(left / right));
     }
 
     /**
@@ -1090,7 +1127,7 @@ public class TileContext {
     private Tile mapUnary(Tile a, java.util.function.DoubleUnaryOperator function) {
         Tile result = Tile.allocate(a.getDType(), a.getShape());
         for (int i = 0; i < a.getElementCount(); i++) {
-            result.getData()[i] = function.applyAsDouble(a.getData()[i]);
+            result.getData()[i] = Tile.round(a.getDType(), function.applyAsDouble(a.getData()[i]));
         }
         return result;
     }
@@ -1263,9 +1300,9 @@ public class TileContext {
                 int length = axis == 0 ? row : column;
                 for (int step = 0; step <= length; step++) {
                     double value = axis == 0 ? a.getData()[step * columns + column] : a.getData()[row * columns + step];
-                    running = sum ? running + value : running * value;
+                    running = sum ? running + value : isInteger(a.getDType()) ? Tile.multiply(a.getDType(), running, value) : running * value;
                 }
-                result.getData()[row * columns + column] = running;
+                result.getData()[row * columns + column] = Tile.round(a.getDType(), running);
             }
         }
         return result;
@@ -1344,8 +1381,10 @@ public class TileContext {
                 values[i] = dtype == DType.S32 ? (int) v : (byte) v;
             }
         } else {
+            // The device casts the scalar to the element type; FP8 computes in float and rounds the result.
+            double c = dtype == DType.FP8_E4M3 || dtype == DType.FP8_E5M2 ? (float) scalar : Tile.round(dtype, scalar);
             for (int i = 0; i < values.length; i++) {
-                values[i] = floating.applyAsDouble(values[i], scalar);
+                values[i] = Tile.round(dtype, floating.applyAsDouble(values[i], c));
             }
         }
         return new Tile(dtype, a.getShape(), values);
@@ -1524,7 +1563,7 @@ public class TileContext {
             for (int column = 0; column < columns; column++) {
                 double value;
                 if (mask != null && broadcastRead(mask, row, column) == 0) {
-                    value = padding;
+                    value = Tile.round(view.getDType(), padding);
                 } else {
                     int at = elementIndex(view, indices, row, column);
                     if (at < 0) {
@@ -1622,11 +1661,9 @@ public class TileContext {
      */
     public Tile cast(Tile a, DType target) {
         double[] values = a.getData().clone();
-        if (target == DType.F16) {
-            // Mirror half-precision rounding so the JVM fallback agrees with the device.
-            for (int i = 0; i < values.length; i++) {
-                values[i] = new uk.ac.manchester.tornado.api.types.HalfFloat((float) values[i]).getFloat32();
-            }
+        // Mirror the device: integers truncate like a Java cast, floating-point types round.
+        for (int i = 0; i < values.length; i++) {
+            values[i] = target == DType.PRED ? (values[i] != 0.0 ? 1.0 : 0.0) : Tile.round(target, isInteger(target) ? (int) values[i] : values[i]);
         }
         return new Tile(target, a.getShape(), values);
     }
@@ -1651,13 +1688,13 @@ public class TileContext {
                 function = (left, right) -> left - right;
                 break;
             case '/':
-                function = (left, right) -> left / right;
+                function = isInteger(a.getDType()) ? (left, right) -> (int) left / (int) right : (left, right) -> left / right;
                 break;
             case 'M':
                 function = (left, right) -> Math.max(left, right);
                 break;
             default:
-                function = (left, right) -> left * right;
+                function = (left, right) -> Tile.multiply(a.getDType(), left, right);
                 break;
         }
         return zip(a, b, function);
@@ -1672,7 +1709,7 @@ public class TileContext {
             for (int column = 0; column < columns; column++) {
                 double left = broadcastRead(a, row, column);
                 double right = broadcastRead(b, row, column);
-                result.getData()[row * columns + column] = operation.applyAsDouble(left, right);
+                result.getData()[row * columns + column] = Tile.round(a.getDType(), operation.applyAsDouble(left, right));
             }
         }
         return result;

@@ -468,7 +468,7 @@ public final class PartitionView {
         if (shape.length == 1) {
             int base = blockIndices[0] * shape[0];
             for (int i = 0; i < shape[0]; i++) {
-                view.writeLinear(base + i, operation.combine(view.readLinear(base + i), tile.getElement(i)));
+                view.writeLinear(base + i, Tile.round(view.getDType(), operation.combine(view.readLinear(base + i), tile.getElement(i))));
             }
             return;
         }
@@ -476,7 +476,7 @@ public final class PartitionView {
         for (int row = 0; row < shape[0]; row++) {
             for (int column = 0; column < shape[1]; column++) {
                 int index = (blockIndices[0] * shape[0] + row) * columns + blockIndices[1] * shape[1] + column;
-                view.writeLinear(index, operation.combine(view.readLinear(index), tile.getElement(row * shape[1] + column)));
+                view.writeLinear(index, Tile.round(view.getDType(), operation.combine(view.readLinear(index), tile.getElement(row * shape[1] + column))));
             }
         }
     }
