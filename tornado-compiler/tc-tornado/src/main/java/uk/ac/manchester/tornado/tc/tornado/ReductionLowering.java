@@ -37,6 +37,7 @@ import uk.ac.manchester.tornado.tc.ir.Value;
 import uk.ac.manchester.tornado.tc.ir.analysis.Analyses;
 import uk.ac.manchester.tornado.tc.ir.analysis.Constants;
 import uk.ac.manchester.tornado.tc.ir.analysis.CountedLoop;
+import uk.ac.manchester.tornado.tc.ir.analysis.LoopForest;
 
 /**
  * Reductions over a {@code @Parallel} loop ({@code @Reduce} arrays), lowered to the TornadoVM
@@ -55,11 +56,197 @@ import uk.ac.manchester.tornado.tc.ir.analysis.CountedLoop;
  * {@code out[0] = max/min(out[0], v)}, including chains such as {@code (out[0] + a) + b}: the read of
  * {@code out[0]} is replaced by the accumulator, so each thread keeps Java's order of evaluation. The
  * store must run on every iteration of the one {@code @Parallel} loop, which counts by 1 from a
- * constant and carries no other values. Anything else is TC-E3204 (the kernel is refused).</p>
+ * constant and carries no other values.</p>
+ *
+ * <p>For nested parallel loops, each group reduces one float row at a time. The kernel resets
+ * and updates either {@code output[row]} directly or {@code scratch[0]} followed by a copy to
+ * {@code output[row]}. The group applies the reset value once and writes the final row result
+ * without a runtime fold. Unsupported reduction shapes are rejected with TC-E3204.</p>
  */
 public final class ReductionLowering {
 
     private ReductionLowering() {
+    }
+
+    private sealed interface RowMatch permits Rows, RowRefusal {
+    }
+
+    private record RowRefusal(String reason) implements RowMatch {
+    }
+
+    private static final RowRefusal INVALID_ROW_SHAPE = new RowRefusal("a row reduction must reset and update output[row] or reset and update scratch[0] and copy it to output[row]");
+
+    // A direct reduction accumulates into output[row]. The legacy form uses
+    // scratch[0] and copies its value to output[row] after the inner loop.
+    private record Rows(CountedLoop outer, Block inner, Inst reset, Inst copy, Inst result) implements RowMatch {
+        boolean direct() {
+            return copy == null;
+        }
+    }
+
+    private static boolean ascending(CountedLoop loop) {
+        if (loop == null || loop.exit().isEmpty() || !loop.iv().type().equals(Type.I32)) {
+            return false;
+        }
+        var exit = loop.exit().get();
+        // Successor 0 is taken when the comparison is true.
+        return switch (exit.predicate()) {
+            case SLT, SLE -> exit.stay() == 0;
+            case SGE, SGT -> exit.stay() == 1;
+            default -> false;
+        };
+    }
+
+    // A scalar reduction has one parallel loop. Reserve the two-loop reset/update
+    // pattern for device lowering before specialisation, irrespective of how the
+    // scratch indices are expressed. Validate their values only after specialisation.
+    private record RowLoops(LoopForest.Loop outer, LoopForest.Loop inner) {
+    }
+
+    private static RowLoops rowCandidate(Function function, List<Block> headers, Value target) {
+        if (headers.size() != 2) {
+            return null;
+        }
+        var forest = Analyses.loops(function);
+        var a = forest.loopWithHeader(headers.get(0)).orElse(null);
+        var b = forest.loopWithHeader(headers.get(1)).orElse(null);
+        if (a == null || b == null) {
+            return null;
+        }
+        var outer = a.contains(b.header()) ? a : b;
+        var inner = outer == a ? b : a;
+        if (!outer.contains(inner.header())) {
+            return null;
+        }
+        boolean reset = false;
+        boolean update = false;
+        boolean read = false;
+        for (var block : outer.body()) {
+            for (var inst : block.insts()) {
+                if (inst.opcode() instanceof Opcode.ArrayStore && inst.operand(0) == target) {
+                    if (inner.contains(block)) {
+                        update = true;
+                    } else {
+                        reset = true;
+                    }
+                } else if (inst.opcode() instanceof Opcode.ArrayLoad && inst.operand(0) == target) {
+                    read = true;
+                }
+            }
+        }
+        return reset && update && read ? new RowLoops(outer, inner) : null;
+    }
+
+    /** Index of the row accumulator, or -1 if the runtime uses no row accumulator. */
+    public static int rowAccumulator(Function function, List<ValueSpecialisation.Fact> facts) {
+        for (int i = 0; i < Math.min(facts.size(), function.params().size()); i++) {
+            if (facts.get(i) instanceof ValueSpecialisation.Fact.Reduce) {
+                var headers = function.blocks().stream().filter(b -> b.hasAttribute("parallel")).toList();
+                if (rowCandidate(function, headers, function.params().get(i)) != null) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static RowMatch matchRows(Function f, RowLoops loops, Value target) {
+        var outer = loops.outer();
+        var inner = loops.inner();
+        if (outer.header().args().size() != 1 || outer.latches().size() != 1) {
+            return INVALID_ROW_SHAPE;
+        }
+        var rows = CountedLoop.of(outer, 0).orElse(null);
+        var cols = CountedLoop.of(inner, 0).orElse(null);
+        if (!ascending(rows) || !ascending(cols)) {
+            return INVALID_ROW_SHAPE;
+        }
+        Inst reset = null;
+        Inst copy = null;
+        Inst update = null;
+        for (var block : f.blocks()) {
+            for (var i : block.insts()) {
+                if (i.opcode() instanceof Opcode.CondBranch && block != outer.header() && block != inner.header()) {
+                    return INVALID_ROW_SHAPE;
+                }
+                // Pure math may transform a term. The accumulator itself still has to match spine(update).
+                if (i.opcode() instanceof Opcode.Intrinsic intrinsic && !(intrinsic.name().startsWith("math.") && intrinsic.isPure())) {
+                    return new RowRefusal("unsupported intrinsic in row reduction: " + intrinsic.name());
+                }
+                if (i.opcode() instanceof Opcode.Call || i.opcode() instanceof Opcode.Store || i.opcode() instanceof Opcode.FieldStore || i.opcode() instanceof Opcode.Switch) {
+                    return new RowRefusal("unsupported operation in row reduction: " + i.opcode().mnemonic());
+                }
+                if (!(i.opcode() instanceof Opcode.ArrayStore)) {
+                    continue;
+                }
+                if (!outer.contains(block)) {
+                    return INVALID_ROW_SHAPE;
+                }
+                if (i.operand(0) == target) {
+                    if (inner.contains(block) && update == null) {
+                        update = i;
+                    } else if (!inner.contains(block) && reset == null) {
+                        reset = i;
+                    } else {
+                        return INVALID_ROW_SHAPE;
+                    }
+                } else if (copy == null && !inner.contains(block) && i.operand(1) == rows.iv() && f.params().contains(i.operand(0))) {
+                    copy = i;
+                } else {
+                    return INVALID_ROW_SHAPE;
+                }
+            }
+        }
+        if (reset == null || update == null || !sameIndex(reset.operand(1), update.operand(1))) {
+            return INVALID_ROW_SHAPE;
+        }
+        if (!update.operand(2).type().equals(Type.F32)) {
+            return new RowRefusal("row reductions support only float elements");
+        }
+        var chain = spine(update).orElse(null);
+        if (chain == null) {
+            return new RowRefusal("unsupported row reduction operation: use a single accumulator with +, *, min or max");
+        }
+        var dom = Analyses.dominators(f);
+        if (!inner.contains(chain.load().block().orElseThrow()) || !dom.dominates(reset.block().orElseThrow(), inner.header())) {
+            return INVALID_ROW_SHAPE;
+        }
+        Inst result = null;
+        if (copy == null) {
+            if (reset.operand(1) != rows.iv()) {
+                return INVALID_ROW_SHAPE;
+            }
+        } else {
+            if (!Constants.isInteger(reset.operand(1), 0) || !isRead(copy.operand(2), target, reset.operand(1))) {
+                return INVALID_ROW_SHAPE;
+            }
+            result = (Inst) copy.operand(2);
+            if (result.users().size() != 1 || !dom.dominates(inner.header(), result.block().orElseThrow())
+                    || !dom.dominates(copy.block().orElseThrow(), outer.latches().get(0))) {
+                return INVALID_ROW_SHAPE;
+            }
+        }
+        for (var block : f.blocks()) {
+            for (var i : block.insts()) {
+                if (i.opcode() instanceof Opcode.ArrayLoad && ((copy != null && i.operand(0) == copy.operand(0))
+                        || (i.operand(0) == target && i != result && i != chain.load()))) {
+                    return INVALID_ROW_SHAPE;
+                }
+            }
+        }
+        return new Rows(rows, inner.header(), reset, copy, result);
+    }
+
+    // All lanes traverse the same rows, including when the scheduler chooses fewer groups than rows.
+    private static void distributeRows(Rows rows) {
+        var loop = rows.outer();
+        var pre = IrBuilder.insertingBefore(loop.entry().terminator());
+        var group = pre.intrinsic("tornado.group_id", Immediates.of("dim", 0), Type.I32, List.of());
+        var groups = pre.intrinsic("tornado.group_count", Immediates.of("dim", 0), Type.I32, List.of());
+        loop.entry().setArgument(0, group);
+        var latch = IrBuilder.insertingBefore(loop.backEdge().terminator());
+        loop.backEdge().setArgument(0, ParallelLoopLowering.gridStride(latch, loop.iv(), groups, latch.constInt(Type.I32, 1)));
+        loop.header().removeAttribute("parallel");
     }
 
     /** {@code reduce.get(p)}: parameter {@code p} is a {@code @Reduce} array. */
@@ -78,6 +265,19 @@ public final class ReductionLowering {
         if (targets.isEmpty()) {
             return List.of();
         }
+        var headers = function.blocks().stream().filter(b -> b.hasAttribute("parallel")).toList();
+        Rows rows = null;
+        for (var parameter : targets) {
+            var candidate = rowCandidate(function, headers, parameter);
+            if (candidate != null) {
+                var match = matchRows(function, candidate, parameter);
+                if (match instanceof RowRefusal refusal) {
+                    return refuse(refusal.reason());
+                }
+                rows = (Rows) match;
+                break;
+            }
+        }
         boolean stores = function.blocks().stream().flatMap(b -> b.insts().stream()).anyMatch(i -> i.opcode() instanceof Opcode.ArrayStore && i.operand(0) instanceof Value v && targets.contains(v)
                 && spine(i).isPresent());
         if (!stores) {
@@ -88,11 +288,10 @@ public final class ReductionLowering {
             return unrecognised ? refuse("reduction store not in the form out[0] = out[0] op v (op: + * min max, one operation along the chain)") : List.of();
         }
         var forest = Analyses.loops(function);
-        var headers = function.blocks().stream().filter(b -> b.hasAttribute("parallel")).toList();
-        if (headers.size() != 1) {
+        if (headers.size() != 1 && rows == null) {
             return refuse("a reduction needs exactly one @Parallel loop (found " + headers.size() + ")");
         }
-        var header = headers.get(0);
+        var header = rows == null ? headers.get(0) : rows.inner();
         var loop = forest.loopWithHeader(header).orElse(null);
         if (loop == null || header.args().size() != 1 || loop.latches().size() != 1) {
             return refuse("the @Parallel loop of a reduction must be a counted loop carrying only its index");
@@ -108,8 +307,8 @@ public final class ReductionLowering {
                     if (match.isEmpty() || store != null) {
                         return refuse("reduction store not in the form out[k] = out[k] op v (op: + * min max)");
                     }
-                    // The group partials go to out[1..], the result to out[0]: only out[0] accumulates.
-                    if (!Constants.isInteger(inst.operand(1), 0)) {
+                    // Only scalar reductions reserve out[1..] for group partials.
+                    if (rows == null && !Constants.isInteger(inst.operand(1), 0)) {
                         return refuse("a @Reduce loop must accumulate into element 0 of the reduction array (out[0] = out[0] op v)");
                     }
                     store = inst;
@@ -138,6 +337,15 @@ public final class ReductionLowering {
             return refuse("the reduction loop must start at a constant and count by 1");
         }
         long last = upper.getAsLong();
+        if (rows != null) {
+            if (start.getAsLong() != 0 || rows.outer().constantInit().orElse(-1) != 0 || rows.outer().constantStep().orElse(0) != 1) {
+                return refuse("both row reduction loops must start at zero and count by 1");
+            }
+        }
+        long rowCount = rows == null ? 0 : rows.outer().exclusiveUpper().orElse(0);
+        if (rows != null && (rowCount <= 0 || last <= 0 || rowCount > Integer.MAX_VALUE / last)) {
+            return refuse("row reduction dimensions must be positive constants with a product that fits in an int");
+        }
         // Stores into a @Reduce array outside the loop (the initial value, out[0] = 0, before it): sequential code
         // that every thread would run, racing to write the same slot; they run on one thread (guarded below).
         var initialisers = new ArrayList<Inst>();
@@ -161,11 +369,14 @@ public final class ReductionLowering {
         var entryTerm = counted.entry().terminator();
         int entryIndex = counted.entry().successor();
 
+        if (rows != null) {
+            distributeRows(rows);
+        }
         // The accumulator, carried by the loop from the neutral element.
         var acc = header.addArg(accType, "acc");
         var pre = IrBuilder.insertingBefore(entryTerm).at(loc);
-        var gid = pre.intrinsic("tornado.thread_id.global", Immediates.of("dim", 0), Type.I32, List.of());
-        var gsize = pre.intrinsic("tornado.global_size", Immediates.of("dim", 0), Type.I32, List.of());
+        var gid = pre.intrinsic(rows == null ? "tornado.thread_id.global" : "tornado.thread_id.local", Immediates.of("dim", 0), Type.I32, List.of());
+        var gsize = pre.intrinsic(rows == null ? "tornado.global_size" : "tornado.group_size.local", Immediates.of("dim", 0), Type.I32, List.of());
         Value first = start.getAsLong() == 0 ? gid : ParallelLoopLowering.gridStride(pre, pre.constInt(Type.I32, start.getAsLong()), gid, pre.constInt(Type.I32, 1));
         entryTerm.setSuccessorArgs(entryIndex, List.of(first, neutral(pre, op, accType)));
 
@@ -195,6 +406,37 @@ public final class ReductionLowering {
         var join = function.newBlock(header.label() + ".reduced");
         at.condBr(isFirst, write, List.of(), join, List.of());
         var w = new IrBuilder(write).atEnd(write).at(loc);
+        if (rows != null) {
+            var row = rows.outer().iv();
+            // Apply the original seed once per row, never once per lane.
+            var seed = rows.reset().operand(2);
+            Value result = combine(w, op, seed, done.value());
+            if (op.equals("add") && Double.doubleToRawLongBits(Constants.floating(seed).orElse(Double.NaN)) == 0L) {
+                // Some devices optimise away +0.0f, losing the correction from -0.0f to +0.0f.
+                var bits = w.convert(Opcode.ConvertOp.BITCAST, result, Type.I32);
+                var negativeZero = w.icmp(Opcode.IntPredicate.EQ, bits, w.constInt(Type.I32, Integer.MIN_VALUE));
+                result = w.convert(Opcode.ConvertOp.BITCAST, w.select(negativeZero, w.constInt(Type.I32, 0), bits), Type.F32);
+            }
+            w.arrayStore(rows.direct() ? target : rows.copy().operand(0), row, result);
+            rows.reset().erase();
+            if (rows.direct()) {
+                w.br(join, List.of());
+            } else {
+                rows.copy().erase();
+                rows.result().erase();
+                // Preserve the sequential final value of the scratch parameter.
+                var save = function.newBlock(header.label() + ".last_row");
+                w.condBr(w.icmp(Opcode.IntPredicate.EQ, row, w.constInt(Type.I32, rowCount - 1)), save, List.of(), join, List.of());
+                var lastRow = new IrBuilder(save).atEnd(save).at(loc);
+                lastRow.arrayStore(target, lastRow.constInt(Type.I32, 0), result);
+                lastRow.br(join, List.of());
+            }
+            var end = new IrBuilder(join).atEnd(join).at(loc);
+            end.intrinsic("tornado.barrier.local", Type.VOID, List.of());
+            end.br(exitTarget, exitArgs);
+            function.addAttribute(Attribute.of("domain", "dim", 0, "offset", 0L, "step", 1, "upper", rowCount * last));
+            return List.of();
+        }
         var slot = w.binary(BinaryOp.ADD, w.intrinsic("tornado.group_id", Immediates.of("dim", 0), Type.I32, List.of()), w.constInt(Type.I32, 1));
         w.arrayStore(target, slot, done.value());
         w.br(join, List.of());
@@ -248,7 +490,15 @@ public final class ReductionLowering {
      * whose length it is (or -1) and a constant bound (or -1). What the runtime needs to rewrite a
      * task graph with reductions, read from the IR before any lowering.
      */
-    public record Info(List<String> operations, int boundParameter, long boundConstant, long start) {
+    public record Info(List<String> operations, int boundParameter, long boundConstant, long start, List<Integer> rowWrites) {
+
+        public Info(List<String> operations, int boundParameter, long boundConstant, long start) {
+            this(operations, boundParameter, boundConstant, start, List.of());
+        }
+
+        public boolean rowReduction() {
+            return !rowWrites.isEmpty();
+        }
 
         public Info(List<String> operations, int boundParameter, long boundConstant) {
             this(operations, boundParameter, boundConstant, 0);
@@ -256,11 +506,19 @@ public final class ReductionLowering {
     }
 
     public static Info info(Function function, List<Integer> reduceIndices) {
+        var headers = function.blocks().stream().filter(b -> b.hasAttribute("parallel")).toList();
         var operations = new ArrayList<String>();
         for (int index : reduceIndices) {
             String op = null;
             if (index < function.params().size()) {
                 var target = function.params().get(index);
+                if (rowCandidate(function, headers, target) != null) {
+                    // The runtime must preserve the row output and any explicit scratch array.
+                    var writes = function.blocks().stream().flatMap(block -> block.insts().stream())
+                            .filter(inst -> inst.opcode() instanceof Opcode.ArrayStore)
+                            .map(inst -> function.params().indexOf(inst.operand(0))).filter(i -> i >= 0).distinct().sorted().toList();
+                    return new Info(List.of(), -1, -1, 0, writes);
+                }
                 for (var block : function.blocks()) {
                     for (var inst : block.insts()) {
                         if (op == null && inst.opcode() instanceof Opcode.ArrayStore && inst.operand(0) == target) {
