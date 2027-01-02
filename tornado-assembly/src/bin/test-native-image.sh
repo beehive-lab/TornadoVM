@@ -91,12 +91,12 @@ report=$(find . -name 'class_initialization_report*.csv' | head -1)
 built_in=1
 grep -q 'driver calls are slower' build.log && built_in=0
 backends=()
-for backend in opencl cuda metal hip; do
+for backend in opencl cuda metal hip webgpu; do
   jar=$(ls "$jars"/tornado-drivers-$backend-*.jar 2>/dev/null | head -1 || true)
   [ -n "$jar" ] || continue
   backends+=("$backend")
-  # HIP still makes its handles at run time.
-  [ "$backend" != hip ] && [ $built_in = 1 ] || continue
+  # HIP and WebGPU still make their handles at run time.
+  [ "$backend" != hip ] && [ "$backend" != webgpu ] && [ $built_in = 1 ] || continue
   # Every class of call handles in the driver, so that one missing from tornado-native-image is found.
   handles=$(unzip -Z1 "$jar" | grep -E '/ffm/.*(\$Handles|Downcalls)\.class$' | sed -e 's/\.class$//' -e 's#/#.#g' || true)
   [ -n "$handles" ] || fail "$(basename "$jar") has no class of call handles"

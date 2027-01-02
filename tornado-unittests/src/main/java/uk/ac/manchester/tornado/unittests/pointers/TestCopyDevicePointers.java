@@ -181,6 +181,7 @@ public class TestCopyDevicePointers extends TornadoTestBase {
 
     @Test
     public void testCopyDevicePointersMatrix() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU needs a region of an array to start at a multiple of minStorageBufferOffsetAlignment");
         final int size = 32;
 
         FloatArray matrix = new FloatArray(size * size);
@@ -260,6 +261,7 @@ public class TestCopyDevicePointers extends TornadoTestBase {
      */
     @Test
     public void testCopyDevicePointersMatrixByte() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU needs a region of an array to start at a multiple of minStorageBufferOffsetAlignment");
         final int size = 32;
 
         ByteArray matrix = new ByteArray(size * size);
@@ -290,6 +292,7 @@ public class TestCopyDevicePointers extends TornadoTestBase {
      */
     @Test
     public void testCopyDevicePointersMatrixShort() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU needs a region of an array to start at a multiple of minStorageBufferOffsetAlignment");
         final int size = 32;
 
         ShortArray matrix = new ShortArray(size * size);

@@ -83,6 +83,19 @@ public final class Naming {
 
     private static final List<String> METAL_PREFIXES = List.of("simd_", "quad_", "packed_", "atomic_");
 
+    /** WGSL's keywords, its reserved words and the predeclared names the emitter prints. */
+    private static final List<String> WGSL = List.of("alias", "const_assert", "continuing", "diagnostic", "discard", "enable", "fn", "let", "loop", "override", "requires", "var",
+            "array", "atomic", "vec2", "vec3", "vec4", "i32", "i64", "u32", "u64", "f16", "f32", "ptr", "bitcast", "extractBits", "insertBits", "inverseSqrt", "unpack2x16float",
+            "pack2x16float", "dot4I8Packed", "countLeadingZeros", "workgroupBarrier", "storageBarrier", "sampler", "texture", "function", "storage", "uniform", "workgroup", "read", "write",
+            "read_write", "NULL", "Self", "abstract", "active", "as", "async", "attribute", "await", "become", "cast", "coherent", "common", "crate", "debugger", "delegate", "demote", "do", "export",
+            "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "from", "fxgroup", "get", "goto", "groupshared", "highp", "impl", "implements", "import",
+            "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod", "module", "move", "mut", "nil", "noinline", "nointerpolation",
+            "noperspective", "null", "of", "package", "packoffset", "pass", "patch", "pixelfragment", "precise", "precision", "premerge", "priv", "pub", "readonly", "ref", "regardless",
+            "register", "resource", "self", "set", "shared", "smooth", "snorm", "subroutine", "super", "target", "trait", "type", "unless", "unorm", "unsafe", "unsized", "use",
+            "varying", "volatile", "wgsl", "where", "with", "writeonly", "yield");
+
+    private static final List<String> WGSL_PREFIXES = List.of("atomic", "subgroup", "texture_", "quad");
+
     /** TC's own helper families, in every dialect. */
     private static final List<String> TC_PREFIXES = List.of("tc_", "java_");
 
@@ -115,6 +128,12 @@ public final class Naming {
                 reserved.addAll(CPP_KEYWORDS);
                 reserved.addAll(METAL);
                 prefixes = concat(TC_PREFIXES, METAL_PREFIXES);
+            }
+            case WEBGPU -> {
+                reserved.addAll(CPP_KEYWORDS);
+                reserved.addAll(WGSL);
+                prefixes = concat(TC_PREFIXES, WGSL_PREFIXES);
+                return;
             }
             default -> throw new IllegalArgumentException(dialect.name());
         }

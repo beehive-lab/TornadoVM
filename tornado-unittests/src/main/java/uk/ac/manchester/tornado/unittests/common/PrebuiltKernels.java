@@ -47,6 +47,7 @@ public final class PrebuiltKernels {
             case METAL -> ".metal";
             case CUDA -> ".cu";
             case HIP -> ".hip";
+            case WEBGPU -> ".wgsl";
             default -> throw new IllegalArgumentException("no prebuilt kernels for the " + backend + " backend");
         };
     }

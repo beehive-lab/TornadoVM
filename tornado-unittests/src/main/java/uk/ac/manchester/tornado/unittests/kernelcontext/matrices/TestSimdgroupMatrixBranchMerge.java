@@ -151,11 +151,13 @@ public class TestSimdgroupMatrixBranchMerge extends TornadoTestBase {
 
     @Test
     public void testIfBranch() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(16, 16, 128);
     }
 
     @Test
     public void testElseBranch() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(16, 16, 64);
     }
 }

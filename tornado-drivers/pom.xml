@@ -61,6 +61,16 @@
                 <module>hip</module>
             </modules>
         </profile>
+
+        <profile>
+            <id>webgpu-backend</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <modules>
+                <module>webgpu</module>
+            </modules>
+        </profile>
     </profiles>
 
     <dependencies>

@@ -271,6 +271,7 @@ public class TestSimdgroupMatrixHalf extends TornadoTestBase {
 
     @Test
     public void testHalfDeviceTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         assumeMetal();
         final int k = 64;
         Random rnd = new Random(11);
@@ -296,6 +297,7 @@ public class TestSimdgroupMatrixHalf extends TornadoTestBase {
 
     @Test
     public void testFloatTransposedDeviceTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         assumeMetal();
         final int k = 40;
         Random rnd = new Random(12);
@@ -348,21 +350,25 @@ public class TestSimdgroupMatrixHalf extends TornadoTestBase {
 
     @Test
     public void testHalfStaged64() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runStaged(false, 64, 64, 64);
     }
 
     @Test
     public void testHalfStagedIrregular() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runStaged(false, 37, 72, 100);
     }
 
     @Test
     public void testMixedStaged64() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runStaged(true, 64, 64, 64);
     }
 
     @Test
     public void testMixedStagedIrregular() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runStaged(true, 45, 40, 72);
     }
 }

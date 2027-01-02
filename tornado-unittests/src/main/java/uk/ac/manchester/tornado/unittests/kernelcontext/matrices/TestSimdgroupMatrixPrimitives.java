@@ -106,6 +106,7 @@ public class TestSimdgroupMatrixPrimitives extends TornadoTestBase {
     @Test
     public void testRegisterTiled() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);        assertNotBackend(TornadoVMBackendType.CUDA);        assertNotBackend(TornadoVMBackendType.HIP);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 32, n = 32, k = 32;
         FloatArray a = new FloatArray(m * k);
         FloatArray b = new FloatArray(k * n);
@@ -183,6 +184,7 @@ public class TestSimdgroupMatrixPrimitives extends TornadoTestBase {
     @Test
     public void testTiledGemmViaPrimitives() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);        assertNotBackend(TornadoVMBackendType.CUDA);        assertNotBackend(TornadoVMBackendType.HIP);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 64, n = 64, k = 64;
         FloatArray a = new FloatArray(m * k);
         FloatArray b = new FloatArray(k * n);
@@ -266,16 +268,19 @@ public class TestSimdgroupMatrixPrimitives extends TornadoTestBase {
 
     @Test
     public void testSingleTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(8, 8, 8);
     }
 
     @Test
     public void testSingleTileDeepK() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(8, 8, 256);
     }
 
     @Test
     public void testMultiTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(64, 64, 64);
     }
 }

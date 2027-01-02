@@ -31,6 +31,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import uk.ac.manchester.tornado.tc.codegen.CEmitter;
+import uk.ac.manchester.tornado.tc.codegen.WgslEmitter;
 import uk.ac.manchester.tornado.tc.frontend.Frontend;
 import uk.ac.manchester.tornado.tc.ir.Diagnostic;
 import uk.ac.manchester.tornado.tc.ir.Function;
@@ -728,7 +729,7 @@ public final class TcCompiler {
             var emitted = new CEmitter.Result[1];
             stage("emit", Kind.SOURCE, () -> {
                 try {
-                    emitted[0] = CEmitter.emit(structured[0], target, true, options.task(), options.fuseMultiplyAdd(), options.signedOverflowUndefined(),
+                    emitted[0] = target.dialect() == TargetCaps.Dialect.WEBGPU ? WgslEmitter.emit(structured[0], true) : CEmitter.emit(structured[0], target, true, options.task(), options.fuseMultiplyAdd(), options.signedOverflowUndefined(),
                             deviceFunctionDescriptor == null ? null
                                     : new CEmitter.DeviceFunction(deviceFunctionDescriptor, options.deviceFunctionModes().nullAware(), options.deviceFunctionModes().errors()));
                 } catch (CEmitter.EmitException e) {
@@ -804,7 +805,7 @@ public final class TcCompiler {
         var extension = switch (kind) {
             case IR -> "tcir";
             case STRUCTURED -> "tcs";
-            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : "c";
+            case SOURCE -> target.dialect() == TargetCaps.Dialect.CUDA ? "cu" : target.dialect() == TargetCaps.Dialect.HIP ? "hip" : target.dialect() == TargetCaps.Dialect.WEBGPU ? "wgsl" : "c";
             case BYTECODE, NONE -> "txt";
         };
         try {

@@ -108,6 +108,7 @@ public class TestArrayLengths extends TornadoTestBase {
 
     @Test
     public void testLoopOverArrayChosenOnTheDevice() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no references to arrays");
         FloatArray a = new FloatArray(5);
         FloatArray b = new FloatArray(300);
         a.init(1.0f);

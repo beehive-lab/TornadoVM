@@ -122,21 +122,25 @@ public class TestSimdgroupMatrix extends TornadoTestBase {
 
     @Test
     public void testSingleTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(8, 8, 8);
     }
 
     @Test
     public void testSingleTileDeepK() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(8, 8, 256);
     }
 
     @Test
     public void testMultiTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(64, 64, 64);
     }
 
     @Test
     public void testRectangular() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         runAndCheck(32, 16, 128);
     }
 }

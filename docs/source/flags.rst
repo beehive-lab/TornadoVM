@@ -105,7 +105,7 @@ Runtime and device selection
      - Index of the default device within the default backend.
    * - ``-Dtornado.enabled.backends``
      - *empty*
-     - Comma-separated backends to load (``opencl``, ``cuda``, ``metal``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
+     - Comma-separated backends to load (``opencl``, ``cuda``, ``metal``, ``webgpu``); empty loads every installed backend. A backend left out is not initialised, which shortens start-up. Backend indices count only the loaded backends.
    * - ``-Dtornado.device.memory``
      - 4GB
      - Maximum device memory TornadoVM allocates per device, e.g. ``512MB``, ``8GB``.
@@ -370,6 +370,26 @@ HIP backend
    * - ``-Dtornado.hip.host.pinning.all``
      - ``false``
      - Pin the host memory of every device buffer, not only of those transferred on every execution.
+
+WebGPU backend
+~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - Flag
+     - Default
+     - Description
+   * - ``-Dtornado.webgpu.library``
+     - *empty*
+     - Path of the wgpu-native library; empty searches the system, ``/opt/homebrew/lib`` and ``/usr/local/lib``.
+   * - ``-Dtornado.webgpu.priority``
+     - ``0``
+     - Priority of the WebGPU backend when choosing the default backend; the highest priority comes first.
+   * - ``-Dtornado.webgpu.bounds.check``
+     - ``true``
+     - Keep a kernel's accesses inside its buffers, as WebGPU does. ``false`` removes the checks; an access outside a buffer is then undefined.
 
 Metal backend
 ~~~~~~~~~~~~~

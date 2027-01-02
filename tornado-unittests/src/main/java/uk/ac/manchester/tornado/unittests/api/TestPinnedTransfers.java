@@ -157,6 +157,7 @@ public class TestPinnedTransfers extends TornadoTestBase {
     public void testTransferModesWithPlanChurnUnderCudaGraphs() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         runWithPlanChurn(true);
     }
 }

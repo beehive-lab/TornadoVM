@@ -30,6 +30,7 @@ public enum OptionCategory {
     OPENCL("OpenCL backend"),
     CUDA("CUDA backend"),
     HIP("HIP backend"),
+    WEBGPU("WebGPU backend"),
     METAL("Metal backend"),
     COMPILER("TornadoVM compiler (TC)"),
     LIBRARIES("Native libraries");

@@ -344,6 +344,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
      */
     @Test
     public void testTransferToDeviceOnACudaGraphPlan() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         requireCudaGraphs();
 
         FloatArray weights = new FloatArray(SIZE);
@@ -376,6 +377,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
      */
     @Test
     public void testTransferToDeviceOnACudaGraphPlanWithKernelContext() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         requireCudaGraphs();
 
         FloatArray weights = new FloatArray(SIZE);
@@ -415,6 +417,7 @@ public class TestOnDemandCopyIn extends TornadoTestBase {
      */
     @Test
     public void testTargetedUploadIntoACapturedCudaGraph() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
         requireCudaGraphs();
 
         FloatArray weights = new FloatArray(SIZE);

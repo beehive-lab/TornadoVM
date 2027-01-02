@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
 import uk.ac.manchester.tornado.api.TornadoExecutionPlan;
@@ -458,6 +459,7 @@ public class TestTcCompilerBugs extends TornadoTestBase {
      */
     @Test
     public void testStrictFloatingPointKeepsIeeeEdgeCases() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL lets a device fuse multiplications and additions");
         FloatArray a = ieeeInputs();
         FloatArray out = new FloatArray(4 * a.getSize());
         TaskGraph graph = new TaskGraph("s0") //
@@ -533,6 +535,7 @@ public class TestTcCompilerBugs extends TornadoTestBase {
      */
     @Test
     public void testStrictFloatingPointDivisionByPowerOfTwoIsNotFused() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL lets a device fuse multiplications and additions");
         float[] xs = { -Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, 3.0e38f, 1.5f, -7.25f, Float.MIN_NORMAL, 1.0e-30f };
         float[] ys = { Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE, -Float.MAX_VALUE, 0.1f, 3.0f, -1.0e-38f, 1.0e-37f };
         FloatArray x = FloatArray.fromArray(xs);

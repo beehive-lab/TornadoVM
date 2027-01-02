@@ -199,6 +199,7 @@ public class TestCompilerFlagsAPI extends TornadoTestBase {
     public void testCudaFlagsKeepStrictFloatingPoint() throws Exception {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL lets a device fuse multiplications and additions");
         FloatArray a = new FloatArray(SIZE);
         FloatArray b = new FloatArray(SIZE);
         FloatArray c = new FloatArray(SIZE);

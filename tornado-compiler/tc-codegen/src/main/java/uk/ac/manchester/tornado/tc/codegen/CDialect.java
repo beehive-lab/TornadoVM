@@ -70,6 +70,7 @@ sealed interface CDialect permits CudaDialect, OpenClDialect, MetalDialect, HipD
             case OPENCL -> new OpenClDialect();
             case METAL -> new MetalDialect();
             case HIP -> new HipDialect();
+            case WEBGPU -> throw new IllegalArgumentException("WGSL is printed by WgslEmitter");
         };
     }
 

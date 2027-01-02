@@ -40,7 +40,9 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
         boolean deviceLaunch, int nvrtcVersion, String arch) {
 
     public enum Dialect {
-        CUDA, OPENCL, METAL, HIP
+        CUDA, OPENCL, METAL, HIP,
+        /** WGSL, which is not a C dialect: it has its own emitter. */
+        WEBGPU
     }
 
     public TargetCaps {
@@ -67,6 +69,12 @@ public record TargetCaps(Dialect dialect, int computeCapability, boolean fp64, b
      * groups, 1024 threads and 32 KB of threadgroup memory per work-group; no device-side launches.
      */
     public static final TargetCaps METAL_APPLE = new TargetCaps(Dialect.METAL, 0, false, true, 1024, 32 * 1024, 32, false, 0);
+
+    /**
+     * A WebGPU device with half precision, for headless use: no double precision and the work-group limits
+     * of a desktop GPU. WebGPU does not fix a sub-group size, so none is assumed.
+     */
+    public static final TargetCaps WEBGPU_GENERIC = new TargetCaps(Dialect.WEBGPU, 0, false, true, 1024, 32 * 1024, 0, false, 0);
 
     /**
      * An AMD GPU through HIP and hipRTC, for headless use: an MI300-class (gfx942) device with 64-wide

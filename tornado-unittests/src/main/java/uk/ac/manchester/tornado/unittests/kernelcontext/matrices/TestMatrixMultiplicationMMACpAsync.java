@@ -154,32 +154,38 @@ public class TestMatrixMultiplicationMMACpAsync extends TornadoTestBase {
 
     @Test
     public void testGemmCpAsyncMinimal() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         runGemmTest(16, 16, 16);
     }
 
     @Test
     public void testGemmCpAsyncDeepK() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         runGemmTest(16, 16, 64);
     }
 
     @Test
     public void testGemmCpAsyncMultiTile() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         runGemmTest(32, 32, 64);
     }
 
     @Test
     public void testGemmCpAsyncWideN() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         runGemmTest(16, 64, 64);
     }
 
     @Test
     public void testGemmCpAsyncPrefillSlice() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         runGemmTest(64, 64, 64);
     }
 
     /** Identity B: catches any tile-slot misplacement introduced by the async copies. */
     @Test
     public void testGemmCpAsyncIdentityB() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         assumeCpAsyncSupported();
 
         int M = 16, N = 16, K = 16;
@@ -351,6 +357,7 @@ public class TestMatrixMultiplicationMMACpAsync extends TornadoTestBase {
 
     @Test
     public void testSharedHalfTileWithoutFp16Spelling() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         FloatArray out = runSharedHalfTile(false);
         for (int i = 0; i < WMMA_M * MMA_N; i++) {
             assertEquals(sharedHalfTileReference(), out.get(i), 0.01f, "out[" + i + "]");
@@ -359,6 +366,7 @@ public class TestMatrixMultiplicationMMACpAsync extends TornadoTestBase {
 
     @Test
     public void testSharedHalfTileWithFp16Spelling() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no asynchronous copies");
         FloatArray out = runSharedHalfTile(true);
         assertEquals(sharedHalfTileReference() + BIAS, out.get(0), 0.01f, "out[0]");
         for (int i = 1; i < WMMA_M * MMA_N; i++) {

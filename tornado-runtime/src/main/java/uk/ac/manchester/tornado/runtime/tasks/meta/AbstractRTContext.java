@@ -125,6 +125,7 @@ public abstract class AbstractRTContext implements TaskContextInterface {
         compilerOptionsPerBackend.put(TornadoVMBackendType.OPENCL, OpenCLFlags.COMPILER_FLAGS.get());
         compilerOptionsPerBackend.put(TornadoVMBackendType.CUDA, CompilerFlags.cudaDefaults());
         compilerOptionsPerBackend.put(TornadoVMBackendType.HIP, CompilerFlags.hipDefaults());
+        compilerOptionsPerBackend.put(TornadoVMBackendType.WEBGPU, CompilerFlags.defaults(TornadoVMBackendType.WEBGPU));
 
         // Thread Configurations
         openclGpuBlockX = TaskFlags.OPENCL_GPU_BLOCK_X.forTask(id);

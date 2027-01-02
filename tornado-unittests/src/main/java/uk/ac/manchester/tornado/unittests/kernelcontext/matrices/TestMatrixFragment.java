@@ -25,6 +25,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -237,6 +238,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testShape() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         IntArray out = new IntArray(2);
         KernelContext ctx = new KernelContext();
         TaskGraph tg = new TaskGraph("s0").task("t0", TestMatrixFragment::shape, ctx, out).transferToHost(DataTransferMode.EVERY_EXECUTION, out);
@@ -256,6 +258,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmKMajor() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 64, n = 48, k = 80;
         HalfFloatArray a = random(m * k, 1);
         HalfFloatArray bt = random(n * k, 2);
@@ -273,6 +276,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmKMajor2DWorkGroup() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 64, n = 48, k = 48;
         HalfFloatArray a = random(m * k, 5);
         HalfFloatArray bt = random(n * k, 6);
@@ -292,6 +296,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmKMajorDeep() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 32, n = 32, k = 512;
         HalfFloatArray a = random(m * k, 7);
         HalfFloatArray bt = random(n * k, 8);
@@ -307,6 +312,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmNMajor() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 32, n = 64, k = 48;
         HalfFloatArray a = random(m * k, 3);
         HalfFloatArray b = random(k * n, 4);
@@ -323,6 +329,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmLocal() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 32, n = 32, k = 64;
         HalfFloatArray a = random(m * k, 5);
         HalfFloatArray bt = random(n * k, 6);
@@ -338,6 +345,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testGemmLocalPacked() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         int m = 32, n = 32, k = 64;
         HalfFloatArray a = random(m * k, 9);
         HalfFloatArray bt = random(n * k, 10);
@@ -355,6 +363,7 @@ public class TestMatrixFragment extends TornadoTestBase {
 
     @Test
     public void testElementAccess() throws TornadoExecutionPlanException {
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WGSL has no SIMD-group matrices");
         FloatArray c = new FloatArray(T * T);
         KernelContext ctx = new KernelContext();
         TaskGraph tg = new TaskGraph("s0").task("t0", TestMatrixFragment::elements, ctx, c).transferToHost(DataTransferMode.EVERY_EXECUTION, c);

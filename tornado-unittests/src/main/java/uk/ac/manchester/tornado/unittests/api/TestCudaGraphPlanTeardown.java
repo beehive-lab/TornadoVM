@@ -93,6 +93,7 @@ public class TestCudaGraphPlanTeardown extends TornadoTestBase {
     public void testLivePlanSurvivesTeardownOfAnother() throws TornadoExecutionPlanException {
         assertNotBackend(TornadoVMBackendType.OPENCL);
         assertNotBackend(TornadoVMBackendType.METAL);
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "WebGPU has no execution graphs");
 
         FloatArray liveInput = new FloatArray(SIZE);
         FloatArray liveOutput = new FloatArray(SIZE);

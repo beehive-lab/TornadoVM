@@ -131,6 +131,7 @@ public class TestDynamicSharedMemory extends TornadoTestBase {
     @Test
     public void testIntLocalArray64KB() throws TornadoExecutionPlanException {
         assumeDynamicSharedMemory();
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The local arrays can be larger than a WebGPU device allows");
 
         IntArray input = new IntArray(SIZE);
         IntArray output = new IntArray(SIZE);
@@ -161,6 +162,7 @@ public class TestDynamicSharedMemory extends TornadoTestBase {
     @Test
     public void testTwoLocalArrays64KB() throws TornadoExecutionPlanException {
         assumeDynamicSharedMemory();
+        assertNotBackend(TornadoVMBackendType.WEBGPU, "The local arrays can be larger than a WebGPU device allows");
 
         IntArray input = new IntArray(SIZE);
         FloatArray output = new FloatArray(SIZE);
