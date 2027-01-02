@@ -93,6 +93,11 @@ public final class TcFlags {
             .description("Reuse a compilation for a task with the same method and facts as an earlier one.") //
             .category(CATEGORY).internal().build();
 
+    public static final Option<Boolean> MEMOIZE_VERIFY = Option.bool("tornado.tc.memoize.verify") //
+            .defaultValue(false) //
+            .description("Compile a kernel again whenever an earlier compilation would be reused, and fail if the two differ.") //
+            .category(CATEGORY).internal().build();
+
     public static final Option<Integer> VARYING_SCALARS = Option.integer("tornado.tc.varying.scalars") //
             .defaultValue(3) //
             .description("A scalar argument that took this many different values across the tasks of one kernel is compiled as a "

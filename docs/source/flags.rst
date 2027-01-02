@@ -563,6 +563,9 @@ For TornadoVM developers. They may change or disappear without a deprecation per
    * - ``-Dtornado.tc.memoize``
      - ``true``
      - Reuse a compilation for a task with the same method and facts as an earlier one.
+   * - ``-Dtornado.tc.memoize.verify``
+     - ``false``
+     - Compile a kernel again whenever an earlier compilation would be reused, and fail if the two differ.
    * - ``-Dtornado.tc.varying.scalars``
      - ``3``
      - A scalar argument that took this many different values across the tasks of one kernel is compiled as a runtime value from then on; 0 specialises every value. Formerly ``-Dtornado.tc.varyingScalars`` (until 8.4.0).

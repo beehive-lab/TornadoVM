@@ -309,6 +309,7 @@ plug in as a `Backend` service.
 | `tornado.tc.divergence=warn\|error\|off` | a barrier or warp operation that only some threads reach (a thread-dependent branch around it): `warn` (default) prints `TC-W4020`, `error` refuses the kernel with `TC-E4020` |
 | `tornado.tc.java.math=true` | Java-exact math: `Math`'s StrictMath-specified functions bit-identical to `StrictMath` (see `tc emit --java-math`) |
 | `tornado.tc.memoize=false` | compile every task, even when an earlier one had the same method and facts |
+| `tornado.tc.memoize.verify=true` | compile again on every reuse, print any difference and fail (unless `tornado.recover.bailout=true` recovers), for example because a kernel shared across array lengths (`withDynamicShapes()`) does read one |
 | `tornado.tc.varying.scalars=<n>` | a scalar argument that takes `n` (default 3) different values across tasks of one kernel is compiled as a runtime value; `0` specialises every value |
 | `--printKernel` (launcher flag) | print the generated source |
 

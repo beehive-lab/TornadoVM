@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,6 +79,8 @@ public final class TcHook {
     private static final String DIVERGENCE = TcFlags.DIVERGENCE.get();
 
     private static final boolean MEMOIZE = TcFlags.MEMOIZE.get();
+    /** Compile a kernel again whenever it would be reused, and fail if the result differs (see {@link #verifyReuse}). */
+    private static final boolean MEMOIZE_VERIFY = TcFlags.MEMOIZE_VERIFY.get();
 
     /** The compilation options the flags configure, before a task's own (its id, strict floating point). */
     private static final TcOptions CONFIGURED = new TcOptions(TcOptions.dumpStages(TcFlags.DUMP.get()), Path.of(TcFlags.DUMP_DIR.get()), //
@@ -504,6 +507,8 @@ public final class TcHook {
                 reads = false;
                 ClassKernels.of(key.method()).compilations.putIfAbsent(withoutLengths(key), with.get());
             }
+        } catch (ReuseMismatch e) {
+            throw e;
         } catch (RuntimeException | Error e) {
             // left to the normal path, which reports the failure
         }
@@ -520,6 +525,15 @@ public final class TcHook {
     private static Optional<Compiled> compileOrReuse(String name, Class<?> owner, ClassLoader loader, String descriptor, TcOptions options, Key key, String taskId) {
         var compiled = MEMOIZE ? ClassKernels.of(key.method()).compilations.get(key) : null;
         if (compiled != null && (!compiled.taskInSource() || compiled.task().equals(taskId))) {
+            if (MEMOIZE_VERIFY) {
+                Optional<Compiled> fresh;
+                try {
+                    fresh = compileNew(name, owner, loader, key.method().getName(), descriptor, key.target(), options, key.facts());
+                } catch (RuntimeException | Error e) {
+                    throw new ReuseMismatch("[TC] " + name + ": a new compilation of the reused kernel fails (tornado.tc.memoize.verify)", e);
+                }
+                verifyReuse(name, compiled, fresh);
+            }
             REUSED.incrementAndGet();
             if (VERBOSE) {
                 System.out.printf("[TC] reused %s (same method and facts as an earlier task)%n", name);
@@ -531,6 +545,34 @@ public final class TcHook {
             ClassKernels.of(key.method()).compilations.put(key, result.get());
         }
         return result;
+    }
+
+    /**
+     * Checks that {@code reused}, remembered from an earlier task, is what the compiler produces for this
+     * one ({@code fresh}). A difference means that compilation is not deterministic, that it depends on
+     * state outside {@link Key}, or that a kernel shared across array lengths does read one. A fact that
+     * {@link TcArguments} never derived is in neither compilation, so this cannot find it.
+     */
+    private static void verifyReuse(String name, Compiled reused, Optional<Compiled> fresh) {
+        var part = fresh.isEmpty() ? "compilation"
+                : !reused.source().equals(fresh.get().source()) ? "source"
+                        : !reused.entryName().equals(fresh.get().entryName()) ? "entry point"
+                                : !reused.domain().equals(fresh.get().domain()) ? "launch domain"
+                                        : !Objects.equals(reused.atomics(), fresh.get().atomics()) ? "atomics"
+                                                : !reused.lengthArguments().equals(fresh.get().lengthArguments()) ? "length arguments" : null;
+        if (part != null) {
+            throw new ReuseMismatch("[TC] " + name + ": the " + part + " of the reused kernel differs from a new compilation (tornado.tc.memoize.verify)"
+                    + (part.equals("source") ? "\nreused:\n" + reused.source() + "\nnew:\n" + fresh.get().source() : ""), null);
+        }
+    }
+
+    /** A bug in TC, so it is never handled by compiling the kernel another way. */
+    private static final class ReuseMismatch extends IllegalStateException {
+        private ReuseMismatch(String message, Throwable cause) {
+            super(message, cause);
+            // Printed too, because -Dtornado.recover.bailout=true can turn the exception into sequential Java.
+            System.err.println(message);
+        }
     }
 
     /**
@@ -547,6 +589,8 @@ public final class TcHook {
         Optional<Compiled> result;
         try {
             result = compileOrReuse(name, owner, loader, descriptor, options, genericKey, taskId);
+        } catch (ReuseMismatch e) {
+            throw e;
         } catch (RuntimeException | Error e) {
             result = Optional.empty();
         }
