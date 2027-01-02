@@ -174,8 +174,9 @@ public final class Intrinsics {
         cudaTyped("math.toRadians", "f64", "($0 * 0.017453292519943295)");
         cudaTyped("math.atan2", "f32", "atan2f($0, $1)");
         cudaTyped("math.atan2", "f64", "atan2($0, $1)");
-        cudaTyped("math.pow", "f32", "powf($0, $1)");
-        cudaTyped("math.pow", "f64", "pow($0, $1)");
+        // Java's pow(1, NaN), pow(1, +-infinity) and pow(-1, +-infinity) are NaN, C's are 1: helpers.
+        TABLE.put(new Key("math.pow", Dialect.CUDA, "f32"), Spelling.withHelper("java_powf($0, $1)", "java_powf"));
+        TABLE.put(new Key("math.pow", Dialect.CUDA, "f64"), Spelling.withHelper("java_pow($0, $1)", "java_pow"));
         cudaTyped("math.fma", "f32", "fmaf($0, $1, $2)");
         cudaTyped("math.fma", "f64", "fma($0, $1, $2)");
         TABLE.put(new Key("math.min", Dialect.CUDA, "f32"), Spelling.withHelper("java_fminf($0, $1)", "java_fminf"));
@@ -274,9 +275,11 @@ public final class Intrinsics {
         openclTyped("math.abs", "f64", "fabs($0)");
         for (var t : List.of("f32", "f64")) {
             openclTyped("math.atan2", t, "atan2($0, $1)");
-            openclTyped("math.pow", t, "pow($0, $1)");
             openclTyped("math.fma", t, "fma($0, $1, $2)");
         }
+        // Java's pow of 1 or -1 by NaN or an infinity is NaN, where OpenCL's is 1 (as for CUDA above).
+        TABLE.put(new Key("math.pow", Dialect.OPENCL, "f32"), Spelling.withHelper("java_powf($0, $1)", "java_powf"));
+        TABLE.put(new Key("math.pow", Dialect.OPENCL, "f64"), Spelling.withHelper("java_pow($0, $1)", "java_pow"));
         // Java Math.min/max on floats: NaN and signed zeros (fmin/fmax differ), so helpers.
         TABLE.put(new Key("math.min", Dialect.OPENCL, "f32"), Spelling.withHelper("java_fminf($0, $1)", "java_fminf"));
         TABLE.put(new Key("math.max", Dialect.OPENCL, "f32"), Spelling.withHelper("java_fmaxf($0, $1)", "java_fmaxf"));
@@ -382,7 +385,7 @@ public final class Intrinsics {
         metalTyped("math.toRadians", "f32", "($0 * 0.017453292519943295f)");
         metalTyped("math.abs", "f32", "fabs($0)");
         metalTyped("math.atan2", "f32", "atan2($0, $1)");
-        metalTyped("math.pow", "f32", "pow($0, $1)");
+        TABLE.put(new Key("math.pow", Dialect.METAL, "f32"), Spelling.withHelper("java_powf($0, $1)", "java_powf"));
         metalTyped("math.fma", "f32", "fma($0, $1, $2)");
         TABLE.put(new Key("math.min", Dialect.METAL, "f32"), Spelling.withHelper("java_fminf($0, $1)", "java_fminf"));
         TABLE.put(new Key("math.max", Dialect.METAL, "f32"), Spelling.withHelper("java_fmaxf($0, $1)", "java_fmaxf"));

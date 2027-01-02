@@ -130,6 +130,18 @@ public class TestMath extends TornadoTestBase {
         }
     }
 
+    public static void powFloats(FloatArray base, FloatArray exponent, FloatArray out) {
+        for (@Parallel int i = 0; i < out.getSize(); i++) {
+            out.set(i, TornadoMath.pow(base.get(i), exponent.get(i)));
+        }
+    }
+
+    public static void powDoubles(DoubleArray base, DoubleArray exponent, DoubleArray out) {
+        for (@Parallel int i = 0; i < out.getSize(); i++) {
+            out.set(i, Math.pow(base.get(i), exponent.get(i)));
+        }
+    }
+
     public static void testAcos(DoubleArray a) {
         for (@Parallel int i = 0; i < a.getSize(); i++) {
             a.set(i, (Math.acos(a.get(i))));
@@ -570,6 +582,42 @@ public class TestMath extends TornadoTestBase {
             assertEquals(data.get(i), seq.get(i), 0.01f);
         }
 
+    }
+
+    /** Java's pow of 1 or -1 by NaN or an infinity is NaN, where the pow of the device libraries is 1. */
+    @Test
+    public void testPowOfOneByNonFiniteFloat() throws TornadoExecutionPlanException {
+        FloatArray base = FloatArray.fromElements(1, 1, 1, -1, -1, -1, 1, -1, 2, 2);
+        FloatArray exponent = FloatArray.fromElements(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 5, 3, 3, -1);
+        FloatArray out = new FloatArray(base.getSize());
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, base, exponent) //
+                .task("t0", TestMath::powFloats, base, exponent, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+        for (int i = 0; i < out.getSize(); i++) {
+            assertEquals(TornadoMath.pow(base.get(i), exponent.get(i)), out.get(i), 1e-5f, "pow(" + base.get(i) + ", " + exponent.get(i) + ")");
+        }
+    }
+
+    @Test
+    public void testPowOfOneByNonFiniteDouble() throws TornadoExecutionPlanException {
+        DoubleArray base = DoubleArray.fromElements(1, 1, 1, -1, -1, -1, 1, -1, 2, 2);
+        DoubleArray exponent = DoubleArray.fromElements(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 5, 3, 3,
+                -1);
+        DoubleArray out = new DoubleArray(base.getSize());
+        TaskGraph taskGraph = new TaskGraph("s0") //
+                .transferToDevice(DataTransferMode.EVERY_EXECUTION, base, exponent) //
+                .task("t0", TestMath::powDoubles, base, exponent, out) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+        try (TornadoExecutionPlan executionPlan = new TornadoExecutionPlan(taskGraph.snapshot())) {
+            executionPlan.execute();
+        }
+        for (int i = 0; i < out.getSize(); i++) {
+            assertEquals(Math.pow(base.get(i), exponent.get(i)), out.get(i), 1e-12, "pow(" + base.get(i) + ", " + exponent.get(i) + ")");
+        }
     }
 
     @Test
