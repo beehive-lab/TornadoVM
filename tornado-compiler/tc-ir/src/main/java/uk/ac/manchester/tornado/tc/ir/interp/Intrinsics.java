@@ -65,18 +65,22 @@ final class Intrinsics {
                 }
                 return lanes;
             }
-            case "tornado.vector.lane":
-                return ((long[]) env.get(inst.operand(0)))[lane(inst, (int) inst.immediates().integer("lane").orElseThrow().longValue())];
-            case "tornado.vector.lane_at":
-                return ((long[]) env.get(inst.operand(0)))[lane(inst, (int) Interpreter.asLong(env.get(inst.operand(1))))];
+            case "tornado.vector.lane": {
+                var lanes = (long[]) env.get(inst.operand(0));
+                return lanes[lane(lanes, inst.immediates().integer("lane").orElseThrow())];
+            }
+            case "tornado.vector.lane_at": {
+                var lanes = (long[]) env.get(inst.operand(0));
+                return lanes[lane(lanes, Interpreter.asLong(env.get(inst.operand(1))))];
+            }
             case "tornado.vector.insert": {
                 var lanes = ((long[]) env.get(inst.operand(0))).clone();
-                lanes[lane(inst, (int) inst.immediates().integer("lane").orElseThrow().longValue())] = Interpreter.asLong(env.get(inst.operand(1)));
+                lanes[lane(lanes, inst.immediates().integer("lane").orElseThrow())] = Interpreter.asLong(env.get(inst.operand(1)));
                 return lanes;
             }
             case "tornado.vector.insert_at": {
                 var lanes = ((long[]) env.get(inst.operand(0))).clone();
-                lanes[lane(inst, (int) Interpreter.asLong(env.get(inst.operand(1))))] = Interpreter.asLong(env.get(inst.operand(2)));
+                lanes[lane(lanes, Interpreter.asLong(env.get(inst.operand(1))))] = Interpreter.asLong(env.get(inst.operand(2)));
                 return lanes;
             }
             case "tc.table":
@@ -97,11 +101,11 @@ final class Intrinsics {
         return (int) d;
     }
 
-    private static int lane(Inst inst, int lane) {
-        if (lane < 0 || lane >= 16) {
-            throw new Interpreter.TrapException("vector lane " + lane + " out of range");
+    private static int lane(long[] lanes, long lane) {
+        if (lane < 0 || lane >= lanes.length) {
+            throw new Interpreter.TrapException("vector lane " + lane + " outside a vector of " + lanes.length + " lanes");
         }
-        return lane;
+        return (int) lane;
     }
 
     private static Memory.Block table(Inst inst) {
