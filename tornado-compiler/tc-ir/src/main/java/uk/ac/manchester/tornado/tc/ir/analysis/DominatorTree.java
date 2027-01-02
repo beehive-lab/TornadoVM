@@ -21,6 +21,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +40,11 @@ public final class DominatorTree {
     private final Map<Block, Integer> order = new IdentityHashMap<>();
     private final Map<Block, Block> idom = new IdentityHashMap<>();
     private final Map<Block, List<Block>> children = new IdentityHashMap<>();
+    /** For each reachable block, when a walk of the tree enters and leaves it. */
+    private final Map<Block, Interval> intervals = new IdentityHashMap<>();
+
+    private record Interval(int enter, int leave) {
+    }
 
     public DominatorTree(Function function) {
         this.reversePostorder = computeReversePostorder(function);
@@ -53,6 +59,26 @@ public final class DominatorTree {
             var parent = idom.get(block);
             if (parent != block) {
                 children.get(parent).add(block);
+            }
+        }
+        number(function.entry());
+    }
+
+    /** Walks the tree without recursion, since a chain of branches makes it as deep as the function is long. */
+    private void number(Block root) {
+        record Visit(Block block, int enter, Iterator<Block> rest) {
+        }
+        int time = 0;
+        var open = new ArrayDeque<Visit>();
+        open.push(new Visit(root, time++, children.get(root).iterator()));
+        while (!open.isEmpty()) {
+            var visit = open.peek();
+            if (visit.rest.hasNext()) {
+                var child = visit.rest.next();
+                open.push(new Visit(child, time++, children.get(child).iterator()));
+            } else {
+                intervals.put(visit.block, new Interval(visit.enter, time++));
+                open.pop();
             }
         }
     }
@@ -78,20 +104,9 @@ public final class DominatorTree {
 
     /** True when every path from the entry to {@code b} passes through {@code a} (reflexive). */
     public boolean dominates(Block a, Block b) {
-        if (!isReachable(a) || !isReachable(b)) {
-            return false;
-        }
-        var current = b;
-        while (true) {
-            if (current == a) {
-                return true;
-            }
-            var parent = idom.get(current);
-            if (parent == current) {
-                return false;
-            }
-            current = parent;
-        }
+        var outer = intervals.get(a);
+        var inner = intervals.get(b);
+        return outer != null && inner != null && outer.enter <= inner.enter && inner.leave <= outer.leave;
     }
 
     private void compute(Function function) {
