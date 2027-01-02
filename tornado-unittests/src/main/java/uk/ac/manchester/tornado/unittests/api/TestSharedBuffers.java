@@ -762,6 +762,60 @@ public class TestSharedBuffers extends TornadoTestBase {
         }
     }
 
+    /**
+     * A graph can copy out an object that it consumes from another graph and only reads: the host does
+     * not have the value yet, because the other graph wrote it on the device.
+     */
+    @Test
+    public void testCopyOutOfConsumedObjectThatIsOnlyRead() throws TornadoExecutionPlanException {
+        copyOutConsumedObject(true);
+    }
+
+    /** As {@link #testCopyOutOfConsumedObjectThatIsOnlyRead()}, for an object that no task of the consumer uses. */
+    @Test
+    public void testCopyOutOfConsumedObjectThatNoTaskUses() throws TornadoExecutionPlanException {
+        copyOutConsumedObject(false);
+    }
+
+    private void copyOutConsumedObject(boolean consumerReadsIt) throws TornadoExecutionPlanException {
+        IntArray read = new IntArray(numElements);
+        IntArray other = new IntArray(numElements);
+        IntArray output = new IntArray(numElements);
+        read.init(10);
+        other.init(20);
+        IntArray input = consumerReadsIt ? read : other;
+
+        TaskGraph producer = new TaskGraph("producer") //
+                .transferToDevice(DataTransferMode.FIRST_EXECUTION, read, other) //
+                .task("read", TestSharedBuffers::incrementWithContext, new KernelContext(), read, numElements) //
+                .task("other", TestSharedBuffers::incrementWithContext, new KernelContext(), other, numElements) //
+                .persistOnDevice(read, other);
+
+        TaskGraph consumer = new TaskGraph("consumer") //
+                .consumeFromDevice("producer", read, other) //
+                .task("addOne", TestSharedBuffers::addOneWithContext, new KernelContext(), input, output, numElements) //
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, read, output);
+
+        GridScheduler gridScheduler = new GridScheduler();
+        for (String task : new String[] { "producer.read", "producer.other", "consumer.addOne" }) {
+            WorkerGrid grid = new WorkerGrid1D(numElements);
+            grid.setLocalWork(numElements, 1, 1);
+            gridScheduler.addWorkerGrid(task, grid);
+        }
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(producer.snapshot(), consumer.snapshot())) {
+            plan.withGridScheduler(gridScheduler);
+            for (int run = 1; run <= 3; run++) {
+                plan.withGraph(0).execute();
+                plan.withGraph(1).execute();
+                for (int i = 0; i < numElements; i++) {
+                    assertEquals(10 + run, read.get(i));
+                    assertEquals((consumerReadsIt ? 11 : 21) + run, output.get(i));
+                }
+            }
+        }
+    }
+
     public static void addOne(KernelContext context, IntArray a) {
         int i = context.globalIdx;
         if (i < a.getSize()) {
